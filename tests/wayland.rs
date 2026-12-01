@@ -18,6 +18,9 @@ use wayland_client::{
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+#[path = "support/xdg_client.rs"]
+mod xdg_client;
+
 struct Server(Child);
 
 impl Server {
@@ -235,4 +238,42 @@ fn server_syncs_and_shuts_down_cleanly() {
 fn server_requires_a_runtime_directory() {
     let mut server = Server::start(None);
     assert!(!server.wait().success());
+}
+
+#[test]
+fn client_creates_configures_and_destroys_a_toplevel() {
+    let runtime = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let mut server = Server::start(Some(runtime.path()));
+    let connection = server.connect(&runtime.path().join("picklede-0"));
+    let mut client = xdg_client::XdgClient::new(connection);
+    client.discover_globals();
+    client.roundtrip(|| {});
+    let surface = client.create_surface();
+    client.roundtrip(|| {});
+    assert!(client.configure_serials().is_empty());
+
+    let (xdg_surface, toplevel) = client.create_toplevel(&surface);
+    client.roundtrip(|| {});
+    assert!(client.configure_serials().is_empty());
+    assert_eq!(client.toplevel_configures(), 0);
+
+    surface.commit();
+    client.roundtrip(|| {});
+    assert_eq!(client.configure_serials().len(), 1);
+    assert_eq!(client.toplevel_configures(), 1);
+    xdg_surface.ack_configure(client.configure_serials()[0]);
+    client.roundtrip(|| {});
+    assert_eq!(client.configure_serials().len(), 1);
+
+    toplevel.destroy();
+    xdg_surface.destroy();
+    surface.destroy();
+    client.roundtrip(|| {});
+
+    kill_process(Pid::from_child(&server.0), Signal::TERM).unwrap();
+    assert!(server.wait().success());
+    assert!(fs::read_dir(runtime.path()).unwrap().next().is_none());
 }

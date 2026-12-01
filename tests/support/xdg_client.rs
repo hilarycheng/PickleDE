@@ -1,0 +1,184 @@
+use std::time::{Duration, Instant};
+
+use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
+use wayland_client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
+    protocol::{wl_callback, wl_compositor, wl_registry, wl_surface},
+};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+#[derive(Default)]
+struct State {
+    done: bool,
+    compositor: Option<wl_compositor::WlCompositor>,
+    shell: Option<xdg_wm_base::XdgWmBase>,
+    configure_serials: Vec<u32>,
+    toplevel_configures: usize,
+}
+
+pub struct XdgClient {
+    connection: Connection,
+    queue: EventQueue<State>,
+    state: State,
+}
+
+impl XdgClient {
+    pub fn new(connection: Connection) -> Self {
+        let queue = connection.new_event_queue();
+        Self {
+            connection,
+            queue,
+            state: State::default(),
+        }
+    }
+
+    pub fn discover_globals(&self) {
+        self.connection
+            .display()
+            .get_registry(&self.queue.handle(), ());
+    }
+
+    pub fn create_surface(&self) -> wl_surface::WlSurface {
+        self.state
+            .compositor
+            .as_ref()
+            .expect("missing wl_compositor")
+            .create_surface(&self.queue.handle(), ())
+    }
+
+    pub fn create_toplevel(
+        &self,
+        surface: &wl_surface::WlSurface,
+    ) -> (xdg_surface::XdgSurface, xdg_toplevel::XdgToplevel) {
+        let xdg_surface = self
+            .state
+            .shell
+            .as_ref()
+            .expect("missing xdg_wm_base")
+            .get_xdg_surface(surface, &self.queue.handle(), ());
+        let toplevel = xdg_surface.get_toplevel(&self.queue.handle(), ());
+        (xdg_surface, toplevel)
+    }
+
+    pub fn configure_serials(&self) -> &[u32] {
+        &self.state.configure_serials
+    }
+
+    pub fn toplevel_configures(&self) -> usize {
+        self.state.toplevel_configures
+    }
+
+    pub fn roundtrip(&mut self, mut pump_server: impl FnMut()) {
+        self.state.done = false;
+        self.connection.display().sync(&self.queue.handle(), ());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !self.state.done {
+            assert!(Instant::now() < deadline, "Wayland roundtrip timed out");
+            self.connection.flush().unwrap();
+            pump_server();
+            self.queue.dispatch_pending(&mut self.state).unwrap();
+            if self.state.done {
+                break;
+            }
+            let Some(read) = self.queue.prepare_read() else {
+                continue;
+            };
+            let fd = read.connection_fd();
+            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+            let timeout =
+                Timespec::try_from(deadline.saturating_duration_since(Instant::now())).unwrap();
+            assert!(
+                poll(&mut fds, Some(&timeout)).unwrap() > 0,
+                "Wayland roundtrip timed out"
+            );
+            read.read().unwrap();
+        }
+    }
+}
+
+impl Dispatch<wl_registry::WlRegistry, ()> for State {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        {
+            if interface == wl_compositor::WlCompositor::interface().name {
+                state.compositor = Some(registry.bind(name, version.min(5), queue, ()));
+            } else if interface == xdg_wm_base::XdgWmBase::interface().name {
+                state.shell = Some(registry.bind(name, version.min(6), queue, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.done = true;
+        }
+    }
+}
+
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for State {
+    fn event(
+        _: &mut Self,
+        shell: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            shell.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            state.configure_serials.push(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_toplevel::Event::Configure { .. } = event {
+            state.toplevel_configures += 1;
+        }
+    }
+}
+
+delegate_noop!(State: ignore wl_compositor::WlCompositor);
+delegate_noop!(State: ignore wl_surface::WlSurface);

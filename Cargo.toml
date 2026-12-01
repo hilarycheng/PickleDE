@@ -2,3 +2,6 @@
 name = "picklede"
 version = "0.1.0"
 edition = "2024"
+
+[dependencies]
+smithay = { version = "=0.7.0", default-features = false, features = ["wayland_frontend"] }

@@ -1,0 +1,28 @@
+# Goals
+
+- Build a lightweight tiling desktop environment with a custom Wayland compositor in Rust.
+- Deliver a ready-to-use desktop with sensible defaults and minimal manual configuration.
+- Support i3/Sway-style tiling, tabbed layouts, stacked layouts, and resizable horizontal and vertical splits.
+- Support floating windows and fullscreen mode.
+- Provide 10 workspaces, mapped to keys 1–9 and 0.
+- Support multiple monitors and moving windows or workspaces between monitors.
+- Provide customizable keyboard shortcuts for launching applications and managing windows and workspaces.
+- Provide a scratchpad for quickly hiding and recalling windows.
+- Integrate GNOME Control Center so its settings work correctly in PickleDE.
+- Provide a system tray and a Waybar-style status bar.
+- Integrate networking, Bluetooth, audio, notifications, authentication prompts, screen locking, and power management.
+- Support Wayland applications and legacy X11 applications through XWayland.
+- Support input methods, drag and drop, and screen sharing.
+- Provide Fuzzel-style application launching.
+- Provide screen capture tools for selected regions and full-screen screenshots.
+- Provide clipboard management with history, search, and support for text and images.
+- Provide simple window rules for application placement and window behavior.
+- Allow placement rules to be selected before launching an application.
+- Keep related windows and launched applications in the assigned workspace, monitor, or desktop region until explicitly unlocked.
+- Keep fullscreen windows within their locked desktop region.
+- Handle complex applications such as Steam and its games without manual per-window rules.
+- Support themes for desktop appearance.
+- Support optional plugins for additional functionality.
+- Support configuration reloading without logging out.
+- Provide IPC and CLI interfaces for scripts, status bars, and plugins.
+- Prioritize responsiveness and low resource usage; avoid excessive buffering and unbounded caches.

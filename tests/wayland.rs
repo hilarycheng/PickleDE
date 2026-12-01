@@ -11,7 +11,10 @@ use smithay::reexports::rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     process::{Pid, Signal, kill_process},
 };
-use wayland_client::{Connection, Dispatch, QueueHandle, protocol::wl_callback};
+use wayland_client::{
+    Connection, Dispatch, Proxy, QueueHandle,
+    protocol::{wl_callback, wl_output, wl_registry},
+};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -76,6 +79,13 @@ impl Drop for Server {
 #[derive(Default)]
 struct SyncState {
     done: bool,
+    output_count: usize,
+    output: Option<wl_output::WlOutput>,
+    output_done: bool,
+    name: Option<String>,
+    position: Option<(i32, i32)>,
+    modes: Vec<(wl_output::Mode, i32, i32, i32)>,
+    scale: Option<i32>,
 }
 
 impl Dispatch<wl_callback::WlCallback, ()> for SyncState {
@@ -93,19 +103,76 @@ impl Dispatch<wl_callback::WlCallback, ()> for SyncState {
     }
 }
 
-fn sync(connection: &Connection) {
+impl Dispatch<wl_registry::WlRegistry, ()> for SyncState {
+    fn event(
+        state: &mut Self,
+        registry: &wl_registry::WlRegistry,
+        event: wl_registry::Event,
+        _: &(),
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        {
+            if interface == wl_output::WlOutput::interface().name {
+                state.output_count += 1;
+                state.output = Some(registry.bind(name, version.min(4), queue, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for SyncState {
+    fn event(
+        state: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_output::Event::Geometry { x, y, .. } => state.position = Some((x, y)),
+            wl_output::Event::Mode {
+                flags,
+                width,
+                height,
+                refresh,
+            } => {
+                state
+                    .modes
+                    .push((flags.into_result().unwrap(), width, height, refresh));
+            }
+            wl_output::Event::Scale { factor } => state.scale = Some(factor),
+            wl_output::Event::Name { name } => state.name = Some(name),
+            wl_output::Event::Done => state.output_done = true,
+            _ => {}
+        }
+    }
+}
+
+fn sync(connection: &Connection) -> SyncState {
     let mut queue = connection.new_event_queue::<SyncState>();
+    let _registry = connection.display().get_registry(&queue.handle(), ());
     connection.display().sync(&queue.handle(), ());
     connection.flush().unwrap();
     let mut state = SyncState::default();
     let deadline = Instant::now() + TIMEOUT;
 
-    while !state.done {
-        assert!(Instant::now() < deadline, "wl_display.sync timed out");
+    while !state.done || !state.output_done {
+        assert!(
+            Instant::now() < deadline,
+            "sync or output announcement timed out"
+        );
         queue.dispatch_pending(&mut state).unwrap();
-        if state.done {
+        if state.done && state.output_done {
             break;
         }
+        connection.flush().unwrap();
         let Some(read) = queue.prepare_read() else {
             continue;
         };
@@ -115,10 +182,28 @@ fn sync(connection: &Connection) {
             Timespec::try_from(deadline.saturating_duration_since(Instant::now())).unwrap();
         assert!(
             poll(&mut fds, Some(&timeout)).unwrap() > 0,
-            "wl_display.sync timed out"
+            "sync or output announcement timed out"
         );
         read.read().unwrap();
     }
+    state
+}
+
+fn assert_virtual_output(state: &SyncState) {
+    assert_eq!(state.output_count, 1);
+    assert_eq!(state.output.as_ref().unwrap().version(), 4);
+    assert_eq!(state.name.as_deref(), Some("HEADLESS-1"));
+    assert_eq!(state.position, Some((0, 0)));
+    assert_eq!(state.scale, Some(1));
+    assert_eq!(
+        state.modes,
+        [(
+            wl_output::Mode::Current | wl_output::Mode::Preferred,
+            1280,
+            720,
+            60_000
+        )]
+    );
 }
 
 #[test]
@@ -132,10 +217,10 @@ fn server_syncs_and_shuts_down_cleanly() {
         let socket = runtime.path().join("picklede-0");
 
         let first = server.connect(&socket);
-        sync(&first);
+        assert_virtual_output(&sync(&first));
         drop(first);
         let second = server.connect(&socket);
-        sync(&second);
+        assert_virtual_output(&sync(&second));
 
         kill_process(Pid::from_child(&server.0), signal).unwrap();
         assert!(server.wait().success(), "server did not shut down cleanly");

@@ -27,7 +27,7 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 - [x] Create a minimal Rust project.
 - [x] Select compositor libraries that support the required Wayland features.
-- [ ] Start the compositor event loop and Wayland socket.
+- [x] Start the compositor event loop and Wayland socket.
 - [ ] Add a headless backend with virtual outputs.
 - [ ] Add a test client that opens and closes a window.
 - [ ] Provide one command for the headless test suite.

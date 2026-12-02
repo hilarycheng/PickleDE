@@ -30,7 +30,7 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [x] Start the compositor event loop and Wayland socket.
 - [x] Add a headless backend with virtual outputs.
 - [x] Add a test client that opens and closes a window.
-- [ ] Provide one command for the headless test suite.
+- [x] Provide one command for the headless test suite.
 - [ ] Render a Wayland application window.
 - [ ] Route keyboard and pointer events to the focused window.
 - [ ] Add native display output support.

@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 calloop = { version = "0.14.5", features = ["signals"] }
-smithay = { version = "=0.7.0", default-features = false, features = ["wayland_frontend"] }
+smithay = { version = "=0.7.0", default-features = false, features = ["wayland_frontend", "renderer_pixman"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

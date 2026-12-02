@@ -10,6 +10,7 @@ CPU 2 is the assigned logical CPU on this host.
 The command uses nice 10, one build job, and one test thread.
 
 The Rust toolchain, native build dependencies, and locked Cargo dependencies must already be available locally.
+Rendering requires the native Pixman library; this host provides Pixman 0.42.2.
 The shell needs Bash, `taskset`, `nice`, `mktemp`, and `timeout`.
 The environment must permit CPU 2 affinity and local Unix socket creation.
 If a sandbox blocks socket binding, use a permitted local shell.
@@ -34,4 +35,16 @@ Temporary files are removed when the command exits.
 The command returns the test result and limits the run to five minutes, plus five seconds for termination.
 
 The suite covers CLI startup, virtual output, xdg-shell configure timing, ACK handling, and lifecycle cleanup.
-It does not verify rendering, physical displays, or input devices.
+It also renders a real client's shared-memory buffer with Pixman and checks every framebuffer pixel.
+The checks cover window colors, clear background, unmap, remap, and destruction.
+They also verify that buffers submitted before configure ACK never appear in the framebuffer.
+The `--serve` test verifies SHM submission, frame callbacks, buffer release, and clean socket shutdown.
+It does not verify physical displays, input devices, or GPU buffers.
+
+## Headless rendering
+
+`picklede --serve` keeps one 1280×720 CPU framebuffer with an opaque black background.
+Toplevels render at the origin, with newer windows above older windows.
+Rendering runs after surface changes, without a continuous refresh loop.
+This foundation has no window placement controls, GPU rendering, or physical display output.
+Framebuffer readback runs inside the headless tests; the server does not expose a capture interface.

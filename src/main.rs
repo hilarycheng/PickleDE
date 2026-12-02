@@ -1,4 +1,4 @@
-use std::{io::Write, os::fd::AsFd, sync::Arc};
+use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
@@ -9,33 +9,150 @@ use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, ListeningSocket, New,
     Resource,
     backend::ClientData,
-    protocol::{wl_output, wl_seat, wl_surface},
+    protocol::{wl_buffer, wl_output, wl_seat, wl_surface},
 };
 use smithay::{
-    delegate_compositor, delegate_xdg_shell,
+    backend::{
+        allocator::Fourcc,
+        renderer::{
+            Bind, Color32F, Frame, Offscreen, Renderer,
+            element::{
+                Kind,
+                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+            },
+            pixman::{PixmanError, PixmanRenderer},
+            utils::{
+                RendererSurfaceStateUserData, draw_render_elements, on_commit_buffer_handler,
+                with_renderer_surface_state,
+            },
+        },
+    },
+    delegate_compositor, delegate_shm, delegate_xdg_shell,
     input::{SeatHandler, SeatState},
-    utils::Serial,
+    reexports::pixman::Image,
+    utils::{Rectangle, Serial, Transform},
     wayland::{
-        compositor::{CompositorClientState, CompositorHandler, CompositorState},
+        buffer::BufferHandler,
+        compositor::{
+            CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
+            SurfaceData, TraversalAction, with_surface_tree_downward,
+        },
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
         },
+        shm::{ShmHandler, ShmState},
     },
 };
+
+const OUTPUT_SIZE: (i32, i32) = (1280, 720);
 
 struct ServerState {
     compositor: CompositorState,
     xdg_shell: XdgShellState,
     seats: SeatState<Self>,
+    shm: ShmState,
+    renderer: PixmanRenderer,
+    framebuffer: Image<'static, 'static>,
+    repaint: bool,
+    started: Instant,
 }
 
 impl ServerState {
-    fn new(display: &DisplayHandle) -> Self {
-        Self {
+    fn new(display: &DisplayHandle) -> Result<Self, PixmanError> {
+        let mut renderer = PixmanRenderer::new()?;
+        let framebuffer = renderer.create_buffer(Fourcc::Argb8888, OUTPUT_SIZE.into())?;
+        let mut state = Self {
             compositor: CompositorState::new::<Self>(display),
             xdg_shell: XdgShellState::new_with_capabilities::<Self>(display, []),
             seats: SeatState::new(),
+            shm: ShmState::new::<Self>(display, []),
+            renderer,
+            framebuffer,
+            repaint: true,
+            started: Instant::now(),
+        };
+        state.render_if_needed()?;
+        Ok(state)
+    }
+
+    fn render_if_needed(&mut self) -> Result<(), PixmanError> {
+        if !self.repaint {
+            return Ok(());
         }
+
+        // This foundation places toplevels at the origin, newest above oldest.
+        let toplevels: Vec<_> = self
+            .xdg_shell
+            .toplevel_surfaces()
+            .iter()
+            .rev()
+            .filter(|toplevel| {
+                with_renderer_surface_state(toplevel.wl_surface(), |state| state.buffer().is_some())
+                    .unwrap_or(false)
+                    && toplevel.ensure_configured()
+            })
+            .cloned()
+            .collect();
+        let elements: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = toplevels
+            .iter()
+            .flat_map(|toplevel| {
+                render_elements_from_surface_tree(
+                    &mut self.renderer,
+                    toplevel.wl_surface(),
+                    (0, 0),
+                    1.0,
+                    1.0,
+                    Kind::Unspecified,
+                )
+            })
+            .collect();
+        let damage = [Rectangle::from_size(OUTPUT_SIZE.into())];
+        let mut target = self.renderer.bind(&mut self.framebuffer)?;
+        let mut frame = self
+            .renderer
+            .render(&mut target, OUTPUT_SIZE.into(), Transform::Normal)?;
+        frame.clear(Color32F::BLACK, &damage)?;
+        draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, &damage)?;
+        let sync = frame.finish()?;
+        self.renderer.wait(&sync)?;
+        self.repaint = false;
+
+        let timestamp = self.started.elapsed().as_millis() as u32;
+        let is_mapped = |states: &SurfaceData| {
+            states
+                .data_map
+                .get::<RendererSurfaceStateUserData>()
+                .is_some_and(|state| state.lock().unwrap().view().is_some())
+        };
+        for toplevel in toplevels {
+            with_surface_tree_downward(
+                toplevel.wl_surface(),
+                (),
+                |_, states, _| {
+                    if is_mapped(states) {
+                        TraversalAction::DoChildren(())
+                    } else {
+                        TraversalAction::SkipChildren
+                    }
+                },
+                |_, states, _| {
+                    if !is_mapped(states) {
+                        return;
+                    }
+                    for callback in states
+                        .cached_state
+                        .get::<SurfaceAttributes>()
+                        .current()
+                        .frame_callbacks
+                        .drain(..)
+                    {
+                        callback.done(timestamp);
+                    }
+                },
+                |_, _, _| true,
+            );
+        }
+        Ok(())
     }
 }
 
@@ -45,6 +162,16 @@ struct ClientState {
 }
 
 impl ClientData for ClientState {}
+
+impl ShmHandler for ServerState {
+    fn shm_state(&self) -> &ShmState {
+        &self.shm
+    }
+}
+
+impl BufferHandler for ServerState {
+    fn buffer_destroyed(&mut self, _: &wl_buffer::WlBuffer) {}
+}
 
 // Xdg-shell requires this interface; no seat or input capability is created.
 impl SeatHandler for ServerState {
@@ -67,6 +194,8 @@ impl CompositorHandler for ServerState {
     }
 
     fn commit(&mut self, surface: &wl_surface::WlSurface) {
+        on_commit_buffer_handler::<Self>(surface);
+        self.repaint = true;
         if let Some(toplevel) = self
             .xdg_shell
             .toplevel_surfaces()
@@ -78,6 +207,10 @@ impl CompositorHandler for ServerState {
             }
         }
     }
+
+    fn destroyed(&mut self, _: &wl_surface::WlSurface) {
+        self.repaint = true;
+    }
 }
 
 impl XdgShellHandler for ServerState {
@@ -86,6 +219,10 @@ impl XdgShellHandler for ServerState {
     }
 
     fn new_toplevel(&mut self, _: ToplevelSurface) {}
+
+    fn toplevel_destroyed(&mut self, _: ToplevelSurface) {
+        self.repaint = true;
+    }
 
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
         surface.send_popup_done();
@@ -104,6 +241,7 @@ impl XdgShellHandler for ServerState {
 }
 
 delegate_compositor!(ServerState);
+delegate_shm!(ServerState);
 delegate_xdg_shell!(ServerState);
 
 impl GlobalDispatch<wl_output::WlOutput, ()> for ServerState {
@@ -128,8 +266,8 @@ impl GlobalDispatch<wl_output::WlOutput, ()> for ServerState {
         );
         output.mode(
             wl_output::Mode::Current | wl_output::Mode::Preferred,
-            1280,
-            720,
+            OUTPUT_SIZE.0,
+            OUTPUT_SIZE.1,
             60_000,
         );
         if output.version() >= 4 {
@@ -176,7 +314,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn run_server(mut display: Display<ServerState>) -> Result<(), Box<dyn std::error::Error>> {
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM])?;
-    let mut state = ServerState::new(&display.handle());
+    let mut state = ServerState::new(&display.handle())?;
     display
         .handle()
         .create_global::<ServerState, wl_output::WlOutput, _>(4, ());
@@ -191,6 +329,7 @@ fn run_server(mut display: Display<ServerState>) -> Result<(), Box<dyn std::erro
         ),
         move |_, _, display| {
             display.dispatch_clients(&mut state)?;
+            state.render_if_needed().map_err(std::io::Error::other)?;
             display.flush_clients()?;
             Ok(PostAction::Continue)
         },
@@ -226,10 +365,39 @@ mod xdg_client;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smithay::backend::renderer::ExportMem;
     use smithay::wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData};
     use std::os::unix::net::UnixStream;
     use wayland_client::Connection;
-    use xdg_client::XdgClient;
+    use xdg_client::{WINDOW_PIXELS, WINDOW_SIZE, XdgClient};
+
+    fn assert_framebuffer(state: &mut ServerState, mapped: bool) {
+        let target = state.renderer.bind(&mut state.framebuffer).unwrap();
+        let mapping = state
+            .renderer
+            .copy_framebuffer(
+                &target,
+                Rectangle::from_size(OUTPUT_SIZE.into()),
+                Fourcc::Argb8888,
+            )
+            .unwrap();
+        let pixels = state.renderer.map_texture(&mapping).unwrap();
+        assert_eq!(pixels.len(), (OUTPUT_SIZE.0 * OUTPUT_SIZE.1 * 4) as usize);
+        for (index, pixel) in pixels.chunks_exact(4).enumerate() {
+            let x = index % OUTPUT_SIZE.0 as usize;
+            let y = index / OUTPUT_SIZE.0 as usize;
+            let expected = if mapped && x < WINDOW_SIZE.0 as usize && y < WINDOW_SIZE.1 as usize {
+                WINDOW_PIXELS[y * WINDOW_SIZE.0 as usize + x]
+            } else {
+                0xff000000
+            };
+            assert_eq!(
+                u32::from_ne_bytes(pixel.try_into().unwrap()),
+                expected,
+                "pixel ({x}, {y})"
+            );
+        }
+    }
 
     fn roundtrip(
         client: &mut XdgClient,
@@ -238,6 +406,7 @@ mod tests {
     ) {
         client.roundtrip(|| {
             display.dispatch_clients(state).unwrap();
+            state.render_if_needed().unwrap();
             display.flush_clients().unwrap();
         });
     }
@@ -245,7 +414,7 @@ mod tests {
     #[test]
     fn toplevel_state_follows_client_lifecycle() {
         let mut display = Display::<ServerState>::new().unwrap();
-        let mut state = ServerState::new(&display.handle());
+        let mut state = ServerState::new(&display.handle()).unwrap();
         let (server, client) = UnixStream::pair().unwrap();
         display
             .handle()
@@ -297,5 +466,101 @@ mod tests {
         surface.destroy();
         roundtrip(&mut client, &mut display, &mut state);
         assert!(state.xdg_shell.toplevel_surfaces().is_empty());
+    }
+
+    #[test]
+    fn buffer_before_configure_ack_is_not_rendered() {
+        let mut display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let (server, client) = UnixStream::pair().unwrap();
+        display
+            .handle()
+            .insert_client(server, Arc::new(ClientState::default()))
+            .unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let mut client = XdgClient::new(connection.clone());
+        client.discover_globals();
+        roundtrip(&mut client, &mut display, &mut state);
+        let surface = client.create_surface();
+        let (_xdg_surface, _toplevel) = client.create_toplevel(&surface);
+        surface.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert_eq!(client.configure_serials().len(), 1);
+
+        // Deliberately submit pixels without acknowledging the configure.
+        let buffer = client.create_buffer();
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, WINDOW_SIZE.0, WINDOW_SIZE.1);
+        surface.commit();
+        connection.flush().unwrap();
+        display.dispatch_clients(&mut state).unwrap();
+        assert!(
+            with_renderer_surface_state(
+                state.xdg_shell.toplevel_surfaces()[0].wl_surface(),
+                |state| state.buffer().is_some(),
+            )
+            .unwrap()
+        );
+        state.render_if_needed().unwrap();
+        assert_framebuffer(&mut state, false);
+    }
+
+    #[test]
+    fn shm_window_renders_and_unmaps_to_background() {
+        let mut display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let (server, client) = UnixStream::pair().unwrap();
+        display
+            .handle()
+            .insert_client(server, Arc::new(ClientState::default()))
+            .unwrap();
+        let mut client = XdgClient::new(Connection::from_socket(client).unwrap());
+        assert_framebuffer(&mut state, false);
+
+        client.discover_globals();
+        roundtrip(&mut client, &mut display, &mut state);
+        let surface = client.create_surface();
+        let (xdg_surface, toplevel) = client.create_toplevel(&surface);
+        surface.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+        xdg_surface.ack_configure(client.configure_serials()[0]);
+        let buffer = client.create_buffer();
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, WINDOW_SIZE.0, WINDOW_SIZE.1);
+        client.request_frame(&surface);
+        surface.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert_eq!(client.frames(), 1);
+        assert_framebuffer(&mut state, true);
+
+        surface.attach(None, 0, 0);
+        surface.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert_framebuffer(&mut state, false);
+        assert_eq!(client.released_buffers(), 1);
+        assert_eq!(client.configure_serials().len(), 1);
+
+        surface.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert_eq!(client.configure_serials().len(), 2);
+        xdg_surface.ack_configure(client.configure_serials()[1]);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, WINDOW_SIZE.0, WINDOW_SIZE.1);
+        client.request_frame(&surface);
+        surface.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert_eq!(client.frames(), 2);
+        assert_framebuffer(&mut state, true);
+
+        toplevel.destroy();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert_framebuffer(&mut state, false);
+        xdg_surface.destroy();
+        surface.destroy();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert!(state.xdg_shell.toplevel_surfaces().is_empty());
+        assert_framebuffer(&mut state, false);
+        assert_eq!(client.released_buffers(), 2);
+        buffer.destroy();
     }
 }

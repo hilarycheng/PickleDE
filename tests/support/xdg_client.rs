@@ -1,19 +1,36 @@
-use std::time::{Duration, Instant};
+use std::{
+    io::Write,
+    os::fd::AsFd,
+    time::{Duration, Instant},
+};
 
 use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
-    protocol::{wl_callback, wl_compositor, wl_registry, wl_surface},
+    protocol::{
+        wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+    },
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+pub const WINDOW_SIZE: (i32, i32) = (3, 2);
+pub const WINDOW_PIXELS: [u32; 6] = [
+    0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffff00, 0xffff00ff, 0xff00ffff,
+];
+
+struct FrameCallback;
 
 #[derive(Default)]
 struct State {
     done: bool,
     compositor: Option<wl_compositor::WlCompositor>,
     shell: Option<xdg_wm_base::XdgWmBase>,
+    shm: Option<wl_shm::WlShm>,
     configure_serials: Vec<u32>,
     toplevel_configures: usize,
+    requested_frames: usize,
+    frames: usize,
+    released_buffers: usize,
 }
 
 pub struct XdgClient {
@@ -68,16 +85,54 @@ impl XdgClient {
         self.state.toplevel_configures
     }
 
+    pub fn create_buffer(&self) -> wl_buffer::WlBuffer {
+        let mut file = tempfile::tempfile().unwrap();
+        for pixel in WINDOW_PIXELS {
+            file.write_all(&pixel.to_ne_bytes()).unwrap();
+        }
+        let queue = self.queue.handle();
+        let pool = self
+            .state
+            .shm
+            .as_ref()
+            .expect("missing wl_shm")
+            .create_pool(file.as_fd(), (WINDOW_PIXELS.len() * 4) as i32, &queue, ());
+        let buffer = pool.create_buffer(
+            0,
+            WINDOW_SIZE.0,
+            WINDOW_SIZE.1,
+            WINDOW_SIZE.0 * 4,
+            wl_shm::Format::Argb8888,
+            &queue,
+            (),
+        );
+        pool.destroy();
+        buffer
+    }
+
+    pub fn request_frame(&mut self, surface: &wl_surface::WlSurface) {
+        surface.frame(&self.queue.handle(), FrameCallback);
+        self.state.requested_frames += 1;
+    }
+
+    pub fn frames(&self) -> usize {
+        self.state.frames
+    }
+
+    pub fn released_buffers(&self) -> usize {
+        self.state.released_buffers
+    }
+
     pub fn roundtrip(&mut self, mut pump_server: impl FnMut()) {
         self.state.done = false;
         self.connection.display().sync(&self.queue.handle(), ());
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !self.state.done {
+        while !self.state.done || self.state.frames < self.state.requested_frames {
             assert!(Instant::now() < deadline, "Wayland roundtrip timed out");
             self.connection.flush().unwrap();
             pump_server();
             self.queue.dispatch_pending(&mut self.state).unwrap();
-            if self.state.done {
+            if self.state.done && self.state.frames == self.state.requested_frames {
                 break;
             }
             let Some(read) = self.queue.prepare_read() else {
@@ -115,7 +170,39 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 state.compositor = Some(registry.bind(name, version.min(5), queue, ()));
             } else if interface == xdg_wm_base::XdgWmBase::interface().name {
                 state.shell = Some(registry.bind(name, version.min(6), queue, ()));
+            } else if interface == wl_shm::WlShm::interface().name {
+                state.shm = Some(registry.bind(name, 1, queue, ()));
             }
+        }
+    }
+}
+
+impl Dispatch<wl_callback::WlCallback, FrameCallback> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _: &FrameCallback,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.frames += 1;
+        }
+    }
+}
+
+impl Dispatch<wl_buffer::WlBuffer, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            state.released_buffers += 1;
         }
     }
 }
@@ -182,3 +269,5 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
 
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_surface::WlSurface);
+delegate_noop!(State: ignore wl_shm::WlShm);
+delegate_noop!(State: ignore wl_shm_pool::WlShmPool);

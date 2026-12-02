@@ -268,6 +268,19 @@ fn client_creates_configures_and_destroys_a_toplevel() {
     client.roundtrip(|| {});
     assert_eq!(client.configure_serials().len(), 1);
 
+    let buffer = client.create_buffer();
+    surface.attach(Some(&buffer), 0, 0);
+    surface.damage_buffer(0, 0, xdg_client::WINDOW_SIZE.0, xdg_client::WINDOW_SIZE.1);
+    client.request_frame(&surface);
+    surface.commit();
+    client.roundtrip(|| {});
+    assert_eq!(client.frames(), 1);
+
+    surface.attach(None, 0, 0);
+    surface.commit();
+    client.roundtrip(|| {});
+    assert_eq!(client.released_buffers(), 1);
+    buffer.destroy();
     toplevel.destroy();
     xdg_surface.destroy();
     surface.destroy();

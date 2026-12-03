@@ -3,6 +3,8 @@ use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 mod input;
 #[cfg(all(feature = "native-drm", target_os = "linux"))]
 mod native;
+#[cfg(all(feature = "native-input", target_os = "linux"))]
+mod native_input;
 
 #[cfg(all(feature = "native-drm", target_os = "linux"))]
 use smithay::backend::renderer::ExportMem;
@@ -349,18 +351,44 @@ impl Dispatch<wl_output::WlOutput, ()> for ServerState {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let (serve, native) = match (args.next(), args.next(), args.next()) {
-        (None, None, None) => (false, false),
-        (Some(arg), None, None) if arg == "--serve" => (true, false),
-        (Some(arg), Some(backend), None) if arg == "--serve" && backend == "--drm-lease-stdin" => {
-            (true, true)
-        }
-        _ => return Err("usage: picklede [--serve [--drm-lease-stdin]]".into()),
+    const USAGE: &str =
+        "usage: picklede [--serve [--drm-lease-stdin] [--keyboard-fd FD] [--pointer-fd FD]]";
+    let serve = match args.next() {
+        None => false,
+        Some(arg) if arg == "--serve" => true,
+        _ => return Err(USAGE.into()),
     };
+    let mut native = false;
+    let mut keyboard_fd = None;
+    let mut pointer_fd = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--drm-lease-stdin") if !native => native = true,
+            Some("--keyboard-fd" | "--pointer-fd") => {
+                let slot = if arg == "--keyboard-fd" {
+                    &mut keyboard_fd
+                } else {
+                    &mut pointer_fd
+                };
+                if slot.is_some() {
+                    return Err(USAGE.into());
+                }
+                let value = args.next().ok_or(USAGE)?;
+                *slot = Some(
+                    value
+                        .to_str()
+                        .and_then(|value| value.parse::<i32>().ok())
+                        .filter(|fd| *fd >= 0)
+                        .ok_or("input FD must be a nonnegative integer")?,
+                );
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
 
     let display = Display::<ServerState>::new()?;
     if serve {
-        run_server(display, native)?;
+        run_server(display, native, keyboard_fd, pointer_fd)?;
     } else {
         println!("PickleDE foundation");
     }
@@ -368,11 +396,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_server(
-    mut display: Display<ServerState>,
+    display: Display<ServerState>,
     native: bool,
+    keyboard_fd: Option<i32>,
+    pointer_fd: Option<i32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM])?;
     let mut state = ServerState::new(&display.handle())?;
+    #[cfg(all(feature = "native-input", target_os = "linux"))]
+    let native_inputs = {
+        use native_input::{DeviceKind, inherited_device};
+        let mut inputs = Vec::new();
+        let mut devices = Vec::new();
+        for (fd, kind) in [
+            (keyboard_fd, DeviceKind::Keyboard),
+            (pointer_fd, DeviceKind::Pointer),
+        ] {
+            if let Some(fd) = fd {
+                let fd =
+                    inherited_device(fd, kind).map_err(|error| format!("native input: {error}"))?;
+                let device = smithay::reexports::rustix::fs::fstat(&fd)?.st_rdev;
+                if devices.contains(&device) {
+                    return Err("keyboard and pointer must use distinct event devices".into());
+                }
+                devices.push(device);
+                inputs.push((fd, kind));
+            }
+        }
+        inputs
+    };
+    #[cfg(not(all(feature = "native-input", target_os = "linux")))]
+    if keyboard_fd.is_some() || pointer_fd.is_some() {
+        return Err("native input requires Linux and the native-input Cargo feature".into());
+    }
     if native {
         #[cfg(all(feature = "native-drm", target_os = "linux"))]
         {
@@ -388,7 +444,7 @@ fn run_server(
     display
         .handle()
         .create_global::<ServerState, wl_output::WlOutput, _>(4, native);
-    let mut event_loop = EventLoop::<Display<ServerState>>::try_new()?;
+    let mut event_loop = EventLoop::<(Display<ServerState>, ServerState)>::try_new()?;
     let handle = event_loop.handle();
 
     let socket = ListeningSocket::bind_auto("picklede", 0..32)?;
@@ -401,8 +457,8 @@ fn run_server(
             Interest::READ,
             Mode::Level,
         ),
-        move |_, _, display| {
-            display.dispatch_clients(&mut state)?;
+        |_, _, (display, state)| {
+            display.dispatch_clients(state)?;
             state.render_if_needed().map_err(std::io::Error::other)?;
             display.flush_clients()?;
             Ok(PostAction::Continue)
@@ -411,7 +467,7 @@ fn run_server(
 
     handle.insert_source(
         Generic::new(socket, Interest::READ, Mode::Level),
-        |_, socket, display| {
+        |_, socket, (display, _)| {
             while let Some(stream) = socket.accept()? {
                 display
                     .handle()
@@ -421,12 +477,25 @@ fn run_server(
         },
     )?;
 
+    #[cfg(all(feature = "native-input", target_os = "linux"))]
+    for (fd, kind) in native_inputs {
+        let mut reader = native_input::Reader::new(kind);
+        handle.insert_source(
+            Generic::new(fd, Interest::READ, Mode::Level),
+            move |_, fd, (display, state)| {
+                reader.read_ready(fd.as_fd(), state)?;
+                display.flush_clients()?;
+                Ok(PostAction::Continue)
+            },
+        )?;
+    }
+
     let stop = event_loop.get_signal();
     handle.insert_source(signals, move |_, _, _| stop.stop())?;
 
     println!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
     std::io::stdout().flush()?;
-    event_loop.run(None, &mut display, |_| {})?;
+    event_loop.run(None, &mut (display, state), |_| {})?;
     Ok(())
 }
 

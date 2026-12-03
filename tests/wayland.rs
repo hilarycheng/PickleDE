@@ -351,3 +351,52 @@ fn client_creates_configures_and_destroys_a_toplevel() {
     assert!(server.wait().success());
     assert!(fs::read_dir(runtime.path()).unwrap().next().is_none());
 }
+
+#[test]
+fn native_input_rejects_ordinary_files_without_reading_them() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    for option in ["--keyboard-fd", "--pointer-fd"] {
+        let runtime = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let mut input = tempfile::tempfile_in(runtime.path()).unwrap();
+        input.write_all(b"private input descriptor test").unwrap();
+        input.seek(SeekFrom::Start(0)).unwrap();
+        let mut server = Server(
+            Command::new(env!("CARGO_BIN_EXE_picklede"))
+                .args(["--serve", option, "0"])
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("WAYLAND_SOCKET")
+                .env("XDG_RUNTIME_DIR", runtime.path())
+                .stdin(input.try_clone().unwrap())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        assert!(!server.wait().success());
+        let mut error = String::new();
+        server
+            .0
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut error)
+            .unwrap();
+        #[cfg(all(feature = "native-input", target_os = "linux"))]
+        assert!(error.contains("native input:"), "{error}");
+        #[cfg(not(all(feature = "native-input", target_os = "linux")))]
+        assert!(
+            error.contains("requires Linux and the native-input Cargo feature"),
+            "{error}"
+        );
+        assert_eq!(input.stream_position().unwrap(), 0, "input was read");
+        let mut contents = String::new();
+        input.read_to_string(&mut contents).unwrap();
+        assert_eq!(contents, "private input descriptor test");
+        assert!(fs::read_dir(runtime.path()).unwrap().next().is_none());
+    }
+}

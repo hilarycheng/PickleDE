@@ -25,19 +25,22 @@ trap 'rm -rf -- "$picklede_test_dir"' EXIT
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 unset XKB_DEFAULT_RULES XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS
 export TMPDIR="$picklede_test_dir"
-export CARGO_TARGET_DIR="$picklede_test_dir/target"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$picklede_test_dir/target}"
 export CARGO_INCREMENTAL=0 CARGO_NET_OFFLINE=true
 timeout --kill-after=5s 300s cargo test --locked --offline --jobs 1 -- --test-threads=1
 timeout --kill-after=5s 300s cargo test --locked --offline --features native-drm --jobs 1 -- --test-threads=1
+timeout --kill-after=5s 300s cargo test --locked --offline --features native-input --jobs 1 -- --test-threads=1
+timeout --kill-after=5s 300s cargo test --locked --offline --all-features --jobs 1 -- --test-threads=1
 HEADLESS
 ```
 
-The command clears desktop connection variables and uses a temporary build directory.
+The command clears desktop connection variables and uses a temporary build directory by default.
+Set `CARGO_TARGET_DIR` to an isolated absolute directory to reuse builds; that directory is retained after testing.
 Each socket test creates its own private runtime directory inside the temporary directory.
 Temporary files are removed when the command exits.
-The command tests default and native-drm builds serially in the same temporary directory.
+The command tests default, native-drm, native-input, and combined builds serially in the same build directory.
 Each run has a five-minute deadline, plus five seconds for termination.
-Native tests use mocks and an ordinary file descriptor; they do not open DRM devices or modeset displays.
+Native tests use mocks, ordinary files, and private socket streams; they never open real display or input devices.
 
 The suite covers CLI startup, virtual output, xdg-shell configure timing, ACK handling, and lifecycle cleanup.
 It also renders a real client's shared-memory buffer with Pixman and checks every framebuffer pixel.
@@ -62,8 +65,8 @@ The virtual seat provides keyboard and pointer capabilities.
 Pointer hit-testing follows mapped surface input regions in the existing stacking order.
 A pointer press sets keyboard focus; unmapping or destroying the focused window clears it.
 An implicit pointer grab keeps motion and release on the pressed window until release.
-Only tests supply simulated raw input through internal methods.
-There is no public input injection interface or native device capture.
+Without the native-input feature and explicit FD options, only tests supply simulated raw input through internal methods.
+There is no public input injection interface.
 
 ## Experimental native display output
 
@@ -80,7 +83,29 @@ The backend rejects active outputs and requires one connector, one compatible CR
 It advertises `LEASE-1`, copies rendered pixels into two dumb buffers, and waits for page flip completion before reuse.
 Shutdown disables its activated CRTC and releases its buffers.
 
-The headless command checks both builds, safe startup rejection, row copying, and mocked submission behavior.
+The headless command checks feature builds, safe startup rejection, row copying, and mocked submission behavior.
 Physical scanout, driver compatibility, lease revocation, and recovery after hotplug remain unverified.
-There is no seat acquisition, VT switching, native input, or automatic lease provider.
+There is no seat acquisition, VT switching, or automatic lease provider.
 The native display task remains unchecked until isolated physical or virtual KMS acceptance succeeds.
+
+## Experimental native input
+
+The optional `native-input` feature accepts trusted inherited Linux evdev descriptors.
+Use `picklede --serve --keyboard-fd FD --pointer-fd FD`; either input option can be omitted.
+An external provider must authorize and supply distinct keyboard and relative-pointer devices.
+Each descriptor must be readable, nonblocking, and reserved for this process's reads.
+The backend duplicates descriptors and validates evdev identity and required capabilities before reading.
+It never opens device paths, claims a seat, grabs devices, changes descriptor flags, or creates kernel input devices.
+These options can accompany `--drm-lease-stdin`; physical display acceptance remains separate.
+
+Keyboard presses and releases use the existing XKB routing; kernel repeats are ignored for Wayland client-side repeat.
+Relative X/Y motion is clamped to the output and applied before button events.
+Existing focus and implicit-grab rules determine the receiving client.
+Each readiness callback reads at most 64 native records, then immediately flushes Wayland events.
+EOF, malformed records, and SYN_DROPPED stop the server instead of continuing with uncertain input state.
+
+Headless tests feed simulated native records through a private stream and verify delivery to real Wayland clients.
+Production descriptor validation rejects files and sockets; the test stream is internal to the test binary.
+Real device reads, evdev capability acceptance, unplug behavior, and physical acceptance remain unverified.
+Acceleration, touchpads, absolute motion, scrolling, and hotplug discovery are outside this backend's current scope.
+The native input task remains unchecked until device acceptance is verified.

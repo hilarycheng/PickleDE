@@ -251,3 +251,154 @@ fn pointer_grab_keeps_release_on_its_original_client() {
     first.destroy(&mut display, &mut state);
     second.destroy(&mut display, &mut state);
 }
+
+#[cfg(all(feature = "native-input", target_os = "linux"))]
+#[test]
+fn native_records_route_through_headless_wayland_clients() {
+    use crate::native_input::{DeviceKind, Reader, encode_event};
+    use std::{io::Write, os::fd::AsFd};
+
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut first = Window::new(&mut display, &mut state, false);
+    let mut second = Window::new(&mut display, &mut state, true);
+    first.events(&mut display, &mut state);
+    second.events(&mut display, &mut state);
+    let mut keyboard = Reader::new(DeviceKind::Keyboard);
+    let mut pointer = Reader::new(DeviceKind::Pointer);
+    let (mut sender, receiver) = UnixStream::pair().unwrap();
+    receiver.set_nonblocking(true).unwrap();
+    let mut send = |reader: &mut Reader, events: &[(u16, u16, i32)], state: &mut ServerState| {
+        let bytes: Vec<_> = events
+            .iter()
+            .flat_map(|&(kind, code, value)| encode_event(kind, code, value))
+            .collect();
+        sender.write_all(&bytes).unwrap();
+        reader.read_ready(receiver.as_fd(), state).unwrap();
+    };
+
+    // REL_X/Y must move focus before the button press, even before SYN_REPORT.
+    send(
+        &mut pointer,
+        &[(2, 0, 2), (2, 1, 1), (1, LEFT as u16, 1), (0, 0, 0)],
+        &mut state,
+    );
+    send(
+        &mut keyboard,
+        &[(1, 30, 1), (1, 30, 2), (1, 30, 0), (0, 0, 0)],
+        &mut state,
+    );
+    send(
+        &mut pointer,
+        &[(2, 0, -2), (2, 1, -1), (1, LEFT as u16, 0), (0, 0, 0)],
+        &mut state,
+    );
+    let routed: Vec<_> = first
+        .events(&mut display, &mut state)
+        .into_iter()
+        .filter(|event| matches!(event, InputEvent::Key(..) | InputEvent::Button(..)))
+        .collect();
+    assert_eq!(
+        routed,
+        [
+            InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed),
+            InputEvent::Key(30, wl_keyboard::KeyState::Pressed),
+            InputEvent::Key(30, wl_keyboard::KeyState::Released),
+            InputEvent::Button(LEFT, wl_pointer::ButtonState::Released),
+        ]
+    );
+    assert!(
+        !second
+            .events(&mut display, &mut state)
+            .iter()
+            .any(|event| matches!(event, InputEvent::Key(..) | InputEvent::Button(..)))
+    );
+
+    send(
+        &mut pointer,
+        &[(1, LEFT as u16, 1), (1, LEFT as u16, 0)],
+        &mut state,
+    );
+    send(&mut keyboard, &[(1, 48, 1), (1, 48, 0)], &mut state);
+    assert!(
+        !first
+            .events(&mut display, &mut state)
+            .iter()
+            .any(|event| matches!(event, InputEvent::Key(..) | InputEvent::Button(..)))
+    );
+    let routed: Vec<_> = second
+        .events(&mut display, &mut state)
+        .into_iter()
+        .filter(|event| matches!(event, InputEvent::Key(..) | InputEvent::Button(..)))
+        .collect();
+    assert_eq!(
+        routed,
+        [
+            InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed),
+            InputEvent::Button(LEFT, wl_pointer::ButtonState::Released),
+            InputEvent::Key(48, wl_keyboard::KeyState::Pressed),
+            InputEvent::Key(48, wl_keyboard::KeyState::Released),
+        ]
+    );
+
+    send(
+        &mut pointer,
+        &[(2, 0, i32::MAX), (2, 1, i32::MIN), (0, 0, 0)],
+        &mut state,
+    );
+    assert_eq!(
+        state.pointer.current_location(),
+        ((crate::OUTPUT_SIZE.0 - 1) as f64, 0.0).into()
+    );
+    first.events(&mut display, &mut state);
+    second.events(&mut display, &mut state);
+    send(&mut pointer, &[(1, 30, 1), (1, 30, 0)], &mut state);
+    send(
+        &mut keyboard,
+        &[
+            (1, LEFT as u16, 1),
+            (1, LEFT as u16, 0),
+            (2, 0, -1),
+            (0, 0, 0),
+        ],
+        &mut state,
+    );
+    assert!(first.events(&mut display, &mut state).is_empty());
+    assert!(second.events(&mut display, &mut state).is_empty());
+    assert_eq!(
+        state.pointer.current_location(),
+        ((crate::OUTPUT_SIZE.0 - 1) as f64, 0.0).into()
+    );
+
+    let dropped: Vec<_> = [(0, 3, 0), (1, 30, 1)]
+        .into_iter()
+        .flat_map(|(kind, code, value)| encode_event(kind, code, value))
+        .collect();
+    assert!(keyboard.process_records(&dropped, &mut state).is_err());
+    assert!(first.events(&mut display, &mut state).is_empty());
+    assert!(second.events(&mut display, &mut state).is_empty());
+    let mut malformed = Reader::new(DeviceKind::Keyboard);
+    assert!(
+        malformed
+            .process_records(&encode_event(1, 30, 1)[1..], &mut state)
+            .is_err()
+    );
+    assert!(
+        malformed
+            .process_records(&encode_event(1, 30, 3), &mut state)
+            .is_err()
+    );
+    drop(send);
+    // An idle nonblocking descriptor is harmless; disconnect ends native input.
+    assert!(keyboard.read_ready(receiver.as_fd(), &mut state).is_ok());
+    drop(sender);
+    assert_eq!(
+        keyboard
+            .read_ready(receiver.as_fd(), &mut state)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::UnexpectedEof
+    );
+    first.destroy(&mut display, &mut state);
+    second.destroy(&mut display, &mut state);
+}

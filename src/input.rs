@@ -106,7 +106,7 @@ impl ServerState {
         }
     }
 
-    // shortcut: tests supply events until the native input backend is implemented.
+    // Native input and headless tests share this routing path.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn keyboard_key(&mut self, key: Keycode, state: KeyState, time: u32) {
         self.keyboard.clone().input::<(), _>(

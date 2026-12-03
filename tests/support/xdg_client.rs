@@ -8,7 +8,8 @@ use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
     protocol::{
-        wl_buffer, wl_callback, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry,
+        wl_seat, wl_shm, wl_shm_pool, wl_surface,
     },
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
@@ -20,12 +21,29 @@ pub const WINDOW_PIXELS: [u32; 6] = [
 
 struct FrameCallback;
 
+#[derive(Debug, PartialEq)]
+pub enum InputEvent {
+    KeyboardEnter(wl_surface::WlSurface),
+    KeyboardLeave(wl_surface::WlSurface),
+    Key(u32, wl_keyboard::KeyState),
+    PointerEnter(wl_surface::WlSurface, f64, f64),
+    PointerLeave(wl_surface::WlSurface),
+    Motion(f64, f64),
+    Button(u32, wl_pointer::ButtonState),
+}
+
 #[derive(Default)]
 struct State {
     done: bool,
     compositor: Option<wl_compositor::WlCompositor>,
     shell: Option<xdg_wm_base::XdgWmBase>,
     shm: Option<wl_shm::WlShm>,
+    seat: Option<wl_seat::WlSeat>,
+    seat_capabilities: Option<wl_seat::Capability>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    pointer: Option<wl_pointer::WlPointer>,
+    keymap_received: bool,
+    input_events: Vec<InputEvent>,
     configure_serials: Vec<u32>,
     toplevel_configures: usize,
     requested_frames: usize,
@@ -83,6 +101,32 @@ impl XdgClient {
 
     pub fn toplevel_configures(&self) -> usize {
         self.state.toplevel_configures
+    }
+
+    pub fn input_ready(&self) -> bool {
+        self.state.seat.is_some()
+            && self.state.seat_capabilities.is_some_and(|capabilities| {
+                capabilities.contains(wl_seat::Capability::Keyboard | wl_seat::Capability::Pointer)
+            })
+            && self.state.keyboard.is_some()
+            && self.state.pointer.is_some()
+            && self.state.keymap_received
+    }
+
+    pub fn take_input_events(&mut self) -> Vec<InputEvent> {
+        std::mem::take(&mut self.state.input_events)
+    }
+
+    pub fn set_input_region(&self, surface: &wl_surface::WlSurface, width: i32, height: i32) {
+        let region = self
+            .state
+            .compositor
+            .as_ref()
+            .expect("missing wl_compositor")
+            .create_region(&self.queue.handle(), ());
+        region.add(0, 0, width, height);
+        surface.set_input_region(Some(&region));
+        region.destroy();
     }
 
     pub fn create_buffer(&self) -> wl_buffer::WlBuffer {
@@ -172,7 +216,114 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 state.shell = Some(registry.bind(name, version.min(6), queue, ()));
             } else if interface == wl_shm::WlShm::interface().name {
                 state.shm = Some(registry.bind(name, 1, queue, ()));
+            } else if interface == wl_seat::WlSeat::interface().name {
+                state.seat = Some(registry.bind(name, version.min(7), queue, ()));
             }
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for State {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        queue: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities { capabilities } = event {
+            let capabilities = capabilities.into_result().unwrap();
+            state.seat_capabilities = Some(capabilities);
+            if capabilities.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
+                state.keyboard = Some(seat.get_keyboard(queue, ()));
+            }
+            if capabilities.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(queue, ()));
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Keymap { format, size, .. } => {
+                state.keymap_received = format
+                    .into_result()
+                    .is_ok_and(|format| format == wl_keyboard::KeymapFormat::XkbV1)
+                    && size > 0;
+            }
+            wl_keyboard::Event::Enter { surface, .. } => {
+                state.input_events.push(InputEvent::KeyboardEnter(surface));
+            }
+            wl_keyboard::Event::Leave { surface, .. } => {
+                state.input_events.push(InputEvent::KeyboardLeave(surface));
+            }
+            wl_keyboard::Event::Key {
+                key,
+                state: key_state,
+                ..
+            } => {
+                state
+                    .input_events
+                    .push(InputEvent::Key(key, key_state.into_result().unwrap()));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter {
+                surface,
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                state
+                    .input_events
+                    .push(InputEvent::PointerEnter(surface, surface_x, surface_y));
+            }
+            wl_pointer::Event::Leave { surface, .. } => {
+                state.input_events.push(InputEvent::PointerLeave(surface));
+            }
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                state
+                    .input_events
+                    .push(InputEvent::Motion(surface_x, surface_y));
+            }
+            wl_pointer::Event::Button {
+                button,
+                state: button_state,
+                ..
+            } => {
+                state.input_events.push(InputEvent::Button(
+                    button,
+                    button_state.into_result().unwrap(),
+                ));
+            }
+            _ => {}
         }
     }
 }
@@ -268,6 +419,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
 }
 
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
+delegate_noop!(State: ignore wl_region::WlRegion);
 delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);

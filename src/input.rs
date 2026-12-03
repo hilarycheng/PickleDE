@@ -1,0 +1,170 @@
+use smithay::{
+    backend::{
+        input::{ButtonState, KeyState},
+        renderer::utils::with_renderer_surface_state,
+    },
+    desktop::{WindowSurfaceType, utils::under_from_surface_tree},
+    input::{
+        keyboard::{FilterResult, Keycode},
+        pointer::{ButtonEvent, MotionEvent},
+    },
+    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    utils::{Logical, Point, SERIAL_COUNTER},
+    wayland::compositor::get_parent,
+};
+
+use crate::ServerState;
+
+impl ServerState {
+    fn mapped_root(&self, surface: &WlSurface) -> Option<WlSurface> {
+        let mut root = surface.clone();
+        loop {
+            if !root.is_alive()
+                || !with_renderer_surface_state(&root, |state| state.buffer().is_some())
+                    .unwrap_or(false)
+            {
+                return None;
+            }
+            let Some(parent) = get_parent(&root) else {
+                break;
+            };
+            root = parent;
+        }
+        self.xdg_shell
+            .toplevel_surfaces()
+            .iter()
+            .find(|toplevel| {
+                toplevel.wl_surface() == &root && toplevel.alive() && toplevel.ensure_configured()
+            })
+            .map(|_| root)
+    }
+
+    fn surface_under(
+        &self,
+        location: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        self.xdg_shell
+            .toplevel_surfaces()
+            .iter()
+            .rev()
+            .find_map(|toplevel| {
+                self.mapped_root(toplevel.wl_surface())?;
+                under_from_surface_tree(
+                    toplevel.wl_surface(),
+                    location,
+                    (0, 0),
+                    WindowSurfaceType::ALL,
+                )
+                .map(|(surface, origin)| (surface, origin.to_f64()))
+            })
+    }
+
+    pub(super) fn refresh_input_focus(&mut self) {
+        let keyboard = self.keyboard.clone();
+        if keyboard
+            .current_focus()
+            .is_some_and(|surface| self.mapped_root(&surface).is_none())
+        {
+            keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+        }
+        let pointer = self.pointer.clone();
+        let time = self.started.elapsed().as_millis() as u32;
+        if pointer
+            .grab_start_data()
+            .and_then(|grab| grab.focus)
+            .is_some_and(|(surface, _)| self.mapped_root(&surface).is_none())
+        {
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+            pointer.motion(
+                self,
+                None,
+                &MotionEvent {
+                    location: pointer.current_location(),
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            // Clear Smithay's held buttons without delivering releases to a new client.
+            for button in std::mem::take(&mut self.pressed_buttons) {
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button,
+                        state: ButtonState::Released,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                    },
+                );
+            }
+            pointer.frame(self);
+        }
+        let location = pointer.current_location();
+        if !pointer.is_grabbed()
+            && pointer.current_focus() != self.surface_under(location).map(|(surface, _)| surface)
+        {
+            self.pointer_motion(location, time);
+        }
+    }
+
+    // shortcut: tests supply events until the native input backend is implemented.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn keyboard_key(&mut self, key: Keycode, state: KeyState, time: u32) {
+        self.keyboard.clone().input::<(), _>(
+            self,
+            key,
+            state,
+            SERIAL_COUNTER.next_serial(),
+            time,
+            |_, _, _| FilterResult::Forward,
+        );
+    }
+
+    pub(super) fn pointer_motion(&mut self, location: Point<f64, Logical>, time: u32) {
+        let pointer = self.pointer.clone();
+        let focus = self.surface_under(location);
+        pointer.motion(
+            self,
+            focus,
+            &MotionEvent {
+                location,
+                serial: SERIAL_COUNTER.next_serial(),
+                time,
+            },
+        );
+        pointer.frame(self);
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn pointer_button(&mut self, button: u32, state: ButtonState, time: u32) {
+        let pointer = self.pointer.clone();
+        let serial = SERIAL_COUNTER.next_serial();
+        if state == ButtonState::Pressed {
+            if self.pressed_buttons.contains(&button) {
+                return;
+            }
+            self.pressed_buttons.push(button);
+            let focus = pointer
+                .current_focus()
+                .and_then(|surface| self.mapped_root(&surface));
+            self.keyboard.clone().set_focus(self, focus, serial);
+        } else {
+            let Some(index) = self.pressed_buttons.iter().position(|held| *held == button) else {
+                return;
+            };
+            self.pressed_buttons.remove(index);
+        }
+        pointer.button(
+            self,
+            &ButtonEvent {
+                button,
+                state,
+                serial,
+                time,
+            },
+        );
+        pointer.frame(self);
+        if state == ButtonState::Released {
+            self.pointer_motion(pointer.current_location(), time);
+        }
+    }
+}

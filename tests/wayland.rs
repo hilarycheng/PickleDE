@@ -269,12 +269,27 @@ fn client_creates_configures_and_destroys_a_toplevel() {
     assert_eq!(client.configure_serials().len(), 1);
 
     let buffer = client.create_buffer();
+    assert!(client.input_ready(), "missing seat capabilities or keymap");
+    client.set_input_region(
+        &surface,
+        xdg_client::WINDOW_SIZE.0,
+        xdg_client::WINDOW_SIZE.1,
+    );
     surface.attach(Some(&buffer), 0, 0);
     surface.damage_buffer(0, 0, xdg_client::WINDOW_SIZE.0, xdg_client::WINDOW_SIZE.1);
     client.request_frame(&surface);
     surface.commit();
     client.roundtrip(|| {});
     assert_eq!(client.frames(), 1);
+    assert!(
+        client
+            .take_input_events()
+            .contains(&xdg_client::InputEvent::PointerEnter(
+                surface.clone(),
+                0.0,
+                0.0,
+            ))
+    );
 
     surface.attach(None, 0, 0);
     surface.commit();

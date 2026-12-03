@@ -1,5 +1,7 @@
 use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
+mod input;
+
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
     generic::Generic,
@@ -27,8 +29,12 @@ use smithay::{
             },
         },
     },
-    delegate_compositor, delegate_shm, delegate_xdg_shell,
-    input::{SeatHandler, SeatState},
+    delegate_compositor, delegate_seat, delegate_shm, delegate_xdg_shell,
+    input::{
+        SeatHandler, SeatState,
+        keyboard::{KeyboardHandle, XkbConfig},
+        pointer::PointerHandle,
+    },
     reexports::pixman::Image,
     utils::{Rectangle, Serial, Transform},
     wayland::{
@@ -50,6 +56,9 @@ struct ServerState {
     compositor: CompositorState,
     xdg_shell: XdgShellState,
     seats: SeatState<Self>,
+    keyboard: KeyboardHandle<Self>,
+    pointer: PointerHandle<Self>,
+    pressed_buttons: Vec<u32>,
     shm: ShmState,
     renderer: PixmanRenderer,
     framebuffer: Image<'static, 'static>,
@@ -58,13 +67,30 @@ struct ServerState {
 }
 
 impl ServerState {
-    fn new(display: &DisplayHandle) -> Result<Self, PixmanError> {
+    fn new(display: &DisplayHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let mut renderer = PixmanRenderer::new()?;
         let framebuffer = renderer.create_buffer(Fourcc::Argb8888, OUTPUT_SIZE.into())?;
+        let mut seats = SeatState::new();
+        let mut seat = seats.new_wl_seat(display, "headless");
+        let keyboard = seat.add_keyboard(
+            XkbConfig {
+                rules: "evdev",
+                model: "pc105",
+                layout: "us",
+                variant: "",
+                options: Some(String::new()),
+            },
+            200,
+            25,
+        )?;
+        let pointer = seat.add_pointer();
         let mut state = Self {
             compositor: CompositorState::new::<Self>(display),
             xdg_shell: XdgShellState::new_with_capabilities::<Self>(display, []),
-            seats: SeatState::new(),
+            seats,
+            keyboard,
+            pointer,
+            pressed_buttons: Vec::new(),
             shm: ShmState::new::<Self>(display, []),
             renderer,
             framebuffer,
@@ -152,6 +178,7 @@ impl ServerState {
                 |_, _, _| true,
             );
         }
+        self.refresh_input_focus();
         Ok(())
     }
 }
@@ -173,7 +200,6 @@ impl BufferHandler for ServerState {
     fn buffer_destroyed(&mut self, _: &wl_buffer::WlBuffer) {}
 }
 
-// Xdg-shell requires this interface; no seat or input capability is created.
 impl SeatHandler for ServerState {
     type KeyboardFocus = wl_surface::WlSurface;
     type PointerFocus = wl_surface::WlSurface;
@@ -241,6 +267,7 @@ impl XdgShellHandler for ServerState {
 }
 
 delegate_compositor!(ServerState);
+delegate_seat!(ServerState);
 delegate_shm!(ServerState);
 delegate_xdg_shell!(ServerState);
 
@@ -363,6 +390,9 @@ fn run_server(mut display: Display<ServerState>) -> Result<(), Box<dyn std::erro
 mod xdg_client;
 
 #[cfg(test)]
+mod input_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use smithay::backend::renderer::ExportMem;
@@ -399,7 +429,7 @@ mod tests {
         }
     }
 
-    fn roundtrip(
+    pub(super) fn roundtrip(
         client: &mut XdgClient,
         display: &mut Display<ServerState>,
         state: &mut ServerState,

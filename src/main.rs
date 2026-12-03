@@ -1,6 +1,11 @@
 use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
 mod input;
+#[cfg(all(feature = "native-drm", target_os = "linux"))]
+mod native;
+
+#[cfg(all(feature = "native-drm", target_os = "linux"))]
+use smithay::backend::renderer::ExportMem;
 
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
@@ -22,7 +27,7 @@ use smithay::{
                 Kind,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
             },
-            pixman::{PixmanError, PixmanRenderer},
+            pixman::PixmanRenderer,
             utils::{
                 RendererSurfaceStateUserData, draw_render_elements, on_commit_buffer_handler,
                 with_renderer_surface_state,
@@ -62,6 +67,8 @@ struct ServerState {
     shm: ShmState,
     renderer: PixmanRenderer,
     framebuffer: Image<'static, 'static>,
+    #[cfg(all(feature = "native-drm", target_os = "linux"))]
+    native_output: Option<native::NativeOutput>,
     repaint: bool,
     started: Instant,
 }
@@ -94,14 +101,16 @@ impl ServerState {
             shm: ShmState::new::<Self>(display, []),
             renderer,
             framebuffer,
+            #[cfg(all(feature = "native-drm", target_os = "linux"))]
+            native_output: None,
             repaint: true,
             started: Instant::now(),
         };
-        state.render_if_needed()?;
+        state.render_if_needed().map_err(std::io::Error::other)?;
         Ok(state)
     }
 
-    fn render_if_needed(&mut self) -> Result<(), PixmanError> {
+    fn render_if_needed(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if !self.repaint {
             return Ok(());
         }
@@ -141,6 +150,15 @@ impl ServerState {
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, &damage)?;
         let sync = frame.finish()?;
         self.renderer.wait(&sync)?;
+        #[cfg(all(feature = "native-drm", target_os = "linux"))]
+        if let Some(output) = self.native_output.as_mut() {
+            let mapping = self.renderer.copy_framebuffer(
+                &target,
+                Rectangle::from_size(OUTPUT_SIZE.into()),
+                Fourcc::Argb8888,
+            )?;
+            output.present(self.renderer.map_texture(&mapping)?)?;
+        }
         self.repaint = false;
 
         let timestamp = self.started.elapsed().as_millis() as u32;
@@ -271,13 +289,13 @@ delegate_seat!(ServerState);
 delegate_shm!(ServerState);
 delegate_xdg_shell!(ServerState);
 
-impl GlobalDispatch<wl_output::WlOutput, ()> for ServerState {
+impl GlobalDispatch<wl_output::WlOutput, bool> for ServerState {
     fn bind(
         _: &mut Self,
         _: &DisplayHandle,
         _: &Client,
         resource: New<wl_output::WlOutput>,
-        _: &(),
+        native: &bool,
         data_init: &mut DataInit<'_, Self>,
     ) {
         let output = data_init.init(resource, ());
@@ -288,7 +306,7 @@ impl GlobalDispatch<wl_output::WlOutput, ()> for ServerState {
             0,
             wl_output::Subpixel::Unknown,
             "PickleDE".into(),
-            "Headless".into(),
+            if *native { "DRM lease" } else { "Headless" }.into(),
             wl_output::Transform::Normal,
         );
         output.mode(
@@ -298,8 +316,15 @@ impl GlobalDispatch<wl_output::WlOutput, ()> for ServerState {
             60_000,
         );
         if output.version() >= 4 {
-            output.name("HEADLESS-1".into());
-            output.description("PickleDE virtual output".into());
+            output.name(if *native { "LEASE-1" } else { "HEADLESS-1" }.into());
+            output.description(
+                if *native {
+                    "PickleDE leased DRM output"
+                } else {
+                    "PickleDE virtual output"
+                }
+                .into(),
+            );
         }
         if output.version() >= 2 {
             output.scale(1);
@@ -324,29 +349,51 @@ impl Dispatch<wl_output::WlOutput, ()> for ServerState {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    let serve = match (args.next(), args.next()) {
-        (None, None) => false,
-        (Some(arg), None) if arg == "--serve" => true,
-        _ => return Err("usage: picklede [--serve]".into()),
+    let (serve, native) = match (args.next(), args.next(), args.next()) {
+        (None, None, None) => (false, false),
+        (Some(arg), None, None) if arg == "--serve" => (true, false),
+        (Some(arg), Some(backend), None) if arg == "--serve" && backend == "--drm-lease-stdin" => {
+            (true, true)
+        }
+        _ => return Err("usage: picklede [--serve [--drm-lease-stdin]]".into()),
     };
 
     let display = Display::<ServerState>::new()?;
     if serve {
-        run_server(display)?;
+        run_server(display, native)?;
     } else {
         println!("PickleDE foundation");
     }
     Ok(())
 }
 
-fn run_server(mut display: Display<ServerState>) -> Result<(), Box<dyn std::error::Error>> {
+fn run_server(
+    mut display: Display<ServerState>,
+    native: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM])?;
     let mut state = ServerState::new(&display.handle())?;
+    if native {
+        #[cfg(all(feature = "native-drm", target_os = "linux"))]
+        {
+            state.native_output = Some(
+                native::NativeOutput::from_stdin()
+                    .map_err(|error| format!("native DRM output: {error}"))?,
+            );
+            state.repaint = true;
+        }
+        #[cfg(not(all(feature = "native-drm", target_os = "linux")))]
+        return Err("native DRM output requires Linux and the native-drm Cargo feature".into());
+    }
     display
         .handle()
-        .create_global::<ServerState, wl_output::WlOutput, _>(4, ());
+        .create_global::<ServerState, wl_output::WlOutput, _>(4, native);
     let mut event_loop = EventLoop::<Display<ServerState>>::try_new()?;
     let handle = event_loop.handle();
+
+    let socket = ListeningSocket::bind_auto("picklede", 0..32)?;
+    let socket_name = socket.socket_name().unwrap().to_owned();
+    state.render_if_needed().map_err(std::io::Error::other)?;
 
     handle.insert_source(
         Generic::new(
@@ -362,8 +409,6 @@ fn run_server(mut display: Display<ServerState>) -> Result<(), Box<dyn std::erro
         },
     )?;
 
-    let socket = ListeningSocket::bind_auto("picklede", 0..32)?;
-    let socket_name = socket.socket_name().unwrap().to_owned();
     handle.insert_source(
         Generic::new(socket, Interest::READ, Mode::Level),
         |_, socket, display| {

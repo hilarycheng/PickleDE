@@ -241,6 +241,52 @@ fn server_requires_a_runtime_directory() {
 }
 
 #[test]
+fn native_output_rejects_non_drm_input_without_changing_it() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    let runtime = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let mut input = tempfile::tempfile_in(runtime.path()).unwrap();
+    input.write_all(b"private native output test").unwrap();
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_picklede"))
+            .args(["--serve", "--drm-lease-stdin"])
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .stdin(input.try_clone().unwrap())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert!(!server.wait().success());
+    let mut error = String::new();
+    server
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut error)
+        .unwrap();
+    #[cfg(all(feature = "native-drm", target_os = "linux"))]
+    assert!(error.contains("native DRM output:"), "{error}");
+    #[cfg(not(all(feature = "native-drm", target_os = "linux")))]
+    assert!(
+        error.contains("requires Linux and the native-drm Cargo feature"),
+        "{error}"
+    );
+    input.seek(SeekFrom::Start(0)).unwrap();
+    let mut contents = String::new();
+    input.read_to_string(&mut contents).unwrap();
+    assert_eq!(contents, "private native output test");
+    assert!(fs::read_dir(runtime.path()).unwrap().next().is_none());
+}
+
+#[test]
 fn client_creates_configures_and_destroys_a_toplevel() {
     let runtime = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))

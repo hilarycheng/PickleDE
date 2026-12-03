@@ -28,13 +28,16 @@ export TMPDIR="$picklede_test_dir"
 export CARGO_TARGET_DIR="$picklede_test_dir/target"
 export CARGO_INCREMENTAL=0 CARGO_NET_OFFLINE=true
 timeout --kill-after=5s 300s cargo test --locked --offline --jobs 1 -- --test-threads=1
+timeout --kill-after=5s 300s cargo test --locked --offline --features native-drm --jobs 1 -- --test-threads=1
 HEADLESS
 ```
 
 The command clears desktop connection variables and uses a temporary build directory.
 Each socket test creates its own private runtime directory inside the temporary directory.
 Temporary files are removed when the command exits.
-The command returns the test result and limits the run to five minutes, plus five seconds for termination.
+The command tests default and native-drm builds serially in the same temporary directory.
+Each run has a five-minute deadline, plus five seconds for termination.
+Native tests use mocks and an ordinary file descriptor; they do not open DRM devices or modeset displays.
 
 The suite covers CLI startup, virtual output, xdg-shell configure timing, ACK handling, and lifecycle cleanup.
 It also renders a real client's shared-memory buffer with Pixman and checks every framebuffer pixel.
@@ -50,7 +53,7 @@ It does not verify physical displays, input devices, or GPU buffers.
 `picklede --serve` keeps one 1280×720 CPU framebuffer with an opaque black background.
 Toplevels render at the origin, with newer windows above older windows.
 Rendering runs after surface changes, without a continuous refresh loop.
-This foundation has no window placement controls, GPU rendering, or physical display output.
+This foundation has no window placement controls or GPU rendering.
 Framebuffer readback runs inside the headless tests; the server does not expose a capture interface.
 
 ## Headless input
@@ -61,3 +64,23 @@ A pointer press sets keyboard focus; unmapping or destroying the focused window 
 An implicit pointer grab keeps motion and release on the pressed window until release.
 Only tests supply simulated raw input through internal methods.
 There is no public input injection interface or native device capture.
+
+## Experimental native display output
+
+The optional `native-drm` Cargo feature enables Linux DRM/KMS output through the existing CPU renderer.
+`picklede --serve --drm-lease-stdin` requires an externally granted DRM lease descriptor on standard input.
+An external lease provider must grant an isolated output and pass that descriptor to the process.
+The descriptor must be nonblocking and reserved for this process's event reads.
+The default `picklede` and `picklede --serve` behavior stays headless.
+
+The backend duplicates the inherited descriptor; it never opens a DRM device or requests DRM master.
+Lease resource queries cannot prove that a descriptor belongs to a lessee rather than a master.
+The caller must supply a trusted lease, never a descriptor controlling the active desktop.
+The backend rejects active outputs and requires one connector, one compatible CRTC, and a 1280×720@60 mode.
+It advertises `LEASE-1`, copies rendered pixels into two dumb buffers, and waits for page flip completion before reuse.
+Shutdown disables its activated CRTC and releases its buffers.
+
+The headless command checks both builds, safe startup rejection, row copying, and mocked submission behavior.
+Physical scanout, driver compatibility, lease revocation, and recovery after hotplug remain unverified.
+There is no seat acquisition, VT switching, native input, or automatic lease provider.
+The native display task remains unchecked until isolated physical or virtual KMS acceptance succeeds.

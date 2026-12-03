@@ -91,6 +91,73 @@ fn key_pair(state: &mut ServerState, evdev_key: u32) {
     state.keyboard_key(Keycode::from(evdev_key + 8), KeyState::Released, 11);
 }
 
+#[test]
+fn disconnected_client_releases_its_window_and_grab() {
+    use crate::tests::assert_framebuffer;
+    use smithay::reexports::wayland_server::Resource;
+
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut first = Window::new(&mut display, &mut state, false);
+    let mut second = Window::new(&mut display, &mut state, false);
+    let first_surface = state.xdg_shell.toplevel_surfaces()[0].wl_surface().clone();
+    let second_surface = state.xdg_shell.toplevel_surfaces()[1].wl_surface().clone();
+    state.pointer_button(LEFT, ButtonState::Pressed, 1);
+    assert_eq!(state.keyboard.current_focus(), Some(second_surface.clone()));
+    assert!(state.pointer.is_grabbed());
+    first.events(&mut display, &mut state);
+    second.events(&mut display, &mut state);
+
+    second.client.disconnect();
+    let events = first.events(&mut display, &mut state);
+    assert!(!second_surface.is_alive());
+    assert!(display.handle().get_client(second_surface.id()).is_err());
+    assert_eq!(state.xdg_shell.toplevel_surfaces().len(), 1);
+    assert_eq!(
+        state.xdg_shell.toplevel_surfaces()[0].wl_surface(),
+        &first_surface
+    );
+    assert!(first_surface.is_alive());
+    assert!(state.keyboard.current_focus().is_none());
+    assert!(!state.pointer.is_grabbed());
+    assert!(state.pressed_buttons.is_empty());
+    assert_eq!(
+        events,
+        [InputEvent::PointerEnter(first.surface.clone(), 0.0, 0.0)]
+    );
+    assert_framebuffer(&mut state, true);
+
+    // Releasing a button held by the disconnected client must not reach the survivor.
+    state.pointer_button(LEFT, ButtonState::Released, 2);
+    assert!(first.events(&mut display, &mut state).is_empty());
+    state.pointer_button(LEFT, ButtonState::Pressed, 3);
+    state.pointer_button(LEFT, ButtonState::Released, 4);
+    key_pair(&mut state, 30);
+    let events = first.events(&mut display, &mut state);
+    assert!(events.contains(&InputEvent::KeyboardEnter(first.surface.clone())));
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Released)));
+    assert!(events.contains(&InputEvent::Key(30, wl_keyboard::KeyState::Pressed)));
+    assert!(events.contains(&InputEvent::Key(30, wl_keyboard::KeyState::Released)));
+    first.client.request_frame(&first.surface);
+    first.surface.commit();
+    first.events(&mut display, &mut state);
+    assert_eq!(first.client.frames(), 2);
+
+    first.client.disconnect();
+    display.dispatch_clients(&mut state).unwrap();
+    state.render_if_needed().unwrap();
+    display.flush_clients().unwrap();
+    assert!(!first_surface.is_alive());
+    assert!(display.handle().get_client(first_surface.id()).is_err());
+    assert!(state.xdg_shell.toplevel_surfaces().is_empty());
+    assert!(state.keyboard.current_focus().is_none());
+    assert!(state.pointer.current_focus().is_none());
+    assert!(!state.pointer.is_grabbed());
+    assert!(state.pressed_buttons.is_empty());
+    assert_framebuffer(&mut state, false);
+}
+
 fn click(state: &mut ServerState) {
     state.pointer_button(LEFT, ButtonState::Pressed, 1);
     state.pointer_button(LEFT, ButtonState::Released, 2);

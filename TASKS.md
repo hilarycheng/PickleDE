@@ -35,7 +35,7 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [x] Route keyboard and pointer events to the focused window.
 - [ ] Add native display output support.
 - [ ] Add native keyboard and pointer input.
-- [ ] Shut down cleanly when clients disconnect or the session exits.
+- [x] Shut down cleanly when clients disconnect or the session exits.
 
 ## 2. Window layouts
 

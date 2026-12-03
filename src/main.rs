@@ -401,7 +401,7 @@ fn run_server(
     keyboard_fd: Option<i32>,
     pointer_fd: Option<i32>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM])?;
+    let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP])?;
     let mut state = ServerState::new(&display.handle())?;
     #[cfg(all(feature = "native-input", target_os = "linux"))]
     let native_inputs = {
@@ -515,7 +515,7 @@ mod tests {
     use wayland_client::Connection;
     use xdg_client::{WINDOW_PIXELS, WINDOW_SIZE, XdgClient};
 
-    fn assert_framebuffer(state: &mut ServerState, mapped: bool) {
+    pub(super) fn assert_framebuffer(state: &mut ServerState, mapped: bool) {
         let target = state.renderer.bind(&mut state.framebuffer).unwrap();
         let mapping = state
             .renderer

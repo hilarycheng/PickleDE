@@ -68,6 +68,19 @@ An implicit pointer grab keeps motion and release on the pressed window until re
 Without the native-input feature and explicit FD options, only tests supply simulated raw input through internal methods.
 There is no public input injection interface.
 
+## Headless lifecycle
+
+A disconnected client loses its windows and input focus without stopping the server or other clients.
+Its pointer grab is cancelled; a later button release does not reach another client.
+The framebuffer redraws remaining windows, or clears to black after the last window disconnects.
+
+SIGTERM, SIGINT, and SIGHUP request an orderly stop of `picklede --serve`.
+The server closes client connections and removes its own socket and lock file, preserving unrelated runtime files.
+Tests use two real clients.
+The owned server must exit within five seconds, even with a mapped window.
+They check server-side resource removal, surviving client input and rendering, and client socket closure after shutdown.
+Forced termination, crash recovery, real session-manager teardown, and native device cleanup are not covered.
+
 ## Experimental native display output
 
 The optional `native-drm` Cargo feature enables Linux DRM/KMS output through the existing CPU renderer.

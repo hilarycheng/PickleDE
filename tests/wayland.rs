@@ -210,26 +210,85 @@ fn assert_virtual_output(state: &SyncState) {
 }
 
 #[test]
-fn server_syncs_and_shuts_down_cleanly() {
-    for signal in [Signal::TERM, Signal::INT] {
+fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
+    use xdg_client::{InputEvent, WINDOW_SIZE, XdgClient};
+
+    for signal in [Signal::TERM, Signal::INT, Signal::HUP] {
         let runtime = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir()
             .unwrap();
+        let sentinel = runtime.path().join("unrelated-file");
+        fs::write(&sentinel, b"keep this file").unwrap();
         let mut server = Server::start(Some(runtime.path()));
         let socket = runtime.path().join("picklede-0");
 
-        let first = server.connect(&socket);
-        assert_virtual_output(&sync(&first));
-        drop(first);
-        let second = server.connect(&socket);
-        assert_virtual_output(&sync(&second));
+        let mut windows = Vec::new();
+        for _ in 0..2 {
+            let connection = server.connect(&socket);
+            assert_virtual_output(&sync(&connection));
+            let mut client = XdgClient::new(connection.clone());
+            client.discover_globals();
+            for _ in 0..3 {
+                client.roundtrip(|| {});
+            }
+            assert!(client.input_ready());
+            let surface = client.create_surface();
+            let (shell, role) = client.create_toplevel(&surface);
+            surface.commit();
+            client.roundtrip(|| {});
+            shell.ack_configure(client.configure_serials()[0]);
+            let buffer = client.create_buffer();
+            surface.attach(Some(&buffer), 0, 0);
+            surface.damage_buffer(0, 0, WINDOW_SIZE.0, WINDOW_SIZE.1);
+            client.request_frame(&surface);
+            surface.commit();
+            client.roundtrip(|| {});
+            assert_eq!(client.frames(), 1);
+            windows.push((connection, client, surface, shell, role, buffer));
+        }
+        let second = windows.pop().unwrap();
+        let (connection, mut client, surface, _shell, _role, _buffer) = windows.pop().unwrap();
+        client.roundtrip(|| {});
+        client.take_input_events();
+        second.1.disconnect();
+        drop(second);
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            client.roundtrip(|| {});
+            if client
+                .take_input_events()
+                .contains(&InputEvent::PointerEnter(surface.clone(), 0.0, 0.0))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "disconnected window still owns pointer focus"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        client.request_frame(&surface);
+        surface.commit();
+        client.roundtrip(|| {});
+        assert_eq!(client.frames(), 2, "surviving client stopped rendering");
+        assert!(server.0.try_wait().unwrap().is_none());
 
         kill_process(Pid::from_child(&server.0), signal).unwrap();
-        assert!(server.wait().success(), "server did not shut down cleanly");
+        let status = server.wait();
         assert!(
-            fs::read_dir(runtime.path()).unwrap().next().is_none(),
-            "socket files remain after shutdown"
+            status.success(),
+            "server did not shut down cleanly on {signal:?}: {status}"
+        );
+        assert!(!socket.exists());
+        assert!(!runtime.path().join("picklede-0.lock").exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"keep this file");
+        assert_eq!(fs::read_dir(runtime.path()).unwrap().count(), 1);
+        let mut fds = [PollFd::new(&connection, PollFlags::IN)];
+        assert!(poll(&mut fds, Some(&Timespec::try_from(TIMEOUT).unwrap())).unwrap() > 0);
+        assert!(
+            fds[0].revents().contains(PollFlags::HUP),
+            "server retained the client socket"
         );
     }
 }

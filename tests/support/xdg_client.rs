@@ -73,6 +73,13 @@ impl XdgClient {
             .get_registry(&self.queue.handle(), ());
     }
 
+    pub fn disconnect(&self) {
+        // Close the transport without sending protocol destructors, even with live proxies.
+        std::os::unix::net::UnixStream::from(self.connection.as_fd().try_clone_to_owned().unwrap())
+            .shutdown(std::net::Shutdown::Both)
+            .unwrap();
+    }
+
     pub fn create_surface(&self) -> wl_surface::WlSurface {
         self.state
             .compositor

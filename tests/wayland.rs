@@ -470,3 +470,63 @@ fn native_input_rejects_ordinary_files_without_reading_them() {
         assert!(fs::read_dir(runtime.path()).unwrap().next().is_none());
     }
 }
+
+fn ctl(runtime: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new("timeout");
+    cmd.arg("12s")
+        .arg(env!("CARGO_BIN_EXE_picklede"))
+        .arg("--ctl")
+        .args(args)
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("WAYLAND_DISPLAY", "picklede-0")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_SOCKET")
+        .stdin(Stdio::null());
+    cmd
+}
+
+#[test]
+fn control_cli_reports_changes_to_subscribers_and_handles_bad_commands() {
+    use std::io::{BufRead, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::start(Some(dir.path()));
+    let connection = server.connect(&dir.path().join("picklede-0"));
+    let socket = dir.path().join("picklede-0.ctl");
+    assert_eq!(
+        fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let mut watch = Server(
+        ctl(dir.path(), &["watch"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let mut lines = BufReader::new(watch.0.stdout.take().unwrap()).lines();
+    let mut next =
+        || serde_json::from_str::<serde_json::Value>(&lines.next().unwrap().unwrap()).unwrap();
+    assert_eq!(next()["active"], 1);
+    let run = |args: &[&str]| {
+        let out = ctl(dir.path(), args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(run(&["outputs", "2"]), "ok\n");
+    assert_eq!(next()["outputs"].as_array().unwrap().len(), 2);
+    assert_eq!(sync(&connection).output_count, 2);
+    assert_eq!(run(&["workspace", "2"]), "ok\n");
+    assert_eq!(next()["active"], 2);
+    let bad = ctl(dir.path(), &["workspace", "700"]).output().unwrap();
+    assert!(!bad.status.success());
+    let snapshot: serde_json::Value = serde_json::from_str(&run(&["query"])).unwrap();
+    assert_eq!(snapshot["active"], 2);
+    assert_eq!(snapshot["workspaces"].as_array().unwrap().len(), 10);
+    assert_eq!(snapshot["windows"], serde_json::json!([]));
+    run(&["outputs", "1"]);
+    assert_eq!(next()["outputs"].as_array().unwrap().len(), 1);
+    assert_eq!(sync(&connection).output_count, 1);
+    kill_process(Pid::from_child(&server.0), Signal::TERM).unwrap();
+    assert!(server.wait().success());
+    assert!(!socket.exists());
+    let _ = watch.wait();
+}

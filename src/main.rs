@@ -1,9 +1,11 @@
 use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
 mod actions;
+mod config;
 mod desktop;
 mod input;
 mod input_grab;
+mod ipc;
 mod layout;
 #[cfg(all(feature = "native-drm", target_os = "linux"))]
 mod native;
@@ -74,6 +76,13 @@ struct ServerState {
     windows: Vec<(tree::Id, ToplevelSurface)>,
     next_id: tree::Id,
     desktop: desktop::Desktop,
+    config: config::Config,
+    config_path: Option<std::path::PathBuf>,
+    socket_name: Option<String>,
+    children: Vec<std::process::Child>,
+    plugins: std::collections::BTreeMap<String, config::Plugin>,
+    listeners: Vec<(ipc::Sink, std::sync::Weak<()>)>,
+    last_snapshot: Option<Arc<String>>,
     handle: DisplayHandle,
     native: bool,
     globals: Vec<smithay::reexports::wayland_server::backend::GlobalId>,
@@ -118,6 +127,13 @@ impl ServerState {
             windows: Vec::new(),
             next_id: 1,
             desktop: desktop::Desktop::default(),
+            config: config::Config::default(),
+            config_path: None,
+            socket_name: None,
+            children: Vec::new(),
+            plugins: Default::default(),
+            listeners: Vec::new(),
+            last_snapshot: None,
             handle: display.clone(),
             native: false,
             globals: Vec::new(),
@@ -231,6 +247,7 @@ impl ServerState {
             );
         }
         self.refresh_input_focus(layout_changed);
+        self.publish();
         Ok(())
     }
 }
@@ -397,19 +414,28 @@ impl Dispatch<wl_output::WlOutput, ()> for ServerState {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    const USAGE: &str =
-        "usage: picklede [--serve [--drm-lease-stdin] [--keyboard-fd FD] [--pointer-fd FD]]";
+    const USAGE: &str = "usage: picklede [--serve [--config PATH] [--drm-lease-stdin] [--keyboard-fd FD] [--pointer-fd FD] | --ctl COMMAND ...]";
     let serve = match args.next() {
         None => false,
         Some(arg) if arg == "--serve" => true,
+        Some(arg) if arg == "--ctl" => {
+            return ipc::cli(
+                args.map(|s| s.into_string().map_err(|_| "expected UTF-8 command"))
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+        }
         _ => return Err(USAGE.into()),
     };
     let mut native = false;
+    let mut config_path = None;
     let mut keyboard_fd = None;
     let mut pointer_fd = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--drm-lease-stdin") if !native => native = true,
+            Some("--config") if config_path.is_none() => {
+                config_path = Some(std::path::PathBuf::from(args.next().ok_or(USAGE)?))
+            }
             Some("--keyboard-fd" | "--pointer-fd") => {
                 let slot = if arg == "--keyboard-fd" {
                     &mut keyboard_fd
@@ -434,7 +460,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let display = Display::<ServerState>::new()?;
     if serve {
-        run_server(display, native, keyboard_fd, pointer_fd)?;
+        run_server(display, native, keyboard_fd, pointer_fd, config_path)?;
     } else {
         println!("PickleDE foundation");
     }
@@ -446,8 +472,10 @@ fn run_server(
     native: bool,
     keyboard_fd: Option<i32>,
     pointer_fd: Option<i32>,
+    config_path: Option<std::path::PathBuf>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP])?;
+    let children = Signals::new(&[Signal::SIGCHLD])?;
     let mut state = ServerState::new(&display.handle())?;
     #[cfg(all(feature = "native-input", target_os = "linux"))]
     let native_inputs = {
@@ -494,6 +522,16 @@ fn run_server(
 
     let socket = ListeningSocket::bind_auto("picklede", 0..32)?;
     let socket_name = socket.socket_name().unwrap().to_owned();
+    let name = socket_name.to_string_lossy().into_owned();
+    let _control = ipc::attach(&handle, &name)?;
+    state.socket_name = Some(name);
+    let required = config_path.is_some();
+    state.config_path = config_path.or_else(config::path);
+    state.reload(required)?;
+    handle.insert_source(children, |_, _, (_, state)| {
+        state.reap();
+        state.publish();
+    })?;
     state.render_if_needed().map_err(std::io::Error::other)?;
 
     handle.insert_source(

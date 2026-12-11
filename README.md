@@ -12,7 +12,7 @@ The command uses nice 19, one build job, and one test thread.
 The Rust toolchain, native build dependencies, and locked Cargo dependencies must already be available locally.
 Rendering requires the native Pixman library; this host provides Pixman 0.42.2.
 Keyboard initialization requires local XKB data for the evdev rules, pc105 model, and US layout.
-The shell needs Bash, `taskset`, `nice`, `mktemp`, and `timeout`.
+The shell needs Bash, `taskset`, `nice`, `mktemp`, `dbus-run-session`, and `timeout`.
 The environment must permit CPU 2 affinity and local Unix socket creation.
 If a sandbox blocks socket binding, use a permitted local shell.
 
@@ -25,12 +25,13 @@ trap 'rm -rf -- "$picklede_test_dir"' EXIT
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
 unset XKB_DEFAULT_RULES XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS
 export TMPDIR="$picklede_test_dir"
+export XDG_CONFIG_HOME="$TMPDIR/config" XDG_CACHE_HOME="$TMPDIR/cache" XDG_DATA_HOME="$TMPDIR/data"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$picklede_test_dir/target}"
 export CARGO_INCREMENTAL=0 CARGO_NET_OFFLINE=true
-timeout --kill-after=5s 300s cargo test --locked --offline --jobs 1 -- --test-threads=1
-timeout --kill-after=5s 300s cargo test --locked --offline --features native-drm --jobs 1 -- --test-threads=1
-timeout --kill-after=5s 300s cargo test --locked --offline --features native-input --jobs 1 -- --test-threads=1
-timeout --kill-after=5s 300s cargo test --locked --offline --all-features --jobs 1 -- --test-threads=1
+for variant in '' '--features native-drm' '--features native-input' '--all-features'
+do
+    timeout --kill-after=5s 300s dbus-run-session -- cargo test --locked --offline --jobs 1 $variant -- --test-threads=1
+done
 HEADLESS
 ```
 
@@ -95,6 +96,49 @@ The headless backend supports one to four 1280×720 virtual outputs in a row or 
 Each shows one workspace. Sending a workspace to a different output exchanges the visible workspaces.
 Removing an output reassigns its workspaces to the first output. The active workspace stays visible.
 The experimental DRM backend supports one leased output.
+
+## Configuration and IPC
+
+Start with `picklede --serve` in a private runtime directory. The server prints the assigned Wayland display name.
+Set `WAYLAND_DISPLAY` to that value in the shell running the CLI. Both processes use the same `XDG_RUNTIME_DIR`.
+The default config path is `$XDG_CONFIG_HOME/picklede/config.toml`, with `~/.config` as the base directory fallback.
+An absent default file enables built-in shortcuts. Use `--serve --config PATH` to require a specific file.
+Run `picklede --ctl reload` or press Super + Shift + R to reload. A failed reload preserves the previous config.
+Super + Return launches Alacritty. Super + D launches Fuzzel.
+
+```toml
+[bindings]
+"Super+Return" = "exec alacritty"
+"Super+Shift+b" = "move workspace 2"
+"Super+F1" = "layout stacked"
+"Super+q" = "disabled"
+
+[plugins]
+# status = "/path/to/status-plugin"
+```
+
+Bindings use XKB key names with optional Super, Ctrl, Alt and Shift.
+Plugin entries start separate programs with the session display. Programs can use the same CLI to observe changes and issue commands.
+Remove an entry and reload to stop a plugin. Startup errors and unexpected exits appear on stderr.
+Executable arguments support quotes. The compositor does not evaluate shell expressions.
+
+| Arguments after `picklede --ctl` | Result |
+| --- | --- |
+| `query` or `watch` | Print one JSON snapshot or stream changes, one per line |
+| `exec PROGRAM ARGS...` | Launch a program on this display |
+| `workspace N` or `move workspace N` | Select a workspace or send a window to it |
+| `outputs N horizontal` or `outputs N vertical` | Set the virtual output count and arrangement |
+| `focus output N`, `move output N`, `workspace output N` | Focus an output, send a window, or move the active workspace |
+| `split MODE` or `layout MODE` | Use horizontal, vertical, tabbed or stacked layout |
+| `focus DIR`, `move DIR`, `resize DIR PX` | Use left, right, up or down with a signed resize amount |
+| `move DX DY`, `resize DW DH` | Adjust the floating window in pixels |
+| `focus next`, `floating`, `fullscreen`, `close` | Cycle, toggle a mode or request close |
+| `scratchpad hide` or `scratchpad show` | Hide or recall a window |
+
+The private Unix stream socket uses the display name with a `.ctl` suffix and mode 0600.
+Send one UTF-8 command per connection, ending in a newline. Replies use `ok`, `error MESSAGE`, or JSON.
+The server accepts 32 simultaneous connections and commands up to 8192 bytes. A stalled subscriber can miss updates and disconnect.
+Reconnect with `watch` to receive the current state.
 
 ## Headless input
 

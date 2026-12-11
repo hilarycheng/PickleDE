@@ -43,6 +43,25 @@ impl ServerState {
 
     pub fn command(&mut self, command: &str) -> Result<(), String> {
         let words: Vec<_> = command.split_whitespace().collect();
+        match words.as_slice() {
+            ["reload"] => return self.reload(true),
+            ["exec", ..] => {
+                let args = crate::config::argv(
+                    command
+                        .trim_start()
+                        .strip_prefix("exec")
+                        .unwrap()
+                        .trim_start(),
+                )?;
+                self.reap();
+                if self.children.len() >= 256 {
+                    return Err("too many running programs".into());
+                }
+                self.children.push(self.launch(&args)?);
+                return Ok(());
+            }
+            _ => {}
+        }
         if self.desktop_command(&words)? {
             return Ok(());
         }
@@ -64,10 +83,17 @@ impl ServerState {
     }
 
     pub fn shortcut(&self, mods: &ModifiersState, key: KeysymHandle<'_>) -> Option<String> {
+        let name = xkb::keysym_get_name(key.raw_latin_sym_or_raw_current_sym()?);
+        if let Some(cmd) = self
+            .config
+            .bindings
+            .get(&crate::config::binding(mods, &name))
+        {
+            return (cmd != "disabled").then(|| cmd.clone());
+        }
         if !mods.logo {
             return None;
         }
-        let name = xkb::keysym_get_name(key.raw_latin_sym_or_raw_current_sym()?);
         if mods.ctrl || mods.alt {
             let (x, y) = match name.as_str() {
                 "Left" => (-20, 0),
@@ -84,6 +110,9 @@ impl ServerState {
             return Some(format!("resize {} {amount}", name.to_lowercase()));
         }
         let action = match (name.as_str(), mods.shift) {
+            ("Return", false) => "exec alacritty",
+            ("d", false) => "exec fuzzel",
+            ("r", true) => "reload",
             ("0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9", shift) => {
                 let cmd = if shift { "move workspace" } else { "workspace" };
                 return Some(format!("{cmd} {}", if name == "0" { "10" } else { &name }));

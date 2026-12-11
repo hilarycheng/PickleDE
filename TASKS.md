@@ -67,16 +67,16 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 ## 4. Configuration and commands
 
-- [ ] Load configuration with usable defaults.
-- [ ] Report invalid configuration clearly.
-- [ ] Add customizable shortcuts for application launching.
-- [ ] Add customizable shortcuts for window and workspace commands.
-- [ ] Reload valid configuration without logging out.
-- [ ] Preserve the working configuration when a reload fails.
-- [ ] Expose compositor commands through local IPC.
-- [ ] Expose window, workspace, and output state through IPC.
-- [ ] Emit state changes for status bars and plugins.
-- [ ] Add a CLI for IPC commands and queries.
+- [x] Load configuration with usable defaults.
+- [x] Report invalid configuration clearly.
+- [x] Add customizable shortcuts for application launching.
+- [x] Add customizable shortcuts for window and workspace commands.
+- [x] Reload valid configuration without logging out.
+- [x] Preserve the working configuration when a reload fails.
+- [x] Expose compositor commands through local IPC.
+- [x] Expose window, workspace, and output state through IPC.
+- [x] Emit state changes for status bars and plugins.
+- [x] Add a CLI for IPC commands and queries.
 
 ## 5. Placement rules and locks
 
@@ -140,9 +140,9 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [ ] Search clipboard history.
 - [ ] Restore a selected clipboard item.
 - [ ] Apply consistent desktop themes.
-- [ ] Define a minimal optional plugin interface.
-- [ ] Load and disable optional plugins through configuration.
-- [ ] Report plugin failures without crashing the desktop.
+- [x] Define a minimal optional plugin interface.
+- [x] Load and disable optional plugins through configuration.
+- [x] Report plugin failures without crashing the desktop.
 
 ## 10. Essential headless checks
 
@@ -152,16 +152,16 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Test layout geometry and focus across splits, tabs, stacks, floating, fullscreen, and scratchpad transitions.
 - [x] Test workspace moves and monitor removal using two virtual outputs.
 - [ ] Test placement inheritance, explicit unlock, and fullscreen bounds inside locked regions.
-- [ ] Test valid reloads and rejected configuration without losing working state.
+- [x] Test valid reloads and rejected configuration without losing working state.
 - [x] Exercise window creation, input, resize, and close with a real Wayland test client.
-- [ ] Exercise IPC commands, state queries, and events through the CLI.
+- [x] Exercise IPC commands, state queries, and events through the CLI.
 - [ ] Exercise XWayland windows and representative Steam-style window relationships.
 - [ ] Exercise input-method and drag-and-drop protocols with representative clients.
 - [ ] Verify text and image clipboard transfers, search, and history limits.
 - [ ] Verify screenshot bounds and screen-sharing start, stop, and permission handling.
 - [ ] Verify lock-screen input isolation and capture restrictions.
 - [ ] Verify settings updates and missing-service handling using service doubles.
-- [ ] Verify an optional plugin failure leaves the compositor running.
+- [x] Verify an optional plugin failure leaves the compositor running.
 
 ## 11. Ready-to-use delivery
 

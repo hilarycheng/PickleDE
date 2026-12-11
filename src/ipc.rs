@@ -1,0 +1,225 @@
+use crate::{OUTPUT_SIZE, ServerState};
+use calloop::{Interest, LoopHandle, Mode, PostAction, channel, generic::Generic};
+use serde_json::json;
+use smithay::reexports::wayland_server::Display;
+use std::{
+    env, fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::PathBuf,
+    sync::{
+        Arc,
+        mpsc::{self, SyncSender},
+    },
+    thread,
+    time::Duration,
+};
+
+pub type Sink = SyncSender<Arc<String>>;
+pub struct Control(PathBuf, u64);
+impl Drop for Control {
+    fn drop(&mut self) {
+        if fs::symlink_metadata(&self.0).is_ok_and(|m| m.ino() == self.1) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
+fn path(name: &str) -> io::Result<PathBuf> {
+    let runtime = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::other("set XDG_RUNTIME_DIR"))?;
+    if name.is_empty() || name.contains('/') {
+        return Err(io::Error::other("expected a display name"));
+    }
+    Ok(runtime.join(format!("{name}.ctl")))
+}
+
+pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let name = env::var("WAYLAND_DISPLAY")?;
+    let mut stream = UnixStream::connect(path(&name)?)?;
+    let request = if matches!(args.first().map(String::as_str), Some("exec")) {
+        format!(
+            "exec {}",
+            shlex::try_join(args[1..].iter().map(String::as_str))?
+        )
+    } else {
+        args.join(" ")
+    };
+    if request.is_empty() || request.len() > 8192 || request.contains(['\r', '\n', '\0']) {
+        return Err("invalid command".into());
+    }
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    writeln!(stream, "{request}")?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut reader = BufReader::new(stream);
+    let mut streaming = false;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            if streaming {
+                return Ok(());
+            }
+            return Err("lost compositor connection".into());
+        }
+        if let Some(message) = line.strip_prefix("error ") {
+            return Err(message.trim_end().to_owned().into());
+        }
+        io::stdout().write_all(line.as_bytes())?;
+        io::stdout().flush()?;
+        if request != "watch" {
+            return Ok(());
+        }
+        reader.get_ref().set_read_timeout(None)?;
+        streaming = true;
+    }
+}
+
+type Message = (String, Sink, std::sync::Weak<()>);
+fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()> {
+    let timeout = Some(Duration::from_secs(2));
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
+    let mut msg = String::new();
+    BufReader::new((&stream).take(8194)).read_line(&mut msg)?;
+    if !msg.ends_with('\n') || msg.len() > 8193 || msg.contains(['\0', '\r']) {
+        return writeln!(stream, "error invalid request");
+    }
+    msg.pop();
+    let watch = msg == "watch";
+    let (sender, replies) = mpsc::sync_channel(4);
+    let live = Arc::new(());
+    if tx.try_send((msg, sender, Arc::downgrade(&live))).is_err() {
+        return writeln!(stream, "error busy");
+    }
+    loop {
+        match replies.recv_timeout(Duration::from_secs(5)) {
+            Ok(line) => {
+                writeln!(stream, "{line}")?;
+                if !watch || line.starts_with("error ") {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if watch => {
+                stream.set_nonblocking(true)?;
+                let read = stream.read(&mut [0]);
+                stream.set_nonblocking(false)?;
+                if !matches!(read,Err(e) if e.kind()==io::ErrorKind::WouldBlock) {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    Ok(())
+}
+
+pub fn attach(
+    handle: &LoopHandle<'static, (Display<ServerState>, ServerState)>,
+    name: &str,
+) -> Result<Control, Box<dyn std::error::Error>> {
+    let path = path(name)?;
+    let listener = UnixListener::bind(&path)?;
+    let guard = Control(path.clone(), fs::symlink_metadata(&path)?.ino());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    let (tx, rx) = channel::sync_channel::<Message>(32);
+    let clients = Arc::new(());
+    handle.insert_source(
+        Generic::new(listener, Interest::READ, Mode::Level),
+        move |_, listener, _| {
+            if let Ok((stream, _)) = listener.accept() {
+                if Arc::strong_count(&clients) <= 32 {
+                    let slot = clients.clone();
+                    let send = tx.clone();
+                    let _ = thread::Builder::new()
+                        .name("control".into())
+                        .spawn(move || {
+                            let _slot = slot;
+                            let _ = serve(stream, send);
+                        });
+                }
+            }
+            Ok(PostAction::Continue)
+        },
+    )?;
+    handle.insert_source(rx, |event, _, (display, state)| {
+        if let channel::Event::Msg((msg, sink, live)) = event {
+            if live.strong_count() == 0 {
+                return;
+            }
+            let result = match msg.as_str() {
+                "query" | "watch" => {
+                    let snapshot = state.snapshot();
+                    if msg == "watch" {
+                        state.listeners.retain(|(_, live)| live.strong_count() != 0);
+                        state.listeners.push((sink.clone(), live));
+                        state.last_snapshot = Some(snapshot.clone());
+                    }
+                    Ok(snapshot)
+                }
+                _ => state.command(&msg).and_then(|()| {
+                    state.render_if_needed().map_err(|e| e.to_string())?;
+                    display.flush_clients().map_err(|e| e.to_string())?;
+                    Ok(Arc::new("ok".into()))
+                }),
+            };
+            let line = result
+                .unwrap_or_else(|e| Arc::new(format!("error {}", e.replace(['\n', '\r'], " "))));
+            let _ = sink.try_send(line);
+            state.publish();
+        }
+    })?;
+    Ok(guard)
+}
+
+impl ServerState {
+    pub fn snapshot(&self) -> Arc<String> {
+        let d = &self.desktop;
+        let outputs:Vec<_>=d.visible.iter().enumerate().map(|(i,ws)|{
+            let (x,y)=d.origin(i);
+            json!({"id":i+1,"x":x,"y":y,"width":OUTPUT_SIZE.0,"height":OUTPUT_SIZE.1,"workspace":ws+1})
+        }).collect();
+        let workspaces:Vec<_>=d.spaces.iter().enumerate().map(|(i,s)|json!({
+            "id":i+1,"output":d.assigned[i]+1,"visible":d.visible.contains(&i),"focus":s.focus
+        })).collect();
+        let windows: Vec<_> = self
+            .windows
+            .iter()
+            .filter_map(|(id, top)| {
+                let ws = d.locate(*id)?;
+                let rect = self.tiles.iter().find(|t| &t.toplevel == top).map(|t| {
+                    let r = t.rect;
+                    [r.loc.x, r.loc.y, r.size.w, r.size.h]
+                });
+                let s = &d.spaces[ws];
+                Some(
+                    json!({"id":id,"workspace":ws+1,"rect":rect,"floating":s.floating(*id),
+                "fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}),
+                )
+            })
+            .collect();
+        Arc::new(
+            json!({"active":d.active+1,"windows":windows,"outputs":outputs,
+            "workspaces":workspaces,"plugins":self.plugins.keys().collect::<Vec<_>>()})
+            .to_string(),
+        )
+    }
+    pub fn publish(&mut self) {
+        if self.listeners.is_empty() {
+            self.last_snapshot = None;
+            return;
+        }
+        let snapshot = self.snapshot();
+        if self.last_snapshot.as_ref() != Some(&snapshot) {
+            self.listeners.retain(|(tx, live)| {
+                live.strong_count() != 0 && tx.try_send(snapshot.clone()).is_ok()
+            });
+            self.last_snapshot = Some(snapshot);
+        }
+    }
+}

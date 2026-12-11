@@ -1,0 +1,297 @@
+use crate::{
+    ServerState,
+    desktop::{MAX_OUTPUTS, number},
+    space,
+};
+use serde::Deserialize;
+use smithay::input::keyboard::{ModifiersState, xkb};
+use std::{
+    collections::BTreeMap,
+    env, fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+};
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub bindings: BTreeMap<String, String>,
+    pub plugins: BTreeMap<String, String>,
+}
+
+pub fn path() -> Option<PathBuf> {
+    env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
+        .map(|p| p.join("picklede/config.toml"))
+}
+
+fn chord(mut parts: Vec<&str>) -> Result<String, String> {
+    let sym = parts.pop().ok_or("missing key")?;
+    let key = xkb::keysym_from_name(sym, xkb::KEYSYM_CASE_INSENSITIVE);
+    if key.raw() == 0 {
+        return Err(format!("unknown key {sym}"));
+    }
+    let mut mods = ModifiersState::default();
+    for name in parts {
+        let flag = match name {
+            "Super" => &mut mods.logo,
+            "Ctrl" => &mut mods.ctrl,
+            "Shift" => &mut mods.shift,
+            "Alt" => &mut mods.alt,
+            _ => return Err(format!("unknown modifier {name}")),
+        };
+        if *flag {
+            return Err(format!("duplicate modifier {name}"));
+        }
+        *flag = true;
+    }
+    Ok(binding(&mods, &xkb::keysym_get_name(key)))
+}
+
+pub fn binding(mods: &ModifiersState, key: &str) -> String {
+    format!(
+        "{}{}{}{}{}",
+        if mods.logo { "Super+" } else { "" },
+        if mods.ctrl { "Ctrl+" } else { "" },
+        if mods.alt { "Alt+" } else { "" },
+        if mods.shift { "Shift+" } else { "" },
+        key.to_ascii_lowercase()
+    )
+}
+
+pub fn argv(text: &str) -> Result<Vec<String>, String> {
+    shlex::split(text)
+        .filter(|args| args.first().is_some_and(|a| !a.is_empty()) && !text.contains('\0'))
+        .ok_or_else(|| "expected an executable and valid quoted arguments".into())
+}
+
+fn valid(text: &str) -> Result<(), String> {
+    let words: Vec<_> = text.split_whitespace().collect();
+    match words.as_slice() {
+        ["reload" | "disabled"] => {}
+        ["workspace", n] | ["move", "workspace", n] => {
+            number(n, 10)?;
+        }
+        ["focus" | "move" | "workspace", "output", n]
+        | ["outputs", n]
+        | ["outputs", n, "horizontal" | "vertical"] => {
+            number(n, MAX_OUTPUTS)?;
+        }
+        ["exec", ..] => {
+            argv(text.strip_prefix("exec").unwrap().trim_start())?;
+        }
+        _ => {
+            space::parse(&words)?;
+        }
+    }
+    Ok(())
+}
+
+impl Config {
+    pub fn load(path: Option<&Path>, required: bool) -> Result<Self, String> {
+        let Some(path) = path else {
+            return Ok(Self::default());
+        };
+        let read = || -> io::Result<String> {
+            let mut text = String::new();
+            let file = fs::File::open(path)?;
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::other("expected a regular file"));
+            }
+            file.take(65537).read_to_string(&mut text)?;
+            if text.len() > 65536 {
+                return Err(io::Error::other("config exceeds 64 KiB"));
+            }
+            Ok(text)
+        };
+        match read() {
+            Ok(text) => Self::parse(&text),
+            Err(e) if !required && e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.to_string()),
+        }
+        .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn parse(text: &str) -> Result<Self, String> {
+        let mut config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        for (key, cmd) in std::mem::take(&mut config.bindings) {
+            let normalized = chord(key.split('+').collect())?;
+            let cmd = cmd.trim().to_owned();
+            valid(&cmd).map_err(|e| format!("binding {key}: {e}"))?;
+            if config.bindings.insert(normalized, cmd).is_some() {
+                return Err(format!("duplicate shortcut {key}"));
+            }
+        }
+        if config.plugins.len() > 16 {
+            return Err("at most 16 plugins".into());
+        }
+        for (name, cmd) in &config.plugins {
+            argv(cmd).map_err(|e| format!("plugin {name}: {e}"))?;
+        }
+        Ok(config)
+    }
+}
+
+pub struct Plugin {
+    pub command: String,
+    pub child: Child,
+}
+
+impl Drop for Plugin {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl ServerState {
+    pub fn launch(&self, args: &[String]) -> Result<Child, String> {
+        use nix::sys::signal::{SigSet, Signal};
+        use std::os::unix::process::CommandExt;
+        let name = self
+            .socket_name
+            .as_ref()
+            .ok_or("server socket is not ready")?;
+        let mut command = Command::new(&args[0]);
+        let mut signals = SigSet::empty();
+        for signal in [
+            Signal::SIGINT,
+            Signal::SIGTERM,
+            Signal::SIGHUP,
+            Signal::SIGCHLD,
+        ] {
+            signals.add(signal);
+        }
+        // Only the async-signal-safe mask operation runs between fork and exec.
+        unsafe {
+            command.pre_exec(move || signals.thread_unblock().map_err(io::Error::from));
+        }
+        command
+            .process_group(0)
+            .args(&args[1..])
+            .env("WAYLAND_DISPLAY", name)
+            .env_remove("WAYLAND_SOCKET")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("cannot launch {}: {e}", args[0]))
+    }
+
+    pub fn reap(&mut self) {
+        self.children
+            .retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+        self.plugins.retain(|name, p| match p.child.try_wait() {
+            Ok(None) => true,
+            Ok(Some(status)) => {
+                eprintln!("plugin {name} exited: {status}");
+                false
+            }
+            Err(e) => {
+                eprintln!("plugin {name}: {e}");
+                false
+            }
+        });
+    }
+
+    pub fn reload(&mut self, required: bool) -> Result<(), String> {
+        let next = Config::load(self.config_path.as_deref(), required)?;
+        self.plugins
+            .retain(|name, p| next.plugins.get(name) == Some(&p.command));
+        for (name, cmd) in &next.plugins {
+            if !self.plugins.contains_key(name) {
+                match self.launch(&argv(cmd)?) {
+                    Ok(child) => {
+                        self.plugins.insert(
+                            name.clone(),
+                            Plugin {
+                                command: cmd.clone(),
+                                child,
+                            },
+                        );
+                    }
+                    Err(e) => eprintln!("plugin {name}: {e}"),
+                }
+            }
+        }
+        self.config = next;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::{
+        backend::input::KeyState, input::keyboard::Keycode, reexports::wayland_server::Display,
+    };
+    #[test]
+    fn config_reload_keeps_last_valid_bindings_and_handles_failing_plugins() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        state.config_path = Some(path.clone());
+        state.socket_name = Some("picklede-private-invalid".into());
+        state.reload(false).unwrap();
+        let press = |state: &mut ServerState| {
+            for down in [true, false] {
+                state.keyboard_key(
+                    Keycode::from(38u32),
+                    if down {
+                        KeyState::Pressed
+                    } else {
+                        KeyState::Released
+                    },
+                    0,
+                );
+            }
+        };
+        fs::write(
+            &path,
+            r#"
+[bindings]
+a = "workspace 4"
+"Super+b" = "exec /usr/bin/true"
+[plugins]
+absent = "/definitely/missing/picklede-test"
+early = "/usr/bin/false"
+"#,
+        )
+        .unwrap();
+        state.command("reload").unwrap();
+        press(&mut state);
+        assert_eq!(state.desktop.active, 3);
+        assert_eq!(state.plugins.len(), 1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !state.plugins.is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            state.reap();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for bad in [
+            "[bindings",
+            "[bindings]\na='workspace 0'",
+            "[bindings]\na='bogus'",
+            "[bindings]\na='exec'",
+            "unknown=true",
+        ] {
+            fs::write(&path, bad).unwrap();
+            let err = state.command("reload").unwrap_err();
+            assert!(err.contains("config.toml"), "{err}");
+            state.command("workspace 1").unwrap();
+            press(&mut state);
+            assert_eq!(state.desktop.active, 3);
+        }
+        fs::write(&path, "[bindings]\na='workspace 3'").unwrap();
+        state.command("reload").unwrap();
+        press(&mut state);
+        assert_eq!(state.desktop.active, 2);
+        assert_eq!(
+            argv("example 'two words'").unwrap(),
+            ["example", "two words"]
+        );
+    }
+}

@@ -63,6 +63,19 @@ impl Space {
         }
     }
 
+    pub fn transfer(&mut self, id: Id, target: &mut Space) {
+        let float = self.floats.iter().find(|(i, _)| *i == id).copied();
+        let fullscreen = self.fullscreen == Some(id);
+        self.remove(id);
+        target.insert(id);
+        if let Some(pair) = float {
+            target.floats.push(pair)
+        }
+        if fullscreen {
+            target.set_fullscreen(id, true);
+        }
+    }
+
     pub fn select(&mut self, id: Id) {
         if self.hidden(id) || !self.contains(id) {
             return;

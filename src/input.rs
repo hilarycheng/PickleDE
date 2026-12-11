@@ -182,7 +182,7 @@ impl ServerState {
                 .iter()
                 .find(|(_, top)| Some(top.wl_surface()) == focus.as_ref())
             {
-                self.space.select(*id);
+                self.desktop.select(*id);
                 self.repaint = true;
             }
             self.keyboard.clone().set_focus(self, focus, serial);

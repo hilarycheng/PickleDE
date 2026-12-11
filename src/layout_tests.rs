@@ -343,3 +343,58 @@ fn client_receives_resize_focus_fullscreen_and_close() {
     assert!(second.client.close_requested());
     assert!(!first.client.close_requested());
 }
+
+#[test]
+fn workspace_keys_moves_and_output_removal_keep_windows_reachable() {
+    use smithay::backend::input::KeyState;
+    use smithay::input::keyboard::Keycode;
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.command("outputs 2").unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff224466, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff999999, 0);
+    let first_surface = state.tiles[0].toplevel.wl_surface().clone();
+    let second_surface = state.tiles[1].toplevel.wl_surface().clone();
+    state.command("move output 2").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[1].rect.loc.x, 1280);
+    assert_eq!(state.keyboard.current_focus(), Some(first_surface.clone()));
+    state.command("focus output 2").unwrap();
+    assert_eq!(state.keyboard.current_focus(), Some(second_surface.clone()));
+    state.command("outputs 2 vertical").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[1].rect.loc.y, 720);
+    state.command("workspace output 1").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[0].toplevel.wl_surface(), &second_surface);
+    state.command("outputs 1").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles.len(), 1);
+    assert_eq!(state.desktop.assigned, [0; 10]);
+    for (code, pressed) in [(125, true), (11, true), (11, false), (125, false)] {
+        state.keyboard_key(
+            Keycode::from(code as u32 + 8),
+            if pressed {
+                KeyState::Pressed
+            } else {
+                KeyState::Released
+            },
+            1,
+        );
+    }
+    state.render_if_needed().unwrap();
+    assert_eq!(state.desktop.active, 9);
+    assert!(state.tiles.is_empty());
+    assert_eq!(state.keyboard.current_focus(), None);
+    state.command("workspace 1").unwrap();
+    assert_eq!(state.keyboard.current_focus(), Some(first_surface.clone()));
+    state.command("move workspace 10").unwrap();
+    state.command("workspace 10").unwrap();
+    assert_eq!(state.keyboard.current_focus(), Some(first_surface));
+    state.command("workspace 2").unwrap();
+    assert_eq!(state.keyboard.current_focus(), Some(second_surface));
+    assert!(state.command("outputs 0").is_err());
+    assert!(state.command("workspace 11").is_err());
+}

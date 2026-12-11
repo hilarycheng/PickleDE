@@ -14,7 +14,7 @@ impl ServerState {
         let focus = self
             .windows
             .iter()
-            .find(|(i, _)| Some(*i) == self.space.focus)
+            .find(|(i, _)| Some(*i) == self.desktop.current().focus)
             .map(|(_, top)| top.wl_surface().clone());
         self.keyboard
             .clone()
@@ -23,14 +23,19 @@ impl ServerState {
     }
 
     pub fn select_window(&mut self, id: Id) {
-        self.space.select(id);
+        self.desktop.select(id);
         self.focus_window();
     }
 
     pub fn client_fullscreen(&mut self, top: &ToplevelSurface, enabled: bool) {
         if let Some(&(id, _)) = self.windows.iter().find(|(_, w)| w == top) {
-            self.space.set_fullscreen(id, enabled);
-            self.focus_window();
+            if let Some(ws) = self.desktop.locate(id) {
+                self.desktop.spaces[ws].set_fullscreen(id, enabled);
+                if ws == self.desktop.active {
+                    self.focus_window();
+                }
+                self.repaint = true;
+            }
         } else if top.is_initial_configure_sent() {
             top.send_configure();
         }
@@ -38,17 +43,21 @@ impl ServerState {
 
     pub fn command(&mut self, command: &str) -> Result<(), String> {
         let words: Vec<_> = command.split_whitespace().collect();
+        if self.desktop_command(&words)? {
+            return Ok(());
+        }
         let action = space::parse(&words)?;
         if action == Command::Close {
             let (_, top) = self
                 .windows
                 .iter()
-                .find(|(i, _)| Some(*i) == self.space.focus)
+                .find(|(i, _)| Some(*i) == self.desktop.current().focus)
                 .ok_or("no focused window")?;
             top.send_close();
             return Ok(());
         }
-        self.space
+        self.desktop
+            .current_mut()
             .apply(action, Rectangle::from_size(OUTPUT_SIZE.into()))?;
         self.focus_window();
         Ok(())
@@ -75,6 +84,10 @@ impl ServerState {
             return Some(format!("resize {} {amount}", name.to_lowercase()));
         }
         let action = match (name.as_str(), mods.shift) {
+            ("0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9", shift) => {
+                let cmd = if shift { "move workspace" } else { "workspace" };
+                return Some(format!("{cmd} {}", if name == "0" { "10" } else { &name }));
+            }
             ("h", false) => "split horizontal",
             ("v", false) => "split vertical",
             ("w", false) => "layout tabbed",

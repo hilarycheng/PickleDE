@@ -1,6 +1,7 @@
 use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
 mod actions;
+mod desktop;
 mod input;
 mod input_grab;
 mod layout;
@@ -72,7 +73,11 @@ struct ServerState {
     tiles: Vec<layout::Tile>,
     windows: Vec<(tree::Id, ToplevelSurface)>,
     next_id: tree::Id,
-    space: space::Space,
+    desktop: desktop::Desktop,
+    handle: DisplayHandle,
+    native: bool,
+    globals: Vec<smithay::reexports::wayland_server::backend::GlobalId>,
+    bound_outputs: Vec<(usize, wl_output::WlOutput)>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
     intercepted: Vec<smithay::input::keyboard::Keycode>,
     shm: ShmState,
@@ -112,7 +117,11 @@ impl ServerState {
             tiles: Vec::new(),
             windows: Vec::new(),
             next_id: 1,
-            space: space::Space::default(),
+            desktop: desktop::Desktop::default(),
+            handle: display.clone(),
+            native: false,
+            globals: Vec::new(),
+            bound_outputs: Vec::new(),
             headers: Vec::new(),
             intercepted: Vec::new(),
             shm: ShmState::new::<Self>(display, []),
@@ -152,11 +161,12 @@ impl ServerState {
                 })
             })
             .collect();
-        let damage = [Rectangle::from_size(OUTPUT_SIZE.into())];
+        let screen_size = self.desktop.size();
+        let damage = [Rectangle::from_size(screen_size.into())];
         let mut target = self.renderer.bind(&mut self.framebuffer)?;
         let mut frame = self
             .renderer
-            .render(&mut target, OUTPUT_SIZE.into(), Transform::Normal)?;
+            .render(&mut target, screen_size.into(), Transform::Normal)?;
         frame.clear(Color32F::BLACK, &damage)?;
         for (_, rect, active) in &self.headers {
             let color = if *active {
@@ -319,19 +329,23 @@ delegate_seat!(ServerState);
 delegate_shm!(ServerState);
 delegate_xdg_shell!(ServerState);
 
-impl GlobalDispatch<wl_output::WlOutput, bool> for ServerState {
+impl GlobalDispatch<wl_output::WlOutput, usize> for ServerState {
     fn bind(
-        _: &mut Self,
+        state: &mut Self,
         _: &DisplayHandle,
         _: &Client,
         resource: New<wl_output::WlOutput>,
-        native: &bool,
+        index: &usize,
         data_init: &mut DataInit<'_, Self>,
     ) {
         let output = data_init.init(resource, ());
+        state.bound_outputs.retain(|(_, o)| o.is_alive());
+        state.bound_outputs.push((*index, output.clone()));
+        let native = &state.native;
+        let (x, y) = state.desktop.origin(*index);
         output.geometry(
-            0,
-            0,
+            x,
+            y,
             0,
             0,
             wl_output::Subpixel::Unknown,
@@ -346,7 +360,11 @@ impl GlobalDispatch<wl_output::WlOutput, bool> for ServerState {
             60_000,
         );
         if output.version() >= 4 {
-            output.name(if *native { "LEASE-1" } else { "HEADLESS-1" }.into());
+            output.name(if *native {
+                "LEASE-1".into()
+            } else {
+                format!("HEADLESS-{}", index + 1)
+            });
             output.description(
                 if *native {
                     "PickleDE leased DRM output"
@@ -469,9 +487,8 @@ fn run_server(
         #[cfg(not(all(feature = "native-drm", target_os = "linux")))]
         return Err("native DRM output requires Linux and the native-drm Cargo feature".into());
     }
-    display
-        .handle()
-        .create_global::<ServerState, wl_output::WlOutput, _>(4, native);
+    state.native = native;
+    state.outputs(1, false)?;
     let mut event_loop = EventLoop::<(Display<ServerState>, ServerState)>::try_new()?;
     let handle = event_loop.handle();
 

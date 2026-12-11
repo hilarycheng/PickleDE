@@ -57,13 +57,13 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 ## 3. Workspaces and monitors
 
-- [ ] Create ten workspaces with default keys 1–9 and 0.
-- [ ] Switch workspaces and restore their focused windows.
-- [ ] Move windows between workspaces.
-- [ ] Arrange multiple monitor outputs.
-- [ ] Move windows between monitors.
-- [ ] Move workspaces between monitors.
-- [ ] Preserve reachable windows when a monitor disconnects.
+- [x] Create ten workspaces with default keys 1–9 and 0.
+- [x] Switch workspaces and restore their focused windows.
+- [x] Move windows between workspaces.
+- [x] Arrange multiple monitor outputs.
+- [x] Move windows between monitors.
+- [x] Move workspaces between monitors.
+- [x] Preserve reachable windows when a monitor disconnects.
 
 ## 4. Configuration and commands
 
@@ -150,7 +150,7 @@ Implement these checks alongside their corresponding features.
 Keep each scenario focused and reuse the same headless fixtures.
 
 - [x] Test layout geometry and focus across splits, tabs, stacks, floating, fullscreen, and scratchpad transitions.
-- [ ] Test workspace moves and monitor removal using two virtual outputs.
+- [x] Test workspace moves and monitor removal using two virtual outputs.
 - [ ] Test placement inheritance, explicit unlock, and fullscreen bounds inside locked regions.
 - [ ] Test valid reloads and rejected configuration without losing working state.
 - [x] Exercise window creation, input, resize, and close with a real Wayland test client.

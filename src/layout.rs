@@ -77,7 +77,7 @@ impl ServerState {
             .iter()
             .position(|candidate| candidate.wl_surface() == toplevel.wl_surface())
             .unwrap();
-        let mut preview = self.space.clone();
+        let mut preview = self.desktop.current().clone();
         preview.insert(self.next_id);
         let rect = preview
             .scene(Rectangle::from_size(OUTPUT_SIZE.into()))
@@ -100,7 +100,9 @@ impl ServerState {
             if mapped.contains(surface) {
                 return true;
             }
-            self.space.remove(*id);
+            if let Some(ws) = self.desktop.locate(*id) {
+                self.desktop.spaces[ws].remove(*id);
+            }
             false
         });
         for surface in mapped {
@@ -108,21 +110,22 @@ impl ServerState {
                 let id = self.next_id;
                 self.next_id += 1;
                 self.windows.push((id, surface));
-                self.space.insert(id);
+                self.desktop.current_mut().insert(id);
             }
         }
-        let scene = self.space.scene(Rectangle::from_size(OUTPUT_SIZE.into()));
+        let scene = self.desktop.scene();
         self.headers = scene.headers;
         let tiles: Vec<_> = scene
             .windows
             .into_iter()
             .filter_map(|(id, rect)| {
                 let (_, toplevel) = self.windows.iter().find(|(i, _)| *i == id)?;
-                let fullscreen = self.space.fullscreen == Some(id);
+                let space = &self.desktop.spaces[self.desktop.locate(id)?];
+                let fullscreen = space.fullscreen == Some(id);
                 configure(
                     toplevel,
                     rect,
-                    !fullscreen && !self.space.floating(id),
+                    !fullscreen && !space.floating(id),
                     fullscreen,
                 );
                 let surface = toplevel.wl_surface();

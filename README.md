@@ -88,6 +88,13 @@ The scratchpad recalls the last hidden window in this workspace.
 | Super + Shift + minus | Hide in the scratchpad |
 | Super + minus | Recall and focus a hidden window |
 | Super + Shift + Q | Request that the focused client close its window |
+| Super + 1–9 or 0 | Switch to workspaces 1–10 and recall focus |
+| Super + Shift + 1–9 or 0 | Send the selected window to workspaces 1–10 |
+
+The headless backend supports one to four 1280×720 virtual outputs in a row or column.
+Each shows one workspace. Sending a workspace to a different output exchanges the visible workspaces.
+Removing an output reassigns its workspaces to the first output. The active workspace stays visible.
+The experimental DRM backend supports one leased output.
 
 ## Headless input
 

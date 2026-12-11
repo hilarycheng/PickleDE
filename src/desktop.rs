@@ -1,0 +1,206 @@
+use crate::{
+    OUTPUT_SIZE, ServerState,
+    space::Space,
+    tree::{Id, Rect, Scene},
+};
+use smithay::backend::{allocator::Fourcc, renderer::Offscreen};
+use smithay::reexports::wayland_server::{Resource, protocol::wl_output};
+
+pub const MAX_OUTPUTS: usize = 4;
+pub struct Desktop {
+    pub spaces: [Space; 10],
+    pub active: usize,
+    pub visible: Vec<usize>,
+    pub assigned: [usize; 10],
+    pub vertical: bool,
+}
+
+impl Default for Desktop {
+    fn default() -> Self {
+        Self {
+            spaces: Default::default(),
+            active: 0,
+            visible: vec![0],
+            assigned: [0; 10],
+            vertical: false,
+        }
+    }
+}
+
+impl Desktop {
+    pub fn current(&self) -> &Space {
+        &self.spaces[self.active]
+    }
+    pub fn current_mut(&mut self) -> &mut Space {
+        &mut self.spaces[self.active]
+    }
+    pub fn locate(&self, id: Id) -> Option<usize> {
+        self.spaces.iter().position(|space| space.contains(id))
+    }
+    pub fn select(&mut self, id: Id) {
+        if let Some(ws) = self.locate(id) {
+            self.switch(ws);
+            self.current_mut().select(id);
+        }
+    }
+    pub fn switch(&mut self, ws: usize) {
+        self.visible[self.assigned[ws]] = ws;
+        self.active = ws;
+    }
+    pub fn move_to(&mut self, ws: usize) -> Result<(), &'static str> {
+        let current = self.current_mut();
+        let id = current.focus.ok_or("no focused window")?;
+        if ws != self.active {
+            let (left, right) = self.spaces.split_at_mut(ws.max(self.active));
+            if ws > self.active {
+                left[self.active].transfer(id, &mut right[0])
+            } else {
+                right[0].transfer(id, &mut left[ws])
+            }
+        }
+        Ok(())
+    }
+    pub fn move_workspace(&mut self, ws: usize, head: usize) {
+        let old = self.assigned[ws];
+        if head == old {
+            return;
+        }
+        let displaced = self.visible[head];
+        if self.visible[old] == ws {
+            self.assigned[displaced] = old;
+            self.visible[old] = displaced;
+        }
+        self.assigned[ws] = head;
+        self.visible[head] = ws;
+        if self.active == displaced && !self.visible.contains(&displaced) {
+            self.active = ws;
+        }
+    }
+    fn count(&mut self, count: usize) {
+        while self.visible.len() < count {
+            let ws = (0..10).find(|i| !self.visible.contains(i)).unwrap();
+            self.assigned[ws] = self.visible.len();
+            self.visible.push(ws);
+        }
+        self.visible.truncate(count);
+        for head in &mut self.assigned {
+            if *head >= count {
+                *head = 0
+            }
+        }
+        self.switch(self.active);
+    }
+    pub fn origin(&self, index: usize) -> (i32, i32) {
+        if self.vertical {
+            (0, OUTPUT_SIZE.1 * index as i32)
+        } else {
+            (OUTPUT_SIZE.0 * index as i32, 0)
+        }
+    }
+    pub fn size(&self) -> (i32, i32) {
+        let (x, y) = self.origin(self.visible.len() - 1);
+        (x + OUTPUT_SIZE.0, y + OUTPUT_SIZE.1)
+    }
+    pub fn scene(&self) -> Scene {
+        let mut result = Scene::default();
+        for (index, ws) in self.visible.iter().enumerate() {
+            let scene = self.spaces[*ws].scene(Rect::from_size(OUTPUT_SIZE.into()));
+            let offset = smithay::utils::Point::from(self.origin(index));
+            for (id, mut rect) in scene.windows {
+                rect.loc += offset;
+                result.windows.push((id, rect));
+            }
+            for (id, mut rect, selected) in scene.headers {
+                rect.loc += offset;
+                result.headers.push((id, rect, selected));
+            }
+        }
+        result
+    }
+}
+
+pub fn number(s: &str, limit: usize) -> Result<usize, &'static str> {
+    s.parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0 && *n <= limit)
+        .map(|n| n - 1)
+        .ok_or("number out of range")
+}
+
+impl ServerState {
+    pub fn outputs(&mut self, count: usize, vertical: bool) -> Result<(), String> {
+        if !(1..=MAX_OUTPUTS).contains(&count) || (self.native && count != 1) {
+            return Err("expected 1 to 4 virtual outputs or one native output".into());
+        }
+        let size = if vertical {
+            (OUTPUT_SIZE.0, count as i32 * OUTPUT_SIZE.1)
+        } else {
+            (count as i32 * OUTPUT_SIZE.0, OUTPUT_SIZE.1)
+        };
+        if self.desktop.size() != size {
+            self.framebuffer = self
+                .renderer
+                .create_buffer(Fourcc::Argb8888, size.into())
+                .map_err(|e| e.to_string())?;
+        }
+        self.desktop.count(count);
+        self.desktop.vertical = vertical;
+        while self.globals.len() < count {
+            self.globals.push(
+                self.handle
+                    .create_global::<Self, wl_output::WlOutput, _>(4, self.globals.len()),
+            );
+        }
+        while self.globals.len() > count {
+            self.handle
+                .remove_global::<Self>(self.globals.pop().unwrap());
+        }
+        self.bound_outputs
+            .retain(|(i, o)| *i < count && o.is_alive());
+        for (index, output) in &self.bound_outputs {
+            let (x, y) = self.desktop.origin(*index);
+            output.geometry(
+                x,
+                y,
+                0,
+                0,
+                wl_output::Subpixel::Unknown,
+                "PickleDE".into(),
+                if self.native { "DRM lease" } else { "Headless" }.into(),
+                wl_output::Transform::Normal,
+            );
+            if output.version() >= 2 {
+                output.done()
+            }
+        }
+        let p = self.pointer.current_location();
+        self.pointer_motion(
+            (p.x.min((size.0 - 1) as f64), p.y.min((size.1 - 1) as f64)).into(),
+            self.started.elapsed().as_millis() as u32,
+        );
+        self.repaint = true;
+        Ok(())
+    }
+
+    pub fn desktop_command(&mut self, words: &[&str]) -> Result<bool, String> {
+        let n = self.desktop.visible.len();
+        match words {
+            ["workspace", w] => self.desktop.switch(number(w, 10)?),
+            ["move", "workspace", w] => self.desktop.move_to(number(w, 10)?)?,
+            ["move", "output", i] => self.desktop.move_to(self.desktop.visible[number(i, n)?])?,
+            ["workspace", "output", i] => self
+                .desktop
+                .move_workspace(self.desktop.active, number(i, n)?),
+            ["focus", "output", i] => self.desktop.switch(self.desktop.visible[number(i, n)?]),
+            ["outputs", count] => {
+                self.outputs(number(count, MAX_OUTPUTS)? + 1, self.desktop.vertical)?
+            }
+            ["outputs", count, axis @ ("horizontal" | "vertical")] => {
+                self.outputs(number(count, MAX_OUTPUTS)? + 1, *axis == "vertical")?
+            }
+            _ => return Ok(false),
+        }
+        self.focus_window();
+        Ok(true)
+    }
+}

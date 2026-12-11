@@ -115,7 +115,10 @@ impl ServerState {
             }
         }
         self.placement.prune();
-        let scene = self.desktop.scene();
+        let areas: Vec<_> = (0..self.desktop.visible.len())
+            .map(|i| self.work_area(i))
+            .collect();
+        let scene = self.desktop.scene(&areas);
         self.headers = scene.headers;
         let tiles: Vec<_> = scene
             .windows

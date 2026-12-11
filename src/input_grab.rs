@@ -38,10 +38,7 @@ impl TilingGrab {
             };
             root = parent;
         }
-        let tile = data
-            .tiles
-            .iter()
-            .find(|tile| tile.toplevel.wl_surface() == &root)?;
+        let tile = data.shell.views.iter().find(|tile| tile.surface == root)?;
         Some((surface.clone(), tile.origin.to_f64() + offset))
     }
 }

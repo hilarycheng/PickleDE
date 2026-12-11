@@ -459,3 +459,71 @@ fullscreen = true
             .is_err()
     );
 }
+
+#[test]
+fn lock_clears_input_and_revokes_pending_captures() {
+    use smithay::{
+        backend::input::KeyState, input::keyboard::Keycode,
+        wayland::session_lock::SessionLockHandler,
+    };
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff3388cc, 0);
+    state.pointer_button(0x110, ButtonState::Pressed, 1);
+    assert!(state.keyboard.current_focus().is_some());
+    assert!(state.pointer.is_grabbed());
+    let mut bytes = Vec::new();
+    state
+        .screenshot("screenshot 1278 719 2 1")
+        .unwrap()
+        .png(&mut bytes)
+        .unwrap();
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes))
+        .read_info()
+        .unwrap();
+    let mut data = [0; 6];
+    decoder.next_frame(&mut data).unwrap();
+    assert_eq!(data, [0x33, 0x88, 0xcc, 0x33, 0x88, 0xcc]);
+    for cmd in [
+        "screenshot -1 1 1 1",
+        "screenshot 0 0 0 1",
+        "screenshot 0 0 -1 1",
+        "screenshot 1279 719 2 1",
+        "screenshot 2147483647 1 1 1",
+    ] {
+        assert!(state.screenshot(cmd).is_err());
+    }
+    state.command("share start").unwrap();
+    let pending = state.screenshot("screenshot").unwrap();
+    state.command("share stop").unwrap();
+    assert!(pending.png(Vec::new()).is_err());
+    state.command("share start").unwrap();
+    state.isolate();
+    state.render_if_needed().unwrap();
+    assert_columns(&mut state, &[(1280, 0xff000000)]);
+    assert!(state.keyboard.current_focus().is_none());
+    assert!(!state.pointer.is_grabbed());
+    assert!(state.pointer.current_focus().is_none());
+    assert!(!state.access.enabled);
+    assert!(state.screenshot("screenshot").is_err());
+    assert!(state.command("share start").is_err());
+    assert!(!state.snapshot().contains("windows"));
+    roundtrip(&mut window.client, &mut display, &mut state);
+    window.client.take_input_events();
+    state.keyboard_key(Keycode::from(38u32), KeyState::Pressed, 2);
+    state.keyboard_key(Keycode::from(38u32), KeyState::Released, 3);
+    state.pointer_button(0x110, ButtonState::Released, 4);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(window.client.take_input_events().is_empty());
+    state.config.idle_blank = 1;
+    state.shell.last_input -= std::time::Duration::from_secs(2);
+    state.idle();
+    assert!(state.shell.blank);
+    state.unlock();
+    state.render_if_needed().unwrap();
+    assert!(state.keyboard.current_focus().is_some());
+    assert!(!state.shell.blank);
+    assert!(!state.access.enabled);
+    assert_columns(&mut state, &[(1280, 0xff3388cc)]);
+}

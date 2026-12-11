@@ -79,6 +79,10 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(message) = line.strip_prefix("error ") {
             return Err(message.trim_end().to_owned().into());
         }
+        if line == "png\n" {
+            io::copy(&mut reader, &mut io::stdout())?;
+            return Ok(());
+        }
         io::stdout().write_all(line.as_bytes())?;
         io::stdout().flush()?;
         if request != "watch" {
@@ -89,7 +93,10 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-type Message = (String, Sink, std::sync::Weak<()>);
+enum Message {
+    Text(String, Sink, std::sync::Weak<()>),
+    Capture(String, SyncSender<Result<crate::capture::Image, String>>),
+}
 fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()> {
     let timeout = Some(Duration::from_secs(2));
     stream.set_read_timeout(timeout)?;
@@ -100,10 +107,33 @@ fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result
         return writeln!(stream, "error invalid request");
     }
     msg.pop();
+    if msg.split_whitespace().next() == Some("screenshot") {
+        let (send, receive) = mpsc::sync_channel(1);
+        if tx.try_send(Message::Capture(msg, send)).is_err() {
+            return writeln!(stream, "error busy");
+        }
+        let result = receive
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(io::Error::other)?;
+        match result {
+            Ok(image) => {
+                let mut bytes = Vec::new();
+                if let Err(e) = image.png(&mut bytes) {
+                    return writeln!(stream, "error {e}");
+                }
+                writeln!(stream, "png")?;
+                return stream.write_all(&bytes);
+            }
+            Err(e) => return writeln!(stream, "error {e}"),
+        }
+    }
     let watch = msg == "watch";
     let (sender, replies) = mpsc::sync_channel(4);
     let live = Arc::new(());
-    if tx.try_send((msg, sender, Arc::downgrade(&live))).is_err() {
+    if tx
+        .try_send(Message::Text(msg, sender, Arc::downgrade(&live)))
+        .is_err()
+    {
         return writeln!(stream, "error busy");
     }
     loop {
@@ -158,7 +188,9 @@ pub fn attach(
         },
     )?;
     handle.insert_source(rx, |event, _, (display, state)| {
-        if let channel::Event::Msg((msg, sink, live)) = event {
+        if let channel::Event::Msg(Message::Capture(cmd, send)) = event {
+            let _ = send.try_send(state.screenshot(&cmd));
+        } else if let channel::Event::Msg(Message::Text(msg, sink, live)) = event {
             if live.strong_count() == 0 {
                 return;
             }
@@ -189,6 +221,9 @@ pub fn attach(
 
 impl ServerState {
     pub fn snapshot(&self) -> Arc<String> {
+        if self.shell.locked {
+            return Arc::new(json!({"locked":true,"blank":self.shell.blank}).to_string());
+        }
         let d = &self.desktop;
         let outputs:Vec<_>=d.visible.iter().enumerate().map(|(i,ws)|{
             let (x,y)=d.origin(i);

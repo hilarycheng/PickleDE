@@ -1,0 +1,367 @@
+use crate::{ClientState, OUTPUT_SIZE, ServerState, tree::Rect};
+use smithay::{
+    backend::renderer::utils::with_renderer_surface_state,
+    delegate_layer_shell, delegate_session_lock, delegate_viewporter,
+    reexports::wayland_server::{
+        DisplayHandle,
+        protocol::{wl_output::WlOutput, wl_surface::WlSurface},
+    },
+    utils::{Logical, Point, SERIAL_COUNTER},
+    wayland::{
+        compositor::with_states,
+        session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker},
+        shell::wlr_layer::{
+            Anchor, ExclusiveZone, KeyboardInteractivity, Layer, LayerSurface,
+            LayerSurfaceCachedState, WlrLayerShellHandler, WlrLayerShellState,
+        },
+        viewporter::ViewporterState,
+    },
+};
+use std::{
+    process::Child,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, PartialEq)]
+pub struct View {
+    pub surface: WlSurface,
+    pub rect: Rect,
+    pub origin: Point<i32, Logical>,
+    pub exclusive: bool,
+}
+impl View {
+    pub fn new(surface: &WlSurface, rect: Rect, exclusive: bool) -> Self {
+        Self {
+            surface: surface.clone(),
+            rect,
+            origin: rect.loc,
+            exclusive,
+        }
+    }
+}
+
+pub struct Shell {
+    layers: WlrLayerShellState,
+    panels: Vec<(LayerSurface, usize)>,
+    manager: SessionLockManagerState,
+    surfaces: Vec<(LockSurface, usize)>,
+    pub locked: bool,
+    pub locker: Option<Child>,
+    pub pending: Option<SessionLocker>,
+    pub views: Vec<View>,
+    pub last_input: Instant,
+    pub blank: bool,
+    pub retry: Option<Instant>,
+}
+impl Shell {
+    pub fn new(dh: &DisplayHandle) -> Self {
+        ViewporterState::new::<ServerState>(dh);
+        dh.create_global::<ServerState,smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,_>(3,());
+        Self {
+            layers: WlrLayerShellState::new::<ServerState>(dh),
+            panels: Vec::new(),
+            manager: SessionLockManagerState::new::<ServerState, _>(dh, |client| {
+                client
+                    .get_data::<ClientState>()
+                    .is_some_and(|s| s.locker.load(Ordering::Acquire))
+            }),
+            surfaces: Vec::new(),
+            locked: false,
+            locker: None,
+            pending: None,
+            views: Vec::new(),
+            last_input: Instant::now(),
+            blank: false,
+            retry: None,
+        }
+    }
+    pub fn exclusive(&self) -> Option<WlSurface> {
+        self.views
+            .iter()
+            .rev()
+            .find(|v| v.exclusive)
+            .map(|v| v.surface.clone())
+    }
+}
+fn mapped(s: &WlSurface) -> bool {
+    with_renderer_surface_state(s, |state| state.view().is_some()).unwrap_or_default()
+}
+
+impl WlrLayerShellHandler for ServerState {
+    fn shell_state(&mut self) -> &mut WlrLayerShellState {
+        &mut self.shell.layers
+    }
+    fn new_layer_surface(
+        &mut self,
+        surface: LayerSurface,
+        output: Option<WlOutput>,
+        _: Layer,
+        _: String,
+    ) {
+        let head = self
+            .bound_outputs
+            .iter()
+            .find(|(_, o)| Some(o) == output.as_ref())
+            .map_or(self.desktop.assigned[self.desktop.active], |(i, _)| *i);
+        self.shell.panels.push((surface, head));
+    }
+    fn layer_destroyed(&mut self, surface: LayerSurface) {
+        self.shell.panels.retain(|(s, _)| s != &surface);
+        self.repaint = true;
+    }
+}
+
+impl SessionLockHandler for ServerState {
+    fn lock_state(&mut self) -> &mut SessionLockManagerState {
+        &mut self.shell.manager
+    }
+    fn lock(&mut self, confirmation: SessionLocker) {
+        if self.shell.locked {
+            return;
+        }
+        self.isolate();
+        self.shell.pending = Some(confirmation);
+    }
+    fn unlock(&mut self) {
+        if !self.shell.locked {
+            return;
+        }
+        self.keyboard
+            .clone()
+            .set_focus(self, None, SERIAL_COUNTER.next_serial());
+        self.shell.locked = false;
+        self.shell.pending = None;
+        self.shell.surfaces.clear();
+        self.shell.views.clear();
+        self.activity();
+        self.focus_window();
+    }
+    fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {
+        if !self.shell.locked {
+            return;
+        }
+        if let Some((head, _)) = self.bound_outputs.iter().find(|(_, o)| o == &output) {
+            surface.with_pending_state(|s| {
+                s.size = Some((OUTPUT_SIZE.0 as u32, OUTPUT_SIZE.1 as u32).into())
+            });
+            self.shell.surfaces.push((surface, *head));
+        }
+    }
+}
+
+fn axis(length: i32, desired: i32, start: bool, end: bool, before: i32, after: i32) -> (i32, i32) {
+    let before = before.clamp(0, length - 1);
+    let after = after.clamp(0, length - 1 - before);
+    let available = length - before - after;
+    let size = if desired == 0 {
+        available
+    } else {
+        desired.clamp(1, available)
+    };
+    let delta = match (start, end) {
+        (true, false) => 0,
+        (false, true) => available - size,
+        _ => (available - size) / 2,
+    };
+    (before + delta, size)
+}
+
+fn panel_rect(data: LayerSurfaceCachedState) -> Rect {
+    let a = data.anchor;
+    let m = data.margin;
+    let (x, w) = axis(
+        OUTPUT_SIZE.0,
+        data.size.w,
+        a.contains(Anchor::LEFT),
+        a.contains(Anchor::RIGHT),
+        m.left,
+        m.right,
+    );
+    let (y, h) = axis(
+        OUTPUT_SIZE.1,
+        data.size.h,
+        a.contains(Anchor::TOP),
+        a.contains(Anchor::BOTTOM),
+        m.top,
+        m.bottom,
+    );
+    Rect::new((x, y).into(), (w, h).into())
+}
+
+impl ServerState {
+    pub fn isolate(&mut self) {
+        self.access.stop();
+        self.shell.locked = true;
+        self.shell.views.clear();
+        self.keyboard.clone().unset_grab(self);
+        self.keyboard
+            .clone()
+            .set_focus(self, None, SERIAL_COUNTER.next_serial());
+        self.refresh_input_focus(true);
+        self.repaint = true;
+    }
+
+    pub fn start_locker(&mut self) -> Result<(), String> {
+        if self.shell.locker.is_some() || self.shell.locked {
+            return Err("locker is already active".into());
+        }
+        self.shell.locker =
+            Some(self.launch(&["swaylock".into(), "-c".into(), "122330".into()])?);
+        Ok(())
+    }
+
+    pub fn activity(&mut self) {
+        self.shell.last_input = Instant::now();
+        if self.shell.blank {
+            self.shell.blank = false;
+            self.repaint = true
+        }
+    }
+
+    pub fn idle(&mut self) {
+        let elapsed = self.shell.last_input.elapsed().as_secs();
+        if !self.shell.locked
+            && self.config.idle_lock > 0
+            && elapsed >= self.config.idle_lock
+            && self.shell.locker.is_none()
+            && self
+                .shell
+                .retry
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(30))
+        {
+            self.shell.retry = Some(Instant::now());
+            if let Err(e) = self.start_locker() {
+                eprintln!("idle lock: {e}")
+            }
+        }
+        if self.shell.locked
+            && self.config.idle_blank > 0
+            && elapsed >= self.config.idle_blank
+            && !self.shell.blank
+        {
+            self.shell.blank = true;
+            self.repaint = true;
+        }
+    }
+
+    pub fn configure_panel(&self, surface: &WlSurface) {
+        if let Some((panel, _)) = self
+            .shell
+            .panels
+            .iter()
+            .find(|(p, _)| p.wl_surface() == surface)
+        {
+            let rect = panel_rect(with_states(surface, |s| {
+                *s.cached_state.get::<LayerSurfaceCachedState>().current()
+            }));
+            panel.with_pending_state(|s| s.size = Some(rect.size));
+            panel.send_pending_configure();
+        }
+    }
+
+    pub fn update_views(&mut self) -> bool {
+        let mut views = Vec::new();
+        if self.shell.locked {
+            self.shell.surfaces.retain(|(s, _)| s.alive());
+            for (s, i) in &self.shell.surfaces {
+                if mapped(s.wl_surface()) {
+                    let rect = Rect::new(self.desktop.origin(*i).into(), OUTPUT_SIZE.into());
+                    views.push(View::new(s.wl_surface(), rect, true));
+                }
+            }
+        } else {
+            let mut upper = Vec::new();
+            self.shell.panels.retain(|(s, i)| {
+                if s.alive() && *i >= self.desktop.visible.len() {
+                    s.send_close()
+                }
+                s.alive() && *i < self.desktop.visible.len()
+            });
+            for (s, i) in &self.shell.panels {
+                if !mapped(s.wl_surface()) || !s.ensure_configured() {
+                    continue;
+                }
+                let data = with_states(s.wl_surface(), |st| {
+                    *st.cached_state.get::<LayerSurfaceCachedState>().current()
+                });
+                let mut rect = panel_rect(data);
+                rect.loc += Point::from(self.desktop.origin(*i));
+                let view = View::new(
+                    s.wl_surface(),
+                    rect,
+                    data.keyboard_interactivity == KeyboardInteractivity::Exclusive,
+                );
+                if matches!(data.layer, Layer::Background | Layer::Bottom) {
+                    views.push(view)
+                } else {
+                    upper.push((if data.layer == Layer::Overlay { 1 } else { 0 }, view))
+                }
+            }
+            for tile in &self.tiles {
+                let mut view = View::new(tile.toplevel.wl_surface(), tile.rect, false);
+                view.origin = tile.origin;
+                views.push(view);
+            }
+            upper.sort_by_key(|(layer, _)| *layer);
+            views.extend(upper.into_iter().map(|(_, v)| v));
+        }
+        let changed = views != self.shell.views;
+        let restore = self.shell.exclusive().is_some();
+        self.shell.views = views;
+        if let Some(surface) = self.shell.exclusive() {
+            if self.keyboard.current_focus().as_ref() != Some(&surface) {
+                self.keyboard
+                    .clone()
+                    .set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
+            }
+        } else if restore && !self.shell.locked {
+            self.focus_window()
+        }
+        changed
+    }
+}
+impl ServerState {
+    pub fn work_area(&self, index: usize) -> Rect {
+        let mut area = Rect::from_size(OUTPUT_SIZE.into());
+        for (s, i) in &self.shell.panels {
+            if index != *i || !s.alive() || !mapped(s.wl_surface()) {
+                continue;
+            }
+            let d = with_states(s.wl_surface(), |st| {
+                *st.cached_state.get::<LayerSurfaceCachedState>().current()
+            });
+            let ExclusiveZone::Exclusive(value) = d.exclusive_zone else {
+                continue;
+            };
+            let side = d.anchor;
+            for (edge, opposite, horizontal) in [
+                (Anchor::TOP, Anchor::BOTTOM, false),
+                (Anchor::BOTTOM, Anchor::TOP, false),
+                (Anchor::LEFT, Anchor::RIGHT, true),
+                (Anchor::RIGHT, Anchor::LEFT, true),
+            ] {
+                if side.contains(edge) && !side.contains(opposite) {
+                    let n = if horizontal {
+                        &mut area.size.w
+                    } else {
+                        &mut area.size.h
+                    };
+                    let inset = (value.min(*n as u32 - 1)) as i32;
+                    *n -= inset;
+                    if edge == Anchor::TOP {
+                        area.loc.y += inset
+                    }
+                    if edge == Anchor::LEFT {
+                        area.loc.x += inset
+                    }
+                    break;
+                }
+            }
+        }
+        area
+    }
+}
+delegate_layer_shell!(ServerState);
+delegate_session_lock!(ServerState);
+delegate_viewporter!(ServerState);

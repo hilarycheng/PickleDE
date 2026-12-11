@@ -108,10 +108,15 @@ impl Desktop {
         let (x, y) = self.origin(self.visible.len() - 1);
         (x + OUTPUT_SIZE.0, y + OUTPUT_SIZE.1)
     }
-    pub fn scene(&self) -> Scene {
+    pub fn scene(&self, areas: &[Rect]) -> Scene {
         let mut result = Scene::default();
         for (index, ws) in self.visible.iter().enumerate() {
-            let scene = self.spaces[*ws].scene(Rect::from_size(OUTPUT_SIZE.into()));
+            let area = if self.spaces[*ws].fullscreen.is_some() {
+                Rect::from_size(OUTPUT_SIZE.into())
+            } else {
+                areas[index]
+            };
+            let scene = self.spaces[*ws].scene(area);
             let offset = smithay::utils::Point::from(self.origin(index));
             for (id, mut rect) in scene.windows {
                 rect.loc += offset;
@@ -145,6 +150,7 @@ impl ServerState {
             (count as i32 * OUTPUT_SIZE.0, OUTPUT_SIZE.1)
         };
         if self.desktop.size() != size {
+            self.access.stop();
             self.framebuffer = self
                 .renderer
                 .create_buffer(Fourcc::Argb8888, size.into())

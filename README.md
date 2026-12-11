@@ -17,25 +17,10 @@ The environment must permit CPU 2 affinity and local Unix socket creation.
 If a sandbox blocks socket binding, use a permitted local shell.
 
 ```bash
-taskset -c 2 nice -n 19 bash <<'HEADLESS'
-set -eu
-umask 077
-picklede_test_dir=$(mktemp -d /tmp/picklede-headless.XXXXXX)
-trap 'rm -rf -- "$picklede_test_dir"' EXIT
-unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
-unset XKB_DEFAULT_RULES XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS
-export TMPDIR="$picklede_test_dir"
-export XDG_CONFIG_HOME="$TMPDIR/config" XDG_CACHE_HOME="$TMPDIR/cache" XDG_DATA_HOME="$TMPDIR/data"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$picklede_test_dir/target}"
-export CARGO_INCREMENTAL=0 CARGO_NET_OFFLINE=true
-for variant in '' '--features native-drm' '--features native-input' '--all-features'
-do
-    timeout --kill-after=5s 300s dbus-run-session -- cargo test --locked --offline --jobs 1 $variant -- --test-threads=1
-done
-HEADLESS
+bash scripts/headless
 ```
 
-The command clears desktop connection variables and uses a temporary build directory by default.
+Set `PICKLEDE_CPU` to choose a different CPU. The command clears desktop connection variables and uses a temporary build directory by default.
 Set `CARGO_TARGET_DIR` to an isolated absolute directory to reuse builds; that directory is retained after testing.
 Each socket test creates its own private runtime directory inside the temporary directory.
 Temporary files are removed when the command exits.
@@ -66,7 +51,23 @@ Window geometry offsets apply equally to rendering and pointer coordinates.
 Rendering runs after surface changes, without a continuous refresh loop.
 The compositor clips drawing to the assigned rectangle. It does not negotiate client size constraints.
 This foundation has no GPU rendering.
-Framebuffer readback runs inside the headless tests; the server does not expose a capture interface.
+Run `picklede --ctl screenshot > screen.png` to capture the desktop.
+Supply four integer arguments for x, y, width and height to capture a region. Out-of-bounds requests fail.
+
+## Layers, locking and capture
+
+Layer shell clients such as status bars can reserve an edge. Overlay clients can request keyboard focus.
+Super + L or `picklede --ctl lock-session` starts swaylock. Only the launched locker can bind the session lock protocol.
+While locked, the compositor hides normal surfaces, disables shortcuts, redacts IPC snapshots and rejects capture.
+A disconnected locker leaves the output locked. An isolated test environment is recommended during development.
+Use top-level `idle_lock` and `idle_blank` in seconds to request idle locking and blank locked frames.
+Zero disables a timer. Blanking clears the framebuffer without switching physical display power.
+
+The optional `screencast` plugin can run the wlr portal backend in the session.
+Only that process can bind the screencopy protocol. The compositor initially denies frame requests.
+Use `picklede --ctl share start` to allow the backend to copy shared-memory frames.
+Run `picklede --ctl share stop` to revoke access. Locking or changing the desktop dimensions also revokes access.
+The portal, PipeWire and its permission chooser need separate session integration testing.
 
 ## Window shortcuts
 

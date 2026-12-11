@@ -492,6 +492,14 @@ fn control_cli_reports_changes_to_subscribers_and_handles_bad_commands() {
     let mut server = Server::start(Some(dir.path()));
     let connection = server.connect(&dir.path().join("picklede-0"));
     let socket = dir.path().join("picklede-0.ctl");
+    let png = ctl(dir.path(), &["screenshot", "8", "0", "22", "12"])
+        .output()
+        .unwrap();
+    assert!(png.status.success(), "{:?}", png.stderr);
+    let image = png::Decoder::new(std::io::Cursor::new(png.stdout))
+        .read_info()
+        .unwrap();
+    assert_eq!((image.info().width, image.info().height), (22, 12));
     assert_eq!(
         fs::metadata(&socket).unwrap().permissions().mode() & 0o777,
         0o600

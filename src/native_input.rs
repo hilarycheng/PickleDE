@@ -159,6 +159,9 @@ impl Reader {
         }
         // Kernel timestamp layouts vary; delivery uses the compositor's monotonic clock.
         let time = state.started.elapsed().as_millis() as u32;
+        if !bytes.is_empty() {
+            state.activity()
+        }
         for record in bytes.chunks_exact(EVENT_SIZE) {
             let event =
                 u16::from_ne_bytes(record[TYPE_OFFSET..TYPE_OFFSET + 2].try_into().unwrap());

@@ -134,8 +134,8 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 - [ ] Provide a Fuzzel-style application launcher.
 - [ ] Expose pre-launch placement choices in the launcher.
-- [ ] Provide full-screen screenshots.
-- [ ] Provide region selection for screenshots.
+- [x] Provide full-screen screenshots.
+- [x] Provide region selection for screenshots.
 - [ ] Keep bounded clipboard history for text and images.
 - [ ] Search clipboard history.
 - [ ] Restore a selected clipboard item.
@@ -159,7 +159,7 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [ ] Exercise input-method and drag-and-drop protocols with representative clients.
 - [ ] Verify text and image clipboard transfers, search, and history limits.
 - [ ] Verify screenshot bounds and screen-sharing start, stop, and permission handling.
-- [ ] Verify lock-screen input isolation and capture restrictions.
+- [x] Verify lock-screen input isolation and capture restrictions.
 - [ ] Verify settings updates and missing-service handling using service doubles.
 - [x] Verify an optional plugin failure leaves the compositor running.
 

@@ -11,6 +11,10 @@ use smithay::{
 
 impl ServerState {
     pub fn focus_window(&mut self) {
+        self.repaint = true;
+        if self.shell.locked || self.shell.exclusive().is_some() {
+            return;
+        }
         let focus = self
             .windows
             .iter()
@@ -42,7 +46,21 @@ impl ServerState {
     }
 
     pub fn command(&mut self, command: &str) -> Result<(), String> {
+        if self.shell.locked {
+            return Err("session locked".into());
+        }
+        if command == "lock-session" {
+            return self.start_locker();
+        }
         let words: Vec<_> = command.split_whitespace().collect();
+        if command == "share start" {
+            self.access.enabled = true;
+            return Ok(());
+        }
+        if command == "share stop" {
+            self.access.stop();
+            return Ok(());
+        }
         if self.placement_command(&words, command)? {
             return Ok(());
         }
@@ -114,6 +132,7 @@ impl ServerState {
         }
         let action = match (name.as_str(), mods.shift) {
             ("Return", false) => "exec alacritty",
+            ("l", false) => "lock-session",
             ("u", true) => "unlock",
             ("l", true) => "lock workspace",
             ("d", false) => "exec fuzzel",

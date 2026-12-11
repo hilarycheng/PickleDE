@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -eu
+umask 077
+cd -- "$(dirname -- "$0")/.."
+picklede_test_dir=$(mktemp -d /tmp/picklede-headless.XXXXXX)
+trap 'rm -rf -- "$picklede_test_dir"' EXIT
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XAUTHORITY
+unset XKB_DEFAULT_RULES XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS
+unset PICKLEDE_TEST_LAUNCHED_CLIENT
+export TMPDIR="$picklede_test_dir"
+export XDG_CONFIG_HOME="$TMPDIR/config" XDG_CACHE_HOME="$TMPDIR/cache" XDG_DATA_HOME="$TMPDIR/data"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TMPDIR/target}"
+export CARGO_INCREMENTAL=0 CARGO_NET_OFFLINE=true
+run_headless() {
+    taskset -c "${PICKLEDE_CPU:-2}" nice -n 19 timeout --kill-after=5s 300s dbus-run-session -- \
+        cargo test --locked --offline --jobs 1 "$@" -- --test-threads=1
+}
+case "${1:-suite}" in
+    suite)
+        run_headless
+        run_headless --features native-drm
+        run_headless --features native-input
+        run_headless --all-features
+        ;;
+    default) run_headless ;;
+    all) run_headless --all-features ;;
+    *) exit 2 ;;
+esac

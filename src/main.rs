@@ -1,6 +1,7 @@
 use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
 mod actions;
+mod capture;
 mod config;
 mod desktop;
 mod input;
@@ -12,6 +13,7 @@ mod native;
 #[cfg(all(feature = "native-input", target_os = "linux"))]
 mod native_input;
 mod placement;
+mod shell;
 mod space;
 mod tree;
 
@@ -68,6 +70,8 @@ const OUTPUT_SIZE: (i32, i32) = (1280, 720);
 
 struct ServerState {
     compositor: CompositorState,
+    shell: shell::Shell,
+    access: capture::Access,
     xdg_shell: XdgShellState,
     seats: SeatState<Self>,
     keyboard: KeyboardHandle<Self>,
@@ -120,6 +124,8 @@ impl ServerState {
         let pointer = seat.add_pointer();
         let mut state = Self {
             compositor: CompositorState::new::<Self>(display),
+            shell: shell::Shell::new(display),
+            access: Default::default(),
             xdg_shell: XdgShellState::new_with_capabilities::<Self>(display, []),
             seats,
             keyboard,
@@ -160,15 +166,17 @@ impl ServerState {
             return Ok(());
         }
 
-        let layout_changed = self.update_tiles();
+        let layout_changed = self.update_tiles() | self.update_views();
         let elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<PixmanRenderer>>> = self
-            .tiles
+            .shell
+            .views
             .iter()
+            .filter(|_| !self.shell.blank)
             .rev()
             .flat_map(|tile| {
                 render_elements_from_surface_tree(
                     &mut self.renderer,
-                    tile.toplevel.wl_surface(),
+                    &tile.surface,
                     tile.origin.to_physical(1),
                     1.0,
                     1.0,
@@ -188,6 +196,9 @@ impl ServerState {
             .render(&mut target, screen_size.into(), Transform::Normal)?;
         frame.clear(Color32F::BLACK, &damage)?;
         for (_, rect, active) in &self.headers {
+            if self.shell.locked {
+                break;
+            }
             let color = if *active {
                 [0.12, 0.48, 0.59, 1.0]
             } else {
@@ -196,7 +207,7 @@ impl ServerState {
             let mut bar = rect.to_physical(1);
             bar.size.w -= 1;
             bar.size.h -= 1;
-            if !bar.is_empty() {
+            if bar.size.w > 0 && bar.size.h > 0 {
                 frame.clear(color.into(), &[bar])?;
             }
         }
@@ -213,6 +224,9 @@ impl ServerState {
             output.present(self.renderer.map_texture(&mapping)?)?;
         }
         self.repaint = false;
+        if let Some(confirmation) = self.shell.pending.take() {
+            confirmation.lock()
+        }
 
         let timestamp = self.started.elapsed().as_millis() as u32;
         let is_mapped = |states: &SurfaceData| {
@@ -221,9 +235,9 @@ impl ServerState {
                 .get::<RendererSurfaceStateUserData>()
                 .is_some_and(|state| state.lock().unwrap().view().is_some())
         };
-        for tile in &self.tiles {
+        for tile in &self.shell.views {
             with_surface_tree_downward(
-                tile.toplevel.wl_surface(),
+                &tile.surface,
                 (),
                 |_, states, _| {
                     if is_mapped(states) {
@@ -257,6 +271,9 @@ impl ServerState {
 
 #[derive(Default)]
 struct ClientState {
+    portal: std::sync::atomic::AtomicBool,
+    locker: std::sync::atomic::AtomicBool,
+    ime: std::sync::atomic::AtomicBool,
     compositor: CompositorClientState,
 }
 
@@ -293,6 +310,7 @@ impl CompositorHandler for ServerState {
 
     fn commit(&mut self, surface: &wl_surface::WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        self.configure_panel(surface);
         self.repaint = true;
         if let Some(toplevel) = self
             .xdg_shell
@@ -553,11 +571,35 @@ fn run_server(
 
     handle.insert_source(
         Generic::new(socket, Interest::READ, Mode::Level),
-        |_, socket, (display, _)| {
+        |_, socket, (display, state)| {
             while let Some(stream) = socket.accept()? {
-                display
-                    .handle()
-                    .insert_client(stream, Arc::new(ClientState::default()))?;
+                let data = Arc::new(ClientState::default());
+                let client = display.handle().insert_client(stream, data.clone())?;
+                if let Ok(credentials) = client.get_credentials(&state.handle) {
+                    let pid = credentials.pid as u32;
+                    data.portal.store(
+                        state
+                            .plugins
+                            .get("screencast")
+                            .is_some_and(|p| p.child.id() == pid),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                    data.locker.store(
+                        state
+                            .shell
+                            .locker
+                            .as_ref()
+                            .is_some_and(|child| child.id() == pid),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                    data.ime.store(
+                        state
+                            .plugins
+                            .get("input-method")
+                            .is_some_and(|p| p.child.id() == pid),
+                        std::sync::atomic::Ordering::Release,
+                    );
+                }
             }
             Ok(PostAction::Continue)
         },
@@ -578,6 +620,19 @@ fn run_server(
     }
 
     let stop = event_loop.get_signal();
+    handle.insert_source(
+        calloop::timer::Timer::from_duration(std::time::Duration::from_secs(1)),
+        |_, _, (display, state)| {
+            state.idle();
+            if state.repaint {
+                if let Err(e) = state.render_if_needed() {
+                    eprintln!("idle: {e}")
+                }
+                let _ = display.flush_clients();
+            }
+            calloop::timer::TimeoutAction::ToDuration(std::time::Duration::from_secs(1))
+        },
+    )?;
     handle.insert_source(signals, move |_, _, _| stop.stop())?;
 
     println!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());

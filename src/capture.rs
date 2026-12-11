@@ -1,0 +1,293 @@
+use crate::{ClientState, OUTPUT_SIZE, ServerState, tree::Rect};
+use smithay::{
+    backend::{
+        allocator::Fourcc,
+        renderer::{Bind, ExportMem},
+    },
+    reexports::{
+        wayland_protocols_wlr::screencopy::v1::server::{
+            zwlr_screencopy_frame_v1::{self as frame, ZwlrScreencopyFrameV1 as Frame},
+            zwlr_screencopy_manager_v1::{self as manager, ZwlrScreencopyManagerV1 as Manager},
+        },
+        wayland_server::{
+            Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+            protocol::{wl_buffer::WlBuffer, wl_shm},
+        },
+    },
+    wayland::shm::with_buffer_contents_mut,
+};
+use std::{
+    io::Write,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+pub struct Image {
+    pub size: (u32, u32),
+    bytes: Vec<u8>,
+    permission: Arc<AtomicBool>,
+}
+
+impl Image {
+    pub fn png(&self, out: impl Write) -> Result<(), String> {
+        if !self.permission.load(Ordering::Acquire) {
+            return Err("capture revoked".into());
+        }
+        let mut encoder = png::Encoder::new(out, self.size.0, self.size.1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut png = encoder.write_header().map_err(|e| e.to_string())?;
+        let mut rgb = Vec::with_capacity(self.bytes.len() / 4 * 3);
+        for p in self.bytes.chunks_exact(4) {
+            let [_, r, g, b] = u32::from_ne_bytes(p.try_into().unwrap()).to_be_bytes();
+            rgb.extend_from_slice(&[r, g, b]);
+        }
+        if !self.permission.load(Ordering::Acquire) {
+            return Err("capture revoked".into());
+        }
+        png.write_image_data(&rgb).map_err(|e| e.to_string())
+    }
+
+    fn copy(&self, buffer: &WlBuffer) -> bool {
+        with_buffer_contents_mut(buffer, |ptr, len, b| {
+            if b.format != wl_shm::Format::Xrgb8888
+                || b.offset < 0
+                || b.width != self.size.0 as i32
+                || b.height != self.size.1 as i32
+                || b.stride != b.width * 4
+                || (b.offset as usize).saturating_add(self.bytes.len()) > len
+            {
+                return false;
+            }
+            // Smithay maps the pool for this call. The checked region is disjoint from our private pixel copy.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    self.bytes.as_ptr(),
+                    ptr.add(b.offset as usize),
+                    self.bytes.len(),
+                )
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+}
+
+pub struct Access {
+    pub enabled: bool,
+    epoch: Arc<AtomicBool>,
+}
+impl Default for Access {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            epoch: Arc::new(AtomicBool::new(true)),
+        }
+    }
+}
+impl Access {
+    pub fn stop(&mut self) {
+        self.epoch.store(false, Ordering::Release);
+        *self = Self::default();
+    }
+}
+impl ServerState {
+    pub fn screenshot(&mut self, cmd: &str) -> Result<Image, String> {
+        let args = cmd.split_whitespace().collect::<Vec<_>>();
+        let rect = match args.as_slice() {
+            ["screenshot"] => Rect::from_size(self.desktop.size().into()),
+            ["screenshot", x, y, w, h] => {
+                let num = |s: &str| s.parse::<i32>().map_err(|_| "invalid capture coordinates");
+                let (w, h) = (num(w)?, num(h)?);
+                if w <= 0 || h <= 0 {
+                    return Err("expected positive capture dimensions".into());
+                }
+                Rect::new((num(x)?, num(y)?).into(), (w, h).into())
+            }
+            _ => return Err("expected screenshot [x y width height]".into()),
+        };
+        self.capture(rect)
+    }
+    fn capture(&mut self, rect: Rect) -> Result<Image, String> {
+        let (w, h) = self.desktop.size();
+        if self.shell.locked || self.shell.blank {
+            return Err("session locked".into());
+        }
+        if rect.size.w <= 0
+            || rect.size.h <= 0
+            || rect.loc.x < 0
+            || rect.loc.y < 0
+            || rect.loc.x.saturating_add(rect.size.w) > w
+            || rect.loc.y.saturating_add(rect.size.h) > h
+        {
+            return Err("capture outside desktop".into());
+        }
+        if Arc::strong_count(&self.access.epoch) > 4 {
+            return Err("capture busy".into());
+        }
+        let target = self
+            .renderer
+            .bind(&mut self.framebuffer)
+            .map_err(|e| e.to_string())?;
+        let image = self
+            .renderer
+            .copy_framebuffer(
+                &target,
+                smithay::utils::Rectangle::new(
+                    (rect.loc.x, rect.loc.y).into(),
+                    (rect.size.w, rect.size.h).into(),
+                ),
+                Fourcc::Argb8888,
+            )
+            .map_err(|e| e.to_string())?;
+        let bytes = self
+            .renderer
+            .map_texture(&image)
+            .map_err(|e| e.to_string())?
+            .to_vec();
+        if bytes.len() != rect.size.w as usize * rect.size.h as usize * 4 {
+            return Err("invalid image size".into());
+        }
+        Ok(Image {
+            size: (rect.size.w as u32, rect.size.h as u32),
+            bytes,
+            permission: self.access.epoch.clone(),
+        })
+    }
+}
+
+pub struct Request {
+    area: Option<Rect>,
+    used: AtomicBool,
+    valid: Arc<AtomicBool>,
+}
+impl GlobalDispatch<Manager, ()> for ServerState {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        id: New<Manager>,
+        _: &(),
+        init: &mut DataInit<'_, Self>,
+    ) {
+        init.init(id, ());
+    }
+    fn can_view(client: Client, _: &()) -> bool {
+        client
+            .get_data::<ClientState>()
+            .is_some_and(|data| data.portal.load(Ordering::Acquire))
+    }
+}
+impl Dispatch<Manager, ()> for ServerState {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        _: &Manager,
+        request: manager::Request,
+        _: &(),
+        _: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        let (id, output, local) = match request {
+            manager::Request::CaptureOutput { frame, output, .. } => {
+                (frame, output, Rect::from_size(OUTPUT_SIZE.into()))
+            }
+            manager::Request::CaptureOutputRegion {
+                frame,
+                output,
+                x,
+                y,
+                width,
+                height,
+                ..
+            } => (
+                frame,
+                output,
+                Rect::new((x, y).into(), (width.max(0), height.max(0)).into()),
+            ),
+            _ => return,
+        };
+        let area = state
+            .bound_outputs
+            .iter()
+            .find(|(_, o)| o == &output)
+            .and_then(|(i, _)| {
+                if !state.access.enabled || state.shell.locked || local.is_empty() {
+                    return None;
+                }
+                let x = local.loc.x.max(0);
+                let y = local.loc.y.max(0);
+                let right = local.loc.x.saturating_add(local.size.w).min(OUTPUT_SIZE.0);
+                let bottom = local.loc.y.saturating_add(local.size.h).min(OUTPUT_SIZE.1);
+                if right <= x || bottom <= y {
+                    return None;
+                }
+                let (ox, oy) = state.desktop.origin(*i);
+                Some(Rect::new(
+                    (ox + x, oy + y).into(),
+                    (right - x, bottom - y).into(),
+                ))
+            });
+        let frame = init.init(
+            id,
+            Request {
+                area,
+                used: AtomicBool::new(false),
+                valid: state.access.epoch.clone(),
+            },
+        );
+        let Some(rect) = area else {
+            frame.failed();
+            return;
+        };
+        frame.buffer(
+            wl_shm::Format::Xrgb8888,
+            rect.size.w as u32,
+            rect.size.h as u32,
+            rect.size.w as u32 * 4,
+        );
+        if frame.version() >= 3 {
+            frame.buffer_done()
+        }
+    }
+}
+impl Dispatch<Frame, Request> for ServerState {
+    fn request(
+        state: &mut Self,
+        _: &Client,
+        frame: &Frame,
+        request: frame::Request,
+        data: &Request,
+        _: &DisplayHandle,
+        _: &mut DataInit<'_, Self>,
+    ) {
+        let (buffer, damage) = match request {
+            frame::Request::Copy { buffer } => (buffer, false),
+            frame::Request::CopyWithDamage { buffer } => (buffer, true),
+            _ => return,
+        };
+        let Some(rect) = data.area else { return };
+        if data.used.swap(true, Ordering::Relaxed) {
+            frame.post_error(frame::Error::AlreadyUsed, "frame already copied");
+            return;
+        }
+        if !data.valid.load(Ordering::Acquire)
+            || !state.access.enabled
+            || !state.capture(rect).is_ok_and(|image| image.copy(&buffer))
+        {
+            frame.failed();
+            return;
+        }
+        frame.flags(frame::Flags::empty());
+        if damage {
+            frame.damage(0, 0, rect.size.w as u32, rect.size.h as u32)
+        }
+        let now = state.started.elapsed();
+        frame.ready(
+            (now.as_secs() >> 32) as u32,
+            now.as_secs() as u32,
+            now.subsec_nanos(),
+        );
+    }
+}

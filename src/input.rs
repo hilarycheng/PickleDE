@@ -30,31 +30,24 @@ impl ServerState {
             };
             root = parent;
         }
-        self.tiles
+        self.shell
+            .views
             .iter()
-            .map(|tile| &tile.toplevel)
-            .find(|toplevel| {
-                toplevel.wl_surface() == &root && toplevel.alive() && toplevel.ensure_configured()
-            })
-            .map(|_| root)
+            .any(|v| v.surface == root)
+            .then_some(root)
     }
 
     fn surface_under(
         &self,
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        self.tiles.iter().rev().find_map(|tile| {
+        self.shell.views.iter().rev().find_map(|tile| {
             if !tile.rect.to_f64().contains(location) {
                 return None;
             }
-            self.mapped_root(tile.toplevel.wl_surface())?;
-            under_from_surface_tree(
-                tile.toplevel.wl_surface(),
-                location,
-                tile.origin,
-                WindowSurfaceType::ALL,
-            )
-            .map(|(surface, origin)| (surface, origin.to_f64()))
+            self.mapped_root(&tile.surface)?;
+            under_from_surface_tree(&tile.surface, location, tile.origin, WindowSurfaceType::ALL)
+                .map(|(surface, origin)| (surface, origin.to_f64()))
         })
     }
 
@@ -110,6 +103,10 @@ impl ServerState {
     // Native input and headless tests share this routing path.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn keyboard_key(&mut self, key: Keycode, state: KeyState, time: u32) {
+        self.activity();
+        if self.shell.locked && self.keyboard.is_grabbed() {
+            self.keyboard.clone().unset_grab(self)
+        }
         let action = self.keyboard.clone().input(
             self,
             key,
@@ -123,7 +120,7 @@ impl ServerState {
                     }
                     return FilterResult::Intercept(None);
                 }
-                if state == KeyState::Pressed {
+                if state == KeyState::Pressed && !data.shell.locked {
                     if let Some(cmd) = data.shortcut(mods, sym) {
                         data.intercepted.push(key);
                         return FilterResult::Intercept(Some(cmd));
@@ -160,7 +157,7 @@ impl ServerState {
         let serial = SERIAL_COUNTER.next_serial();
         let was_grabbed = pointer.is_grabbed();
         if state == ButtonState::Pressed {
-            if !was_grabbed {
+            if !was_grabbed && !self.shell.locked && self.shell.exclusive().is_none() {
                 if let Some(&(id, _, _)) = self
                     .headers
                     .iter()
@@ -177,6 +174,7 @@ impl ServerState {
             let focus = pointer
                 .current_focus()
                 .and_then(|surface| self.mapped_root(&surface));
+            let focus = self.shell.exclusive().or(focus);
             if let Some((id, _)) = self
                 .windows
                 .iter()

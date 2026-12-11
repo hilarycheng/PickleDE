@@ -16,6 +16,8 @@ use std::{
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub idle_lock: u64,
+    pub idle_blank: u64,
     pub rules: Vec<crate::placement::Rule>,
     pub regions: BTreeMap<String, [i32; 4]>,
     pub bindings: BTreeMap<String, String>,
@@ -73,6 +75,7 @@ pub fn argv(text: &str) -> Result<Vec<String>, String> {
 fn valid(text: &str) -> Result<(), String> {
     let words: Vec<_> = text.split_whitespace().collect();
     match words.as_slice() {
+        ["share", "start" | "stop"] => {}
         ["lock", "workspace" | "output"] | ["lock", "region", _] | ["unlock"] => {}
         ["launch", ..] => {
             let (params, exe) = text
@@ -84,7 +87,7 @@ fn valid(text: &str) -> Result<(), String> {
             }
             argv(exe)?;
         }
-        ["reload" | "disabled"] => {}
+        ["reload" | "disabled" | "lock-session"] => {}
         ["workspace", n] | ["move", "workspace", n] => {
             number(n, 10)?;
         }
@@ -203,6 +206,14 @@ impl ServerState {
     }
 
     pub fn reap(&mut self) {
+        if let Some(child) = self.shell.locker.as_mut() {
+            if let Ok(Some(status)) = child.try_wait() {
+                self.shell.locker = None;
+                if !status.success() {
+                    eprintln!("locker exited: {status}")
+                }
+            }
+        }
         self.children
             .retain_mut(|c| matches!(c.try_wait(), Ok(None)));
         self.placement

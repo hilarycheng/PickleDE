@@ -5,6 +5,7 @@ mod capture;
 mod clipboard;
 mod config;
 mod desktop;
+mod host;
 mod input;
 mod input_grab;
 mod ipc;
@@ -19,7 +20,6 @@ mod space;
 mod tree;
 mod x11;
 
-#[cfg(all(feature = "native-drm", target_os = "linux"))]
 use smithay::backend::renderer::ExportMem;
 
 use calloop::{
@@ -95,6 +95,7 @@ struct ServerState {
     last_snapshot: Option<Arc<String>>,
     handle: DisplayHandle,
     native: bool,
+    host: Option<host::Host>,
     globals: Vec<smithay::reexports::wayland_server::backend::GlobalId>,
     bound_outputs: Vec<(usize, wl_output::WlOutput)>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
@@ -151,6 +152,7 @@ impl ServerState {
             last_snapshot: None,
             handle: display.clone(),
             native: false,
+            host: None,
             globals: Vec::new(),
             bound_outputs: Vec::new(),
             headers: Vec::new(),
@@ -223,6 +225,18 @@ impl ServerState {
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, &damage)?;
         let sync = frame.finish()?;
         self.renderer.wait(&sync)?;
+        if let Some(host) = &mut self.host {
+            if host.ready() {
+                let mapping = self.renderer.copy_framebuffer(
+                    &target,
+                    Rectangle::from_size(screen_size.into()),
+                    Fourcc::Argb8888,
+                )?;
+                host.present(screen_size, self.renderer.map_texture(&mapping)?)?;
+            } else {
+                host.deferred = true;
+            }
+        }
         #[cfg(all(feature = "native-drm", target_os = "linux"))]
         if let Some(output) = self.native_output.as_mut() {
             let mapping = self.renderer.copy_framebuffer(
@@ -233,7 +247,9 @@ impl ServerState {
             output.present(self.renderer.map_texture(&mapping)?)?;
         }
         self.repaint = false;
-        if let Some(confirmation) = self.shell.pending.take() {
+        if self.host.as_ref().is_none_or(|host| !host.deferred)
+            && let Some(confirmation) = self.shell.pending.take()
+        {
             confirmation.lock()
         }
 
@@ -458,7 +474,7 @@ impl Dispatch<wl_output::WlOutput, ()> for ServerState {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    const USAGE: &str = "usage: picklede [--serve [--config PATH] [--drm-lease-stdin] [--keyboard-fd FD] [--pointer-fd FD] | --ctl COMMAND ...]";
+    const USAGE: &str = "usage: picklede [--serve [--config PATH] [--nested] [--drm-lease-stdin] [--keyboard-fd FD] [--pointer-fd FD] | --ctl COMMAND ...]";
     let serve = match args.next() {
         None => false,
         Some(arg) if arg == "--serve" => true,
@@ -471,11 +487,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err(USAGE.into()),
     };
     let mut native = false;
+    let mut nested = false;
     let mut config_path = None;
     let mut keyboard_fd = None;
     let mut pointer_fd = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
+            Some("--nested") if !nested => nested = true,
             Some("--drm-lease-stdin") if !native => native = true,
             Some("--config") if config_path.is_none() => {
                 config_path = Some(std::path::PathBuf::from(args.next().ok_or(USAGE)?))
@@ -504,7 +522,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let display = Display::<ServerState>::new()?;
     if serve {
-        run_server(display, native, keyboard_fd, pointer_fd, config_path)?;
+        if nested && (native || keyboard_fd.is_some() || pointer_fd.is_some()) {
+            return Err("--nested uses the host display and seat".into());
+        }
+        run_server(
+            display,
+            native,
+            keyboard_fd,
+            pointer_fd,
+            config_path,
+            nested,
+        )?;
     } else {
         println!("PickleDE foundation");
     }
@@ -517,6 +545,7 @@ fn run_server(
     keyboard_fd: Option<i32>,
     pointer_fd: Option<i32>,
     config_path: Option<std::path::PathBuf>,
+    nested: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP])?;
     let children = Signals::new(&[Signal::SIGCHLD])?;
@@ -563,6 +592,10 @@ fn run_server(
     state.outputs(1, false)?;
     let mut event_loop = EventLoop::<(Display<ServerState>, ServerState)>::try_new()?;
     let handle = event_loop.handle();
+    if nested {
+        state.host = Some(host::attach(&handle, event_loop.get_signal())?);
+        state.repaint = true;
+    }
 
     let socket = ListeningSocket::bind_auto("picklede", 0..32)?;
     let socket_name = socket.socket_name().unwrap().to_owned();

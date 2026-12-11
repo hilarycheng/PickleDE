@@ -258,3 +258,11 @@ On disconnection PickleDE removes the legacy windows. Restart the session to rec
 The headless suite requires Xwayland and uses shared memory with GLX disabled.
 The tests exercise a Steam-style launcher, transient dialog and game identifier with synthetic clients.
 They do not run Steam or verify accelerated games.
+
+## Nested presentation
+
+`picklede --serve --nested` uses the parent Wayland seat and presents a fullscreen surface through the viewporter protocol.
+The parent supplies pointer coordinates, scrolling, button events and keyboard keys.
+The compositor scales its virtual desktop to the host window and holds at most two presentation buffers.
+Closing the parent window stops this instance. Nested mode excludes inherited device descriptors.
+Use a dedicated host for a login session. A nested window cannot secure or lock a general-purpose parent desktop.

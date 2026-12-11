@@ -758,3 +758,61 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
     assert!(!Path::new(&format!("/tmp/.X11-unix/X{}", &name[1..])).exists());
     assert!(!Path::new(&format!("/tmp/.X{}-lock", &name[1..])).exists());
 }
+
+#[test]
+fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = dir.path();
+    let mut parent = Server::start(Some(runtime));
+    let _connection = parent.connect(&runtime.join("picklede-0"));
+    let mut child = Server(
+        Command::new(env!("CARGO_BIN_EXE_picklede"))
+            .args(["--serve", "--nested"])
+            .env("XDG_RUNTIME_DIR", runtime)
+            .env("XDG_CONFIG_HOME", runtime)
+            .env("WAYLAND_DISPLAY", "picklede-0")
+            .env_remove("WAYLAND_SOCKET")
+            .env_remove("DISPLAY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let mut c = xdg_client::XdgClient::new(child.connect(&runtime.join("picklede-1")));
+    c.discover_globals();
+    c.roundtrip(|| {});
+    let surface = c.create_surface();
+    let (shell, _role) = c.create_toplevel(&surface);
+    surface.commit();
+    c.roundtrip(|| {});
+    shell.ack_configure(c.configure_serials()[0]);
+    for color in [0xff882233, 0xff115533, 0xff33aa77] {
+        let buffer = c.create_solid_buffer((8, 8), color);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage(0, 0, 8, 8);
+        surface.commit();
+        c.roundtrip(|| {});
+        let until = Instant::now() + TIMEOUT;
+        loop {
+            let out = ctl(runtime, &["screenshot", "1", "1", "1", "1"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let mut reader = png::Decoder::new(std::io::Cursor::new(out.stdout))
+                .read_info()
+                .unwrap();
+            let mut pixel = [0; 3];
+            reader.next_frame(&mut pixel).unwrap();
+            if pixel == color.to_be_bytes()[1..] {
+                break;
+            }
+            assert!(Instant::now() < until, "parent pixel: {pixel:?}");
+            thread::sleep(Duration::from_millis(40));
+        }
+    }
+    assert!(ctl(runtime, &["close"]).output().unwrap().status.success());
+    assert!(child.wait().success());
+    assert!(!runtime.join("picklede-1").exists());
+    kill_process(Pid::from_child(&parent.0), Signal::TERM).unwrap();
+    assert!(parent.wait().success());
+}

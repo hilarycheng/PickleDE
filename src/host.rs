@@ -1,0 +1,416 @@
+//! Fullscreen presentation on a dedicated Wayland seat provider.
+use crate::{OUTPUT_SIZE, ServerState};
+use calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic};
+use smithay::{
+    backend::input::{Axis, ButtonState, KeyState},
+    input::{keyboard::Keycode, pointer::AxisFrame},
+    reexports::wayland_server::Display,
+};
+use std::{
+    fs::File,
+    io,
+    os::{fd::AsFd, unix::fs::FileExt},
+};
+use wayland_client::{
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
+    },
+};
+use wayland_protocols::{
+    wp::viewporter::client::{wp_viewport, wp_viewporter},
+    xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+};
+
+enum Input {
+    Key(u32, KeyState, u32),
+    Leave,
+    Motion(f64, f64, u32),
+    Button(u32, ButtonState, u32),
+    Scroll(Axis, f64, u32),
+}
+
+struct Events {
+    configured: bool,
+    resized: bool,
+    closed: bool,
+    size: (i32, i32),
+    busy: [bool; 2],
+    input: Vec<Input>,
+    cursor: wl_surface::WlSurface,
+    arrow: wl_buffer::WlBuffer,
+    pointer: Option<wl_pointer::WlPointer>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+}
+
+struct Buffer {
+    file: File,
+    buffer: wl_buffer::WlBuffer,
+    size: (i32, i32),
+}
+
+pub struct Host {
+    queue: EventQueue<Events>,
+    events: Events,
+    surface: wl_surface::WlSurface,
+    viewport: wp_viewport::WpViewport,
+    shm: wl_shm::WlShm,
+    buffers: [Option<Buffer>; 2],
+    pub deferred: bool,
+}
+
+fn buffer(
+    shm: &wl_shm::WlShm,
+    q: &QueueHandle<Events>,
+    size: (i32, i32),
+    index: usize,
+) -> io::Result<Buffer> {
+    let (w, h) = size;
+    let file = tempfile::tempfile()?;
+    file.set_len((w * h * 4) as u64)?;
+    let pool = shm.create_pool(file.as_fd(), w * h * 4, q, ());
+    let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, q, index);
+    pool.destroy();
+    Ok(Buffer { file, buffer, size })
+}
+
+impl Host {
+    pub fn ready(&self) -> bool {
+        self.events.configured && self.events.busy.contains(&false)
+    }
+
+    pub fn present(&mut self, size: (i32, i32), bytes: &[u8]) -> io::Result<()> {
+        let i = self.events.busy.iter().position(|busy| !busy).unwrap();
+        let slot = &mut self.buffers[i];
+        if slot.as_ref().is_none_or(|b| b.size != size) {
+            if let Some(old) = slot.take() {
+                old.buffer.destroy();
+            }
+            *slot = Some(buffer(&self.shm, &self.queue.handle(), size, i)?);
+        }
+        let b = slot.as_ref().unwrap();
+        b.file.write_all_at(bytes, 0)?;
+        let (w, h) = self.events.size;
+        self.viewport.set_destination(w, h);
+        self.surface.attach(Some(&b.buffer), 0, 0);
+        self.surface.damage(0, 0, w, h);
+        self.surface.commit();
+        self.events.busy[i] = true;
+        self.deferred = false;
+        self.queue.flush().map_err(io::Error::other)
+    }
+}
+
+pub fn attach(
+    handle: &LoopHandle<'static, (Display<ServerState>, ServerState)>,
+    stop: LoopSignal,
+) -> Result<Host, Box<dyn std::error::Error>> {
+    let connection = Connection::connect_to_env()?;
+    let (globals, queue) = registry_queue_init::<Events>(&connection)?;
+    let q = queue.handle();
+    let compositor: wl_compositor::WlCompositor = globals.bind(&q, 1..=4, ())?;
+    let shm: wl_shm::WlShm = globals.bind(&q, 1..=1, ())?;
+    let wm: xdg_wm_base::XdgWmBase = globals.bind(&q, 1..=3, ())?;
+    let _: wl_seat::WlSeat = globals.bind(&q, 3..=5, ())?;
+    let viewporter: wp_viewporter::WpViewporter = globals.bind(&q, 1..=1, ())?;
+    let surface = compositor.create_surface(&q, ());
+    let viewport = viewporter.get_viewport(&surface, &q, ());
+    let shell = wm.get_xdg_surface(&surface, &q, ());
+    let role = shell.get_toplevel(&q, ());
+    role.set_title("PickleDE".into());
+    role.set_app_id("org.picklede.Session".into());
+    role.set_fullscreen(None);
+    surface.commit();
+    let cursor = compositor.create_surface(&q, ());
+    let arrow = buffer(&shm, &q, (16, 22), 2)?;
+    let mut pixels = [0u8; 16 * 22 * 4];
+    for y in 0..20 {
+        for x in 0..=y.min(30 - y) / 2 {
+            let i = (y * 16 + x) * 4;
+            let color: u32 = if x == 0 || x == y.min(30 - y) / 2 || y == 19 {
+                0xff101010
+            } else {
+                0xffffffff
+            };
+            pixels[i..i + 4].copy_from_slice(&color.to_ne_bytes());
+        }
+    }
+    arrow.file.write_all_at(&pixels, 0)?;
+    queue.flush()?;
+    let events = Events {
+        configured: false,
+        resized: false,
+        closed: false,
+        size: OUTPUT_SIZE,
+        busy: [false; 2],
+        input: vec![],
+        cursor,
+        arrow: arrow.buffer,
+        pointer: None,
+        keyboard: None,
+    };
+    handle.insert_source(
+        Generic::new(
+            queue.as_fd().try_clone_to_owned()?,
+            Interest::READ,
+            Mode::Level,
+        ),
+        move |_, _, (display, state)| {
+            let host = state.host.as_mut().unwrap();
+            if let Some(guard) = host.queue.prepare_read() {
+                guard.read().map_err(io::Error::other)?;
+            }
+            host.queue
+                .dispatch_pending(&mut host.events)
+                .map_err(io::Error::other)?;
+            host.queue.flush().map_err(io::Error::other)?;
+            if host.events.closed {
+                stop.stop();
+                return Ok(PostAction::Remove);
+            }
+            state.repaint |= host.events.resized || (host.deferred && host.ready());
+            host.events.resized = false;
+            let (w, h) = host.events.size;
+            for event in std::mem::take(&mut host.events.input) {
+                state.activity();
+                match event {
+                    Input::Key(key, s, t) => state.keyboard_key(Keycode::from(key + 8), s, t),
+                    Input::Leave => {
+                        let t = state.started.elapsed().as_millis() as u32;
+                        for key in state.keyboard.pressed_keys() {
+                            state.keyboard_key(key, KeyState::Released, t)
+                        }
+                        for button in state.pressed_buttons.clone() {
+                            state.pointer_button(button, ButtonState::Released, t)
+                        }
+                    }
+                    Input::Motion(x, y, t) => {
+                        let (dw, dh) = state.desktop.size();
+                        state.pointer_motion(
+                            (x * dw as f64 / w as f64, y * dh as f64 / h as f64).into(),
+                            t,
+                        )
+                    }
+                    Input::Button(b, s, t) => state.pointer_button(b, s, t),
+                    Input::Scroll(axis, value, t) => {
+                        let pointer = state.pointer.clone();
+                        pointer.axis(state, AxisFrame::new(t).value(axis, value));
+                        pointer.frame(state);
+                    }
+                }
+            }
+            state.render_if_needed().map_err(io::Error::other)?;
+            display.flush_clients()?;
+            Ok(PostAction::Continue)
+        },
+    )?;
+    Ok(Host {
+        queue,
+        events,
+        surface,
+        viewport,
+        shm,
+        buffers: [None, None],
+        deferred: true,
+    })
+}
+
+delegate_noop!(Events: ignore wl_compositor::WlCompositor);
+delegate_noop!(Events: ignore wl_shm::WlShm);
+delegate_noop!(Events: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(Events: ignore wl_surface::WlSurface);
+delegate_noop!(Events: ignore wp_viewporter::WpViewporter);
+delegate_noop!(Events: ignore wp_viewport::WpViewport);
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Events {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+impl Dispatch<wl_buffer::WlBuffer, usize> for Events {
+    fn event(
+        s: &mut Self,
+        _: &wl_buffer::WlBuffer,
+        _: wl_buffer::Event,
+        i: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if *i < 2 {
+            s.busy[*i] = false
+        }
+    }
+}
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Events {
+    fn event(
+        _: &mut Self,
+        wm: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm.pong(serial)
+        }
+    }
+}
+impl Dispatch<xdg_surface::XdgSurface, ()> for Events {
+    fn event(
+        s: &mut Self,
+        surface: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            surface.ack_configure(serial);
+            s.configured = true;
+            s.resized = true;
+        }
+    }
+}
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Events {
+    fn event(
+        s: &mut Self,
+        _: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            xdg_toplevel::Event::Configure { width, height, .. } if width > 0 && height > 0 => {
+                s.size = (width, height)
+            }
+            xdg_toplevel::Event::Close => s.closed = true,
+            _ => (),
+        }
+    }
+}
+impl Dispatch<wl_seat::WlSeat, ()> for Events {
+    fn event(
+        s: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        q: &QueueHandle<Self>,
+    ) {
+        let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(caps),
+        } = event
+        else {
+            return;
+        };
+        if caps.contains(wl_seat::Capability::Keyboard) {
+            s.keyboard.get_or_insert_with(|| seat.get_keyboard(q, ()));
+        } else if let Some(k) = s.keyboard.take() {
+            k.release();
+            s.input.push(Input::Leave)
+        }
+        if caps.contains(wl_seat::Capability::Pointer) {
+            s.pointer.get_or_insert_with(|| seat.get_pointer(q, ()));
+        } else if let Some(p) = s.pointer.take() {
+            p.release();
+            s.input.push(Input::Leave)
+        }
+    }
+}
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Events {
+    fn event(
+        s: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(k),
+                time,
+                ..
+            } if key <= 767 => s.input.push(Input::Key(
+                key,
+                if k == wl_keyboard::KeyState::Pressed {
+                    KeyState::Pressed
+                } else {
+                    KeyState::Released
+                },
+                time,
+            )),
+            wl_keyboard::Event::Leave { .. } => s.input.push(Input::Leave),
+            _ => (),
+        }
+    }
+}
+impl Dispatch<wl_pointer::WlPointer, ()> for Events {
+    fn event(
+        s: &mut Self,
+        p: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use wl_pointer::Event;
+        match event {
+            Event::Enter {
+                serial,
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                p.set_cursor(serial, Some(&s.cursor), 0, 0);
+                s.cursor.attach(Some(&s.arrow), 0, 0);
+                s.cursor.damage(0, 0, 16, 22);
+                s.cursor.commit();
+                s.input.push(Input::Motion(surface_x, surface_y, 0))
+            }
+            Event::Motion {
+                surface_x,
+                surface_y,
+                time,
+            } => s.input.push(Input::Motion(surface_x, surface_y, time)),
+            Event::Button {
+                button,
+                state: WEnum::Value(b),
+                time,
+                ..
+            } => s.input.push(Input::Button(
+                button,
+                if b == wl_pointer::ButtonState::Pressed {
+                    ButtonState::Pressed
+                } else {
+                    ButtonState::Released
+                },
+                time,
+            )),
+            Event::Axis {
+                axis: WEnum::Value(axis),
+                value,
+                time,
+            } => s.input.push(Input::Scroll(
+                if axis == wl_pointer::Axis::VerticalScroll {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                },
+                value,
+                time,
+            )),
+            _ => (),
+        }
+    }
+}

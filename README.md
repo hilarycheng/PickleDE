@@ -49,20 +49,28 @@ They also verify that buffers submitted before configure ACK never appear in the
 The `--serve` test verifies SHM submission, frame callbacks, buffer release, and clean socket shutdown.
 It also checks the virtual seat, keymap, and pointer focus announcement.
 Two real clients verify keyboard and pointer routing with simulated events, including implicit grabs and unmap cleanup.
+Tiling checks use one, two, and three real clients with configure sizes and exact framebuffer pixels.
+They cover geometry offsets, tile clipping, input coordinates, reflow, and a grab across window removal.
 It does not verify physical displays, input devices, or GPU buffers.
 
 ## Headless rendering
 
 `picklede --serve` keeps one 1280×720 CPU framebuffer with an opaque black background.
-Toplevels render at the origin, with newer windows above older windows.
+Mapped toplevels occupy equal-width columns in creation order; one window receives the entire output.
+Initial configure suggests the prospective tile size without reserving space for an unmapped client.
+Map, unmap, role destruction, and disconnect recalculate the layout and configure affected clients.
+Clients receive four tiled-edge states and redraw at the suggested size.
+Existing buffers remain unscaled and clipped to their tiles while clients respond.
+Window geometry offsets apply equally to rendering and pointer coordinates.
 Rendering runs after surface changes, without a continuous refresh loop.
-This foundation has no window placement controls or GPU rendering.
+Interactive splits, resizing controls, floating windows, and client size constraints remain outside this default layout.
+This foundation has no GPU rendering.
 Framebuffer readback runs inside the headless tests; the server does not expose a capture interface.
 
 ## Headless input
 
 The virtual seat provides keyboard and pointer capabilities.
-Pointer hit-testing follows mapped surface input regions in the existing stacking order.
+Pointer hit-testing follows mapped surface input regions within each tile.
 A pointer press sets keyboard focus; unmapping or destroying the focused window clears it.
 An implicit pointer grab keeps motion and release on the pressed window until release.
 Without the native-input feature and explicit FD options, only tests supply simulated raw input through internal methods.

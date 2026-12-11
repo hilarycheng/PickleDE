@@ -102,6 +102,7 @@ fn disconnected_client_releases_its_window_and_grab() {
     let mut second = Window::new(&mut display, &mut state, false);
     let first_surface = state.xdg_shell.toplevel_surfaces()[0].wl_surface().clone();
     let second_surface = state.xdg_shell.toplevel_surfaces()[1].wl_surface().clone();
+    state.pointer_motion((640.0, 0.0).into(), 0);
     state.pointer_button(LEFT, ButtonState::Pressed, 1);
     assert_eq!(state.keyboard.current_focus(), Some(second_surface.clone()));
     assert!(state.pointer.is_grabbed());
@@ -121,19 +122,19 @@ fn disconnected_client_releases_its_window_and_grab() {
     assert!(state.keyboard.current_focus().is_none());
     assert!(!state.pointer.is_grabbed());
     assert!(state.pressed_buttons.is_empty());
-    assert_eq!(
-        events,
-        [InputEvent::PointerEnter(first.surface.clone(), 0.0, 0.0)]
-    );
+    assert!(events.is_empty());
+    assert!(state.pointer.current_focus().is_none());
     assert_framebuffer(&mut state, true);
 
     // Releasing a button held by the disconnected client must not reach the survivor.
     state.pointer_button(LEFT, ButtonState::Released, 2);
     assert!(first.events(&mut display, &mut state).is_empty());
+    state.pointer_motion((0.0, 0.0).into(), 3);
     state.pointer_button(LEFT, ButtonState::Pressed, 3);
     state.pointer_button(LEFT, ButtonState::Released, 4);
     key_pair(&mut state, 30);
     let events = first.events(&mut display, &mut state);
+    assert!(events.contains(&InputEvent::PointerEnter(first.surface.clone(), 0.0, 0.0)));
     assert!(events.contains(&InputEvent::KeyboardEnter(first.surface.clone())));
     assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
     assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Released)));
@@ -172,6 +173,28 @@ fn input_routes_to_the_focused_client_and_clears_on_unmap() {
     first.events(&mut display, &mut state);
     second.events(&mut display, &mut state);
 
+    // The second buffer extends beyond its input region, leaving this point unfocused.
+    state.pointer_motion((642.0, 1.0).into(), 0);
+    assert!(state.pointer.current_focus().is_none());
+    click(&mut state);
+    assert!(state.keyboard.current_focus().is_none());
+    for events in [
+        first.events(&mut display, &mut state),
+        second.events(&mut display, &mut state),
+    ] {
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, InputEvent::Button(..)))
+        );
+    }
+    state.pointer_motion((640.25, 0.25).into(), 0);
+    assert_eq!(
+        second.events(&mut display, &mut state),
+        [InputEvent::PointerEnter(second.surface.clone(), 0.25, 0.25)]
+    );
+    assert!(first.events(&mut display, &mut state).is_empty());
+
     state.pointer_motion((2.0, 1.0).into(), 0);
     click(&mut state);
     let events = first.events(&mut display, &mut state);
@@ -194,7 +217,7 @@ fn input_routes_to_the_focused_client_and_clears_on_unmap() {
     );
     assert!(second.events(&mut display, &mut state).is_empty());
 
-    state.pointer_motion((0.25, 0.25).into(), 12);
+    state.pointer_motion((640.25, 0.25).into(), 12);
     click(&mut state);
     assert_eq!(
         first.events(&mut display, &mut state),
@@ -232,6 +255,7 @@ fn input_routes_to_the_focused_client_and_clears_on_unmap() {
     assert!(first.events(&mut display, &mut state).is_empty());
     assert!(second.events(&mut display, &mut state).is_empty());
 
+    state.pointer_motion((2.0, 1.0).into(), 13);
     click(&mut state);
     first.destroy(&mut display, &mut state);
     second.destroy(&mut display, &mut state);
@@ -252,10 +276,10 @@ fn pointer_grab_keeps_release_on_its_original_client() {
     assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
     second.events(&mut display, &mut state);
 
-    state.pointer_motion((0.25, 0.25).into(), 2);
+    state.pointer_motion((640.25, 0.25).into(), 2);
     assert_eq!(
         first.events(&mut display, &mut state),
-        [InputEvent::Motion(0.25, 0.25)]
+        [InputEvent::Motion(640.25, 0.25)]
     );
     assert!(second.events(&mut display, &mut state).is_empty());
     state.pointer_button(LEFT, ButtonState::Released, 3);
@@ -281,6 +305,7 @@ fn pointer_grab_keeps_release_on_its_original_client() {
     second.events(&mut display, &mut state);
     first.events(&mut display, &mut state);
     assert!(!state.pointer.is_grabbed());
+    state.pointer_motion((2.0, 1.0).into(), 5);
     state.pointer_button(RIGHT, ButtonState::Pressed, 5);
     assert!(
         first
@@ -357,7 +382,7 @@ fn native_records_route_through_headless_wayland_clients() {
     );
     send(
         &mut pointer,
-        &[(2, 0, -2), (2, 1, -1), (1, LEFT as u16, 0), (0, 0, 0)],
+        &[(2, 0, 638), (2, 1, -1), (1, LEFT as u16, 0), (0, 0, 0)],
         &mut state,
     );
     let routed: Vec<_> = first

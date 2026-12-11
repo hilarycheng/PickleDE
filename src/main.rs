@@ -1,6 +1,8 @@
 use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
 mod input;
+mod input_grab;
+mod layout;
 #[cfg(all(feature = "native-drm", target_os = "linux"))]
 mod native;
 #[cfg(all(feature = "native-input", target_os = "linux"))]
@@ -28,12 +30,10 @@ use smithay::{
             element::{
                 Kind,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
+                utils::CropRenderElement,
             },
             pixman::PixmanRenderer,
-            utils::{
-                RendererSurfaceStateUserData, draw_render_elements, on_commit_buffer_handler,
-                with_renderer_surface_state,
-            },
+            utils::{RendererSurfaceStateUserData, draw_render_elements, on_commit_buffer_handler},
         },
     },
     delegate_compositor, delegate_seat, delegate_shm, delegate_xdg_shell,
@@ -66,6 +66,7 @@ struct ServerState {
     keyboard: KeyboardHandle<Self>,
     pointer: PointerHandle<Self>,
     pressed_buttons: Vec<u32>,
+    tiles: Vec<layout::Tile>,
     shm: ShmState,
     renderer: PixmanRenderer,
     framebuffer: Image<'static, 'static>,
@@ -100,6 +101,7 @@ impl ServerState {
             keyboard,
             pointer,
             pressed_buttons: Vec::new(),
+            tiles: Vec::new(),
             shm: ShmState::new::<Self>(display, []),
             renderer,
             framebuffer,
@@ -117,30 +119,24 @@ impl ServerState {
             return Ok(());
         }
 
-        // This foundation places toplevels at the origin, newest above oldest.
-        let toplevels: Vec<_> = self
-            .xdg_shell
-            .toplevel_surfaces()
+        let layout_changed = self.update_tiles();
+        let elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<PixmanRenderer>>> = self
+            .tiles
             .iter()
             .rev()
-            .filter(|toplevel| {
-                with_renderer_surface_state(toplevel.wl_surface(), |state| state.buffer().is_some())
-                    .unwrap_or(false)
-                    && toplevel.ensure_configured()
-            })
-            .cloned()
-            .collect();
-        let elements: Vec<WaylandSurfaceRenderElement<PixmanRenderer>> = toplevels
-            .iter()
-            .flat_map(|toplevel| {
+            .flat_map(|tile| {
                 render_elements_from_surface_tree(
                     &mut self.renderer,
-                    toplevel.wl_surface(),
-                    (0, 0),
+                    tile.toplevel.wl_surface(),
+                    tile.origin.to_physical(1),
                     1.0,
                     1.0,
                     Kind::Unspecified,
                 )
+                .into_iter()
+                .filter_map(|element| {
+                    CropRenderElement::from_element(element, 1.0, tile.rect.to_physical(1))
+                })
             })
             .collect();
         let damage = [Rectangle::from_size(OUTPUT_SIZE.into())];
@@ -170,9 +166,9 @@ impl ServerState {
                 .get::<RendererSurfaceStateUserData>()
                 .is_some_and(|state| state.lock().unwrap().view().is_some())
         };
-        for toplevel in toplevels {
+        for tile in &self.tiles {
             with_surface_tree_downward(
-                toplevel.wl_surface(),
+                tile.toplevel.wl_surface(),
                 (),
                 |_, states, _| {
                     if is_mapped(states) {
@@ -198,7 +194,7 @@ impl ServerState {
                 |_, _, _| true,
             );
         }
-        self.refresh_input_focus();
+        self.refresh_input_focus(layout_changed);
         Ok(())
     }
 }
@@ -249,7 +245,7 @@ impl CompositorHandler for ServerState {
             .find(|toplevel| toplevel.wl_surface() == surface)
         {
             if !toplevel.is_initial_configure_sent() {
-                toplevel.send_configure();
+                self.configure_new_toplevel(toplevel);
             }
         }
     }
@@ -507,9 +503,13 @@ mod xdg_client;
 mod input_tests;
 
 #[cfg(test)]
+mod layout_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use smithay::backend::renderer::ExportMem;
+    use smithay::backend::renderer::utils::with_renderer_surface_state;
     use smithay::wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData};
     use std::os::unix::net::UnixStream;
     use wayland_client::Connection;

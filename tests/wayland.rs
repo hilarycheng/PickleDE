@@ -211,7 +211,7 @@ fn assert_virtual_output(state: &SyncState) {
 
 #[test]
 fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
-    use xdg_client::{InputEvent, WINDOW_SIZE, XdgClient};
+    use xdg_client::{InputEvent, XdgClient};
 
     for signal in [Signal::TERM, Signal::INT, Signal::HUP] {
         let runtime = tempfile::Builder::new()
@@ -224,7 +224,7 @@ fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
         let socket = runtime.path().join("picklede-0");
 
         let mut windows = Vec::new();
-        for _ in 0..2 {
+        for index in 0..2 {
             let connection = server.connect(&socket);
             assert_virtual_output(&sync(&connection));
             let mut client = XdgClient::new(connection.clone());
@@ -237,22 +237,27 @@ fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
             let (shell, role) = client.create_toplevel(&surface);
             surface.commit();
             client.roundtrip(|| {});
+            let size = (1280 / (index + 1), 720);
+            assert_eq!(client.latest_size(), size);
+            assert_eq!(client.toplevel_states().len(), 4);
             shell.ack_configure(client.configure_serials()[0]);
-            let buffer = client.create_buffer();
+            let buffer = client.create_solid_buffer(size, 0xff00ff00);
             surface.attach(Some(&buffer), 0, 0);
-            surface.damage_buffer(0, 0, WINDOW_SIZE.0, WINDOW_SIZE.1);
+            surface.damage_buffer(0, 0, size.0, size.1);
             client.request_frame(&surface);
             surface.commit();
             client.roundtrip(|| {});
             assert_eq!(client.frames(), 1);
             windows.push((connection, client, surface, shell, role, buffer));
         }
-        let second = windows.pop().unwrap();
-        let (connection, mut client, surface, _shell, _role, _buffer) = windows.pop().unwrap();
+        let mut first = windows.remove(0);
+        first.1.roundtrip(|| {});
+        assert_eq!(first.1.latest_size(), (640, 720));
+        let (connection, mut client, surface, shell, _role, _buffer) = windows.pop().unwrap();
         client.roundtrip(|| {});
         client.take_input_events();
-        second.1.disconnect();
-        drop(second);
+        first.1.disconnect();
+        drop(first);
         let deadline = Instant::now() + TIMEOUT;
         loop {
             client.roundtrip(|| {});
@@ -268,6 +273,11 @@ fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
             );
             thread::sleep(Duration::from_millis(10));
         }
+        assert_eq!(client.latest_size(), (1280, 720));
+        shell.ack_configure(*client.configure_serials().last().unwrap());
+        let resized_buffer = client.create_solid_buffer((1280, 720), 0xff00ff00);
+        surface.attach(Some(&resized_buffer), 0, 0);
+        surface.damage_buffer(0, 0, 1280, 720);
         client.request_frame(&surface);
         surface.commit();
         client.roundtrip(|| {});

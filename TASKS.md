@@ -39,7 +39,7 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 ## 2. Window layouts
 
-- [ ] Tile new windows with sensible defaults.
+- [x] Tile new windows with sensible defaults.
 - [ ] Add horizontal splits.
 - [ ] Add vertical splits.
 - [ ] Support nested splits.

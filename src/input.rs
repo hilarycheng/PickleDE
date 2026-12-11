@@ -6,7 +6,7 @@ use smithay::{
     desktop::{WindowSurfaceType, utils::under_from_surface_tree},
     input::{
         keyboard::{FilterResult, Keycode},
-        pointer::{ButtonEvent, MotionEvent},
+        pointer::{ButtonEvent, Focus, MotionEvent},
     },
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Point, SERIAL_COUNTER},
@@ -43,23 +43,22 @@ impl ServerState {
         &self,
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        self.xdg_shell
-            .toplevel_surfaces()
-            .iter()
-            .rev()
-            .find_map(|toplevel| {
-                self.mapped_root(toplevel.wl_surface())?;
-                under_from_surface_tree(
-                    toplevel.wl_surface(),
-                    location,
-                    (0, 0),
-                    WindowSurfaceType::ALL,
-                )
-                .map(|(surface, origin)| (surface, origin.to_f64()))
-            })
+        self.tiles.iter().rev().find_map(|tile| {
+            if !tile.rect.to_f64().contains(location) {
+                return None;
+            }
+            self.mapped_root(tile.toplevel.wl_surface())?;
+            under_from_surface_tree(
+                tile.toplevel.wl_surface(),
+                location,
+                tile.origin,
+                WindowSurfaceType::ALL,
+            )
+            .map(|(surface, origin)| (surface, origin.to_f64()))
+        })
     }
 
-    pub(super) fn refresh_input_focus(&mut self) {
+    pub(super) fn refresh_input_focus(&mut self, layout_changed: bool) {
         let keyboard = self.keyboard.clone();
         if keyboard
             .current_focus()
@@ -99,8 +98,10 @@ impl ServerState {
             pointer.frame(self);
         }
         let location = pointer.current_location();
-        if !pointer.is_grabbed()
-            && pointer.current_focus() != self.surface_under(location).map(|(surface, _)| surface)
+        if layout_changed
+            || (!pointer.is_grabbed()
+                && pointer.current_focus()
+                    != self.surface_under(location).map(|(surface, _)| surface))
         {
             self.pointer_motion(location, time);
         }
@@ -138,6 +139,7 @@ impl ServerState {
     pub(super) fn pointer_button(&mut self, button: u32, state: ButtonState, time: u32) {
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
+        let was_grabbed = pointer.is_grabbed();
         if state == ButtonState::Pressed {
             if self.pressed_buttons.contains(&button) {
                 return;
@@ -162,6 +164,16 @@ impl ServerState {
                 time,
             },
         );
+        if state == ButtonState::Pressed && !was_grabbed {
+            if let Some(start) = pointer.grab_start_data() {
+                pointer.set_grab(
+                    self,
+                    crate::input_grab::TilingGrab::new(start),
+                    serial,
+                    Focus::Keep,
+                );
+            }
+        }
         pointer.frame(self);
         if state == ButtonState::Released {
             self.pointer_motion(pointer.current_location(), time);

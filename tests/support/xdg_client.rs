@@ -46,6 +46,8 @@ struct State {
     input_events: Vec<InputEvent>,
     configure_serials: Vec<u32>,
     toplevel_configures: usize,
+    toplevel_sizes: Vec<(i32, i32)>,
+    toplevel_states: Vec<u32>,
     requested_frames: usize,
     frames: usize,
     released_buffers: usize,
@@ -110,6 +112,18 @@ impl XdgClient {
         self.state.toplevel_configures
     }
 
+    pub fn latest_size(&self) -> (i32, i32) {
+        *self
+            .state
+            .toplevel_sizes
+            .last()
+            .expect("missing toplevel configure")
+    }
+
+    pub fn toplevel_states(&self) -> &[u32] {
+        &self.state.toplevel_states
+    }
+
     pub fn input_ready(&self) -> bool {
         self.state.seat.is_some()
             && self.state.seat_capabilities.is_some_and(|capabilities| {
@@ -137,22 +151,32 @@ impl XdgClient {
     }
 
     pub fn create_buffer(&self) -> wl_buffer::WlBuffer {
+        self.create_pixels_buffer(WINDOW_SIZE, &WINDOW_PIXELS)
+    }
+
+    pub fn create_solid_buffer(&self, size: (i32, i32), pixel: u32) -> wl_buffer::WlBuffer {
+        self.create_pixels_buffer(size, &vec![pixel; (size.0 * size.1) as usize])
+    }
+
+    fn create_pixels_buffer(&self, size: (i32, i32), pixels: &[u32]) -> wl_buffer::WlBuffer {
         let mut file = tempfile::tempfile().unwrap();
-        for pixel in WINDOW_PIXELS {
-            file.write_all(&pixel.to_ne_bytes()).unwrap();
-        }
+        let bytes: Vec<_> = pixels
+            .iter()
+            .flat_map(|pixel| pixel.to_ne_bytes())
+            .collect();
+        file.write_all(&bytes).unwrap();
         let queue = self.queue.handle();
         let pool = self
             .state
             .shm
             .as_ref()
             .expect("missing wl_shm")
-            .create_pool(file.as_fd(), (WINDOW_PIXELS.len() * 4) as i32, &queue, ());
+            .create_pool(file.as_fd(), bytes.len() as i32, &queue, ());
         let buffer = pool.create_buffer(
             0,
-            WINDOW_SIZE.0,
-            WINDOW_SIZE.1,
-            WINDOW_SIZE.0 * 4,
+            size.0,
+            size.1,
+            size.0 * 4,
             wl_shm::Format::Argb8888,
             &queue,
             (),
@@ -419,8 +443,18 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_toplevel::Event::Configure { .. } = event {
+        if let xdg_toplevel::Event::Configure {
+            width,
+            height,
+            states,
+        } = event
+        {
             state.toplevel_configures += 1;
+            state.toplevel_sizes.push((width, height));
+            state.toplevel_states = states
+                .chunks_exact(4)
+                .map(|word| u32::from_ne_bytes(word.try_into().unwrap()))
+                .collect();
         }
     }
 }

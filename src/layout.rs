@@ -103,25 +103,50 @@ impl ServerState {
             if let Some(ws) = self.desktop.locate(*id) {
                 self.desktop.spaces[ws].remove(*id);
             }
+            self.placement.members.remove(id);
             false
         });
         for surface in mapped {
             if !self.windows.iter().any(|(_, old)| old == &surface) {
                 let id = self.next_id;
                 self.next_id += 1;
+                self.place(id, &surface);
                 self.windows.push((id, surface));
-                self.desktop.current_mut().insert(id);
             }
         }
+        self.placement.prune();
         let scene = self.desktop.scene();
         self.headers = scene.headers;
         let tiles: Vec<_> = scene
             .windows
             .into_iter()
-            .filter_map(|(id, rect)| {
+            .filter_map(|(id, mut rect)| {
                 let (_, toplevel) = self.windows.iter().find(|(i, _)| *i == id)?;
                 let space = &self.desktop.spaces[self.desktop.locate(id)?];
                 let fullscreen = space.fullscreen == Some(id);
+                if let Some(mut bound) = self.placement.group(id).and_then(|group| group.region) {
+                    let ws = self.desktop.locate(id)?;
+                    let offset =
+                        smithay::utils::Point::from(self.desktop.origin(self.desktop.assigned[ws]));
+                    bound.loc += offset;
+                    rect = if fullscreen {
+                        bound
+                    } else if space.floating(id) {
+                        crate::space::fit(rect, bound)
+                    } else {
+                        let local = rect.loc - offset;
+                        let (x, y) = (
+                            local.x * bound.size.w / OUTPUT_SIZE.0,
+                            local.y * bound.size.h / OUTPUT_SIZE.1,
+                        );
+                        let right = (local.x + rect.size.w) * bound.size.w / OUTPUT_SIZE.0;
+                        let bottom = (local.y + rect.size.h) * bound.size.h / OUTPUT_SIZE.1;
+                        Rectangle::new(
+                            (bound.loc.x + x, bound.loc.y + y).into(),
+                            ((right - x).max(1), (bottom - y).max(1)).into(),
+                        )
+                    };
+                }
                 configure(
                     toplevel,
                     rect,

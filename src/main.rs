@@ -11,6 +11,7 @@ mod layout;
 mod native;
 #[cfg(all(feature = "native-input", target_os = "linux"))]
 mod native_input;
+mod placement;
 mod space;
 mod tree;
 
@@ -77,6 +78,7 @@ struct ServerState {
     next_id: tree::Id,
     desktop: desktop::Desktop,
     config: config::Config,
+    placement: placement::Placement,
     config_path: Option<std::path::PathBuf>,
     socket_name: Option<String>,
     children: Vec<std::process::Child>,
@@ -128,6 +130,7 @@ impl ServerState {
             next_id: 1,
             desktop: desktop::Desktop::default(),
             config: config::Config::default(),
+            placement: placement::Placement::default(),
             config_path: None,
             socket_name: None,
             children: Vec::new(),

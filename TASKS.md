@@ -80,18 +80,18 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 ## 5. Placement rules and locks
 
-- [ ] Add simple application matching rules.
-- [ ] Apply rules for workspace and monitor placement.
-- [ ] Apply rules for floating and fullscreen behavior.
-- [ ] Define selectable desktop regions.
-- [ ] Choose placement before launching an application.
-- [ ] Define precedence between launch choices, rules, and active locks.
-- [ ] Track launched applications and related windows.
-- [ ] Inherit placement across related windows and launched applications.
-- [ ] Lock a window group to a workspace, monitor, or region.
-- [ ] Keep fullscreen windows inside their locked region.
-- [ ] Explicitly unlock groups through shortcuts and IPC.
-- [ ] Preserve group placement when windows close or monitors disconnect.
+- [x] Add simple application matching rules.
+- [x] Apply rules for workspace and monitor placement.
+- [x] Apply rules for floating and fullscreen behavior.
+- [x] Define selectable desktop regions.
+- [x] Choose placement before launching an application.
+- [x] Define precedence between launch choices, rules, and active locks.
+- [x] Track launched applications and related windows.
+- [x] Inherit placement across related windows and launched applications.
+- [x] Lock a window group to a workspace, monitor, or region.
+- [x] Keep fullscreen windows inside their locked region.
+- [x] Explicitly unlock groups through shortcuts and IPC.
+- [x] Preserve group placement when windows close or monitors disconnect.
 - [ ] Handle Steam launch chains, dialogs, and games without manual per-window rules.
 
 ## 6. Desktop session and services
@@ -151,7 +151,7 @@ Keep each scenario focused and reuse the same headless fixtures.
 
 - [x] Test layout geometry and focus across splits, tabs, stacks, floating, fullscreen, and scratchpad transitions.
 - [x] Test workspace moves and monitor removal using two virtual outputs.
-- [ ] Test placement inheritance, explicit unlock, and fullscreen bounds inside locked regions.
+- [x] Test placement inheritance, explicit unlock, and fullscreen bounds inside locked regions.
 - [x] Test valid reloads and rejected configuration without losing working state.
 - [x] Exercise window creation, input, resize, and close with a real Wayland test client.
 - [x] Exercise IPC commands, state queries, and events through the CLI.

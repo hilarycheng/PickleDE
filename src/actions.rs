@@ -43,6 +43,9 @@ impl ServerState {
 
     pub fn command(&mut self, command: &str) -> Result<(), String> {
         let words: Vec<_> = command.split_whitespace().collect();
+        if self.placement_command(&words, command)? {
+            return Ok(());
+        }
         match words.as_slice() {
             ["reload"] => return self.reload(true),
             ["exec", ..] => {
@@ -111,6 +114,8 @@ impl ServerState {
         }
         let action = match (name.as_str(), mods.shift) {
             ("Return", false) => "exec alacritty",
+            ("u", true) => "unlock",
+            ("l", true) => "lock workspace",
             ("d", false) => "exec fuzzel",
             ("r", true) => "reload",
             ("0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9", shift) => {

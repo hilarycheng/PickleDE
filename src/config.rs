@@ -16,6 +16,8 @@ use std::{
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub rules: Vec<crate::placement::Rule>,
+    pub regions: BTreeMap<String, [i32; 4]>,
     pub bindings: BTreeMap<String, String>,
     pub plugins: BTreeMap<String, String>,
 }
@@ -71,6 +73,17 @@ pub fn argv(text: &str) -> Result<Vec<String>, String> {
 fn valid(text: &str) -> Result<(), String> {
     let words: Vec<_> = text.split_whitespace().collect();
     match words.as_slice() {
+        ["lock", "workspace" | "output"] | ["lock", "region", _] | ["unlock"] => {}
+        ["launch", ..] => {
+            let (params, exe) = text
+                .split_once(" -- ")
+                .ok_or("expected launch OPTIONS -- PROGRAM")?;
+            let opts: Vec<_> = params.split_whitespace().skip(1).collect();
+            if opts != ["inherit"] {
+                crate::placement::Rule::launch(&opts)?;
+            }
+            argv(exe)?;
+        }
         ["reload" | "disabled"] => {}
         ["workspace", n] | ["move", "workspace", n] => {
             number(n, 10)?;
@@ -117,6 +130,15 @@ impl Config {
 
     fn parse(text: &str) -> Result<Self, String> {
         let mut config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        for (name, rect) in &config.regions {
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return Err("invalid region name".into());
+            }
+            crate::placement::region(*rect)?;
+        }
+        for rule in &config.rules {
+            rule.validate(&config.regions)?;
+        }
         for (key, cmd) in std::mem::take(&mut config.bindings) {
             let normalized = chord(key.split('+').collect())?;
             let cmd = cmd.trim().to_owned();
@@ -183,6 +205,10 @@ impl ServerState {
     pub fn reap(&mut self) {
         self.children
             .retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+        self.placement
+            .launches
+            .retain(|pid, _| self.children.iter().any(|c| c.id() == *pid));
+        self.placement.prune();
         self.plugins.retain(|name, p| match p.child.try_wait() {
             Ok(None) => true,
             Ok(Some(status)) => {

@@ -530,3 +530,71 @@ fn control_cli_reports_changes_to_subscribers_and_handles_bad_commands() {
     assert!(!socket.exists());
     let _ = watch.wait();
 }
+
+#[test]
+fn launch_choice_reaches_a_real_client() {
+    const CHILD: &str = "PICKLEDE_TEST_LAUNCHED_CLIENT";
+    if std::env::var_os(CHILD).as_deref() == Some(std::ffi::OsStr::new("1")) {
+        let dir = Path::new(&std::env::var_os("XDG_RUNTIME_DIR").unwrap()).to_owned();
+        let connection =
+            Connection::from_socket(UnixStream::connect(dir.join("picklede-0")).unwrap()).unwrap();
+        let mut c = xdg_client::XdgClient::new(connection);
+        c.discover_globals();
+        c.roundtrip(|| {});
+        let surface = c.create_surface();
+        let (shell, role) = c.create_toplevel(&surface);
+        role.set_app_id("org.picklede.test".into());
+        surface.commit();
+        c.roundtrip(|| {});
+        shell.ack_configure(c.configure_serials()[0]);
+        let pixels = c.create_buffer();
+        surface.attach(Some(&pixels), 0, 0);
+        surface.commit();
+        c.roundtrip(|| {});
+        let out = ctl(&dir, &["query"]).output().unwrap();
+        assert!(out.status.success());
+        fs::write(dir.join("result.tmp"), out.stdout).unwrap();
+        fs::rename(dir.join("result.tmp"), dir.join("result")).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::start(Some(dir.path()));
+    let _connection = server.connect(&dir.path().join("picklede-0"));
+    let out = ctl(
+        dir.path(),
+        &[
+            "launch",
+            "workspace=6",
+            "lock",
+            "floating",
+            "--",
+            "/usr/bin/env",
+            "PICKLEDE_TEST_LAUNCHED_CLIENT=1",
+            std::env::current_exe().unwrap().to_str().unwrap(),
+            "--exact",
+            "launch_choice_reaches_a_real_client",
+            "--test-threads=1",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let result = dir.path().join("result");
+    while !result.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "launched client did not report its state"
+        );
+        thread::sleep(Duration::from_millis(25));
+    }
+    let state: serde_json::Value = serde_json::from_slice(&fs::read(result).unwrap()).unwrap();
+    let window = &state["windows"][0];
+    assert_eq!(window["workspace"], 6);
+    assert_eq!(window["app_id"], "org.picklede.test");
+    assert_eq!(window["floating"], true);
+    assert_eq!(window["locked"], true);
+    assert_eq!(state["active"], 1);
+    kill_process(Pid::from_child(&server.0), Signal::TERM).unwrap();
+    assert!(server.wait().success());
+}

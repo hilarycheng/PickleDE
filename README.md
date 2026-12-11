@@ -140,6 +140,36 @@ Send one UTF-8 command per connection, ending in a newline. Replies use `ok`, `e
 The server accepts 32 simultaneous connections and commands up to 8192 bytes. A stalled subscriber can miss updates and disconnect.
 Reconnect with `watch` to receive the current state.
 
+## Placement and locks
+
+Add named regions as output-local rectangles in pixels. Rules match the first exact app ID or prefix ending in `*`.
+
+```toml
+[regions]
+left = [0, 0, 640, 720]
+
+[[rules]]
+app_id = "org.example.Editor*"
+workspace = 3
+output = 1
+region = "left"
+floating = true
+fullscreen = false
+lock = true
+```
+
+Use `picklede --ctl launch workspace=3 output=1 region=left lock -- PROGRAM ARG...` to choose placement before launch.
+Options also include `floating` and `fullscreen`. Use `launch inherit -- PROGRAM` to join the focused group.
+Related windows follow their group's placement. A launch choice takes priority over an application rule.
+New unrelated windows use the first matching rule or the active workspace.
+Groups follow xdg parents, shared Wayland connections and the process ancestry of tracked launches.
+An unambiguous Steam group also accepts Wayland clients named `steam_app_*` and `steamwebhelper`.
+Detached launchers, reused external services and X11 games may require separate handling.
+
+Use `lock workspace`, `lock output` or `lock region NAME` on the focused group.
+Super + Shift + L locks the workspace. Super + Shift + U or `unlock` removes the group lock and region.
+Region bounds apply to fullscreen windows. Output removal moves affected workspaces to the first remaining output.
+
 ## Headless input
 
 The virtual seat provides keyboard and pointer capabilities.

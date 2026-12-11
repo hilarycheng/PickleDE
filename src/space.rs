@@ -31,6 +31,18 @@ impl Space {
     pub fn floating(&self, id: Id) -> bool {
         self.floats.iter().any(|(i, _)| *i == id)
     }
+    pub fn float_window(&mut self, id: Id, area: Rect) {
+        if !self.floating(id) {
+            let (w, h) = (area.size.w, area.size.h);
+            self.floats.push((
+                id,
+                Rect::new(
+                    (area.loc.x + w / 4, area.loc.y + h / 4).into(),
+                    ((w / 2).max(1), (h / 2).max(1)).into(),
+                ),
+            ));
+        }
+    }
     pub fn hidden(&self, id: Id) -> bool {
         self.scratch.contains(&id)
     }
@@ -169,12 +181,7 @@ impl Space {
                 if let Some(at) = self.floats.iter().position(|(i, _)| *i == id) {
                     self.floats.remove(at);
                 } else {
-                    let (w, h) = (area.size.w, area.size.h);
-                    let rect = Rect::new(
-                        (area.loc.x + w / 4, area.loc.y + h / 4).into(),
-                        ((w / 2).max(1), (h / 2).max(1)).into(),
-                    );
-                    self.floats.push((id, rect));
+                    self.float_window(id, area);
                 }
                 self.select(id);
             }

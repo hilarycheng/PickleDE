@@ -50,15 +50,22 @@ impl Desktop {
     pub fn move_to(&mut self, ws: usize) -> Result<(), &'static str> {
         let current = self.current_mut();
         let id = current.focus.ok_or("no focused window")?;
-        if ws != self.active {
-            let (left, right) = self.spaces.split_at_mut(ws.max(self.active));
-            if ws > self.active {
-                left[self.active].transfer(id, &mut right[0])
+        self.transfer(id, ws);
+        Ok(())
+    }
+
+    pub fn transfer(&mut self, id: Id, ws: usize) {
+        let Some(source) = self.locate(id) else {
+            return;
+        };
+        if ws != source {
+            let (left, right) = self.spaces.split_at_mut(ws.max(source));
+            if ws > source {
+                left[source].transfer(id, &mut right[0])
             } else {
                 right[0].transfer(id, &mut left[ws])
             }
         }
-        Ok(())
     }
     pub fn move_workspace(&mut self, ws: usize, head: usize) {
         let old = self.assigned[ws];
@@ -186,11 +193,15 @@ impl ServerState {
         let n = self.desktop.visible.len();
         match words {
             ["workspace", w] => self.desktop.switch(number(w, 10)?),
-            ["move", "workspace", w] => self.desktop.move_to(number(w, 10)?)?,
-            ["move", "output", i] => self.desktop.move_to(self.desktop.visible[number(i, n)?])?,
-            ["workspace", "output", i] => self
-                .desktop
-                .move_workspace(self.desktop.active, number(i, n)?),
+            ["move", "workspace", w] => self.move_unlocked(number(w, 10)?)?,
+            ["move", "output", i] => self.move_unlocked(self.desktop.visible[number(i, n)?])?,
+            ["workspace", "output", i] => {
+                let head = number(i, n)?;
+                if !self.can_exchange(self.desktop.active, head) {
+                    return Err("output locked".into());
+                }
+                self.desktop.move_workspace(self.desktop.active, head)
+            }
             ["focus", "output", i] => self.desktop.switch(self.desktop.visible[number(i, n)?]),
             ["outputs", count] => {
                 self.outputs(number(count, MAX_OUTPUTS)? + 1, self.desktop.vertical)?

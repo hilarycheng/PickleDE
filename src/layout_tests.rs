@@ -398,3 +398,64 @@ fn workspace_keys_moves_and_output_removal_keep_windows_reachable() {
     assert!(state.command("outputs 0").is_err());
     assert!(state.command("workspace 11").is_err());
 }
+
+#[test]
+fn related_windows_inherit_placement_until_unlock_and_survive_output_loss() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.command("outputs 2").unwrap();
+    state.config = toml::from_str(
+        r#"
+[regions]
+game = [100,80,900,600]
+[[rules]]
+app_id = "Steam"
+workspace = 2
+output = 2
+region = "game"
+lock = true
+[[rules]]
+app_id = "steam_app_*"
+workspace = 1
+fullscreen = true
+"#,
+    )
+    .unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.role.set_app_id("Steam".into());
+    first.paint(&mut display, &mut state, 0xff668833, 0);
+    assert_eq!(state.tiles[0].rect.loc.x, 1380);
+    let mut second = Window::new(&mut display, &mut state);
+    second.role.set_app_id("steam_app_42".into());
+    second.paint(&mut display, &mut state, 0xff336688, 0);
+    let rect = Rectangle::new((1380, 80).into(), (900, 600).into());
+    assert_eq!(state.tiles.len(), 1);
+    assert_eq!(state.tiles[0].rect, rect);
+    assert_eq!(state.placement.members[&1], state.placement.members[&2]);
+    state.command("workspace 2").unwrap();
+    assert!(state.command("move workspace 7").is_err());
+    assert!(state.command("workspace output 1").is_err());
+    first.client.disconnect();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert_eq!(state.placement.members.len(), 1);
+    state.command("outputs 1").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[0].rect.loc.x, 100);
+    assert_eq!(state.tiles[0].rect.size, rect.size);
+    state.command("unlock").unwrap();
+    state.command("move workspace 7").unwrap();
+    state.command("workspace 7").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(
+        state.tiles[0].rect,
+        Rectangle::from_size(OUTPUT_SIZE.into())
+    );
+    state.command("lock region game").unwrap();
+    assert!(state.command("move workspace 1").is_err());
+    state.command("unlock").unwrap();
+    assert!(
+        state
+            .command("launch workspace=12 -- /usr/bin/false")
+            .is_err()
+    );
+}

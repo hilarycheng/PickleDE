@@ -47,6 +47,16 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             "exec {}",
             shlex::try_join(args[1..].iter().map(String::as_str))?
         )
+    } else if args.first().is_some_and(|s| s == "launch") {
+        let sep = args
+            .iter()
+            .position(|s| s == "--")
+            .ok_or("expected -- PROGRAM")?;
+        format!(
+            "{} -- {}",
+            args[..sep].join(" "),
+            shlex::try_join(args[sep + 1..].iter().map(String::as_str))?
+        )
     } else {
         args.join(" ")
     };
@@ -197,8 +207,11 @@ impl ServerState {
                     [r.loc.x, r.loc.y, r.size.w, r.size.h]
                 });
                 let s = &d.spaces[ws];
+                let (app_id,title)=crate::placement::metadata(top);
                 Some(
-                    json!({"id":id,"workspace":ws+1,"rect":rect,"floating":s.floating(*id),
+                    json!({"id":id,"app_id":app_id,"title":title,"group":self.placement.members.get(id),
+                    "locked":self.placement.group(*id).is_some_and(|g|g.locked),
+                    "workspace":ws+1,"rect":rect,"floating":s.floating(*id),
                 "fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}),
                 )
             })

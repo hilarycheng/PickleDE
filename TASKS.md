@@ -40,20 +40,20 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 ## 2. Window layouts
 
 - [x] Tile new windows with sensible defaults.
-- [ ] Add horizontal splits.
-- [ ] Add vertical splits.
-- [ ] Support nested splits.
-- [ ] Resize adjacent tiled windows.
-- [ ] Move windows between split containers.
-- [ ] Focus windows by direction.
-- [ ] Add tabbed layouts.
-- [ ] Add stacked layouts.
-- [ ] Toggle windows between tiled and floating modes.
-- [ ] Move and resize floating windows.
-- [ ] Toggle fullscreen and restore the previous layout.
-- [ ] Close windows through a compositor command.
-- [ ] Hide windows in the scratchpad.
-- [ ] Recall scratchpad windows and restore focus.
+- [x] Add horizontal splits.
+- [x] Add vertical splits.
+- [x] Support nested splits.
+- [x] Resize adjacent tiled windows.
+- [x] Move windows between split containers.
+- [x] Focus windows by direction.
+- [x] Add tabbed layouts.
+- [x] Add stacked layouts.
+- [x] Toggle windows between tiled and floating modes.
+- [x] Move and resize floating windows.
+- [x] Toggle fullscreen and restore the previous layout.
+- [x] Close windows through a compositor command.
+- [x] Hide windows in the scratchpad.
+- [x] Recall scratchpad windows and restore focus.
 
 ## 3. Workspaces and monitors
 
@@ -149,11 +149,11 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 Implement these checks alongside their corresponding features.
 Keep each scenario focused and reuse the same headless fixtures.
 
-- [ ] Test layout geometry and focus across splits, tabs, stacks, floating, fullscreen, and scratchpad transitions.
+- [x] Test layout geometry and focus across splits, tabs, stacks, floating, fullscreen, and scratchpad transitions.
 - [ ] Test workspace moves and monitor removal using two virtual outputs.
 - [ ] Test placement inheritance, explicit unlock, and fullscreen bounds inside locked regions.
 - [ ] Test valid reloads and rejected configuration without losing working state.
-- [ ] Exercise window creation, input, resize, and close with a real Wayland test client.
+- [x] Exercise window creation, input, resize, and close with a real Wayland test client.
 - [ ] Exercise IPC commands, state queries, and events through the CLI.
 - [ ] Exercise XWayland windows and representative Steam-style window relationships.
 - [ ] Exercise input-method and drag-and-drop protocols with representative clients.

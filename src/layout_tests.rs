@@ -226,3 +226,120 @@ fn real_windows_tile_reflow_and_clip_with_matching_input_coordinates() {
     assert!(state.tiles.is_empty());
     assert_columns(&mut state, &[(1280, 0xff000000)]);
 }
+
+#[test]
+fn split_commands_resize_move_and_restore_focus() {
+    use crate::{
+        space::{Space, parse},
+        tree::Rect,
+    };
+    let mut space = Space::default();
+    let area = Rect::from_size(OUTPUT_SIZE.into());
+    let apply = |space: &mut Space, text: &str| {
+        space
+            .apply(
+                parse(&text.split_whitespace().collect::<Vec<_>>()).unwrap(),
+                area,
+            )
+            .unwrap();
+    };
+    space.insert(1);
+    apply(&mut space, "split horizontal");
+    space.insert(2);
+    apply(&mut space, "split vertical");
+    space.insert(3);
+    assert_eq!(
+        space.scene(area).windows,
+        vec![
+            (1, Rect::new((0, 0).into(), (640, 720).into())),
+            (2, Rect::new((640, 0).into(), (640, 360).into())),
+            (3, Rect::new((640, 360).into(), (640, 360).into())),
+        ]
+    );
+    apply(&mut space, "resize up 80");
+    let scene = space.scene(area);
+    assert_eq!(scene.windows[1].1.size.h, 280);
+    assert_eq!(scene.windows[2].1.size.h, 440);
+    apply(&mut space, "focus left");
+    assert_eq!(space.focus, Some(1));
+    apply(&mut space, "move right");
+    assert_eq!(
+        space.scene(area).windows[2],
+        (1, Rect::new((0, 480).into(), (1280, 240).into()))
+    );
+    apply(&mut space, "layout tabbed");
+    assert_eq!(space.scene(area).headers.len(), 3);
+    apply(&mut space, "focus left");
+    assert_eq!(space.scene(area).windows[0].0, 3);
+    apply(&mut space, "layout stacked");
+    apply(&mut space, "focus up");
+    assert_eq!(
+        space.scene(area).windows,
+        vec![(2, Rect::new((0, 54).into(), (1280, 666).into()))]
+    );
+    apply(&mut space, "floating");
+    apply(&mut space, "move 50 20");
+    apply(&mut space, "resize -10 80");
+    let saved = space.scene(area).windows;
+    assert_eq!(
+        saved[1],
+        (2, Rect::new((370, 200).into(), (630, 440).into()))
+    );
+    apply(&mut space, "fullscreen");
+    assert_eq!(space.scene(area).windows, vec![(2, area)]);
+    apply(&mut space, "fullscreen");
+    assert_eq!(space.scene(area).windows, saved);
+    apply(&mut space, "scratchpad hide");
+    assert_ne!(space.focus, Some(2));
+    assert!(space.hidden(2));
+    apply(&mut space, "scratchpad show");
+    assert_eq!(space.focus, Some(2));
+    assert_eq!(space.scene(area).windows, saved);
+    apply(&mut space, "floating");
+    assert!(!space.floating(2));
+}
+
+#[test]
+fn client_receives_resize_focus_fullscreen_and_close() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xffffffff, 0);
+    state.command("split vertical").unwrap();
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff00ffff, 0);
+    assert_eq!(second.client.latest_size(), (1280, 360));
+    state.command("resize up 32").unwrap();
+    second.paint(&mut display, &mut state, 0xff00ffff, 0);
+    assert_eq!(second.client.latest_size(), (1280, 392));
+    state.command("scratchpad hide").unwrap();
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert_eq!(state.tiles.len(), 1);
+    assert_eq!(
+        state.keyboard.current_focus().as_ref(),
+        Some(state.tiles[0].toplevel.wl_surface())
+    );
+    state.command("scratchpad show").unwrap();
+    state.command("fullscreen").unwrap();
+    second.paint(&mut display, &mut state, 0xff00ffff, 0);
+    assert_eq!(second.client.latest_size(), OUTPUT_SIZE);
+    assert!(
+        second
+            .client
+            .toplevel_states()
+            .contains(&(xdg_toplevel::State::Fullscreen as u32))
+    );
+    assert!(
+        second
+            .client
+            .take_input_events()
+            .contains(&InputEvent::KeyboardEnter(second.surface.clone()))
+    );
+    second.role.unset_fullscreen();
+    second.paint(&mut display, &mut state, 0xff00ffff, 0);
+    assert_eq!(second.client.latest_size(), (1280, 392));
+    state.command("close").unwrap();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert!(second.client.close_requested());
+    assert!(!first.client.close_requested());
+}

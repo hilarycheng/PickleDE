@@ -56,16 +56,38 @@ It does not verify physical displays, input devices, or GPU buffers.
 ## Headless rendering
 
 `picklede --serve` keeps one 1280×720 CPU framebuffer with an opaque black background.
-Mapped toplevels occupy equal-width columns in creation order; one window receives the entire output.
+Newly mapped toplevels occupy equal-width columns by default. One window receives the entire output.
 Initial configure suggests the prospective tile size without reserving space for an unmapped client.
 Map, unmap, role destruction, and disconnect recalculate the layout and configure affected clients.
 Clients receive four tiled-edge states and redraw at the suggested size.
 Existing buffers remain unscaled and clipped to their tiles while clients respond.
 Window geometry offsets apply equally to rendering and pointer coordinates.
 Rendering runs after surface changes, without a continuous refresh loop.
-Interactive splits, resizing controls, floating windows, and client size constraints remain outside this default layout.
+The compositor clips drawing to the assigned rectangle. It does not negotiate client size constraints.
 This foundation has no GPU rendering.
 Framebuffer readback runs inside the headless tests; the server does not expose a capture interface.
+
+## Window shortcuts
+
+Super is the logo key. A split places the next window beside or below the selected window.
+Layout changes affect the selected container. Click a tab or stack strip to select its window.
+The scratchpad recalls the last hidden window in this workspace.
+
+| Shortcut | Action |
+| --- | --- |
+| Super + H or V | Split horizontally or vertically |
+| Super + E or Shift + Super + E | Arrange the current container horizontally or vertically |
+| Super + W or S | Use tabs or a stack |
+| Super + arrows | Focus a neighbor |
+| Super + Shift + arrows | Move a tile |
+| Super + Ctrl + arrows | Grow toward a neighbor by 20 pixels. Add Shift to shrink. |
+| Super + Space | Cycle focus |
+| Super + Shift + Space | Toggle floating |
+| Super + Alt + arrows | Move a floating window. Add Shift to resize it. |
+| Super + F | Toggle fullscreen and restore the previous layout |
+| Super + Shift + minus | Hide in the scratchpad |
+| Super + minus | Recall and focus a hidden window |
+| Super + Shift + Q | Request that the focused client close its window |
 
 ## Headless input
 

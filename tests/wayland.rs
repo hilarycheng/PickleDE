@@ -379,6 +379,7 @@ fn client_creates_configures_and_destroys_a_toplevel() {
     client.roundtrip(|| {});
     assert_eq!(client.configure_serials().len(), 1);
     assert_eq!(client.toplevel_configures(), 1);
+    assert!(!client.close_requested());
     xdg_surface.ack_configure(client.configure_serials()[0]);
     client.roundtrip(|| {});
     assert_eq!(client.configure_serials().len(), 1);

@@ -1,0 +1,98 @@
+use crate::{
+    OUTPUT_SIZE, ServerState,
+    space::{self, Command},
+    tree::Id,
+};
+use smithay::{
+    input::keyboard::{KeysymHandle, ModifiersState, xkb},
+    utils::{Rectangle, SERIAL_COUNTER},
+    wayland::shell::xdg::ToplevelSurface,
+};
+
+impl ServerState {
+    pub fn focus_window(&mut self) {
+        let focus = self
+            .windows
+            .iter()
+            .find(|(i, _)| Some(*i) == self.space.focus)
+            .map(|(_, top)| top.wl_surface().clone());
+        self.keyboard
+            .clone()
+            .set_focus(self, focus, SERIAL_COUNTER.next_serial());
+        self.repaint = true;
+    }
+
+    pub fn select_window(&mut self, id: Id) {
+        self.space.select(id);
+        self.focus_window();
+    }
+
+    pub fn client_fullscreen(&mut self, top: &ToplevelSurface, enabled: bool) {
+        if let Some(&(id, _)) = self.windows.iter().find(|(_, w)| w == top) {
+            self.space.set_fullscreen(id, enabled);
+            self.focus_window();
+        } else if top.is_initial_configure_sent() {
+            top.send_configure();
+        }
+    }
+
+    pub fn command(&mut self, command: &str) -> Result<(), String> {
+        let words: Vec<_> = command.split_whitespace().collect();
+        let action = space::parse(&words)?;
+        if action == Command::Close {
+            let (_, top) = self
+                .windows
+                .iter()
+                .find(|(i, _)| Some(*i) == self.space.focus)
+                .ok_or("no focused window")?;
+            top.send_close();
+            return Ok(());
+        }
+        self.space
+            .apply(action, Rectangle::from_size(OUTPUT_SIZE.into()))?;
+        self.focus_window();
+        Ok(())
+    }
+
+    pub fn shortcut(&self, mods: &ModifiersState, key: KeysymHandle<'_>) -> Option<String> {
+        if !mods.logo {
+            return None;
+        }
+        let name = xkb::keysym_get_name(key.raw_latin_sym_or_raw_current_sym()?);
+        if mods.ctrl || mods.alt {
+            let (x, y) = match name.as_str() {
+                "Left" => (-20, 0),
+                "Right" => (20, 0),
+                "Up" => (0, -20),
+                "Down" => (0, 20),
+                _ => return None,
+            };
+            if mods.alt {
+                let command = if mods.shift { "resize" } else { "move" };
+                return Some(format!("{command} {x} {y}"));
+            }
+            let amount = if mods.shift { -20 } else { 20 };
+            return Some(format!("resize {} {amount}", name.to_lowercase()));
+        }
+        let action = match (name.as_str(), mods.shift) {
+            ("h", false) => "split horizontal",
+            ("v", false) => "split vertical",
+            ("w", false) => "layout tabbed",
+            ("s", false) => "layout stacked",
+            ("e", false) => "layout horizontal",
+            ("e", true) => "layout vertical",
+            ("space", true) => "floating",
+            ("space", false) => "focus next",
+            ("f", false) => "fullscreen",
+            ("q", true) => "close",
+            ("minus", true) => "scratchpad hide",
+            ("minus", false) => "scratchpad show",
+            ("Left" | "Right" | "Up" | "Down", shift) => {
+                let cmd = if shift { "move" } else { "focus" };
+                return Some(format!("{cmd} {}", name.to_ascii_lowercase()));
+            }
+            _ => return None,
+        };
+        Some(action.into())
+    }
+}

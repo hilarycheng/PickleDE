@@ -33,7 +33,12 @@ fn column(index: usize, count: usize) -> Rectangle<i32, Logical> {
     )
 }
 
-fn configure(toplevel: &ToplevelSurface, rect: Rectangle<i32, Logical>) {
+fn configure(
+    toplevel: &ToplevelSurface,
+    rect: Rectangle<i32, Logical>,
+    tiled: bool,
+    fullscreen: bool,
+) {
     toplevel.with_pending_state(|state| {
         state.size = Some(rect.size);
         for edge in [
@@ -42,7 +47,16 @@ fn configure(toplevel: &ToplevelSurface, rect: Rectangle<i32, Logical>) {
             xdg_toplevel::State::TiledTop,
             xdg_toplevel::State::TiledBottom,
         ] {
-            state.states.set(edge);
+            if tiled {
+                state.states.set(edge);
+            } else {
+                state.states.unset(edge);
+            }
+        }
+        if fullscreen {
+            state.states.set(xdg_toplevel::State::Fullscreen);
+        } else {
+            state.states.unset(xdg_toplevel::State::Fullscreen);
         }
     });
     toplevel.send_pending_configure();
@@ -63,7 +77,15 @@ impl ServerState {
             .iter()
             .position(|candidate| candidate.wl_surface() == toplevel.wl_surface())
             .unwrap();
-        configure(toplevel, column(index, candidates.len()));
+        let mut preview = self.space.clone();
+        preview.insert(self.next_id);
+        let rect = preview
+            .scene(Rectangle::from_size(OUTPUT_SIZE.into()))
+            .windows
+            .into_iter()
+            .find_map(|(id, r)| (id == self.next_id).then_some(r))
+            .unwrap_or_else(|| column(index, candidates.len()));
+        configure(toplevel, rect, true, false);
     }
 
     pub(super) fn update_tiles(&mut self) -> bool {
@@ -74,12 +96,35 @@ impl ServerState {
             .filter(|toplevel| mapped(toplevel))
             .cloned()
             .collect();
-        let tiles: Vec<_> = mapped
-            .iter()
-            .enumerate()
-            .map(|(index, toplevel)| {
-                let rect = column(index, mapped.len());
-                configure(toplevel, rect);
+        self.windows.retain(|(id, surface)| {
+            if mapped.contains(surface) {
+                return true;
+            }
+            self.space.remove(*id);
+            false
+        });
+        for surface in mapped {
+            if !self.windows.iter().any(|(_, old)| old == &surface) {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.windows.push((id, surface));
+                self.space.insert(id);
+            }
+        }
+        let scene = self.space.scene(Rectangle::from_size(OUTPUT_SIZE.into()));
+        self.headers = scene.headers;
+        let tiles: Vec<_> = scene
+            .windows
+            .into_iter()
+            .filter_map(|(id, rect)| {
+                let (_, toplevel) = self.windows.iter().find(|(i, _)| *i == id)?;
+                let fullscreen = self.space.fullscreen == Some(id);
+                configure(
+                    toplevel,
+                    rect,
+                    !fullscreen && !self.space.floating(id),
+                    fullscreen,
+                );
                 let surface = toplevel.wl_surface();
                 let bbox = bbox_from_surface_tree(surface, (0, 0));
                 let geometry = with_states(surface, |states| {
@@ -91,11 +136,11 @@ impl ServerState {
                         .and_then(|geometry| geometry.intersection(bbox))
                 })
                 .unwrap_or(bbox);
-                Tile {
+                Some(Tile {
                     toplevel: toplevel.clone(),
                     rect,
                     origin: rect.loc - geometry.loc,
-                }
+                })
             })
             .collect();
         let changed = self.tiles.len() != tiles.len()

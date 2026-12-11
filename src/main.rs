@@ -1,5 +1,6 @@
 use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
+mod actions;
 mod input;
 mod input_grab;
 mod layout;
@@ -7,6 +8,8 @@ mod layout;
 mod native;
 #[cfg(all(feature = "native-input", target_os = "linux"))]
 mod native_input;
+mod space;
+mod tree;
 
 #[cfg(all(feature = "native-drm", target_os = "linux"))]
 use smithay::backend::renderer::ExportMem;
@@ -67,6 +70,11 @@ struct ServerState {
     pointer: PointerHandle<Self>,
     pressed_buttons: Vec<u32>,
     tiles: Vec<layout::Tile>,
+    windows: Vec<(tree::Id, ToplevelSurface)>,
+    next_id: tree::Id,
+    space: space::Space,
+    headers: Vec<(tree::Id, tree::Rect, bool)>,
+    intercepted: Vec<smithay::input::keyboard::Keycode>,
     shm: ShmState,
     renderer: PixmanRenderer,
     framebuffer: Image<'static, 'static>,
@@ -102,6 +110,11 @@ impl ServerState {
             pointer,
             pressed_buttons: Vec::new(),
             tiles: Vec::new(),
+            windows: Vec::new(),
+            next_id: 1,
+            space: space::Space::default(),
+            headers: Vec::new(),
+            intercepted: Vec::new(),
             shm: ShmState::new::<Self>(display, []),
             renderer,
             framebuffer,
@@ -145,6 +158,19 @@ impl ServerState {
             .renderer
             .render(&mut target, OUTPUT_SIZE.into(), Transform::Normal)?;
         frame.clear(Color32F::BLACK, &damage)?;
+        for (_, rect, active) in &self.headers {
+            let color = if *active {
+                [0.12, 0.48, 0.59, 1.0]
+            } else {
+                [0.14, 0.17, 0.20, 1.0]
+            };
+            let mut bar = rect.to_physical(1);
+            bar.size.w -= 1;
+            bar.size.h -= 1;
+            if !bar.is_empty() {
+                frame.clear(color.into(), &[bar])?;
+            }
+        }
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, &damage)?;
         let sync = frame.finish()?;
         self.renderer.wait(&sync)?;
@@ -279,7 +305,13 @@ impl XdgShellHandler for ServerState {
     // Unsupported state requests must not configure a toplevel before its first commit.
     fn maximize_request(&mut self, _: ToplevelSurface) {}
 
-    fn fullscreen_request(&mut self, _: ToplevelSurface, _: Option<wl_output::WlOutput>) {}
+    fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<wl_output::WlOutput>) {
+        self.client_fullscreen(&surface, true);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.client_fullscreen(&surface, false);
+    }
 }
 
 delegate_compositor!(ServerState);
@@ -480,6 +512,7 @@ fn run_server(
             Generic::new(fd, Interest::READ, Mode::Level),
             move |_, fd, (display, state)| {
                 reader.read_ready(fd.as_fd(), state)?;
+                state.render_if_needed().map_err(std::io::Error::other)?;
                 display.flush_clients()?;
                 Ok(PostAction::Continue)
             },

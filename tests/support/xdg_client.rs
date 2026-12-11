@@ -48,6 +48,7 @@ struct State {
     toplevel_configures: usize,
     toplevel_sizes: Vec<(i32, i32)>,
     toplevel_states: Vec<u32>,
+    close_requested: bool,
     requested_frames: usize,
     frames: usize,
     released_buffers: usize,
@@ -122,6 +123,10 @@ impl XdgClient {
 
     pub fn toplevel_states(&self) -> &[u32] {
         &self.state.toplevel_states
+    }
+
+    pub fn close_requested(&self) -> bool {
+        self.state.close_requested
     }
 
     pub fn input_ready(&self) -> bool {
@@ -443,6 +448,9 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if matches!(event, xdg_toplevel::Event::Close) {
+            state.close_requested = true;
+        }
         if let xdg_toplevel::Event::Configure {
             width,
             height,

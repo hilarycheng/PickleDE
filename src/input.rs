@@ -30,9 +30,9 @@ impl ServerState {
             };
             root = parent;
         }
-        self.xdg_shell
-            .toplevel_surfaces()
+        self.tiles
             .iter()
+            .map(|tile| &tile.toplevel)
             .find(|toplevel| {
                 toplevel.wl_surface() == &root && toplevel.alive() && toplevel.ensure_configured()
             })
@@ -110,14 +110,33 @@ impl ServerState {
     // Native input and headless tests share this routing path.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn keyboard_key(&mut self, key: Keycode, state: KeyState, time: u32) {
-        self.keyboard.clone().input::<(), _>(
+        let action = self.keyboard.clone().input(
             self,
             key,
             state,
             SERIAL_COUNTER.next_serial(),
             time,
-            |_, _, _| FilterResult::Forward,
+            |data, mods, sym| {
+                if let Some(i) = data.intercepted.iter().position(|k| *k == key) {
+                    if state == KeyState::Released {
+                        data.intercepted.swap_remove(i);
+                    }
+                    return FilterResult::Intercept(None);
+                }
+                if state == KeyState::Pressed {
+                    if let Some(cmd) = data.shortcut(mods, sym) {
+                        data.intercepted.push(key);
+                        return FilterResult::Intercept(Some(cmd));
+                    }
+                }
+                FilterResult::Forward
+            },
         );
+        if let Some(Some(cmd)) = action {
+            if let Err(error) = self.command(&cmd) {
+                eprintln!("shortcut: {error}");
+            }
+        }
     }
 
     pub(super) fn pointer_motion(&mut self, location: Point<f64, Logical>, time: u32) {
@@ -141,6 +160,16 @@ impl ServerState {
         let serial = SERIAL_COUNTER.next_serial();
         let was_grabbed = pointer.is_grabbed();
         if state == ButtonState::Pressed {
+            if !was_grabbed {
+                if let Some(&(id, _, _)) = self
+                    .headers
+                    .iter()
+                    .find(|(_, rect, _)| rect.to_f64().contains(pointer.current_location()))
+                {
+                    self.select_window(id);
+                    return;
+                }
+            }
             if self.pressed_buttons.contains(&button) {
                 return;
             }
@@ -148,6 +177,14 @@ impl ServerState {
             let focus = pointer
                 .current_focus()
                 .and_then(|surface| self.mapped_root(&surface));
+            if let Some((id, _)) = self
+                .windows
+                .iter()
+                .find(|(_, top)| Some(top.wl_surface()) == focus.as_ref())
+            {
+                self.space.select(*id);
+                self.repaint = true;
+            }
             self.keyboard.clone().set_focus(self, focus, serial);
         } else {
             let Some(index) = self.pressed_buttons.iter().position(|held| *held == button) else {

@@ -53,6 +53,9 @@ impl ServerState {
             return self.start_locker();
         }
         let words: Vec<_> = command.split_whitespace().collect();
+        if let ["clipboard", "restore", id] = words.as_slice() {
+            return self.restore(id.parse().map_err(|_| "invalid item number")?);
+        }
         if command == "share start" {
             self.access.enabled = true;
             return Ok(());

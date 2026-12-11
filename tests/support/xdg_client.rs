@@ -13,6 +13,8 @@ use wayland_client::{
     },
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+#[path = "transfers.rs"]
+mod transfers;
 
 pub const WINDOW_SIZE: (i32, i32) = (3, 2);
 pub const WINDOW_PIXELS: [u32; 6] = [
@@ -34,6 +36,7 @@ pub enum InputEvent {
 
 #[derive(Default)]
 struct State {
+    transfer: transfers::Transfer,
     done: bool,
     compositor: Option<wl_compositor::WlCompositor>,
     shell: Option<xdg_wm_base::XdgWmBase>,
@@ -246,6 +249,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
             version,
         } = event
         {
+            state
+                .transfer
+                .global(registry, name, &interface, version, queue);
             if interface == wl_compositor::WlCompositor::interface().name {
                 state.compositor = Some(registry.bind(name, version.min(5), queue, ()));
             } else if interface == xdg_wm_base::XdgWmBase::interface().name {
@@ -350,10 +356,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     .push(InputEvent::Motion(surface_x, surface_y));
             }
             wl_pointer::Event::Button {
+                serial,
                 button,
                 state: button_state,
                 ..
             } => {
+                state.transfer.serial = serial;
                 state.input_events.push(InputEvent::Button(
                     button,
                     button_state.into_result().unwrap(),

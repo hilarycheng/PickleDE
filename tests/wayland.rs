@@ -19,6 +19,7 @@ use wayland_client::{
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[path = "support/xdg_client.rs"]
+#[allow(dead_code)]
 mod xdg_client;
 
 struct Server(Child);

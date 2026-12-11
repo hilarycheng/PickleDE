@@ -2,6 +2,7 @@ use std::{io::Write, os::fd::AsFd, sync::Arc, time::Instant};
 
 mod actions;
 mod capture;
+mod clipboard;
 mod config;
 mod desktop;
 mod input;
@@ -72,6 +73,7 @@ struct ServerState {
     compositor: CompositorState,
     shell: shell::Shell,
     access: capture::Access,
+    clipboard: clipboard::Clipboard,
     xdg_shell: XdgShellState,
     seats: SeatState<Self>,
     keyboard: KeyboardHandle<Self>,
@@ -126,6 +128,7 @@ impl ServerState {
             compositor: CompositorState::new::<Self>(display),
             shell: shell::Shell::new(display),
             access: Default::default(),
+            clipboard: clipboard::Clipboard::new(display, seat),
             xdg_shell: XdgShellState::new_with_capabilities::<Self>(display, []),
             seats,
             keyboard,
@@ -162,6 +165,9 @@ impl ServerState {
     }
 
     fn render_if_needed(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if !self.shell.locked {
+            self.clipboard.fetch()
+        }
         if !self.repaint {
             return Ok(());
         }
@@ -296,6 +302,16 @@ impl SeatHandler for ServerState {
 
     fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seats
+    }
+    fn focus_changed(
+        &mut self,
+        seat: &smithay::input::Seat<Self>,
+        focused: Option<&wl_surface::WlSurface>,
+    ) {
+        let client = focused
+            .filter(|_| !self.shell.locked)
+            .and_then(Resource::client);
+        smithay::wayland::selection::data_device::set_data_device_focus(&self.handle, seat, client);
     }
 }
 

@@ -125,8 +125,8 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 - [ ] Start and supervise XWayland for legacy applications.
 - [ ] Apply normal focus, layout, and placement behavior to X11 windows.
-- [ ] Integrate input methods.
-- [ ] Support drag and drop between applications.
+- [x] Integrate input methods.
+- [x] Support drag and drop between applications.
 - [ ] Integrate screen-sharing portals and stream delivery.
 - [ ] Stop screen-sharing streams when access ends.
 
@@ -136,9 +136,9 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [ ] Expose pre-launch placement choices in the launcher.
 - [x] Provide full-screen screenshots.
 - [x] Provide region selection for screenshots.
-- [ ] Keep bounded clipboard history for text and images.
-- [ ] Search clipboard history.
-- [ ] Restore a selected clipboard item.
+- [x] Keep bounded clipboard history for text and images.
+- [x] Search clipboard history.
+- [x] Restore a selected clipboard item.
 - [ ] Apply consistent desktop themes.
 - [x] Define a minimal optional plugin interface.
 - [x] Load and disable optional plugins through configuration.
@@ -156,8 +156,8 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Exercise window creation, input, resize, and close with a real Wayland test client.
 - [x] Exercise IPC commands, state queries, and events through the CLI.
 - [ ] Exercise XWayland windows and representative Steam-style window relationships.
-- [ ] Exercise input-method and drag-and-drop protocols with representative clients.
-- [ ] Verify text and image clipboard transfers, search, and history limits.
+- [x] Exercise input-method and drag-and-drop protocols with representative clients.
+- [x] Verify text and image clipboard transfers, search, and history limits.
 - [ ] Verify screenshot bounds and screen-sharing start, stop, and permission handling.
 - [x] Verify lock-screen input isolation and capture restrictions.
 - [ ] Verify settings updates and missing-service handling using service doubles.

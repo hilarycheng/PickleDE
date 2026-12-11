@@ -69,6 +69,18 @@ Use `picklede --ctl share start` to allow the backend to copy shared-memory fram
 Run `picklede --ctl share stop` to revoke access. Locking or changing the desktop dimensions also revokes access.
 The portal, PipeWire and its permission chooser need separate session integration testing.
 
+## Clipboard and input methods
+
+Wayland clients use the seat data device for drag and drop and text or image selections.
+Run `picklede --ctl clipboard` for recent entries or `picklede --ctl clipboard search WORDS` to filter them.
+Use `picklede --ctl clipboard restore ID` to offer the selected bytes again.
+The in-memory history keeps up to 32 distinct entries and 16 MiB in total.
+It skips transfers over 4 MiB and supports UTF-8 text, PNG and JPEG.
+The compositor rejects clipboard commands while locked. History disappears when the session exits.
+
+For text input v3, configure a foreground input method v2 process under the plugin name `input-method`.
+Only this process receives access to the input method manager.
+
 ## Window shortcuts
 
 Super is the logo key. A split places the next window beside or below the selected window.

@@ -195,6 +195,19 @@ pub fn attach(
                 return;
             }
             let result = match msg.as_str() {
+                cmd if cmd == "clipboard" || cmd.starts_with("clipboard search") => {
+                    if state.shell.locked {
+                        Err("session locked".into())
+                    } else {
+                        Ok(Arc::new(
+                            state.clipboard.search(
+                                cmd.strip_prefix("clipboard search")
+                                    .unwrap_or("")
+                                    .trim_start(),
+                            ),
+                        ))
+                    }
+                }
                 "query" | "watch" => {
                     let snapshot = state.snapshot();
                     if msg == "watch" {

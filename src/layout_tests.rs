@@ -527,3 +527,87 @@ fn lock_clears_input_and_revokes_pending_captures() {
     assert!(!state.access.enabled);
     assert_columns(&mut state, &[(1280, 0xff3388cc)]);
 }
+
+#[test]
+fn clipboard_drag_and_input_method_use_wayland_clients() {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff443322, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff112233, 0);
+    let (server, client) = UnixStream::pair().unwrap();
+    let data = Arc::new(ClientState::default());
+    data.ime.store(true, std::sync::atomic::Ordering::Release);
+    display.handle().insert_client(server, data).unwrap();
+    let mut method = XdgClient::new(Connection::from_socket(client).unwrap());
+    method.discover_globals();
+    roundtrip(&mut method, &mut display, &mut state);
+    method.transfers(true);
+    first.client.transfers(false);
+    second.client.transfers(false);
+    macro_rules! pump {
+        () => {
+            for _ in 0..3 {
+                for c in [&mut method, &mut first.client, &mut second.client] {
+                    roundtrip(c, &mut display, &mut state);
+                }
+            }
+        };
+    }
+    pump!();
+    state.pointer_motion((12., 12.).into(), 0);
+    state.pointer_button(0x110, ButtonState::Pressed, 1);
+    state.pointer_button(0x110, ButtonState::Released, 2);
+    pump!();
+    method.send_text("PickleDE");
+    pump!();
+    assert_eq!(first.client.committed(), "PickleDE");
+    let mut image = Vec::new();
+    state
+        .screenshot("screenshot 0 0 2 2")
+        .unwrap()
+        .png(&mut image)
+        .unwrap();
+    for (mime, bytes, search) in [
+        ("text/plain", b"Some sample text".as_slice(), "SAMPLE"),
+        ("image/png", &image[..], "image"),
+    ] {
+        first.client.copy(mime, bytes, None);
+        pump!();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let id = loop {
+            let entries: serde_json::Value =
+                serde_json::from_str(&state.clipboard.search(search)).unwrap();
+            if let Some(id) = entries[0]["id"].as_u64() {
+                break id;
+            }
+            assert!(Instant::now() < deadline, "missing {mime}");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        state.command(&format!("clipboard restore {id}")).unwrap();
+        pump!();
+        let mut rx = first.client.receive(mime, false);
+        pump!();
+        let mut received = Vec::new();
+        rx.read_to_end(&mut received).unwrap();
+        assert_eq!(received, bytes);
+    }
+    state.pointer_button(0x110, ButtonState::Pressed, 3);
+    pump!();
+    first
+        .client
+        .copy("text/plain", b"drag", Some(&first.surface));
+    pump!();
+    state.pointer_motion((720., 23.).into(), 4);
+    pump!();
+    state.pointer_button(0x110, ButtonState::Released, 5);
+    pump!();
+    let mut rx = second.client.receive("text/plain", true);
+    pump!();
+    let mut received = String::new();
+    rx.read_to_string(&mut received).unwrap();
+    assert_eq!(received, "drag");
+}

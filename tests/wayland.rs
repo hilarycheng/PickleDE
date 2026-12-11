@@ -75,6 +75,13 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = kill_process(Pid::from_child(&self.0), Signal::TERM);
+            let until = Instant::now() + TIMEOUT;
+            while Instant::now() < until && matches!(self.0.try_wait(), Ok(None)) {
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
@@ -606,4 +613,148 @@ fn launch_choice_reaches_a_real_client() {
     assert_eq!(state["active"], 1);
     kill_process(Pid::from_child(&server.0), Signal::TERM).unwrap();
     assert!(server.wait().success());
+}
+
+#[test]
+fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
+    use smithay::reexports::x11rb::{
+        self,
+        connection::Connection as XConnection,
+        protocol::xproto::{AtomEnum, ConnectionExt, CreateWindowAux, PropMode, WindowClass},
+        wrapper::ConnectionExt as _,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let config = path.join("test.toml");
+    fs::write(
+        &config,
+        "xwayland=true\n[[rules]]\napp_id='Steam'\nworkspace=1\n",
+    )
+    .unwrap();
+    let mut server = Server(
+        Command::new(env!("CARGO_BIN_EXE_picklede"))
+            .arg("--serve")
+            .arg("--config")
+            .arg(&config)
+            .env("XDG_RUNTIME_DIR", path)
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .env_remove("XAUTHORITY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let connection = server.connect(&path.join("picklede-0"));
+    let wait_for = |predicate: fn(&serde_json::Value) -> bool| {
+        let limit = Instant::now() + Duration::from_secs(12);
+        loop {
+            let out = ctl(path, &["query"]).output().unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let state: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            if predicate(&state) {
+                break state;
+            }
+            assert!(Instant::now() < limit, "state did not converge: {state}");
+            thread::sleep(Duration::from_millis(80));
+        }
+    };
+    let snapshot = wait_for(|s| s["x11_display"].is_string());
+    let name = snapshot["x11_display"].as_str().unwrap();
+    assert!(name.strip_prefix(':').unwrap().parse::<u32>().unwrap() >= 1000);
+    let (x, screen) = x11rb::connect(Some(name)).unwrap();
+    let root = &x.setup().roots[screen];
+    let wid = x.generate_id().unwrap();
+    x.create_window(
+        x11rb::COPY_DEPTH_FROM_PARENT,
+        wid,
+        root.root,
+        0,
+        0,
+        200,
+        150,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new().background_pixel(root.white_pixel),
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    x.change_property8(
+        PropMode::REPLACE,
+        wid,
+        AtomEnum::WM_CLASS,
+        AtomEnum::STRING,
+        b"steam\0Steam\0",
+    )
+    .unwrap();
+    x.map_window(wid).unwrap();
+    x.flush().unwrap();
+    wait_for(|s| s["windows"][0]["app_id"] == "Steam" && s["windows"][0]["rect"][2] == 1280);
+    let dialog = x.generate_id().unwrap();
+    x.create_window(
+        x11rb::COPY_DEPTH_FROM_PARENT,
+        dialog,
+        root.root,
+        0,
+        0,
+        100,
+        80,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new(),
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    x.change_property32(
+        PropMode::REPLACE,
+        dialog,
+        AtomEnum::WM_TRANSIENT_FOR,
+        AtomEnum::WINDOW,
+        &[wid],
+    )
+    .unwrap();
+    x.map_window(dialog).unwrap();
+    x.flush().unwrap();
+    let pair = wait_for(|s| s["windows"][1]["floating"] == true);
+    assert_eq!(pair["windows"][0]["group"], pair["windows"][1]["group"]);
+    x.destroy_window(dialog).unwrap();
+    x.flush().unwrap();
+    wait_for(|s| s["windows"].as_array().unwrap().len() == 1);
+    let mut c = xdg_client::XdgClient::new(connection);
+    c.discover_globals();
+    c.roundtrip(|| {});
+    let surface = c.create_surface();
+    let (shell, role) = c.create_toplevel(&surface);
+    role.set_app_id("steam_app_123".into());
+    surface.commit();
+    c.roundtrip(|| {});
+    shell.ack_configure(c.configure_serials()[0]);
+    let buffer = c.create_buffer();
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    c.roundtrip(|| {});
+    let both = wait_for(|s| s["windows"][1]["rect"][2] == 640);
+    assert_eq!(both["windows"][0]["group"], both["windows"][1]["group"]);
+    let run = |args: &[&str]| {
+        let out = ctl(path, args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run(&["focus", "left"]);
+    wait_for(|s| s["workspaces"][0]["focus"] == s["windows"][1]["id"]);
+    run(&["move", "workspace", "3"]);
+    run(&["workspace", "3"]);
+    wait_for(|s| s["windows"][1]["workspace"] == 3 && s["windows"][1]["rect"][2] == 1280);
+    x.destroy_window(wid).unwrap();
+    x.flush().unwrap();
+    wait_for(|s| s["windows"].as_array().unwrap().len() == 1);
+    drop(x);
+    kill_process(Pid::from_child(&server.0), Signal::TERM).unwrap();
+    assert!(server.wait().success());
+    assert!(!Path::new(&format!("/tmp/.X11-unix/X{}", &name[1..])).exists());
+    assert!(!Path::new(&format!("/tmp/.X{}-lock", &name[1..])).exists());
 }

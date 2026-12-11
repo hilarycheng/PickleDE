@@ -19,7 +19,8 @@ impl ServerState {
             .windows
             .iter()
             .find(|(i, _)| Some(*i) == self.desktop.current().focus)
-            .map(|(_, top)| top.wl_surface().clone());
+            .map(|(_, top)| top.wl_surface().clone())
+            .or_else(|| self.x11.window(self.desktop.current().focus?)?.wl_surface());
         self.keyboard
             .clone()
             .set_focus(self, focus, SERIAL_COUNTER.next_serial());
@@ -91,6 +92,14 @@ impl ServerState {
         }
         let action = space::parse(&words)?;
         if action == Command::Close {
+            if let Some(window) = self
+                .desktop
+                .current()
+                .focus
+                .and_then(|i| self.x11.window(i))
+            {
+                return window.close().map_err(|e| e.to_string());
+            }
             let (_, top) = self
                 .windows
                 .iter()

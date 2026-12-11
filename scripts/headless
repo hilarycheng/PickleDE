@@ -11,6 +11,18 @@ export TMPDIR="$picklede_test_dir"
 export XDG_CONFIG_HOME="$TMPDIR/config" XDG_CACHE_HOME="$TMPDIR/cache" XDG_DATA_HOME="$TMPDIR/data"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TMPDIR/target}"
 export CARGO_INCREMENTAL=0 CARGO_NET_OFFLINE=true
+export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$TMPDIR/no-system-bus"
+export GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1
+if command -v Xwayland >/dev/null; then
+    mkdir "$TMPDIR/bin"
+    ln -s "$(command -v Xwayland)" "$TMPDIR/bin/Xwayland.real"
+    cat > "$TMPDIR/bin/Xwayland" <<'EOF'
+#!/bin/sh
+exec "$(dirname "$0")/Xwayland.real" "$@" -shm -extension GLX
+EOF
+    chmod 700 "$TMPDIR/bin/Xwayland"
+    export PATH="$TMPDIR/bin:$PATH"
+fi
 run_headless() {
     taskset -c "${PICKLEDE_CPU:-2}" nice -n 19 timeout --kill-after=5s 300s dbus-run-session -- \
         cargo test --locked --offline --jobs 1 "$@" -- --test-threads=1
@@ -23,6 +35,7 @@ case "${1:-suite}" in
         run_headless --all-features
         ;;
     default) run_headless ;;
+    x11) run_headless --test wayland private_xwayland ;;
     all) run_headless --all-features ;;
     *) exit 2 ;;
 esac

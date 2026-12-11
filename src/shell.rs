@@ -303,6 +303,8 @@ impl ServerState {
                 view.origin = tile.origin;
                 views.push(view);
             }
+            views.extend(self.x11.views.iter().map(|(_, v)| v.clone()));
+            views.extend(self.x11.overlays());
             upper.sort_by_key(|(layer, _)| *layer);
             views.extend(upper.into_iter().map(|(_, v)| v));
             if let Some(popup) = self

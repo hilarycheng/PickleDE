@@ -176,6 +176,15 @@ impl ServerState {
                 .and_then(|surface| self.mapped_root(&surface));
             let focus = self.shell.exclusive().or(focus);
             if let Some((id, _)) = self
+                .x11
+                .views
+                .iter()
+                .find(|(_, v)| Some(&v.surface) == focus.as_ref())
+            {
+                self.desktop.select(*id);
+                self.repaint = true;
+            }
+            if let Some((id, _)) = self
                 .windows
                 .iter()
                 .find(|(_, top)| Some(top.wl_surface()) == focus.as_ref())

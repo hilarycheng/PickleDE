@@ -245,7 +245,7 @@ impl ServerState {
         let workspaces:Vec<_>=d.spaces.iter().enumerate().map(|(i,s)|json!({
             "id":i+1,"output":d.assigned[i]+1,"visible":d.visible.contains(&i),"focus":s.focus
         })).collect();
-        let windows: Vec<_> = self
+        let mut windows: Vec<_> = self
             .windows
             .iter()
             .filter_map(|(id, top)| {
@@ -264,8 +264,21 @@ impl ServerState {
                 )
             })
             .collect();
+        for (id, window) in &self.x11.windows {
+            let Some(ws) = d.locate(*id) else { continue };
+            let rect = self
+                .x11
+                .views
+                .iter()
+                .find(|(i, _)| i == id)
+                .map(|(_, v)| [v.rect.loc.x, v.rect.loc.y, v.rect.size.w, v.rect.size.h]);
+            let s = &d.spaces[ws];
+            windows.push(json!({"id":id,"x11":true,"app_id":window.class(),"title":window.title(),
+                "group":self.placement.members.get(id),"locked":self.placement.group(*id).is_some_and(|g|g.locked),
+                "workspace":ws+1,"rect":rect,"floating":s.floating(*id),"fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}));
+        }
         Arc::new(
-            json!({"active":d.active+1,"windows":windows,"outputs":outputs,
+            json!({"active":d.active+1,"x11_display":self.x11.display,"windows":windows,"outputs":outputs,
             "workspaces":workspaces,"plugins":self.plugins.keys().collect::<Vec<_>>()})
             .to_string(),
         )

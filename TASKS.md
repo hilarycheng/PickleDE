@@ -92,7 +92,7 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [x] Keep fullscreen windows inside their locked region.
 - [x] Explicitly unlock groups through shortcuts and IPC.
 - [x] Preserve group placement when windows close or monitors disconnect.
-- [ ] Handle Steam launch chains, dialogs, and games without manual per-window rules.
+- [x] Handle Steam launch chains, dialogs, and games without manual per-window rules.
 
 ## 6. Desktop session and services
 
@@ -123,8 +123,8 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 ## 8. Application compatibility
 
-- [ ] Start and supervise XWayland for legacy applications.
-- [ ] Apply normal focus, layout, and placement behavior to X11 windows.
+- [x] Start and supervise XWayland for legacy applications.
+- [x] Apply normal focus, layout, and placement behavior to X11 windows.
 - [x] Integrate input methods.
 - [x] Support drag and drop between applications.
 - [ ] Integrate screen-sharing portals and stream delivery.
@@ -155,7 +155,7 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Test valid reloads and rejected configuration without losing working state.
 - [x] Exercise window creation, input, resize, and close with a real Wayland test client.
 - [x] Exercise IPC commands, state queries, and events through the CLI.
-- [ ] Exercise XWayland windows and representative Steam-style window relationships.
+- [x] Exercise XWayland windows and representative Steam-style window relationships.
 - [x] Exercise input-method and drag-and-drop protocols with representative clients.
 - [x] Verify text and image clipboard transfers, search, and history limits.
 - [ ] Verify screenshot bounds and screen-sharing start, stop, and permission handling.

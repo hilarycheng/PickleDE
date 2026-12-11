@@ -246,3 +246,15 @@ Production descriptor validation rejects files and sockets; the test stream is i
 Real device reads, evdev capability acceptance, unplug behavior, and physical acceptance remain unverified.
 Acceleration, touchpads, absolute motion, scrolling, and hotplug discovery are outside this backend's current scope.
 The native input task remains unchecked until device acceptance is verified.
+
+## Legacy applications
+
+Set `xwayland = true` at the top of the configuration and restart the session.
+PickleDE starts a rootless Xwayland server on an unused high display number.
+The IPC snapshot lists `x11_display` once the window manager is ready.
+Programs started through `exec` or `launch` then inherit this display.
+Matching uses WM_CLASS. Transient dialogs float and follow their parent group.
+On disconnection PickleDE removes the legacy windows. Restart the session to recover X11 support.
+The headless suite requires Xwayland and uses shared memory with GLX disabled.
+The tests exercise a Steam-style launcher, transient dialog and game identifier with synthetic clients.
+They do not run Steam or verify accelerated games.

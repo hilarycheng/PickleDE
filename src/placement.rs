@@ -223,12 +223,24 @@ impl ServerState {
             .iter()
             .find(|(_, w)| w.client() == top.client())
             .map(|(i, _)| *i);
-        let process = top
+        let pid = top
             .wl_surface()
             .client()
             .and_then(|c| c.get_credentials(&self.handle).ok())
+            .map(|c| c.pid as u32);
+        self.place_app(id, app, parent, parent.or(same_client), pid);
+    }
+    pub fn place_app(
+        &mut self,
+        id: Id,
+        app: String,
+        parent: Option<Id>,
+        related: Option<Id>,
+        pid: Option<u32>,
+    ) {
+        let process = pid
             .filter(|_| !self.placement.launches.is_empty())
-            .map(|c| process_chain(c.pid as u32))
+            .map(process_chain)
             .unwrap_or_default();
         let mut rule = self
             .config
@@ -239,7 +251,7 @@ impl ServerState {
             .unwrap_or_default();
         let group = self
             .placement
-            .related(&app, parent.or(same_client), &process)
+            .related(&app, related, &process)
             .unwrap_or_else(|| self.make_group(&rule, app.clone(), false));
         let g = self.placement.groups.get_mut(&group).unwrap();
         if g.app.is_empty() {

@@ -17,6 +17,7 @@ mod placement;
 mod shell;
 mod space;
 mod tree;
+mod x11;
 
 #[cfg(all(feature = "native-drm", target_os = "linux"))]
 use smithay::backend::renderer::ExportMem;
@@ -74,6 +75,7 @@ struct ServerState {
     shell: shell::Shell,
     access: capture::Access,
     clipboard: clipboard::Clipboard,
+    x11: x11::X11,
     xdg_shell: XdgShellState,
     seats: SeatState<Self>,
     keyboard: KeyboardHandle<Self>,
@@ -129,6 +131,7 @@ impl ServerState {
             shell: shell::Shell::new(display),
             access: Default::default(),
             clipboard: clipboard::Clipboard::new(display, seat),
+            x11: x11::X11::new(display),
             xdg_shell: XdgShellState::new_with_capabilities::<Self>(display, []),
             seats,
             keyboard,
@@ -311,6 +314,7 @@ impl SeatHandler for ServerState {
         let client = focused
             .filter(|_| !self.shell.locked)
             .and_then(Resource::client);
+        self.x11.activate(focused);
         smithay::wayland::selection::data_device::set_data_device_focus(&self.handle, seat, client);
     }
 }
@@ -321,6 +325,9 @@ impl CompositorHandler for ServerState {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
+        if let Some(data) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            return &data.compositor_state;
+        }
         &client.get_data::<ClientState>().unwrap().compositor
     }
 
@@ -565,6 +572,9 @@ fn run_server(
     let required = config_path.is_some();
     state.config_path = config_path.or_else(config::path);
     state.reload(required)?;
+    if state.config.xwayland {
+        x11::attach(&handle, &display.handle())?;
+    }
     handle.insert_source(children, |_, _, (_, state)| {
         state.reap();
         state.publish();

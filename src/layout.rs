@@ -120,11 +120,11 @@ impl ServerState {
             .collect();
         let scene = self.desktop.scene(&areas);
         self.headers = scene.headers;
+        self.x11.views.clear();
         let tiles: Vec<_> = scene
             .windows
             .into_iter()
             .filter_map(|(id, mut rect)| {
-                let (_, toplevel) = self.windows.iter().find(|(i, _)| *i == id)?;
                 let space = &self.desktop.spaces[self.desktop.locate(id)?];
                 let fullscreen = space.fullscreen == Some(id);
                 if let Some(mut bound) = self.placement.group(id).and_then(|group| group.region) {
@@ -150,6 +150,10 @@ impl ServerState {
                         )
                     };
                 }
+                let Some((_, toplevel)) = self.windows.iter().find(|(i, _)| *i == id) else {
+                    self.x11.layout(id, rect, fullscreen);
+                    return None;
+                };
                 configure(
                     toplevel,
                     rect,

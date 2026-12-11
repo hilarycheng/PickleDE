@@ -16,6 +16,7 @@ use std::{
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub xwayland: bool,
     pub idle_lock: u64,
     pub idle_blank: u64,
     pub rules: Vec<crate::placement::Rule>,
@@ -181,6 +182,10 @@ impl ServerState {
             .as_ref()
             .ok_or("server socket is not ready")?;
         let mut command = Command::new(&args[0]);
+        command.env_remove("DISPLAY");
+        if let Some(name) = &self.x11.display {
+            command.env("DISPLAY", name);
+        }
         let mut signals = SigSet::empty();
         for signal in [
             Signal::SIGINT,
@@ -235,6 +240,14 @@ impl ServerState {
 
     pub fn reload(&mut self, required: bool) -> Result<(), String> {
         let next = Config::load(self.config_path.as_deref(), required)?;
+        if self
+            .x11
+            .enabled
+            .is_some_and(|enabled| enabled != next.xwayland)
+        {
+            return Err("changing xwayland requires a session restart".into());
+        }
+        self.x11.enabled = Some(next.xwayland);
         self.plugins
             .retain(|name, p| next.plugins.get(name) == Some(&p.command));
         for (name, cmd) in &next.plugins {

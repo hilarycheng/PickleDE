@@ -762,16 +762,18 @@ fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
     state.command("fullscreen").unwrap();
     window.paint(&mut display, &mut state, 0xff223344, 0);
     let mut parent = window.shell.clone();
+    let mut menus = Vec::new();
     for color in [0xff448866, 0xff663311] {
         let count = window.client.configure_serials().len();
-        let (surface, shell, _popup) = window.client.menu(&parent);
+        let (surface, shell, popup) = window.client.menu(&parent);
         roundtrip(&mut window.client, &mut display, &mut state);
         shell.ack_configure(window.client.configure_serials()[count]);
         let buffer = window.client.create_solid_buffer((150, 90), color);
         surface.attach(Some(&buffer), 0, 0);
         surface.commit();
         roundtrip(&mut window.client, &mut display, &mut state);
-        parent = shell;
+        parent = shell.clone();
+        menus.push((surface, shell, popup));
     }
     assert_eq!(state.shell.views.len(), 3);
     assert_eq!(state.shell.views[1].rect.loc, (562, 275).into());
@@ -784,8 +786,30 @@ fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
         state.pointer.current_focus().unwrap(),
         state.shell.views[2].surface
     );
-    state.pointer_motion((725., 350.).into(), 2);
+    state.pointer_button(0x110, ButtonState::Pressed, 2);
+    state.pointer_button(0x110, ButtonState::Released, 3);
+    assert_eq!(
+        state.keyboard.current_focus().unwrap(),
+        state.shell.views[2].surface
+    );
+    state.pointer_motion((725., 350.).into(), 4);
     assert!(state.pointer.current_focus().is_none());
+    while let Some((surface, shell, popup)) = menus.pop() {
+        popup.destroy();
+        shell.destroy();
+        surface.destroy();
+        roundtrip(&mut window.client, &mut display, &mut state);
+        assert_eq!(
+            state.keyboard.current_focus().as_ref(),
+            Some(&state.shell.views[menus.len()].surface)
+        );
+    }
+    assert!(
+        window
+            .client
+            .take_input_events()
+            .contains(&InputEvent::KeyboardEnter(window.surface.clone()))
+    );
 }
 
 #[test]

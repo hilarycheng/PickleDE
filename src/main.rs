@@ -443,6 +443,19 @@ impl XdgShellHandler for ServerState {
 
     fn popup_destroyed(&mut self, popup: PopupSurface) {
         self.shell.menus.retain(|p| *p != popup);
+        if !self.shell.locked
+            && self.shell.exclusive().is_none()
+            && self.keyboard.current_focus().as_ref() == Some(popup.wl_surface())
+            && let Some(parent) = popup.get_parent_surface()
+            && parent.is_alive()
+            && self.shell.views.iter().any(|v| v.surface == parent)
+        {
+            self.keyboard.clone().set_focus(
+                self,
+                Some(parent),
+                smithay::utils::SERIAL_COUNTER.next_serial(),
+            );
+        }
         self.repaint = true;
     }
 

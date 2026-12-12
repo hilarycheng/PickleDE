@@ -454,7 +454,7 @@ def watch(displays, power):
             loop.quit()
             return False
         try:
-            current = Gio.Subprocess.new(["picklede", "--ctl", "watch"], Gio.SubprocessFlags.STDOUT_PIPE)
+            current = Gio.Subprocess.new(["picklede", "--ctl", "watch", "desktop"], Gio.SubprocessFlags.STDOUT_PIPE)
             reader = Gio.DataInputStream.new(current.get_stdout_pipe())
             reader.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, current)
         except GLib.Error as error:

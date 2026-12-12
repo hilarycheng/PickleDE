@@ -228,6 +228,7 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 | Arguments after `picklede --ctl` | Result |
 | --- | --- |
 | `query` or `watch` | Print one JSON snapshot or stream changes, one per line |
+| `watch desktop` | Stream workspace, output, sharing and wallpaper changes for desktop services |
 | `waybar` | Stream Waybar JSON when visible workspaces, sharing or lock status change |
 | `exec PROGRAM ARGS...` | Launch a program on this display |
 | `workspace N` or `move workspace N` | Select a workspace or send a window to it |
@@ -243,6 +244,10 @@ The private Unix stream socket uses the display name with a `.ctl` suffix and mo
 Send one UTF-8 command per connection, ending in a newline. Replies use `ok`, `error MESSAGE`, or JSON.
 The server accepts 32 simultaneous connections and commands up to 8192 bytes. A stalled subscriber can miss updates and disconnect.
 Reconnect with `watch` to receive the current state.
+Waybar and the settings bridge use `watch desktop`. The compositor skips JSON encoding when those fields stay unchanged.
+This stream omits window titles, application IDs, regions and plugin metadata.
+When locked, both streams expose only `locked`, `lock_confirmed` and `blank`.
+The CLI can fall back to the full stream while an older compositor still runs.
 On Linux, the CLI waits up to two seconds for space in the control socket's connection queue.
 The server allows two seconds for a complete command.
 Each outgoing command, reply or watch update has a two-second write deadline, including partial writes.
@@ -529,6 +534,7 @@ The test uses no host input events. It does not establish physical driver compat
 Use `bash scripts/headless measure` for an isolated idle sample, Wayland input and small tabbed window updates.
 The cursor sample alternates two shared buffers and updates an 8×18 rectangle near the bottom of a 1280×720 output.
 Linux reports thread CPU time for 64 updates after eight warmups. Each update includes the client and compositor.
+It also compares 1,024 unchanged status checks with a full subscriber and a desktop subscriber.
 After a release build, run `bash scripts/headless desktop` for a separate 1920×1080 Linux sample.
 It starts a private compositor, Waybar, workspace monitor, wallpaper and settings bridge at idle priority.
 It opens and closes GTK Settings twice and cycles through the built-in wallpapers and solid color.

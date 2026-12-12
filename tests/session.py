@@ -920,7 +920,7 @@ watch(None, SimpleNamespace(update=lambda state: Path("ready").touch()))
                     with server.accept()[0] as connection:
                         connection.settimeout(3)
                         with connection.makefile("rb") as request:
-                            self.assertEqual(request.readline(), b"watch\n")
+                            self.assertEqual(request.readline(), b"watch desktop\n")
                         connection.sendall(b'{"active":1}\n')
                         await_ready(lambda _: (runtime / "ready").exists(), "Missing initial snapshot")
                         # Keep the old stream open without sending another event.
@@ -2387,13 +2387,15 @@ sys.stdin.buffer.read(1)
                 with live.makefile("rb") as events:
                     self.assertEqual(json.loads(events.readline())["active"], 1)
                     # Exceed the slot limit cumulatively, never concurrently.
-                    for _ in range(64):
+                    for index in range(64):
                         with socket.socket(socket.AF_UNIX) as watch:
                             watch.settimeout(3)
                             watch.connect(str(endpoint))
-                            watch.sendall(b"watch\n")
+                            watch.sendall(b"watch desktop\n" if index % 2 else b"watch\n")
                             with watch.makefile("rb") as reader:
-                                self.assertEqual(json.loads(reader.readline())["active"], 1)
+                                event = json.loads(reader.readline())
+                                self.assertEqual(event["active"], 1)
+                                self.assertEqual("windows" in event, index % 2 == 0)
                     reply = sp.check_output([binary, "--ctl", "workspace", "2"], env=env, timeout=3)
                     self.assertEqual(reply, b"ok\n")
                     self.assertEqual(json.loads(events.readline())["active"], 2)
@@ -2405,6 +2407,33 @@ sys.stdin.buffer.read(1)
                 server.kill()
                 server.wait(timeout=2)
 
+    def test_panel_can_restart_while_an_older_server_runs(self):
+        runtime = Path.home() / "old-watch"
+        runtime.mkdir(mode=0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="stub")
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(runtime / "stub.ctl"))
+            server.listen()
+            server.settimeout(3)
+            for error in (b"unknown window command or wrong argument count", b"session locked"):
+                with self.subTest(error=error):
+                    proc = sp.Popen([ROOT / "bin/picklede", "--ctl", "waybar"], env=env, stdout=sp.PIPE)
+                    try:
+                        for expected, response in [(b"watch desktop\n", b"error " + error + b"\n"),
+                                                   (b"watch\n", b'{"locked":true}\n')]:
+                            with server.accept()[0] as conn:
+                                conn.settimeout(3)
+                                with conn.makefile("rb") as request:
+                                    self.assertEqual(request.readline(), expected)
+                                conn.sendall(response)
+                        output, _ = proc.communicate(timeout=3)
+                        self.assertEqual(proc.returncode, 0)
+                        self.assertEqual(json.loads(output), {"text": "Locked"})
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait(timeout=2)
+
     def test_idle_watch_exits_when_its_output_pipe_closes(self):
         runtime = Path.home() / "idle-pipe"
         runtime.mkdir(mode=0o700)
@@ -2415,6 +2444,7 @@ sys.stdin.buffer.read(1)
             server.listen()
             server.settimeout(3)
             for args, expected in [(["picklede", "--ctl", "watch"], {"locked": True}),
+                                   (["picklede", "--ctl", "watch", "desktop"], {"locked": True}),
                                    (["picklede", "--ctl", "waybar"], {"text": "Locked"}),
                                    (["picklede-tools", "status"], {"text": "Locked"})]:
                 with self.subTest(args=args):
@@ -2423,7 +2453,8 @@ sys.stdin.buffer.read(1)
                         with server.accept()[0] as conn:
                             conn.settimeout(3)
                             with conn.makefile("rb") as request:
-                                self.assertEqual(request.readline(), b"watch\n")
+                                command = b"watch desktop\n" if args[-1] in ("desktop", "waybar") else b"watch\n"
+                                self.assertEqual(request.readline(), command)
                             conn.sendall(b'{"locked":true}\n')
                             self.assertTrue(select.select([proc.stdout], [], [], 3)[0])
                             self.assertEqual(json.loads(os.read(proc.stdout.fileno(), 128)), expected)

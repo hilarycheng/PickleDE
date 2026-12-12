@@ -22,7 +22,49 @@ use std::{
 pub struct Sink {
     replies: SyncSender<Arc<String>>,
     ready: io::PipeWriter,
+    desktop_only: bool,
 }
+
+// The panel and settings bridge do not need window titles, geometry or plugin metadata.
+// Compare a fixed-size key before allocating any JSON on client frame commits.
+#[derive(Default, PartialEq, Eq)]
+pub struct DesktopStatus {
+    locked: bool,
+    confirmed: bool,
+    blank: bool,
+    active: usize,
+    sharing: bool,
+    vertical: bool,
+    visible: [Option<usize>; crate::desktop::MAX_OUTPUTS],
+    assigned: [usize; 10],
+    focus: [Option<crate::tree::Id>; 10],
+    wallpaper: Option<&'static str>,
+}
+
+impl DesktopStatus {
+    fn read(state: &ServerState) -> Self {
+        if state.shell.locked {
+            return Self {
+                locked: true,
+                confirmed: state.shell.lock_confirmed,
+                blank: state.shell.blank,
+                ..Self::default()
+            };
+        }
+        let d = &state.desktop;
+        Self {
+            active: d.active,
+            sharing: state.access.enabled,
+            vertical: d.visible.len() > 1 && d.vertical,
+            visible: std::array::from_fn(|i| d.visible.get(i).copied()),
+            assigned: d.assigned,
+            focus: std::array::from_fn(|i| d.spaces[i].focus),
+            wallpaper: state.config.wallpaper,
+            ..Self::default()
+        }
+    }
+}
+
 pub struct Control(PathBuf, u64);
 impl Drop for Control {
     fn drop(&mut self) {
@@ -213,8 +255,8 @@ fn waybar_label(message: &str) -> Result<String, serde_json::Error> {
 pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let name = env::var("WAYLAND_DISPLAY")?;
     let waybar = args == ["waybar"];
-    let request = if waybar {
-        "watch".to_owned()
+    let mut request = if waybar {
+        "watch desktop".to_owned()
     } else if matches!(args.first().map(String::as_str), Some("exec")) {
         format!(
             "exec {}",
@@ -236,7 +278,7 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     if request.is_empty() || request.len() > 8192 || request.contains(['\r', '\n', '\0']) {
         return Err("invalid command".into());
     }
-    let stream = connect(path(&name)?, "control")?;
+    let mut stream = connect(path(&name)?, "control")?;
     writeln!(ControlWriter::new(&stream), "{request}")?;
     let mut reader = BufReader::new(ControlReader::new(&stream, Duration::from_secs(5)));
     let mut streaming = false;
@@ -253,6 +295,21 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             return Err("incomplete compositor reply".into());
         }
         if let Some(message) = line.strip_prefix("error ") {
+            // The panel can restart after a package update while the old server still runs.
+            if !streaming
+                && request == "watch desktop"
+                && matches!(
+                    message.trim_end(),
+                    "unknown window command or wrong argument count" | "session locked"
+                )
+            {
+                drop(reader);
+                request = "watch".to_owned();
+                stream = connect(path(&name)?, "control")?;
+                writeln!(ControlWriter::new(&stream), "{request}")?;
+                reader = BufReader::new(ControlReader::new(&stream, Duration::from_secs(5)));
+                continue;
+            }
             return Err(message.trim_end().to_owned().into());
         }
         if line == "png\n" {
@@ -286,7 +343,7 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             io::stdout().write_all(line.as_bytes())?;
             io::stdout().flush()?;
         }
-        if request != "watch" {
+        if !matches!(request.as_str(), "watch" | "watch desktop") {
             return Ok(());
         }
         let buffered = !reader.buffer().is_empty();
@@ -357,7 +414,7 @@ fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()>
             Err(e) => return writeln!(reply(), "error {e}"),
         }
     }
-    let (mut updates, ready) = if msg == "watch" {
+    let (mut updates, ready) = if matches!(msg.as_str(), "watch" | "watch desktop") {
         // Poll for a queued update and peer closure together, without idle wakeups.
         let (read, write) = io::pipe()?;
         smithay::reexports::rustix::io::ioctl_fionbio(&write, true)?;
@@ -433,26 +490,35 @@ pub fn attach(
             });
         } else if let channel::Event::Msg(Message::WatchClosed) = event {
             state.listeners.retain(|(_, live)| live.strong_count() != 0);
-            if state.listeners.is_empty() {
+            if !state.listeners.iter().any(|(sink, _)| !sink.desktop_only) {
                 state.last_snapshot = None;
+            }
+            if !state.listeners.iter().any(|(sink, _)| sink.desktop_only) {
+                state.last_desktop_status = None;
             }
         } else if let channel::Event::Msg(Message::Text(msg, sink, live, ready)) = event {
             if live.strong_count() == 0 {
                 return;
             }
             let result = match msg.as_str() {
-                "query" | "watch" => {
-                    let snapshot = state.snapshot();
+                "query" | "watch" | "watch desktop" => {
+                    let desktop_only = msg == "watch desktop";
+                    let snapshot = state.snapshot_for(desktop_only);
                     if let Some(ready) = ready {
                         state.listeners.retain(|(_, live)| live.strong_count() != 0);
                         state.listeners.push((
                             Sink {
                                 replies: sink.clone(),
                                 ready,
+                                desktop_only,
                             },
                             live,
                         ));
-                        state.last_snapshot = Some(snapshot.clone());
+                        if desktop_only {
+                            state.last_desktop_status = Some(DesktopStatus::read(state));
+                        } else {
+                            state.last_snapshot = Some(snapshot.clone());
+                        }
                     }
                     Ok(snapshot)
                 }
@@ -473,6 +539,10 @@ pub fn attach(
 
 impl ServerState {
     pub fn snapshot(&self) -> Arc<String> {
+        self.snapshot_for(false)
+    }
+
+    fn snapshot_for(&self, desktop_only: bool) -> Arc<String> {
         if self.shell.locked {
             return Arc::new(json!({
                 "locked": true, "lock_confirmed": self.shell.lock_confirmed, "blank": self.shell.blank
@@ -492,6 +562,15 @@ impl ServerState {
         let workspaces:Vec<_>=d.spaces.iter().enumerate().map(|(i,s)|json!({
             "id":i+1,"output":d.assigned[i]+1,"visible":d.visible.contains(&i),"focus":s.focus
         })).collect();
+        if desktop_only {
+            return Arc::new(
+                json!({
+                    "active":d.active+1, "sharing":self.access.enabled,
+                    "outputs":outputs, "workspaces":workspaces, "wallpaper":self.config.wallpaper
+                })
+                .to_string(),
+            );
+        }
         let mut windows: Vec<_> = self
             .windows
             .iter()
@@ -540,7 +619,22 @@ impl ServerState {
         )
     }
     pub fn publish(&mut self) {
-        if self.listeners.is_empty() {
+        if self.listeners.iter().any(|(sink, _)| sink.desktop_only) {
+            let status = DesktopStatus::read(self);
+            if self.last_desktop_status.as_ref() != Some(&status) {
+                let snapshot = self.snapshot_for(true);
+                self.listeners.retain_mut(|(sink, live)| {
+                    live.strong_count() != 0
+                        && (!sink.desktop_only
+                            || (sink.replies.try_send(snapshot.clone()).is_ok()
+                                && sink.ready.write_all(&[1]).is_ok()))
+                });
+                self.last_desktop_status = Some(status);
+            }
+        } else {
+            self.last_desktop_status = None;
+        }
+        if !self.listeners.iter().any(|(sink, _)| !sink.desktop_only) {
             self.last_snapshot = None;
             return;
         }
@@ -548,8 +642,9 @@ impl ServerState {
         if self.last_snapshot.as_ref() != Some(&snapshot) {
             self.listeners.retain_mut(|(sink, live)| {
                 live.strong_count() != 0
-                    && sink.replies.try_send(snapshot.clone()).is_ok()
-                    && sink.ready.write_all(&[1]).is_ok()
+                    && (sink.desktop_only
+                        || (sink.replies.try_send(snapshot.clone()).is_ok()
+                            && sink.ready.write_all(&[1]).is_ok()))
             });
             self.last_snapshot = Some(snapshot);
         }
@@ -575,6 +670,118 @@ mod tests {
     }
 
     use super::*;
+
+    fn listen(
+        state: &mut ServerState,
+        desktop_only: bool,
+    ) -> (Arc<()>, io::PipeReader, mpsc::Receiver<Arc<String>>) {
+        let live = Arc::new(());
+        let (read, ready) = io::pipe().unwrap();
+        let (replies, events) = mpsc::sync_channel(4);
+        state.listeners.push((
+            Sink {
+                replies,
+                ready,
+                desktop_only,
+            },
+            Arc::downgrade(&live),
+        ));
+        (live, read, events)
+    }
+
+    #[test]
+    fn desktop_status_skips_private_changes_and_redacts_both_streams_on_lock() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let (_a, _ar, brief) = listen(&mut state, true);
+        let (_b, _br, full) = listen(&mut state, false);
+        let check = |state: &mut ServerState| {
+            state.publish();
+            let compact: serde_json::Value =
+                serde_json::from_str(&brief.try_recv().unwrap()).unwrap();
+            let complete: serde_json::Value =
+                serde_json::from_str(&full.try_recv().unwrap()).unwrap();
+            if state.shell.locked {
+                assert_eq!(compact, complete);
+                assert_eq!(compact.as_object().unwrap().len(), 3);
+                assert_eq!(compact["locked"], true);
+            } else {
+                assert_eq!(compact.as_object().unwrap().len(), 5);
+                for key in ["active", "outputs", "workspaces", "sharing", "wallpaper"] {
+                    assert_eq!(compact[key], complete[key]);
+                }
+                assert!(compact.get("windows").is_none());
+                assert!(complete.get("windows").is_some());
+            }
+            state.publish();
+            assert!(brief.try_recv().is_err());
+            assert!(full.try_recv().is_err());
+        };
+        check(&mut state);
+        state.command("outputs 1 vertical").unwrap();
+        state.publish();
+        assert!(brief.try_recv().is_err());
+        assert!(full.try_recv().is_err());
+        state.config.regions.insert("private".into(), [1, 2, 3, 4]);
+        state.publish();
+        assert!(brief.try_recv().is_err());
+        assert!(full.try_recv().unwrap().contains("private"));
+        state.command("workspace 2").unwrap();
+        check(&mut state);
+        state.command("outputs 2 horizontal").unwrap();
+        check(&mut state);
+        state.command("outputs 2 vertical").unwrap();
+        check(&mut state);
+        state.desktop.current_mut().insert(47);
+        check(&mut state);
+        state.access.enabled = true;
+        check(&mut state);
+        state.config.wallpaper = Some("solid");
+        check(&mut state);
+        state.isolate();
+        check(&mut state);
+        state.shell.lock_confirmed = true;
+        check(&mut state);
+        state.shell.blank = true;
+        check(&mut state);
+        state.desktop.switch(4);
+        state.publish();
+        assert!(brief.try_recv().is_err());
+        assert!(full.try_recv().is_err());
+        state.shell.locked = false;
+        state.shell.blank = false;
+        check(&mut state);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn headless_workload_unchanged_subscriptions() {
+        use smithay::reexports::rustix::time::{ClockId, clock_gettime};
+        let thread_ns = || {
+            Duration::try_from(clock_gettime(ClockId::ThreadCPUTime))
+                .unwrap()
+                .as_nanos()
+        };
+        for desktop_only in [false, true] {
+            let display = Display::<ServerState>::new().unwrap();
+            let mut state = ServerState::new(&display.handle()).unwrap();
+            let (_live, _read, events) = listen(&mut state, desktop_only);
+            state.publish();
+            events.try_recv().unwrap();
+            let start = thread_ns();
+            for _ in 0..1024 {
+                state.publish();
+            }
+            let ns = thread_ns() - start;
+            assert!(matches!(events.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            assert_eq!(state.last_snapshot.is_none(), desktop_only);
+            println!(
+                "headless watch{}: 1024 unchanged frames, thread CPU {:.1} us total",
+                if desktop_only { " desktop" } else { "" },
+                ns as f64 / 1000.
+            );
+        }
+    }
 
     #[test]
     fn partial_writes_do_not_restart_the_reply_deadline() {

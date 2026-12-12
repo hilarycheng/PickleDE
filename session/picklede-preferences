@@ -864,13 +864,47 @@ def panel_preferences(area, opts, indicators, palettes, selected_theme):
     return refresh, collect
 
 
-def preferences():
+def open_preferences():
+    # Scope startup to this compositor. Two previews may share the same D-Bus session.
+    display = os.environ.get("WAYLAND_DISPLAY", "")
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not display or "/" in display or not os.path.isabs(runtime):
+        raise ValueError("Open Settings inside PickleDE")
+    path = Path(runtime) / (display + ".preferences.lock")
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "w") as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            opening = False
+        except BlockingIOError:
+            opening = True
+        state = json.loads(ctl("query"))
+        if state.get("locked"):
+            raise ValueError("Unlock the session to open Settings")
+        matches = [w for w in state["windows"] if not w.get("x11")
+                   and w["app_id"] == "org.picklede.Preferences" and w["title"] == "PickleDE Settings"]
+        if matches:
+            target = next((w for w in matches if w["workspace"] == state["active"]), matches[0])
+            try:
+                ctl("focus", "window", str(target["id"]))
+                return 0
+            except sp.CalledProcessError as error:
+                # A window may close between query and focus. Older servers lack focus by ID.
+                if "unknown window" not in (error.stderr or ""):
+                    raise
+        elif opening:
+            # A first click is still loading GTK.
+            return 0
+        return preferences(state)
+
+
+def preferences(state=None):
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
     from gi.repository import Gtk, Gdk, Pango
 
     opts = read_options()
-    state = json.loads(ctl("query"))
+    if state is None:
+        state = json.loads(ctl("query"))
     preview = bool(os.getenv("PICKLEDE_PREVIEW_DIR"))
     app = Gtk.Application(application_id="org.picklede.Preferences", flags=Gio.ApplicationFlags.NON_UNIQUE)
 
@@ -1586,7 +1620,9 @@ if __name__ == "__main__":
             select_theme()
         elif len(sys.argv) == 3 and sys.argv[1] == "--wallpaper" and sys.argv[2] in WALLPAPERS:
             os.execlp("swaybg", "swaybg", "-i", str(ASSETS / (sys.argv[2] + ".svg")), "-m", "fill")
-        else:
+        elif sys.argv[1:] == ["--new-window"]:
             sys.exit(preferences())
+        else:
+            sys.exit(open_preferences())
     except ERRORS as error:
         sys.exit(f"picklede-preferences: {error}")

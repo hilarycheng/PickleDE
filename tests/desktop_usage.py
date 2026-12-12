@@ -162,10 +162,32 @@ try:
     for n in range(2):
         start = time.monotonic()
         ctl("exec", "picklede-preferences")
+        reuse = n == 0 and sys.argv[1:] == ["desktop-settings"]
+        if reuse:
+            # A rapid double click must not build two GTK application windows.
+            ctl("exec", "picklede-preferences")
         wait(lambda: any(w["rect"] and w["title"] == "PickleDE Settings" for w in state()["windows"]), "Settings")
         shown = time.monotonic()
         time.sleep(0.4)
         report("settings", server, dict(run=n + 1, mapped_ms=round(1000 * (shown - start))))
+        if reuse:
+            first, = state()["windows"]
+            ctl("workspace", "2")
+            start = time.monotonic()
+            sp.run(["picklede-preferences"], env=env, check=True, timeout=5)
+            elapsed = round(1000 * (time.monotonic() - start))
+            session = state()
+            if (session["active"] != 1 or [w["id"] for w in session["windows"]] != [first["id"]]
+                    or session["workspaces"][0]["focus"] != first["id"]):
+                raise RuntimeError("Settings did not recover the original window")
+            time.sleep(0.4)
+            report("settings_reused", server, dict(elapsed_ms=elapsed))
+            ctl("exec", "picklede-preferences", "--new-window")
+            wait(lambda: len(state()["windows"]) == 2, "explicit second Settings window")
+            time.sleep(0.4)
+            report("settings_two", server)
+            ctl("close")
+            wait(lambda: [w["id"] for w in state()["windows"]] == [first["id"]], "second Settings close")
         ctl("close")
         wait(lambda: not state()["windows"], "Settings close")
     time.sleep(0.5)

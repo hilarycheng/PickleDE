@@ -455,6 +455,9 @@ The settings helper uses swaybg for local wallpaper files and switches images wi
 ### PickleDE Settings
 
 Click **Settings** in Waybar, search for **PickleDE Settings** in Fuzzel or press Super + Alt + Space.
+Opening Settings again focuses its existing window, including unsaved changes.
+This works across workspaces and the scratchpad. Each compositor has its own window.
+Run `picklede-preferences --new-window` to open another copy explicitly.
 Right-click Settings for GNOME Control Center.
 Use **Layout** to choose a default for empty workspaces. The header switches to a menu in narrow windows.
 Press Apply or Ctrl + Enter to save. Escape closes the window.
@@ -550,6 +553,8 @@ The `switches` record includes compositor main thread CPU time and CLI round tri
 CLI latency includes process startup and scheduling. It excludes physical input and display refresh.
 Use `bash scripts/headless desktop-capture` to measure three full-size PNG captures.
 Each record lists the compositor's resident high-water mark before the series and after that capture.
+Use `bash scripts/headless desktop-settings` to test rapid launches and measure Settings window reuse.
+It reports PSS after returning to the original window and after opening a second copy explicitly.
 Scheduler contention affects elapsed times. Compare several runs under similar load.
 Linux reports thread CPU time alongside elapsed time for the same 256 input pairs.
 The slowest 13 pairs also show the fraction of elapsed time spent off CPU.

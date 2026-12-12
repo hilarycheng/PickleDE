@@ -532,6 +532,15 @@ class Session(unittest.TestCase):
         os.write(0, b"i")
         await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
                     "Settings did not open", timeout=12)
+        settings_id = windows(time.monotonic() + 3)[0]["id"]
+        for command in (["scratchpad", "hide"], ["workspace", "2"]):
+            sp.run(["picklede", "--ctl", *command], env=env, timeout=4, check=True)
+        sp.run(["picklede-preferences"], env=env, timeout=5, check=True)
+        restored = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
+        self.assertEqual(restored["active"], 1)
+        self.assertEqual([w["id"] for w in restored["windows"]], [settings_id])
+        self.assertEqual(restored["workspaces"][0]["focus"], settings_id)
+        self.assertIsNotNone(restored["windows"][0]["rect"])
         os.write(0, b"k")
         await_ready(lambda _: "default_layout" in preferences.read_options(), "Settings did not save")
         self.assertEqual(preferences.read_options()["default_layout"], "tabbed")

@@ -280,6 +280,10 @@ Selecting the second output delivered the expected blue frame. Revocation and re
 The public portal also returned the selected monitor position and a connection to the private PipeWire instance.
 This manual headless check used temporary test code outside the regular suite.
 Two runs timed out during output selection before resizing. The exact cause remains unknown.
+An isolated chooser that exited immediately reproduced a misleading wait for a missing overlay.
+The interactive harness now processes D-Bus replies while checking the overlay on each display.
+It gives the request, input, dismissal and response one four-second deadline.
+An early response reports its code and stage before the test sends any input.
 The final fixture kept the same virtual input devices and monitored an image strip across both displays.
 It checked that the chooser disappeared after each selection. Five consecutive runs passed with the packaged executable.
 The Linux suite now includes an automated run with the real chooser under a private headless Sway host.

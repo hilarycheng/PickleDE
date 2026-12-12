@@ -40,6 +40,44 @@ settings = load("picklede-settings")
 settings.DBusGMainLoop(set_as_default=True)
 tools = load("picklede-tools")
 
+SELECTION_TIMEOUT = 4
+
+
+def drive_selection(token, started, changed_outputs, reply, send):
+    """Wait for both overlays and the portal reply within one selection deadline."""
+    context = settings.GLib.MainContext.default()
+    deadline = started + SELECTION_TIMEOUT
+    changed = None
+
+    def check(stage):
+        context.iteration(False)
+        result = reply()
+        now = time.monotonic()
+        details = f"{token} SelectSources {stage} after {now - started:.3f}s, outputs={changed}"
+        if isinstance(result, Exception):
+            raise AssertionError(f"{details}: {result}") from result
+        if result is not None and stage == "before input":
+            raise AssertionError(f"{details}: early response code {int(result)}")
+        if now >= deadline:
+            raise AssertionError(f"{details}: deadline expired")
+        return result is not None
+
+    for visible, stage in ((True, "before input"), (False, "after input")):
+        while True:
+            check(stage)
+            try:
+                changed = changed_outputs(deadline)
+            except sp.TimeoutExpired as error:
+                raise AssertionError(f"{token} SelectSources {stage}: screenshot timed out") from error
+            if changed == [visible, visible]:
+                break
+            time.sleep(0.025)
+        if visible:
+            check(stage)
+            send()
+    while not check("waiting for reply"):
+        time.sleep(0.025)
+
 
 class TrayItem(settings.dbus.service.Object):
     def __init__(self, bus):
@@ -61,6 +99,22 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def test_chooser_checks_for_early_replies_and_uses_one_deadline(self):
+        send = Mock()
+        sample = Mock(return_value=[True, True])
+        with self.assertRaisesRegex(AssertionError, "declined SelectSources before input.*early response code 1"):
+            drive_selection("declined", time.monotonic(), sample, lambda: 1, send)
+        sample.assert_not_called()
+        with self.assertRaisesRegex(AssertionError, "public SelectSources before input.*unavailable"):
+            drive_selection("public", time.monotonic(), sample, lambda: RuntimeError("unavailable"), send)
+        send.assert_not_called()
+        # Finding the overlays does not reset the time available to dismiss them.
+        with patch.object(time, "monotonic", side_effect=[0, 2, SELECTION_TIMEOUT + 0.1]):
+            with self.assertRaisesRegex(AssertionError, "resize SelectSources after input.*deadline expired"):
+                drive_selection("resize", 0, sample, lambda: None, send)
+        sample.assert_called_once_with(SELECTION_TIMEOUT)
+        send.assert_called_once_with()
+
     def test_bridge_resubscribes_without_losing_the_sleep_inhibitor(self):
         fixture = Path.home() / "watch-fixture"
         fixture.mkdir()
@@ -314,23 +368,19 @@ fi
                   "-o", "HEADLESS-2", "-c", "#0000ff")
             await_ready(lambda: len(samples() - blank) == 2)
         if host:
-            def strips():
-                return [sp.check_output([binary, "--ctl", "screenshot", x, "48", "1280", "1"],
-                                        env=env, timeout=3) for x in ("0", "1280")]
+            def strips(deadline=None):
+                result = []
+                for x in ("0", "1280"):
+                    timeout = 3 if deadline is None else max(0.001, min(3, deadline - time.monotonic()))
+                    result.append(sp.check_output([binary, "--ctl", "screenshot", x, "48", "1280", "1"],
+                                                  env=env, timeout=timeout))
+                return result
             original = strips()
-            def choose(token):
-                def wait_for_overlay(visible):
-                    deadline = time.monotonic() + 3
-                    while True:
-                        changed = [a != b for a, b in zip(original, strips())]
-                        if changed == [visible, visible]:
-                            return
-                        if time.monotonic() >= deadline:
-                            self.fail(f"{token}: expected chooser visible={visible}, changed outputs={changed}")
-                        time.sleep(0.025)
-                wait_for_overlay(True)
-                os.write(0, b"e" if token == "declined" else b"c")
-                wait_for_overlay(False)
+            def choose(token, started, reply):
+                def changed(deadline):
+                    return [a != b for a, b in zip(original, strips(deadline))]
+                drive_selection(token, started, changed, reply,
+                                lambda: os.write(0, b"e" if token == "declined" else b"c"))
             self.drive_chooser = choose
         def share(mode):
             sp.run([binary, "--ctl", "share", mode], check=True, timeout=4, env=env)
@@ -353,16 +403,16 @@ fi
                 # Submit before sending input. Keep the test thread available for readiness checks.
                 replies = []
                 errors = []
+                started = time.monotonic()
                 cast.SelectSources(handle, dbus.ObjectPath(session + token), "org.picklede.Test",
-                                   dbus.Dictionary(options, signature="sv"), timeout=4,
+                                   dbus.Dictionary(options, signature="sv"), timeout=SELECTION_TIMEOUT,
                                    reply_handler=lambda code, data: replies.append((code, data)),
                                    error_handler=errors.append)
-                self.drive_chooser(token)
                 def received():
-                    settings.GLib.MainContext.default().iteration(False)
-                    return bool(replies or errors)
-                await_ready(received)
-                self.assertFalse(errors, f"{token}: {errors}")
+                    if errors:
+                        return errors[0]
+                    return replies[0][0] if replies else None
+                self.drive_chooser(token, started, received)
                 reply, result = replies[0]
                 self.assertEqual(reply, expected, token)
                 return result
@@ -520,13 +570,17 @@ fi
         self.addCleanup(signal.remove)
         def request(method, *args, **options):
             options["handle_token"] = method.lower()
-            handle = getattr(portal, method)(*args, dbus.Dictionary(options, signature="sv"), timeout=5)
-            if method == "SelectSources" and hasattr(self, "drive_chooser"):
-                self.drive_chooser("public")
-            def ready():
-                context.iteration(False)
-                return handle in responses
-            await_ready(ready)
+            interactive = method == "SelectSources" and hasattr(self, "drive_chooser")
+            started = time.monotonic()
+            handle = getattr(portal, method)(*args, dbus.Dictionary(options, signature="sv"),
+                                             timeout=SELECTION_TIMEOUT if interactive else 5)
+            if interactive:
+                self.drive_chooser("public", started, lambda: responses[handle][0] if handle in responses else None)
+            else:
+                def ready():
+                    context.iteration(False)
+                    return handle in responses
+                await_ready(ready)
             code, result = responses.pop(handle)
             self.assertEqual(code, 0, method)
             return result

@@ -3,6 +3,23 @@
 A tiling Wayland desktop with a Rust compositor.
 See [DESIGN.md](DESIGN.md) for goals and [TASKS.md](TASKS.md) for progress.
 
+## Try the tabbed desktop
+
+Use the [1080p preview](#nested-presentation) from a Wayland session after building the release binary.
+The preview needs Weston Terminal, gedit, swaybg, Waybar, Fuzzel and the GTK 4 Python bindings.
+
+```bash
+bash scripts/low-priority cargo build --locked --release --all-features
+bash scripts/picklede-preview-1080p.sh
+```
+
+1. Type in the focused terminal. Click **Welcome.md** for shortcuts, then click the terminal tab to return.
+2. Click **Settings** on Waybar to [choose a layout, theme, indicators and startup programs](#picklede-settings).
+3. Click **Session** and choose **Close this preview**. This also works when the parent desktop reserves Super shortcuts.
+
+The preview discards its settings on exit. It skips [login applets and startup applications](docs/settings.md#login-services-and-applets).
+For a persistent desktop, see [Install a login session](#install-a-login-session) and [validation limits](docs/validation.md#what-the-tests-establish).
+
 ## Headless tests
 
 Run this single shell command from the repository root on Linux.

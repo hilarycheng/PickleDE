@@ -185,3 +185,9 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Choose among ten palettes and restore the desktop profile from the quick chooser.
 - [x] Preserve settings across failed reloads and reject stale edits.
 - [x] Exercise the 1080p launcher, terminal input, tab selection and cleanup on a private software seat.
+- [x] Verify scaled tab clicks after moving and resizing the preview, with an optional fullscreen mode.
+- [x] Preserve terminal keyboard focus when clicking passive panels and restore it after an interactive panel closes.
+- [x] Preview all ten palettes in Settings before applying them to the desktop.
+- [x] Expose hidden tray controls and missing applet packages from the Applets page.
+- [x] Check delayed tray registration and bound the wait when the panel is unavailable.
+- [x] Match display controls and automatic half-screen placement to the current virtual output.

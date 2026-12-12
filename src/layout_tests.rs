@@ -668,10 +668,23 @@ fn desktop_protocols_enforce_lock_and_per_frame_permission() {
     stale.destroy();
     let surface = locker.create_surface();
     let (lock, role) = locker.lock_desktop(&surface);
+    locker.roundtrip(|| {
+        display.dispatch_clients(&mut state).unwrap();
+        display.flush_clients().unwrap();
+    });
+    let pending: serde_json::Value = serde_json::from_str(&state.snapshot()).unwrap();
+    assert_eq!(
+        pending,
+        serde_json::json!({"locked":true,"lock_confirmed":false,"blank":false})
+    );
+    assert!(!locker.lock_status().0);
+    assert!(state.screenshot("screenshot").is_err());
     for _ in 0..2 {
         roundtrip(&mut locker, &mut display, &mut state)
     }
     assert!(state.shell.locked);
+    let confirmed: serde_json::Value = serde_json::from_str(&state.snapshot()).unwrap();
+    assert_eq!(confirmed["lock_confirmed"], true);
     assert_eq!(locker.lock_status(), (true, Some((1280, 720))));
     assert_columns(&mut state, &[(1280, 0xff000000)]);
     let pixels = locker.create_solid_buffer(OUTPUT_SIZE, 0xff122330);

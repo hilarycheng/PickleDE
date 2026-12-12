@@ -289,13 +289,17 @@ class Power:
                 self.settings.apply()
             return
         try:
-            if not json.loads(ctl("query")).get("locked"):
+            snapshot = json.loads(ctl("query"))
+            if not snapshot.get("locked"):
                 ctl("lock-session")
-                until = time.monotonic() + 3
-                while not json.loads(ctl("query")).get("locked"):
-                    if time.monotonic() > until:
-                        raise ValueError("No lock confirmation before the sleep deadline")
-                    time.sleep(0.05)
+                snapshot = json.loads(ctl("query"))
+            until = time.monotonic() + 3
+            while not (snapshot.get("locked") and snapshot.get("lock_confirmed")):
+                if time.monotonic() >= until:
+                    raise ValueError("No lock confirmation before the sleep deadline")
+                time.sleep(0.05)
+                snapshot = json.loads(ctl("query"))
+            self.locked = True
         except ERRORS as error:
             warn(error)
             # Keep the delay inhibitor until logind's own deadline on failure.

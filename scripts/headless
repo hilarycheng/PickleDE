@@ -6,7 +6,7 @@ picklede_test_dir=$(mktemp -d /tmp/picklede-headless.XXXXXX)
 trap 'rm -rf -- "$picklede_test_dir"' EXIT
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XAUTHORITY
 unset XKB_DEFAULT_RULES XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS
-unset PICKLEDE_TEST_LAUNCHED_CLIENT SWAYSOCK PICKLEDE_SESSION
+unset PICKLEDE_TEST_LAUNCHED_CLIENT PICKLEDE_TEST_LOCKER SWAYSOCK PICKLEDE_SESSION
 export TMPDIR="$picklede_test_dir"
 export XDG_CONFIG_HOME="$TMPDIR/config" XDG_CACHE_HOME="$TMPDIR/cache" XDG_DATA_HOME="$TMPDIR/data"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TMPDIR/target}"
@@ -38,6 +38,7 @@ case "${1:-suite}" in
     default) run_headless ;;
     unit) run_headless --bin picklede "${2:-}" ;;
     x11) run_headless --test wayland private_xwayland ;;
+    nested) run_headless --test wayland nested_frame ;;
     session) run_headless --test session ;;
     measure) report=(--show-output); run_headless headless_workload ;;
     protocols) run_headless --bin picklede desktop_protocols ;;

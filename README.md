@@ -65,6 +65,8 @@ Supply four integer arguments for x, y, width and height to capture a region. Ou
 Layer shell clients such as status bars can reserve an edge. Overlay clients can request keyboard focus.
 Super + L or `picklede --ctl lock-session` starts swaylock. Only the launched locker can bind the session lock protocol.
 While locked, the compositor hides normal surfaces, disables shortcuts, redacts IPC snapshots and rejects capture.
+The redacted snapshot reports `locked` immediately and `lock_confirmed` after the protected frame.
+Nested sessions wait for the parent compositor's frame callback. This does not certify physical scanout.
 A disconnected locker leaves the output locked. An isolated test environment is recommended during development.
 Use top-level `idle_lock` and `idle_blank` in seconds to request idle locking and blank locked frames.
 Zero disables a timer. Blanking clears the framebuffer without switching physical display power.

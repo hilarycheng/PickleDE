@@ -235,7 +235,9 @@ pub fn attach(
 impl ServerState {
     pub fn snapshot(&self) -> Arc<String> {
         if self.shell.locked {
-            return Arc::new(json!({"locked":true,"blank":self.shell.blank}).to_string());
+            return Arc::new(json!({
+                "locked": true, "lock_confirmed": self.shell.lock_confirmed, "blank": self.shell.blank
+            }).to_string());
         }
         let d = &self.desktop;
         let outputs:Vec<_>=d.visible.iter().enumerate().map(|(i,ws)|{

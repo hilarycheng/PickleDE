@@ -21,7 +21,7 @@ An activatable bus name counts as available. This check cannot verify credential
 | Bluetooth | BlueZ supplies adapters, pairing and device status. | Radio controls depend on the rfkill helper. |
 | Sound | The panel and bar use PulseAudio compatibility. Media keys use wpctl. | Requires PipeWire, pipewire-pulse and WirePlumber. |
 | Power and locking | Session idle delay and screensaver lock delay control swaylock. The seat powers down 30 seconds later. | Requires lock confirmation. Zero idle delay disables automatic locking. |
-| Suspend | A logind delay inhibitor lets the helper request a lock and poll for confirmation. | logind controls the final deadline. A missing or failing locker cannot guarantee protection. |
+| Suspend | The helper requests a lock and waits for `lock_confirmed` before releasing logind's delay inhibitor. | On timeout the helper retains the inhibitor. logind controls the final deadline. |
 | Resume | The bridge reacquires its inhibitor and restores output power and preferences. | Workspaces remain in the existing compositor process. Restart recovery is unavailable. |
 
 GSettings persists preferences in the user session. Supported changes apply after a short debounce.

@@ -349,11 +349,15 @@ class Session(unittest.TestCase):
         power = settings.Power(bridge, login)
         def request(*args):
             events.append(args)
-            return '{"locked":true}' if len(events) >= 3 else '{}'
+            os.fstat(fd)
+            if len(events) == 3:
+                return '{"locked":true,"lock_confirmed":false}'
+            return '{"locked":true,"lock_confirmed":true}' if len(events) >= 4 else '{}'
         with patch.object(settings, "ctl", side_effect=request), patch.object(settings, "host") as host:
             power.sleep(True)
-            self.assertEqual(events, [("query",), ("lock-session",), ("query",)])
+            self.assertEqual(events, [("query",), ("lock-session",), ("query",), ("query",)])
             self.assertIsNone(power.fd)
+            self.assertTrue(power.locked)
             with self.assertRaises(OSError):
                 os.fstat(fd)
             power.update({"locked":True,"blank":True})
@@ -364,6 +368,19 @@ class Session(unittest.TestCase):
             power.update({})
             bridge.apply.assert_called_once()
             self.assertEqual(login.Inhibit.call_count, 2)
+
+    def test_pending_lock_keeps_sleep_inhibitor_on_timeout(self):
+        login = Mock()
+        with open(os.devnull, "rb") as inhibitor:
+            login.Inhibit.return_value.take.return_value = inhibitor.fileno()
+            power = settings.Power(Mock(), login)
+            with patch.object(settings, "ctl", return_value='{"locked":true,"lock_confirmed":false}') as ctl, \
+                 patch.object(settings.time, "monotonic", side_effect=[0, 3]), patch.object(settings, "warn") as warn:
+                power.sleep(True)
+                ctl.assert_called_once_with("query")
+                warn.assert_called_once()
+                self.assertEqual(power.fd, inhibitor.fileno())
+                os.fstat(power.fd)
 
     def test_wallpaper_uses_only_local_files(self):
         prefs = settings.Settings()

@@ -15,8 +15,8 @@ use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
-        wl_shm_pool, wl_surface,
+        wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat,
+        wl_shm, wl_shm_pool, wl_surface,
     },
 };
 use wayland_protocols::{
@@ -32,7 +32,15 @@ enum Input {
     Scroll(Axis, f64, u32),
 }
 
+#[derive(PartialEq)]
+enum LockFrame {
+    Idle,
+    Waiting,
+    Done,
+}
+
 struct Events {
+    lock_frame: LockFrame,
     configured: bool,
     resized: bool,
     closed: bool,
@@ -92,7 +100,7 @@ impl Host {
         self.events.configured && self.events.busy.contains(&false)
     }
 
-    pub fn present(&mut self, size: (i32, i32), bytes: &[u8]) -> io::Result<()> {
+    pub fn present(&mut self, size: (i32, i32), bytes: &[u8], locking: bool) -> io::Result<()> {
         let i = self.events.busy.iter().position(|busy| !busy).unwrap();
         let slot = &mut self.buffers[i];
         if slot.as_ref().is_none_or(|b| b.size != size) {
@@ -107,6 +115,10 @@ impl Host {
         self.viewport.set_destination(w, h);
         self.surface.attach(Some(&b.buffer), 0, 0);
         self.surface.damage(0, 0, w, h);
+        if locking && self.events.lock_frame == LockFrame::Idle {
+            self.surface.frame(&self.queue.handle(), ());
+            self.events.lock_frame = LockFrame::Waiting;
+        }
         self.surface.commit();
         self.events.busy[i] = true;
         self.deferred = false;
@@ -151,6 +163,7 @@ pub fn attach(
     arrow.file.write_all_at(&pixels, 0)?;
     queue.flush()?;
     let events = Events {
+        lock_frame: LockFrame::Idle,
         configured: false,
         resized: false,
         closed: false,
@@ -184,7 +197,13 @@ pub fn attach(
             state.repaint |= host.events.resized || (host.deferred && host.ready());
             host.events.resized = false;
             let (w, h) = host.events.size;
-            for event in std::mem::take(&mut host.events.input) {
+            let input = std::mem::take(&mut host.events.input);
+            if host.events.lock_frame == LockFrame::Done {
+                host.events.lock_frame = LockFrame::Idle;
+                state.confirm_lock();
+                state.publish();
+            }
+            for event in input {
                 state.activity();
                 match event {
                     Input::Key(key, s, t) => state.keyboard_key(Keycode::from(key + 8), s, t),
@@ -226,6 +245,19 @@ pub fn attach(
         buffers: [None, None],
         deferred: true,
     })
+}
+
+impl Dispatch<wl_callback::WlCallback, ()> for Events {
+    fn event(
+        state: &mut Self,
+        _: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        state.lock_frame = LockFrame::Done;
+    }
 }
 
 delegate_noop!(Events: ignore wl_compositor::WlCompositor);

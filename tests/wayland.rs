@@ -765,13 +765,38 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
 
 #[test]
 fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
+    const LOCKER: &str = "PICKLEDE_TEST_LOCKER";
+    if std::env::var_os(LOCKER).is_some() {
+        let mut locker = xdg_client::XdgClient::new(Connection::connect_to_env().unwrap());
+        locker.discover_globals();
+        locker.roundtrip(|| {});
+        let surface = locker.create_surface();
+        let (_lock, _role) = locker.lock_desktop(&surface);
+        let until = Instant::now() + TIMEOUT;
+        while !locker.lock_status().0 {
+            assert!(Instant::now() < until);
+            locker.roundtrip(|| {});
+            thread::sleep(Duration::from_millis(10));
+        }
+        fs::write(
+            Path::new(&std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("confirmed"),
+            [],
+        )
+        .unwrap();
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let runtime = dir.path();
+    let locker = runtime.join("swaylock");
+    fs::write(&locker, "#!/bin/sh\nexec \"$PICKLEDE_TEST_LOCKER\" --exact nested_frame_reaches_a_private_parent_and_closes_cleanly\n").unwrap();
+    fs::set_permissions(&locker, fs::Permissions::from_mode(0o700)).unwrap();
     let mut parent = Server::start(Some(runtime));
     let _connection = parent.connect(&runtime.join("picklede-0"));
     let mut child = Server(
         Command::new(env!("CARGO_BIN_EXE_picklede"))
             .args(["--serve", "--nested"])
+            .env("PATH", runtime)
+            .env(LOCKER, std::env::current_exe().unwrap())
             .env("XDG_RUNTIME_DIR", runtime)
             .env("XDG_CONFIG_HOME", runtime)
             .env("WAYLAND_DISPLAY", "picklede-0")
@@ -814,6 +839,36 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
             thread::sleep(Duration::from_millis(40));
         }
     }
+    // A hidden parent surface cannot acknowledge the child's lock frame.
+    let control = |socket: &str, args: &[&str]| {
+        let out = ctl(runtime, args)
+            .env("WAYLAND_DISPLAY", socket)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let wait_for_lock = |confirmed: bool| {
+        let until = Instant::now() + TIMEOUT;
+        loop {
+            let snapshot: serde_json::Value =
+                serde_json::from_slice(&control("picklede-1", &["query"])).unwrap();
+            if snapshot["lock_confirmed"] == confirmed
+                && runtime.join("confirmed").exists() == confirmed
+            {
+                assert_eq!(snapshot["locked"], true);
+                assert!(snapshot.get("windows").is_none());
+                break;
+            }
+            assert!(Instant::now() < until, "lock state: {snapshot}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    };
+    control("picklede-0", &["workspace", "2"]);
+    control("picklede-1", &["lock-session"]);
+    wait_for_lock(false);
+    control("picklede-0", &["workspace", "1"]);
+    wait_for_lock(true);
     assert!(ctl(runtime, &["close"]).output().unwrap().status.success());
     assert!(child.wait().success());
     assert!(!runtime.join("picklede-1").exists());

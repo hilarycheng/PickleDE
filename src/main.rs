@@ -246,7 +246,11 @@ impl ServerState {
                     Rectangle::from_size(screen_size.into()),
                     Fourcc::Argb8888,
                 )?;
-                host.present(screen_size, self.renderer.map_texture(&mapping)?)?;
+                host.present(
+                    screen_size,
+                    self.renderer.map_texture(&mapping)?,
+                    self.shell.pending.is_some(),
+                )?;
             } else {
                 host.deferred = true;
             }
@@ -261,10 +265,8 @@ impl ServerState {
             output.present(self.renderer.map_texture(&mapping)?)?;
         }
         self.repaint = false;
-        if self.host.as_ref().is_none_or(|host| !host.deferred)
-            && let Some(confirmation) = self.shell.pending.take()
-        {
-            confirmation.lock()
+        if self.host.is_none() {
+            self.confirm_lock()
         }
 
         let timestamp = self.started.elapsed().as_millis() as u32;

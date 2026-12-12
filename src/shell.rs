@@ -51,6 +51,7 @@ pub struct Shell {
     manager: SessionLockManagerState,
     surfaces: Vec<(LockSurface, usize)>,
     pub locked: bool,
+    pub lock_confirmed: bool,
     pub locker: Option<Child>,
     pub pending: Option<SessionLocker>,
     pub views: Vec<View>,
@@ -73,6 +74,7 @@ impl Shell {
             }),
             surfaces: Vec::new(),
             locked: false,
+            lock_confirmed: false,
             locker: None,
             pending: None,
             views: Vec::new(),
@@ -129,13 +131,14 @@ impl SessionLockHandler for ServerState {
         self.shell.pending = Some(confirmation);
     }
     fn unlock(&mut self) {
-        if !self.shell.locked {
+        if !self.shell.lock_confirmed {
             return;
         }
         self.keyboard
             .clone()
             .set_focus(self, None, SERIAL_COUNTER.next_serial());
         self.shell.locked = false;
+        self.shell.lock_confirmed = false;
         self.shell.pending = None;
         self.shell.surfaces.clear();
         self.shell.views.clear();
@@ -263,6 +266,7 @@ impl ServerState {
         }
         self.revoke_sharing();
         self.shell.locked = true;
+        self.shell.lock_confirmed = false;
         self.shell.views.clear();
         self.keyboard.clone().unset_grab(self);
         self.keyboard
@@ -270,6 +274,13 @@ impl ServerState {
             .set_focus(self, None, SERIAL_COUNTER.next_serial());
         self.refresh_input_focus(true);
         self.repaint = true;
+    }
+
+    pub fn confirm_lock(&mut self) {
+        if let Some(confirmation) = self.shell.pending.take() {
+            confirmation.lock();
+            self.shell.lock_confirmed = true;
+        }
     }
 
     pub fn start_locker(&mut self) -> Result<(), String> {

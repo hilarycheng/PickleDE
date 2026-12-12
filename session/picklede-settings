@@ -111,7 +111,7 @@ class Settings:
     def apply(self):
         self.pending = False
         media = self.items.get("media-keys")
-        paths = list(media["custom-keybindings"])[:64] if media and self.custom_schema else []
+        paths = media.get_strv("custom-keybindings")[:64] if media and self.custom_schema else []
         for path in list(self.custom):
             if path not in paths:
                 del self.custom[path]
@@ -120,9 +120,11 @@ class Settings:
                 item = Gio.Settings.new_full(self.custom_schema, None, path)
                 item.connect("changed", self.changed)
                 self.custom[path] = item
-        values = {name: {k: item[k] for k in item.props.settings_schema.list_keys()}
-                  for name, item in self.items.items()}
-        prefs = preferences(values, self.custom.values())
+        values = {name: {k: item.get_value(k).unpack() for k in item.props.settings_schema.list_keys()}
+                  for name, item in self.items.items() if name != "media-keys"}
+        shortcuts = ({"binding": item.get_string("binding"), "command": item.get_string("command")}
+                     for item in self.custom.values())
+        prefs = preferences(values, shortcuts)
         background = values.get("background", {})
         uri = background.get("picture-uri-dark") if not prefs["light"] else None
         uri = uri or background.get("picture-uri", "")

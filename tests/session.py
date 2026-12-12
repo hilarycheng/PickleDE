@@ -9,6 +9,7 @@ import time
 import tomllib
 import types
 import unittest
+import warnings
 from unittest.mock import Mock, patch
 
 if os.environ.get("GSETTINGS_BACKEND") != "memory" or os.getenv("HOME") != os.environ["DESTDIR"]:
@@ -387,6 +388,31 @@ fi
             self.assertEqual(run.call_args_list[7].kwargs["input"].splitlines(),
                              ["Workspace", "Floating", "Fullscreen"])
 
+    def test_custom_shortcuts_update_and_clear_without_deprecated_gsettings_calls(self):
+        prefs = settings.Settings()
+        media = prefs.items["media-keys"]
+        path = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/picklede-test/"
+        entry = settings.Gio.Settings.new_full(prefs.custom_schema, None, path)
+        self.addCleanup(media.reset, "custom-keybindings")
+        entry.set_string("binding", "<Control><Alt>t")
+        entry.set_string("command", "alacritty")
+        with warnings.catch_warnings(record=True) as seen, patch.object(settings, "ctl") as ctl, \
+             patch.object(settings, "host"):
+            warnings.simplefilter("always", DeprecationWarning)
+            media.set_strv("custom-keybindings", [path])
+            prefs.apply()
+            self.assertEqual(json.loads(ctl.call_args.args[1])["shortcuts"], {"Ctrl+Alt+t": "alacritty"})
+            entry.set_string("command", "alacritty --title example")
+            self.assertTrue(prefs.pending)
+            prefs.apply()
+            self.assertEqual(json.loads(ctl.call_args.args[1])["shortcuts"]["Ctrl+Alt+t"], "alacritty --title example")
+            media.set_strv("custom-keybindings", [])
+            prefs.apply()
+            self.assertEqual(json.loads(ctl.call_args.args[1])["shortcuts"], {})
+            self.assertFalse(prefs.custom)
+            deprecated = {str(w.message) for w in seen if issubclass(w.category, DeprecationWarning)}
+            self.assertFalse(deprecated, deprecated)
+
     def test_gsettings_changes_and_missing_helpers(self):
         with patch.object(tools,"theme",return_value=SHARE / "panels.json"), patch("builtins.print") as output:
             tools.main("doctor","network")
@@ -394,13 +420,13 @@ fi
         prefs = settings.Settings()
         with patch.object(settings, "ctl") as ctl, patch.object(settings, "host") as host:
             prefs.apply()
-            prefs.items["keyboard"]["repeat"] = False
-            prefs.items["session"]["idle-delay"] = 200
-            prefs.items["screensaver"]["lock-enabled"] = True
-            prefs.items["screensaver"]["lock-delay"] = 5
-            prefs.items["mouse"]["speed"] = 0.75
-            prefs.items["touchpad"]["tap-to-click"] = True
-            prefs.items["interface"]["color-scheme"] = "prefer-dark"
+            prefs.items["keyboard"].set_boolean("repeat", False)
+            prefs.items["session"].set_uint("idle-delay", 200)
+            prefs.items["screensaver"].set_boolean("lock-enabled", True)
+            prefs.items["screensaver"].set_uint("lock-delay", 5)
+            prefs.items["mouse"].set_double("speed", 0.75)
+            prefs.items["touchpad"].set_boolean("tap-to-click", True)
+            prefs.items["interface"].set_string("color-scheme", "prefer-dark")
             self.assertTrue(prefs.pending)
             prefs.apply()
             message = json.loads(ctl.call_args.args[1])
@@ -412,8 +438,8 @@ fi
             previous = prefs.applied
             ctl.side_effect = FileNotFoundError("missing compositor")
             host.side_effect = FileNotFoundError("missing seat")
-            prefs.items["keyboard"]["repeat"] = True
-            prefs.items["mouse"]["speed"] = 0.15
+            prefs.items["keyboard"].set_boolean("repeat", True)
+            prefs.items["mouse"].set_double("speed", 0.15)
             prefs.apply()
             self.assertEqual(prefs.applied, previous)
         with patch.object(settings.Gio.SettingsSchemaSource, "get_default", return_value=None):
@@ -472,14 +498,14 @@ fi
         prefs = settings.Settings()
         picture = Path.home() / "wallpaper with spaces.png"
         picture.touch()
-        prefs.items["interface"]["color-scheme"] = "prefer-light"
-        prefs.items["background"]["picture-options"] = "zoom"
-        prefs.items["background"]["picture-uri"] = picture.as_uri()
+        prefs.items["interface"].set_string("color-scheme", "prefer-light")
+        prefs.items["background"].set_string("picture-options", "zoom")
+        prefs.items["background"].set_string("picture-uri", picture.as_uri())
         with patch.dict(os.environ, PICKLEDE_SESSION="1"), patch.object(settings, "ctl"), \
              patch.object(settings, "host"), patch.object(sp, "Popen") as spawn:
             prefs.apply()
             spawn.assert_called_once_with(["swaybg", "-i", str(picture), "-m", "fill"])
-            prefs.items["background"]["picture-uri"] = "https://example.invalid/wallpaper.png"
+            prefs.items["background"].set_string("picture-uri", "https://example.invalid/wallpaper.png")
             prefs.apply()
             spawn.return_value.terminate.assert_called_once()
             self.assertEqual(spawn.call_count, 1)

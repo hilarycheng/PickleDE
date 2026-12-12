@@ -482,8 +482,16 @@ fi
             self.assertEqual(run.call_args_list[7].kwargs["input"].splitlines(),
                              ["Workspace", "Floating", "Fullscreen"])
 
-    def test_custom_shortcuts_update_and_clear_without_deprecated_gsettings_calls(self):
+    def settings_fixture(self):
         prefs = settings.Settings()
+        # These tests drive apply() directly. Keep delayed callbacks out of later GLib loops.
+        self.enterContext(patch.object(settings.GLib, "timeout_add"))
+        for item in prefs.items.values():
+            self.addCleanup(item.disconnect_by_func, prefs.changed)
+        return prefs
+
+    def test_custom_shortcuts_update_and_clear_without_deprecated_gsettings_calls(self):
+        prefs = self.settings_fixture()
         media = prefs.items["media-keys"]
         path = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/picklede-test/"
         entry = settings.Gio.Settings.new_full(prefs.custom_schema, None, path)
@@ -526,7 +534,7 @@ fi
         with patch.object(tools,"theme",return_value=SHARE / "panels.json"), patch("builtins.print") as output:
             tools.main("doctor","network")
             self.assertIn("org.freedesktop.NetworkManager", json.loads(output.call_args.args[0])["missing"])
-        prefs = settings.Settings()
+        prefs = self.settings_fixture()
         with patch.object(settings, "ctl") as ctl, patch.object(settings, "host") as host:
             prefs.apply()
             prefs.items["keyboard"].set_boolean("repeat", False)
@@ -537,6 +545,7 @@ fi
             prefs.items["touchpad"].set_boolean("tap-to-click", True)
             prefs.items["interface"].set_string("color-scheme", "prefer-dark")
             self.assertTrue(prefs.pending)
+            settings.GLib.timeout_add.assert_called_once_with(120, prefs.apply)
             prefs.apply()
             message = json.loads(ctl.call_args.args[1])
             self.assertEqual(message["rate"], 0)
@@ -604,7 +613,7 @@ fi
                 os.fstat(power.fd)
 
     def test_wallpaper_uses_only_local_files(self):
-        prefs = settings.Settings()
+        prefs = self.settings_fixture()
         picture = Path.home() / "wallpaper with spaces.png"
         picture.touch()
         prefs.items["interface"].set_string("color-scheme", "prefer-light")

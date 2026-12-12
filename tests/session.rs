@@ -1,10 +1,16 @@
-use std::process::Command;
+use std::{fs, process::Command};
 
 #[test]
 fn session_install_and_service_doubles() {
     let root = tempfile::tempdir().unwrap();
     let runtime = root.path();
-    let result = Command::new("timeout")
+    // A detached helper can hold a pipe open after timeout has already exited.
+    let stdout = runtime.join("session.out");
+    let stderr = runtime.join("session.err");
+    let status = Command::new("timeout")
+        .stdin(std::process::Stdio::null())
+        .stdout(fs::File::create(&stdout).unwrap())
+        .stderr(fs::File::create(&stderr).unwrap())
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", runtime)
@@ -35,17 +41,17 @@ fn session_install_and_service_doubles() {
             "-v",
             "--failfast",
         ])
-        .output()
+        .status()
         .unwrap();
+    let errors = fs::read(&stderr).unwrap();
     assert!(
-        result.status.success(),
-        "{:?}\n{}\n{}\n{}",
-        result.status,
-        String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr),
-        std::fs::read_to_string(runtime.join("private-seat.log")).unwrap_or_default()
+        status.success(),
+        "{status}\n{}\n{}\n{}",
+        String::from_utf8_lossy(&fs::read(stdout).unwrap()),
+        String::from_utf8_lossy(&errors),
+        fs::read_to_string(runtime.join("private-seat.log")).unwrap_or_default()
     );
-    for line in String::from_utf8_lossy(&result.stderr).lines() {
+    for line in String::from_utf8_lossy(&errors).lines() {
         if line.contains(" ... skipped ") || line.starts_with("Ran ") || line.starts_with("OK") {
             eprintln!("{line}");
         }

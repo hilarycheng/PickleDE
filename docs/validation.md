@@ -60,6 +60,11 @@ The 45-second session deadline expired before unittest printed the traceback. Th
 Three isolated login runs and a separate `native-input` session run passed.
 The harness now stops at the first Python failure and prints the private Sway log on failure.
 After 120 seconds the harness requests termination. It allows five seconds before forcing shutdown.
+Both private Python harnesses print the blocked stack on SIGTERM.
+The session harness uses temporary log files so a detached child cannot delay completion by retaining stderr.
+A temporary two-second deadline reproduced a 5.77-second wait when a helper inherited the error pipe.
+With files, the same probe returned in 2.04 seconds and included the blocked Python call.
+This reproduces a harness delay. The original login failure did not retain its stack.
 The interactive chooser now uses the selection deadline described below.
 Ten further runs passed before the shutdown changes.
 The updated test waits for the fullscreen window and checks the session script's final exit code.

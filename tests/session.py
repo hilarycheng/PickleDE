@@ -1,8 +1,10 @@
 """Headless session tests. The Rust harness supplies an empty home and a private bus."""
+import faulthandler
 import json
 import os
 import shlex
 import shutil
+import signal
 import socket
 import struct
 from pathlib import Path
@@ -16,6 +18,9 @@ from unittest.mock import Mock, patch
 
 if os.environ.get("GSETTINGS_BACKEND") != "memory" or os.getenv("HOME") != os.environ["DESTDIR"]:
     raise RuntimeError("Run through the isolated Rust harness")
+
+# Preserve the blocked call site when either private harness reaches its deadline.
+faulthandler.register(signal.SIGTERM, all_threads=True, chain=True)
 
 ROOT = Path(os.environ["DESTDIR"]) / "usr"
 SHARE = ROOT / "share/picklede"

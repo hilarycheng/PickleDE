@@ -2637,7 +2637,8 @@ sys.stdin.buffer.read(1)
         runtime = Path.home() / "interrupted"
         runtime.mkdir(mode=0o700)
         notify = runtime / "notify-send"
-        notify.write_text('#!/bin/sh\n: > "$HOME/notified"\n')
+        notify.write_text('#!/bin/sh\n: > "$HOME/notified"\n'
+                          'if [ -r /proc/$PPID/status ]; then /bin/cat /proc/$PPID/status > "$HOME/usage"; fi\n')
         notify.chmod(0o700)
         env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="stub",
                    HOME=str(runtime), PATH=f"{runtime}:{ROOT / 'bin'}")
@@ -2674,6 +2675,21 @@ sys.stdin.buffer.read(1)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((runtime / "Pictures").exists())
             self.assertFalse((runtime / "notified").exists())
+            # Uncompressed DEFLATE blocks exercise a large transfer with predictable content.
+            header = struct.pack(">IIBBBBB", 1920, 1080, 8, 2, 0, 0, 0)
+            image = (png[:8] + chunk(b"IHDR", header)
+                     + chunk(b"IDAT", zlib.compress(bytes((1920 * 3 + 1) * 1080), level=0))
+                     + chunk(b"IEND", b""))
+            result = reply("screenshot", b"png\n" + image, helper=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            saved, = (runtime / "Pictures/Screenshots").iterdir()
+            self.assertEqual(saved.suffix, ".png")
+            self.assertTrue(saved.read_bytes() == image)
+            self.assertTrue((runtime / "notified").exists())
+            if (runtime / "usage").exists():
+                for line in (runtime / "usage").read_text().splitlines():
+                    if line.startswith("VmHWM:"):
+                        print(f"headless screenshot saver: {len(image)} bytes, peak {line.split()[1]} KiB", flush=True)
 
     def test_screenshot_tools_on_two_private_outputs(self):
         fixture = Path.home() / "capture-tools"

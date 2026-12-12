@@ -31,6 +31,9 @@ If a watch stream closes, the bridge keeps its sleep inhibitor and resubscribes 
 Retries back off from 250 ms to four seconds. Removing or replacing the control socket ends the bridge.
 Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
 Permanent changes use `$XDG_CONFIG_HOME/picklede/outputs.json` or the matching path under `~/.config`.
+The helper writes a temporary file before requesting a permanent layout change.
+It replaces the saved layout only after the compositor accepts the change.
+If the final rename fails, the live layout can differ from the saved layout until the next login.
 Create additional virtual outputs with `picklede --ctl outputs 2 horizontal` before arranging them.
 
 System panels depend on AccountsService, polkit, hostnamed, localed and timedated.

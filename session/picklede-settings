@@ -240,13 +240,21 @@ class Displays(dbus.service.Object):
         count, direction = arrangement(logical)
         if method == 0:
             return
-        ctl("outputs", str(count), direction)
         if method == 2:
             path = display_file()
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
-                json.dump([count, direction], tmp)
-            os.replace(tmp.name, path)
+            tmp = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
+            try:
+                # Finish writing before a layout change can disconnect active streams.
+                with tmp:
+                    json.dump([count, direction], tmp)
+                ctl("outputs", str(count), direction)
+                os.replace(tmp.name, path)
+            except ERRORS:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise
+        else:
+            ctl("outputs", str(count), direction)
         self.update(json.loads(ctl("query"))["outputs"])
 
     @dbus.service.method(PROPERTIES, in_signature="s", out_signature="a{sv}")

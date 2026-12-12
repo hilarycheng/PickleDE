@@ -914,6 +914,33 @@ fi
                 settings.arrangement(config[::-1][:1])
         displays.remove_from_connection()
 
+    def test_virtual_display_storage_failures_preserve_saved_layout(self):
+        displays = settings.Displays(settings.dbus.SessionBus())
+        self.addCleanup(displays.remove_from_connection)
+        path = Path.home() / "saved-outputs/outputs.json"
+        path.parent.mkdir()
+        saved = '[1, "horizontal"]'
+        path.write_text(saved)
+        state = '{"outputs":[{"x":0,"y":0}]}'
+        config = [(0,i*720,1.0,0,i==0,[(f"HEADLESS-{i+1}","1280x720@60",{})]) for i in range(2)]
+        with patch.object(settings, "display_file", return_value=path):
+            for stage in ("write", "compositor", "replace"):
+                with self.subTest(stage=stage), patch.object(settings, "ctl", return_value=state) as ctl:
+                    serial = displays.GetCurrentState()[0]
+                    ctl.reset_mock()
+                    if stage == "compositor":
+                        ctl.side_effect = [state, sp.CalledProcessError(1, "outputs")]
+                        with self.assertRaises(sp.CalledProcessError):
+                            displays.ApplyMonitorsConfig(serial, 2, config, {})
+                    else:
+                        target = "json.dump" if stage == "write" else "os.replace"
+                        with patch(target, side_effect=OSError("disk full")), self.assertRaises(OSError):
+                            displays.ApplyMonitorsConfig(serial, 2, config, {})
+                    self.assertEqual(path.read_text(), saved)
+                    self.assertEqual(list(path.parent.iterdir()), [path])
+                    if stage == "write":
+                        ctl.assert_called_once_with("query")
+
 
 if __name__ == "__main__":
     unittest.main()

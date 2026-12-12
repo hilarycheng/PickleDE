@@ -81,7 +81,7 @@ pub(crate) fn output_size() -> (i32, i32) {
     *RUNTIME_OUTPUT_SIZE.get().unwrap_or(&OUTPUT_SIZE)
 }
 
-fn configure_output_size() -> std::io::Result<()> {
+fn configure_output_size(native: bool, profile: Option<&std::path::Path>) -> std::io::Result<()> {
     let size = match std::env::var("PICKLEDE_OUTPUT_SIZE") {
         Ok(value) => {
             let (width, height) = value.split_once('x').ok_or_else(|| {
@@ -112,6 +112,9 @@ fn configure_output_size() -> std::io::Result<()> {
                 ));
             }
             (width, height)
+        }
+        Err(std::env::VarError::NotPresent) if !native => {
+            config::login_size(profile).unwrap_or(OUTPUT_SIZE)
         }
         Err(std::env::VarError::NotPresent) => OUTPUT_SIZE,
         Err(error) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error)),
@@ -844,7 +847,9 @@ fn run_server(
     config_path: Option<std::path::PathBuf>,
     nested: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    configure_output_size()?;
+    let required = config_path.is_some();
+    let config_path = config_path.or_else(config::path);
+    configure_output_size(native, config_path.as_deref())?;
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP])?;
     let children = Signals::new(&[Signal::SIGCHLD])?;
     let mut state = ServerState::new(&display.handle())?;
@@ -904,8 +909,7 @@ fn run_server(
     let _control = ipc::attach(&handle, &name)?;
     wallpaper::attach(&handle, &mut state)?;
     state.socket_name = Some(name);
-    let required = config_path.is_some();
-    state.config_path = config_path.or_else(config::path);
+    state.config_path = config_path;
     state.reload(required)?;
     if state.x11.enabled == Some(true) {
         x11::attach(&handle, &display.handle())?;

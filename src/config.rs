@@ -30,6 +30,10 @@ pub struct Config {
     #[serde(skip)]
     pub wayland_only: bool,
     #[serde(skip)]
+    pub login_size: Option<[i32; 2]>,
+    #[serde(skip)]
+    pub region_extent: [i32; 2],
+    #[serde(skip)]
     pub clipboard_mib: Option<u8>,
     #[serde(skip)]
     pub clipboard_text_only: bool,
@@ -50,6 +54,7 @@ pub struct Config {
 #[serde(default)]
 struct DesktopOptions {
     wayland_only: bool,
+    login_size: Option<[i32; 2]>,
     #[serde(deserialize_with = "clipboard_limit")]
     clipboard_mib: Option<u8>,
     clipboard_text_only: bool,
@@ -156,6 +161,11 @@ impl DesktopOptions {
 
     fn validate(self) -> Result<Self, String> {
         validate_tab_height(self.tab_height)?;
+        if let Some([w, h]) = self.login_size
+            && (!(800..=3840).contains(&w) || !(600..=2160).contains(&h))
+        {
+            return Err("invalid login resolution".into());
+        }
         if self
             .clipboard_mib
             .is_some_and(|n| n > crate::clipboard::MAX_MIB)
@@ -260,6 +270,43 @@ pub fn desktop_options() -> Option<PathBuf> {
     }
 }
 
+// The first framebuffer and advertised mode must agree before any client connects.
+// Explicit placement regions take precedence if the profile changed between logins.
+pub fn login_size(profile: Option<&Path>) -> Option<(i32, i32)> {
+    if env::var("PICKLEDE_SESSION").as_deref() != Ok("1")
+        || env::var_os("PICKLEDE_PREVIEW_DIR").is_some()
+    {
+        return None;
+    }
+    let read = |path: &Path| -> Option<String> {
+        let file = fs::File::options()
+            .read(true)
+            .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
+            .open(path)
+            .ok()?;
+        if !file.metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut text = String::new();
+        file.take(65537).read_to_string(&mut text).ok()?;
+        (text.len() <= 65536).then_some(text)
+    };
+    let options = serde_json::from_str::<DesktopOptions>(&read(&desktop_options()?)?).ok()?;
+    let [width, height] = options.validate().ok()?.login_size?;
+    if let Some(config) = profile
+        .and_then(read)
+        .and_then(|text| toml::from_str::<Config>(&text).ok())
+    {
+        let [w, h] = config.explicit_extent();
+        if w > width || h > height {
+            eprintln!("Ignoring login resolution: a fixed region needs at least {w}x{h}");
+            return (w <= 3840 && h <= 2160)
+                .then_some((crate::OUTPUT_SIZE.0.max(w), crate::OUTPUT_SIZE.1.max(h)));
+        }
+    }
+    Some((width, height))
+}
+
 pub fn path() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -352,6 +399,17 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
 }
 
 impl Config {
+    fn explicit_extent(&self) -> [i32; 2] {
+        self.regions
+            .values()
+            .fold([0, 0], |[w, h], &[x, y, width, height]| {
+                [
+                    w.max(x.saturating_add(width)),
+                    h.max(y.saturating_add(height)),
+                ]
+            })
+    }
+
     fn load(path: Option<&Path>, required: bool, reloading: bool) -> Result<Self, String> {
         let Some(path) = path else {
             return Ok(Self::default());
@@ -390,6 +448,13 @@ impl Config {
                 Ok(mut opts) => {
                     config.startup = opts.has_startup();
                     config.wayland_only = opts.wayland_only;
+                    if reloading && let Some([width, height]) = opts.login_size {
+                        let [w, h] = config.region_extent;
+                        if w > width || h > height {
+                            return Err(format!("a fixed region needs at least {w}x{h} pixels"));
+                        }
+                    }
+                    config.login_size = opts.login_size;
                     config.clipboard_mib = opts.clipboard_mib;
                     config.clipboard_text_only = opts.clipboard_text_only;
                     config.apply_panel(
@@ -576,6 +641,7 @@ impl Config {
     fn parse(text: &str) -> Result<Self, String> {
         let mut config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         validate_tab_height(config.tab_height)?;
+        config.region_extent = config.explicit_extent();
         if config.half_screen_regions {
             let (width, height) = crate::output_size();
             let middle = width / 2;
@@ -739,6 +805,12 @@ impl ServerState {
         if self.x11.enabled.is_some() && self.config.xwayland != next.xwayland {
             return Err("changing xwayland requires a session restart".into());
         }
+        if self.config.login_size.is_some() && next.login_size.is_none() {
+            let [w, h] = next.region_extent;
+            if w > crate::OUTPUT_SIZE.0 || h > crate::OUTPUT_SIZE.1 {
+                return Err(format!("a fixed region needs at least {w}x{h} pixels"));
+            }
+        }
         // Preferences affect only the next login. Existing X11 clients keep their display.
         self.x11
             .enabled
@@ -827,6 +899,35 @@ mod tests {
             };
             assert!(invalid.validate().is_err());
         }
+    }
+
+    #[test]
+    fn login_resolution_limits_and_fixed_region_bounds() {
+        for (value, valid) in [
+            ("[800,600]", true),
+            ("[3840,2160]", true),
+            ("[1366,768]", true),
+            ("[1001,653]", true),
+            ("null", true),
+            ("[799,1080]", false),
+            ("[1024,599]", false),
+            ("[3841,1080]", false),
+            ("[1280,2161]", false),
+            ("[true,800]", false),
+            ("[800]", false),
+            ("[1280,720,4]", false),
+            ("\"1920x1080\"", false),
+        ] {
+            let text = format!(r#"{{"login_size":{value}}}"#);
+            let result = serde_json::from_str::<DesktopOptions>(&text)
+                .map_err(|e| e.to_string())
+                .and_then(DesktopOptions::validate);
+            assert_eq!(result.is_ok(), valid, "{text}");
+        }
+        let config =
+            Config::parse("half_screen_regions=true\n[regions]\nfixed=[200,10,800,600]").unwrap();
+        assert_eq!(config.region_extent, [1000, 610]);
+        assert_eq!(config.regions["right"], [640, 0, 640, 720]);
     }
 
     #[test]

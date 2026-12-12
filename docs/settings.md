@@ -57,6 +57,14 @@ If file monitoring fails, it checks the path once per second.
 If the socket disappears or changes, the bridge discards pending events and closes the subscription.
 Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
 DisplayConfig reports the output dimensions from the compositor, including a custom `PICKLEDE_OUTPUT_SIZE`.
+Managed logins can save `"login_size": [1920, 1080]` in `desktop.json`.
+The width range is 800–3840 pixels. The height range is 600–2160 pixels.
+The default remains 1280×720. An explicit `PICKLEDE_OUTPUT_SIZE` takes priority.
+Previews and the experimental DRM backend ignore this preference.
+The compositor reads the saved size before advertising outputs. Reload leaves existing modes and client geometry intact.
+`picklede --ctl query` reports the saved `login_size`, current `outputs` and minimum bounds of fixed regions in `region_extent`.
+Fixed regions must fit the next mode. Automatic halves follow the chosen width and height.
+If a later configuration edit conflicts with a saved size, startup expands the default dimensions to fit valid fixed regions.
 Saved rows and columns use the new dimensions after a restart. The saved file contains only the count and direction.
 The bridge checks changed output geometry against a fresh query before advancing the display serial.
 It ignores delayed events that describe an older layout. Locked sessions deny display queries and changes.

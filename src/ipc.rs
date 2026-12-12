@@ -605,6 +605,8 @@ impl ServerState {
             "xwayland":self.x11.enabled.unwrap_or(false),"x11_display":self.x11.display,
             "xwayland_configured":self.config.xwayland,
             "xwayland_next_login":self.config.xwayland && !self.config.wayland_only,
+            "login_size":self.config.login_size,
+            "region_extent":self.config.region_extent,
             "windows":windows,"outputs":outputs,
             "theme":self.config.theme.as_ref().map(|t| &t.name),
             "panel":self.config.panel,

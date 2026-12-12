@@ -2234,6 +2234,61 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                     self.assertEqual("--no-run" in call, call[1] == "600s")
                     self.assertEqual("--test-threads=1" in call, call[1] != "600s")
 
+    def test_login_resolution_precedence_reload_and_fixed_regions(self):
+        root = Path.home() / "login-size"
+        config = root / "picklede"
+        config.mkdir(mode=0o700, parents=True)
+        cfg = config / "config.toml"
+        cfg.write_text("half_screen_regions=true\n[regions]\nnotes=[300,100,800,500]\n")
+        options = config / "desktop.json"
+        binary = ROOT / "bin/picklede"
+        for i, (session, override, saved, expected) in enumerate([
+                ("1", None, [1600, 900], (1600, 900)),
+                ("1", None, [1366, 768], (1366, 768)),
+                ("1", "1536x864", [1600, 900], (1536, 864)),
+                ("0", None, [1600, 900], (1280, 720)),
+                ("1", None, [1024, 768], (1280, 720)),
+                ("1", None, [9999, 2160], (1280, 720)),
+                ("1", None, None, (1280, 720)),
+        ]):
+            runtime = root / str(i)
+            runtime.mkdir(mode=0o700)
+            env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), XDG_CONFIG_HOME=str(root),
+                       PICKLEDE_SESSION=session)
+            if override:
+                env["PICKLEDE_OUTPUT_SIZE"] = override
+            if saved:
+                options.write_text(json.dumps({"login_size": saved}))
+            else:
+                options.unlink()
+                os.mkfifo(options)
+            server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", cfg], env=env,
+                              stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+            env["WAYLAND_DISPLAY"] = "picklede-0"
+            def ctl(*args):
+                return sp.check_output([binary, "--ctl", *args], env=env, timeout=3)
+            try:
+                await_ready(lambda _: (runtime / "picklede-0.ctl").is_socket(), "Missing compositor")
+                snapshot = json.loads(ctl("query"))
+                output, = snapshot["outputs"]
+                self.assertEqual((output["width"], output["height"]), expected)
+                self.assertEqual(snapshot["region_extent"], [1100, 600])
+                self.assertEqual(snapshot["regions"]["left"], [0, 0, expected[0] // 2, expected[1]])
+                if i == 0:
+                    options.write_text('{"login_size":[1366,768]}')
+                    ctl("reload")
+                    updated = json.loads(ctl("query"))
+                    self.assertEqual(updated["login_size"], [1366, 768])
+                    self.assertEqual(updated["outputs"], snapshot["outputs"])
+                    for invalid in ([1024, 768], [9999, 2160], ["800", 600], [True, 720]):
+                        options.write_text(json.dumps({"login_size": invalid}))
+                        with self.assertRaises(sp.CalledProcessError):
+                            ctl("reload")
+                        self.assertEqual(json.loads(ctl("query"))["login_size"], [1366, 768])
+            finally:
+                server.terminate()
+                server.wait(timeout=3)
+
     def test_automatic_regions_cover_odd_outputs_and_respect_overrides(self):
         root = Path.home() / "halves"
         root.mkdir(mode=0o700)

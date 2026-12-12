@@ -19,7 +19,9 @@ fn session_install_and_service_doubles() {
         .env("DESTDIR", runtime)
         .env("PICKLEDE_BIN", env!("CARGO_BIN_EXE_picklede"))
         .args([
-            "45s",
+            // Keep per-service deadlines and allow the full session suite to run at nice 19.
+            "--kill-after=5s",
+            "120s",
             "dbus-run-session",
             "--config-file=tests/session-bus.conf",
             "--",
@@ -27,14 +29,16 @@ fn session_install_and_service_doubles() {
             "-B",
             "tests/session.py",
             "-v",
+            "--failfast",
         ])
         .output()
         .unwrap();
     assert!(
         result.status.success(),
-        "{:?}\n{}\n{}",
+        "{:?}\n{}\n{}\n{}",
         result.status,
         String::from_utf8_lossy(&result.stdout),
-        String::from_utf8_lossy(&result.stderr)
+        String::from_utf8_lossy(&result.stderr),
+        std::fs::read_to_string(runtime.join("private-seat.log")).unwrap_or_default()
     );
 }

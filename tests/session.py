@@ -1507,16 +1507,26 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertEqual(list(folder.iterdir()), [existing])
         self.assertEqual(existing.read_bytes(), b"previous screenshot")
 
+    def test_late_menu_frame_cannot_trigger_the_next_input(self):
+        clock, sent = 0, []
+        def pixels(deadline=None):
+            nonlocal clock
+            if sent == [b"l"]:
+                clock = 5.1
+                return b"menu"
+            return b"blank"
+        with patch.object(time, "monotonic", side_effect=lambda: clock), \
+             patch.object(os, "write", side_effect=lambda _, action: sent.append(action)):
+            with self.assertRaisesRegex(AssertionError, "Menu did not respond"):
+                self.cancel_menu_shortcut(b"l", pixels)
+        self.assertEqual(sent, [b"l"])
+
     def cancel_menu_shortcut(self, key, pixels):
         baseline = pixels()
         for action, visible in ((key, True), (b"e", False)):
             os.write(0, action)
-            for _ in range(100):
-                if (pixels() != baseline) == visible:
-                    break
-                time.sleep(0.03)
-            else:
-                self.fail(f"Menu did not respond to private input {action!r}")
+            await_ready(lambda end: (pixels(end) != baseline) == visible,
+                        f"Menu did not respond to private input {action!r}")
 
     @unittest.skipUnless(shutil.which("wl-copy") and shutil.which("wl-paste"), "wl-clipboard unavailable")
     def test_wayland_clipboard_tools(self):
@@ -1551,39 +1561,42 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                 proc.kill()
                 proc.wait(timeout=2)
         self.addCleanup(stop, server)
-        for _ in range(120):
+        def ready(_):
             self.assertIsNone(server.poll())
-            if (runtime / "picklede-0.ctl").is_socket():
-                break
-            time.sleep(0.025)
+            return (runtime / "picklede-0.ctl").is_socket()
+        await_ready(ready, "Missing clipboard control socket", timeout=3)
         self.assertTrue((runtime / "picklede-0").is_socket())
-        def ctl(*args):
-            return sp.check_output([binary, "--ctl", *args], env=env, timeout=4)
+        def ctl(*args, deadline=None):
+            return sp.check_output([binary, "--ctl", *args], env=env, timeout=stream_timeout(deadline))
         def focus_helper(proc):
             # wl-clipboard uses a temporary toplevel when the seat requires focus.
-            for _ in range(75):
+            def focused(deadline):
                 if proc.poll() is not None:
-                    return
-                windows = json.loads(ctl("query"))["windows"]
-                if windows:
-                    self.assertEqual(len(windows), 1)
-                    ctl("workspace", "1")
-                    return
-                time.sleep(0.04)
-            self.fail("Clipboard helper did not map its surface")
+                    return True
+                windows = json.loads(ctl("query", deadline=deadline))["windows"]
+                if not windows:
+                    return False
+                self.assertEqual(len(windows), 1)
+                ctl("workspace", "1", deadline=deadline)
+                return True
+            await_ready(focused, "Clipboard helper did not map its surface")
         def copy(mime, data):
             process = sp.Popen(["wl-copy", "--foreground", "--type", mime], env=env, stdin=sp.PIPE)
             self.addCleanup(stop, process)
             process.stdin.write(data)
             process.stdin.close()
             focus_helper(process)
-            for _ in range(75):
-                items = json.loads(ctl("clipboard"))
+            entry_id = None
+            def captured(deadline):
+                nonlocal entry_id
+                items = json.loads(ctl("clipboard", deadline=deadline))
                 if items and items[0]["type"] == mime:
-                    return items[0]["id"]
+                    entry_id = items[0]["id"]
+                    return True
                 self.assertIsNone(process.poll())
-                time.sleep(0.04)
-            self.fail(f"Missing history entry for {mime}")
+                return False
+            await_ready(captured, f"Missing history entry for {mime}")
+            return entry_id
         def paste(mime):
             proc = sp.Popen(["wl-paste", "--no-newline", "--type", mime], env=env, stdout=sp.PIPE)
             self.addCleanup(stop, proc)
@@ -1604,15 +1617,15 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertTrue(found[0]["preview"].startswith("prefix\0"))
         self.assertNotIn("needle", found[0]["preview"])
         if host:
-            self.cancel_menu_shortcut(b"v", lambda: ctl("screenshot", "330", "260", "620", "180"))
+            def menu_pixels(deadline=None):
+                return ctl("screenshot", "330", "260", "620", "180", deadline=deadline)
+            self.cancel_menu_shortcut(b"v", menu_pixels)
             self.assertEqual(paste("image/png"), data)
             # A selection highlight can change before the next prompt has even started.
             launches = runtime / "menus"
             launcher = ROOT / "bin/fuzzel"
             launcher.write_text('#!/bin/sh\necho "$$" >> "$HOME/menus"\nexec /usr/bin/fuzzel "$@"\n')
             launcher.chmod(0o700)
-            def menu_pixels():
-                return ctl("screenshot", "330", "260", "620", "180")
             blank = menu_pixels()
             step = 0
             for actions in (b"2e", b"2n0"):
@@ -1621,15 +1634,17 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                 last = blank
                 for index, action in enumerate(actions):
                     step += 1
-                    for _ in range(100):
+                    def menu_ready(deadline):
+                        nonlocal last
                         self.assertIsNone(proc.poll(), f"Clipboard menu exited before step {index}")
-                        if launches.exists() and len(launches.read_text().splitlines()) == step \
-                                and (current := menu_pixels()) not in (blank, last):
-                            break
-                        time.sleep(0.03)
-                    else:
-                        self.fail(f"Missing clipboard menu at step {index}")
-                    last = current
+                        if not launches.exists() or len(launches.read_text().splitlines()) != step:
+                            return False
+                        current = menu_pixels(deadline)
+                        if current in (blank, last):
+                            return False
+                        last = current
+                        return True
+                    await_ready(menu_ready, f"Missing clipboard menu at step {index}")
                     os.write(0, bytes([action]))
                 self.assertEqual(proc.wait(timeout=5), 0)
                 if actions == b"2e":
@@ -1711,27 +1726,24 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
             return proc
 
         def wait_for(condition, description, seconds=5):
-            deadline = time.monotonic() + seconds
-            while not condition():
-                self.assertLess(time.monotonic(), deadline, description)
-                time.sleep(0.03)
+            await_ready(condition, description, timeout=seconds)
 
         def reap():
             child = root / "child"
             if child.exists():
                 pid = json.loads(child.read_text())[0]
-                wait_for(lambda: os.waitpid(pid, os.WNOHANG)[0], "Detached client still alive", 15)
+                wait_for(lambda _: os.waitpid(pid, os.WNOHANG)[0], "Detached client still alive", 15)
         self.addCleanup(reap)
         spawn(binary, "--serve", "--nested", "--config", path)
         env["WAYLAND_DISPLAY"] = "picklede-0"
-        wait_for(lambda: (root / "picklede-0.ctl").is_socket(), "No private compositor")
+        wait_for(lambda _: (root / "picklede-0.ctl").is_socket(), "No private compositor")
 
-        def ctl(*args):
-            return sp.check_output([binary, "--ctl", *args], env=env, timeout=4)
-        def windows():
-            return json.loads(ctl("query"))["windows"]
-        def image():
-            return ctl("screenshot", "330", "260", "620", "180")
+        def ctl(*args, deadline=None):
+            return sp.check_output([binary, "--ctl", *args], env=env, timeout=stream_timeout(deadline))
+        def windows(deadline=None):
+            return json.loads(ctl("query", deadline=deadline))["windows"]
+        def image(deadline=None):
+            return ctl("screenshot", "330", "260", "620", "180", deadline=deadline)
         self.cancel_menu_shortcut(b"l", image)
         self.cancel_menu_shortcut(b"L", image)
         self.assertFalse((root / "child").exists())
@@ -1748,12 +1760,12 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
             last = blank
             for action in actions:
                 step += 1
-                def ready():
+                def ready(deadline):
                     nonlocal last
                     self.assertIsNone(launcher.poll(), f"Launcher exited before menu {step}")
                     if not menus.exists() or len(menus.read_text().splitlines()) != step:
                         return False
-                    current = image()
+                    current = image(deadline)
                     if current in (blank, last):
                         return False
                     last = current
@@ -1763,7 +1775,7 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
             self.assertEqual(launcher.wait(timeout=6), 0)
             if actions == b"e":
                 self.assertFalse((root / "child").exists())
-                wait_for(lambda: image() == blank, "Fuzzel stayed open after Escape")
+                wait_for(lambda end: image(end) == blank, "Fuzzel stayed open after Escape")
         wait_for(windows, "No detached client")
         self.assertEqual(json.loads((root / "child").read_text())[1:], ["one two", "three"])
         window, = windows()

@@ -120,11 +120,16 @@ impl Space {
     }
 
     pub fn scene(&self, area: Rect) -> Scene {
-        let mut scene = Scene::default();
         if let Some(id) = self.fullscreen {
+            let mut scene = Scene::default();
             scene.windows.push((id, area));
             return scene;
         }
+        self.regular_scene(area)
+    }
+
+    pub fn regular_scene(&self, area: Rect) -> Scene {
+        let mut scene = Scene::default();
         self.tree.arrange(area, &self.skipped(), &mut scene);
         for &(i, rect) in &self.floats {
             if !self.hidden(i) {

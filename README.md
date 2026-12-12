@@ -197,6 +197,8 @@ Programs that start new sessions, reused external services and X11 games may req
 Use `lock workspace`, `lock output` or `lock region NAME` on the focused group.
 Super + Shift + L locks the workspace. Super + Shift + U or `unlock` removes the group lock and region.
 Region bounds apply to fullscreen windows. Output removal moves affected workspaces to the first remaining output.
+Regional fullscreen keeps unrelated windows visible when their layout bounds lie entirely outside the region.
+Clicking one restores the previous layout and keeps the placement lock.
 
 ## Headless input
 

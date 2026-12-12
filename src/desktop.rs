@@ -40,6 +40,10 @@ impl Desktop {
     pub fn select(&mut self, id: Id) {
         if let Some(ws) = self.locate(id) {
             self.switch(ws);
+            // Clicking a visible neighbor of a regional fullscreen window restores tiling.
+            if self.current().fullscreen.is_some_and(|owner| owner != id) {
+                self.current_mut().fullscreen = None;
+            }
             self.current_mut().select(id);
         }
     }
@@ -107,7 +111,7 @@ impl Desktop {
         let (x, y) = self.origin(self.visible.len() - 1);
         (x + OUTPUT_SIZE.0, y + OUTPUT_SIZE.1)
     }
-    pub fn scene(&self, areas: &[Rect]) -> Scene {
+    pub fn scene(&self, areas: &[Rect], placement: &crate::placement::Placement) -> Scene {
         let mut result = Scene::default();
         for (index, ws) in self.visible.iter().enumerate() {
             let area = if self.spaces[*ws].fullscreen.is_some() {
@@ -115,7 +119,31 @@ impl Desktop {
             } else {
                 areas[index]
             };
-            let scene = self.spaces[*ws].scene(area);
+            let space = &self.spaces[*ws];
+            let mut scene = space.scene(area);
+            if let Some(owner) = space.fullscreen
+                && let Some(region) = placement.group(owner).and_then(|group| group.region)
+                && region.size != OUTPUT_SIZE.into()
+            {
+                // Use the original layout so neighbors never expand into the protected region.
+                let outside = |id, rect| {
+                    let bounds = placement.group(id).and_then(|g| g.region).unwrap_or(rect);
+                    id != owner && !bounds.overlaps(region)
+                };
+                let background = space.regular_scene(areas[index]);
+                scene.windows.extend(
+                    background
+                        .windows
+                        .into_iter()
+                        .filter(|&(id, r)| outside(id, r)),
+                );
+                scene.headers.extend(
+                    background
+                        .headers
+                        .into_iter()
+                        .filter(|&(id, r, _)| outside(id, r)),
+                );
+            }
             let offset = smithay::utils::Point::from(self.origin(index));
             for (id, mut rect) in scene.windows {
                 rect.loc += offset;

@@ -813,6 +813,35 @@ fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
 }
 
 #[test]
+fn regional_fullscreen_preserves_a_disjoint_window_and_restores_tiling_on_click() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff332211, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff227799, 0);
+    state.select_window(1);
+    state.config.regions.insert("left".into(), [0, 0, 640, 720]);
+    state.command("lock region left").unwrap();
+    state.command("fullscreen").unwrap();
+    first.paint(&mut display, &mut state, 0xff332211, 0);
+    assert_eq!(state.tiles.len(), 2);
+    assert_columns(&mut state, &[(640, 0xff332211), (640, 0xff227799)]);
+    assert_eq!(state.desktop.current().fullscreen, Some(1));
+    state.pointer_motion((770., 42.).into(), 1);
+    state.pointer_button(0x110, ButtonState::Pressed, 2);
+    state.pointer_button(0x110, ButtonState::Released, 3);
+    state.render_if_needed().unwrap();
+    assert_eq!(state.desktop.current().focus, Some(2));
+    assert_eq!(state.desktop.current().fullscreen, None);
+    assert!(state.placement.group(1).unwrap().locked);
+    state.command("fullscreen").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles.len(), 1);
+    assert_eq!(state.tiles[0].rect.size, OUTPUT_SIZE.into());
+}
+
+#[test]
 fn fullscreen_hides_only_the_panel_on_its_output_and_preserves_overlays() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

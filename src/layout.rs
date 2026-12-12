@@ -118,7 +118,7 @@ impl ServerState {
         let areas: Vec<_> = (0..self.desktop.visible.len())
             .map(|i| self.work_area(i))
             .collect();
-        let scene = self.desktop.scene(&areas);
+        let scene = self.desktop.scene(&areas, &self.placement);
         // Use the same rounded edges for window contents and clickable tab or stack headers.
         let project =
             |rect: crate::tree::Rect, offset: Point<i32, Logical>, bound: crate::tree::Rect| {

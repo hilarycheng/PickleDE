@@ -72,6 +72,26 @@ def await_ready(condition, message=None):
     raise AssertionError(f"{reason} (session.py line {condition.__code__.co_firstlineno})")
 
 
+def pipewire_objects(data):
+    # A disconnect during pw-dump can put a removal batch before or after the graph.
+    text = data.decode().strip()
+    decoder = json.JSONDecoder()
+    objects = {}
+    while text:
+        batch, end = decoder.raw_decode(text)
+        if not isinstance(batch, list):
+            raise ValueError("Expected a PipeWire array")
+        for entry in batch:
+            if "type" not in entry and entry["info"] is None:
+                objects.pop(entry["id"], None)
+            else:
+                objects[entry["id"]] = entry
+        text = text[end:].lstrip()
+    if not any(entry["type"] == "PipeWire:Interface:Core" for entry in objects.values()):
+        raise ValueError("Missing PipeWire graph")
+    return objects.values()
+
+
 def output_strips(png):
     """Read both output samples from one compositor frame without opening a display."""
     import gi
@@ -151,6 +171,18 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def test_pipewire_disconnect_batches_do_not_hide_the_graph(self):
+        core = {"id": 0, "type": "PipeWire:Interface:Core"}
+        node = {"id": 13, "type": "PipeWire:Interface:Node"}
+        removed = json.dumps([{"id": 13, "info": None}], indent=2).encode() + b"\n"
+        graph = json.dumps([core, node]).encode() + b"\n"
+        self.assertEqual(list(pipewire_objects(removed + graph)), [core, node])
+        self.assertEqual(list(pipewire_objects(graph + removed)), [core])
+        self.assertEqual(list(pipewire_objects(removed + graph + removed)), [core])
+        for broken in (removed, graph + b"[", b""):
+            with self.assertRaises(ValueError):
+                pipewire_objects(broken)
+
     def test_session_menu_ignores_transient_output_repaints(self):
         red, blue = b"\xff\0\0" * 1280, b"\0\0\xff" * 1280
         blank = bytes(len(red))
@@ -531,7 +563,7 @@ fi
             self.assertEqual(reply, expected, name)
             return result
         def nodes(deadline=None):
-            objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=stream_timeout(deadline, 3)))
+            objects = pipewire_objects(sp.check_output(["pw-dump"], env=env, timeout=stream_timeout(deadline, 3)))
             return {o["id"] for o in objects if o["type"] == "PipeWire:Interface:Node"}
         options = {"types": dbus.UInt32(1), "cursor_mode": dbus.UInt32(1), "persist_mode": dbus.UInt32(0)}
         initial = nodes()
@@ -565,7 +597,7 @@ fi
                              "!", "video/x-raw,width=1280,height=720",
                              "!", "filesink", "buffer-mode=unbuffered", f"location={raw}")
             def ports(deadline=None):
-                objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=stream_timeout(deadline, 3)))
+                objects = pipewire_objects(sp.check_output(["pw-dump"], env=env, timeout=stream_timeout(deadline, 3)))
                 return {o["info"]["direction"]:o["id"] for o in objects
                         if o["type"] == "PipeWire:Interface:Port"}
             await_ready(lambda end: len(ports(end)) == 2)

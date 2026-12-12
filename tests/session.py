@@ -271,6 +271,19 @@ class Session(unittest.TestCase):
         self.assertIn("picklede --serve --nested --config /usr/share/picklede/config.toml", log)
         self.assertIn("swaymsg exit", log)
 
+    def test_package_resolves_the_panel_inventory(self):
+        package = Path.home() / "picklede.deb"
+        sp.run(["scripts/package-session", str(package)], check=True, timeout=10)
+        fields = sp.check_output(["dpkg-deb", "-f", package], text=True, timeout=3)
+        panels = json.loads((SHARE / "panels.json").read_text())
+        self.assertEqual(len(panels), 27)
+        for info in panels.values():
+            for provider in info["providers"]:
+                self.assertRegex(fields, r"(?<![a-z0-9-])" + provider + r"(?![a-z0-9-])")
+        self.assertIn("Depends: libc6", fields)
+        self.assertIn("Recommends: accountsservice", fields)
+        self.assertIn("Suggests: gnome-shell", fields)
+
     def test_launcher_and_clipboard(self):
         with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}]}'), \
              patch.object(sp, "run") as run:
@@ -330,6 +343,9 @@ class Session(unittest.TestCase):
         fd = os.open(os.devnull, os.O_RDONLY)
         login.Inhibit.return_value.take.return_value = fd
         bridge = Mock()
+        unavailable = Mock()
+        unavailable.connect_to_signal.side_effect = settings.dbus.DBusException("missing login service")
+        self.assertIsNone(settings.Power(bridge, unavailable).login)
         power = settings.Power(bridge, login)
         def request(*args):
             events.append(args)
@@ -348,6 +364,22 @@ class Session(unittest.TestCase):
             power.update({})
             bridge.apply.assert_called_once()
             self.assertEqual(login.Inhibit.call_count, 2)
+
+    def test_wallpaper_uses_only_local_files(self):
+        prefs = settings.Settings()
+        picture = Path.home() / "wallpaper with spaces.png"
+        picture.touch()
+        prefs.items["interface"]["color-scheme"] = "prefer-light"
+        prefs.items["background"]["picture-options"] = "zoom"
+        prefs.items["background"]["picture-uri"] = picture.as_uri()
+        with patch.dict(os.environ, PICKLEDE_SESSION="1"), patch.object(settings, "ctl"), \
+             patch.object(settings, "host"), patch.object(sp, "Popen") as spawn:
+            prefs.apply()
+            spawn.assert_called_once_with(["swaybg", "-i", str(picture), "-m", "fill"])
+            prefs.items["background"]["picture-uri"] = "https://example.invalid/wallpaper.png"
+            prefs.apply()
+            spawn.return_value.terminate.assert_called_once()
+            self.assertEqual(spawn.call_count, 1)
 
     def test_virtual_display_api(self):
         bus = settings.dbus.SessionBus()

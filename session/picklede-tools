@@ -104,7 +104,8 @@ def doctor(panel):
         missing += [n for n in deps.get("commands", []) if not shutil.which(n)]
         missing += ["org.gnome." + n for n in deps.get("schemas", [])
                     if not schemas or not schemas.lookup("org.gnome." + n, True)]
-        print(json.dumps({"panel": name, "missing": missing, "scope": deps.get("scope", "")}))
+        print(json.dumps({"panel": name, "missing": missing, "providers": deps["providers"],
+                          "scope": deps.get("scope", "")}))
 
 
 def main(action, *args):

@@ -58,3 +58,7 @@ XWayland tests exercise a synthetic Steam launcher, transient dialog and game id
 XKB may warn about unavailable multimedia key names. The child can report a closed connection during compositor shutdown.
 Actual Steam, GPU-accelerated games and detached launchers remain unverified.
 See [settings integration](settings.md) for GNOME panel coverage and limitations.
+
+All 27 panel launch entries on the Ubuntu 24.04 test host matched the packaged inventory.
+All 25 external panel provider packages were present in the local APT index.
+The package test checks dependency metadata. It does not install providers or assert full GNOME Shell compatibility.

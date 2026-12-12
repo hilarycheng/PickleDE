@@ -4,9 +4,11 @@ Open Settings with Super + comma. Run `picklede-tools settings sound` to open an
 Only the control center process receives the GNOME desktop identifier.
 The session keeps the PickleDE identifier for portal selection.
 
-[The panel inventory](../session/panels.json) lists 26 panel entry points and their dependencies.
+[The panel inventory](../session/panels.json) lists 27 panel entry points and their dependencies.
 Use `picklede-tools doctor` to list missing commands, settings schemas and D-Bus names without starting services.
 Use `picklede-tools doctor system users` to check one entry.
+The package builder reads the same provider list. Core packages are required. Additional services are recommended.
+The Ubuntu panel requires GNOME Shell and its dock in a GNOME session. Those packages are suggestions only.
 An activatable bus name counts as available. This check cannot verify credentials, hardware or service health.
 
 | Panel | Implementation | Limits |
@@ -14,7 +16,7 @@ An activatable bus name counts as available. This check cannot verify credential
 | Displays | The settings helper owns org.gnome.Mutter.DisplayConfig on the dedicated session bus. | One to four fixed 1280×720 outputs in connector order. |
 | Keyboard | GSettings input sources, key repeat and custom media-key bindings feed the XKB seat. | The selected XKB source takes priority. Configure an IME plugin for other methods. |
 | Mouse and touchpad | The session sends speed, natural scrolling, handedness, tapping and event settings to Sway. | Requires the dedicated seat provider. |
-| Appearance | GTK apps read desktop preferences. Color scheme changes update compositor tab and stack colors. | The bar, launcher and notifications use the packaged palette. |
+| Appearance | GTK apps read desktop preferences. Color scheme changes update compositor tab and stack colors. | Local wallpaper files use swaybg. The bar, launcher and notifications use the packaged palette. |
 | Networking and Wi-Fi | NetworkManager exposes connection state and settings. The GNOME rfkill helper supports radio controls. | Mobile data also requires ModemManager. |
 | Bluetooth | BlueZ supplies adapters, pairing and device status. | Radio controls depend on the rfkill helper. |
 | Sound | The panel and bar use PulseAudio compatibility. Media keys use wpctl. | Requires PipeWire, pipewire-pulse and WirePlumber. |

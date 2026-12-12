@@ -111,6 +111,9 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 ## 7. GNOME Control Center
 
+The [panel inventory](session/panels.json) lists package providers and session interfaces.
+The [settings guide](docs/settings.md) records GNOME Shell restrictions and hardware requirements.
+
 - [x] Map settings panels to their required services and interfaces.
 - [x] Connect display settings to compositor outputs.
 - [x] Connect keyboard and shortcut settings to compositor input configuration.
@@ -118,7 +121,7 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [x] Connect appearance settings to desktop themes.
 - [x] Connect networking, Bluetooth, and audio panels to their services.
 - [x] Connect power and locking settings to session behavior.
-- [ ] Resolve remaining panel dependencies from the settings map.
+- [x] Resolve remaining panel dependencies from the settings map.
 - [x] Persist settings and apply supported live changes without restarting the session.
 
 ## 8. Application compatibility

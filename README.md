@@ -20,7 +20,7 @@ If a sandbox blocks socket binding, use a permitted local shell.
 bash scripts/headless
 ```
 
-Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python and Xwayland.
+Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python, dpkg-deb, binutils and Xwayland.
 With Waybar and Fuzzel installed, the suite checks pixels on a private virtual desktop.
 Install PipeWire tools, GStreamer tools, its PipeWire plugin and xdg-desktop-portal-wlr for the stream test.
 Optional client tests skip missing tools. The private D-Bus configuration disables service activation.
@@ -30,7 +30,8 @@ Set `CARGO_TARGET_DIR` to an isolated absolute directory to reuse builds; that d
 Each socket test creates its own private runtime directory inside the temporary directory.
 Temporary files are removed when the command exits.
 The command tests default, native-drm, native-input, and combined builds serially in the same build directory.
-Each run has a five-minute deadline, plus five seconds for termination.
+Each run has a five-minute default deadline, plus five seconds for termination.
+Set `PICKLEDE_TEST_TIMEOUT=600s` for slow cold builds.
 Native tests use mocks, ordinary files, and private socket streams; they never open real display or input devices.
 
 The suite covers CLI startup, virtual output, xdg-shell configure timing, ACK handling, and lifecycle cleanup.
@@ -293,7 +294,10 @@ DESTDIR="$PWD/target/session" scripts/install-session
 ```
 
 The installer accepts `PICKLEDE_BIN` for a different binary path.
-Package the staged `usr` tree for the target system.
+Ubuntu 24.04 builds can run `scripts/package-session` after the release build.
+This produces a local Debian package in `target` with dependencies from the GNOME panel inventory.
+The package builder requires binutils, dpkg-deb and Python 3.11 or newer.
+For other distributions, package the staged `usr` tree for the target system.
 Running `sudo scripts/install-session` without DESTDIR installs directly under `/usr`.
 Select PickleDE from a fresh display manager login. The entry refuses an existing display.
 No host installation is needed for headless tests.
@@ -303,6 +307,7 @@ Copy it to `~/.config/picklede/config.toml` before login for user overrides.
 Change the plugin paths for other distributions. The login session reloads its selected file.
 Copy [fuzzel.ini](session/fuzzel.ini) to the same user directory to customize the launcher.
 The [settings guide](docs/settings.md) lists supported GNOME controls and known gaps.
+The settings helper uses swaybg for local wallpaper files and switches images with the desktop color scheme.
 
 | Session shortcut | Action |
 | --- | --- |

@@ -19,7 +19,7 @@ PROPERTIES = "org.freedesktop.DBus.Properties"
 MEDIA = "org.gnome.settings-daemon.plugins.media-keys"
 SCHEMAS = ("desktop.input-sources", "desktop.peripherals.keyboard",
            "desktop.peripherals.mouse", "desktop.peripherals.touchpad",
-           "desktop.interface", "desktop.session", "desktop.screensaver",
+           "desktop.interface", "desktop.background", "desktop.session", "desktop.screensaver",
            "settings-daemon.plugins.media-keys")
 ERRORS = (OSError, sp.SubprocessError, dbus.DBusException, GLib.Error, ValueError, KeyError)
 
@@ -90,6 +90,8 @@ class Settings:
         self.pending = False
         self.applied = None
         self.inputs = None
+        self.wallpaper = None
+        self.picture = None
         source = Gio.SettingsSchemaSource.get_default()
         for suffix in SCHEMAS:
             schema = source.lookup("org.gnome." + suffix, True) if source else None
@@ -121,6 +123,23 @@ class Settings:
         values = {name: {k: item[k] for k in item.props.settings_schema.list_keys()}
                   for name, item in self.items.items()}
         prefs = preferences(values, self.custom.values())
+        background = values.get("background", {})
+        uri = background.get("picture-uri-dark") if not prefs["light"] else None
+        uri = uri or background.get("picture-uri", "")
+        image = Gio.File.new_for_uri(uri).get_path() if uri.startswith("file://") else None
+        mode = {"none": None, "zoom": "fill", "scaled": "fit", "centered": "center",
+                "stretched": "stretch", "wallpaper": "tile"}.get(background.get("picture-options"), "fill")
+        if os.getenv("PICKLEDE_SESSION") == "1" and self.picture != (image, mode):
+            try:
+                if self.wallpaper:
+                    self.wallpaper.terminate()
+                    self.wallpaper.wait(timeout=1)
+                    self.wallpaper = None
+                if image and mode and Path(image).is_file():
+                    self.wallpaper = sp.Popen(["swaybg", "-i", image, "-m", mode])
+                self.picture = (image, mode)
+            except ERRORS as error:
+                warn(error)
         try:
             if prefs != self.applied:
                 ctl("settings", json.dumps(prefs, separators=(",", ":")))
@@ -232,8 +251,12 @@ class Power:
         self.blank = False
         self.locked = False
         if login:
-            login.connect_to_signal("PrepareForSleep", self.sleep)
-            self.inhibit()
+            try:
+                login.connect_to_signal("PrepareForSleep", self.sleep)
+                self.inhibit()
+            except ERRORS as error:
+                warn(error)
+                self.login = None
 
     def inhibit(self):
         if self.login and self.fd is None:
@@ -330,7 +353,11 @@ def main():
                     "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"], check=True, timeout=4)
         except ERRORS as error:
             warn(error)
-    watch(displays, Power(settings, login))
+    try:
+        watch(displays, Power(settings, login))
+    finally:
+        if settings.wallpaper:
+            settings.wallpaper.terminate()
 
 
 if __name__ == "__main__":

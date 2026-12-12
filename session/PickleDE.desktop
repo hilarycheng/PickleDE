@@ -4,4 +4,3 @@ Comment=Tiling Wayland desktop
 Exec=/usr/bin/picklede-session
 TryExec=/usr/bin/picklede-session
 Type=Application
-DesktopNames=PickleDE

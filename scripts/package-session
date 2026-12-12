@@ -1,0 +1,48 @@
+#!/usr/bin/python3
+"""Stage a local Ubuntu 24.04 package. This command never invokes a package installer."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import tomllib
+
+repo = Path(__file__).resolve().parent.parent
+os.umask(0o022)
+version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"]
+arch = sp.check_output(["dpkg", "--print-architecture"], text=True).strip()
+dest = Path(sys.argv[1]) if len(sys.argv) == 2 else repo / "target" / f"picklede_{version}_{arch}.deb"
+dest.parent.mkdir(parents=True, exist_ok=True)
+panels = json.loads((repo / "session/panels.json").read_text())
+providers = {pkg for entry in panels.values() for pkg in entry["providers"]}
+required = set("""
+    libpixman-1-0 libgcc-s1 libxkbcommon0 xkb-data python3-dbus python3-gi
+    dbus-user-session dbus-bin gsettings-desktop-schemas gnome-settings-daemon
+    gnome-control-center sway swaybg swaylock xwayland waybar fuzzel slurp alacritty
+    mako-notifier libnotify-bin polkitd policykit-1-gnome pipewire pipewire-pulse
+    wireplumber xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
+""".split())
+suggested = set(panels["ubuntu"]["providers"])
+recommended = providers - required - suggested - {"picklede"}
+with tempfile.TemporaryDirectory(prefix="picklede-package-") as tmp:
+    sp.run([repo / "scripts/install-session"], env=dict(os.environ, DESTDIR=tmp), check=True)
+    root = Path(tmp)
+    root.chmod(0o755)
+    sp.run(["strip", "--strip-unneeded", root / "usr/bin/picklede"], check=True)
+    metadata = root / "DEBIAN"
+    metadata.mkdir()
+    control = f"""Package: picklede
+Version: {version}
+Architecture: {arch}
+Section: x11
+Priority: optional
+Maintainer: PickleDE contributors <picklede@localhost>
+Depends: libc6 (>= 2.39), python3 (>= 3.11), {', '.join(sorted(required))}
+Recommends: {', '.join(sorted(recommended))}
+Suggests: {', '.join(sorted(suggested))}
+Description: Tiling Wayland desktop with a dedicated seat provider
+ Includes the PickleDE compositor, session entry, desktop helpers and default configuration.
+"""
+    (metadata / "control").write_text(control)
+    sp.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "-z3", "--build", tmp, dest], check=True)

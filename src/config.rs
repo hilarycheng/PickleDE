@@ -6,7 +6,7 @@ use crate::{
 use serde::Deserialize;
 use smithay::input::keyboard::{ModifiersState, xkb};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     io::{self, Read},
     os::unix::fs::OpenOptionsExt,
@@ -19,6 +19,8 @@ use std::{
 pub struct Config {
     #[serde(skip)]
     pub theme: Option<Theme>,
+    #[serde(skip)]
+    pub hidden_modules: Option<BTreeSet<String>>,
     pub default_layout: crate::tree::Mode,
     pub focus_on_map: bool,
     pub xwayland: bool,
@@ -35,6 +37,7 @@ pub struct Config {
 struct DesktopOptions {
     default_layout: Option<crate::tree::Mode>,
     theme: Option<String>,
+    hidden_modules: BTreeSet<String>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -180,6 +183,7 @@ impl Config {
             };
             match options {
                 Ok(opts) => {
+                    config.apply_panel(opts.hidden_modules, &file)?;
                     if let Some(mode) = opts.default_layout {
                         config.default_layout = mode;
                     }
@@ -191,6 +195,51 @@ impl Config {
             }
         }
         Ok(config)
+    }
+
+    fn apply_panel(&mut self, hidden: BTreeSet<String>, file: &Path) -> Result<(), String> {
+        let Some(bar) = self.plugins.get_mut("bar") else {
+            return Ok(());
+        };
+        let mut args = argv(bar)?;
+        let Some(i) = args
+            .windows(2)
+            .position(|v| v[0] == "-c" || v[0] == "--config")
+        else {
+            return Ok(());
+        };
+        let source = if env::var_os("PICKLEDE_PREVIEW_DIR").is_some() {
+            file.with_file_name("waybar.json")
+        } else {
+            PathBuf::from("/usr/share/picklede/waybar.json")
+        };
+        if Path::new(&args[0])
+            .file_name()
+            .is_none_or(|n| n != "waybar")
+            || Path::new(&args[i + 1]) != source
+        {
+            return Ok(());
+        }
+        // Only the supplied Waybar profile can be replaced by a generated copy.
+        self.hidden_modules = Some(BTreeSet::new());
+        let allowed = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
+        if hidden.is_empty() || hidden.iter().any(|s| !allowed.contains(&s.as_str())) {
+            return Ok(());
+        }
+        let suffix = hidden
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("-");
+        let generated = file
+            .with_file_name("generated")
+            .join(format!("waybar-{suffix}.json"));
+        if generated.is_file() {
+            args[i + 1] = generated.to_string_lossy().into_owned();
+            *bar = shlex::try_join(args.iter().map(String::as_str)).map_err(|e| e.to_string())?;
+            self.hidden_modules = Some(hidden);
+        }
+        Ok(())
     }
 
     fn apply_theme(&mut self, name: String, file: &Path) -> Result<(), String> {
@@ -423,6 +472,24 @@ impl ServerState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn panel_preferences_leave_custom_waybar_profiles_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let generated = root.path().join("generated");
+        std::fs::create_dir(&generated).unwrap();
+        std::fs::write(generated.join("waybar-clock.json"), "{}").unwrap();
+        let mut config =
+            super::Config::parse("[plugins]\nbar='waybar -c /custom/panel.json'").unwrap();
+        config
+            .apply_panel(
+                ["clock".to_string()].into(),
+                &root.path().join("desktop.json"),
+            )
+            .unwrap();
+        assert!(config.hidden_modules.is_none());
+        assert_eq!(config.plugins["bar"], "waybar -c /custom/panel.json");
+    }
+
     #[test]
     fn packaged_config_contains_valid_shortcuts_and_services() {
         let config = super::Config::parse(include_str!("../session/config.toml")).unwrap();

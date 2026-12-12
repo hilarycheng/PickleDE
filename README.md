@@ -412,8 +412,11 @@ Changing the theme updates tab labels and restarts the packaged Waybar and Mako 
 New Fuzzel menus use the chosen palette. The helper writes generated files under `picklede/generated/` in the config directory.
 The picker preserves your original Fuzzel configuration, GTK settings, wallpaper and application themes.
 
+**Panel** shows switches for the clock, tray, network, Bluetooth and audio indicators in the supplied Waybar profile.
+The preview omits hardware controls. Profiles with custom panel commands or configuration paths keep their own controls.
+Changes restart Waybar using a generated copy. The original file and the Settings button remain available.
 **Applets** offers NetworkManager, Blueman, pasystray and udiskie. Install each desired applet separately.
-Waybar indicators work independently. An applet may duplicate a corresponding status indicator.
+Keep the system tray visible for these icons. Hide duplicate Waybar indicators in **Panel**.
 **Startup apps** lists installed desktop applications. Search by name and tick up to 64 entries.
 Both lists start empty. Changes take effect at the next PickleDE login and never start programs on reload.
 

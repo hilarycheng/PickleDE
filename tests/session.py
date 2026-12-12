@@ -190,6 +190,24 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def test_panel_switches_preserve_launcher_and_session_controls(self):
+        root = Path.home() / "panel-test"
+        root.mkdir()
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", root / "desktop.json"):
+            hidden = list(preferences.MODULES)
+            profile = preferences.panel_profile()
+            preferences.write_options({"hidden_modules": hidden})
+            path, = (root / "generated").glob("waybar-*.json")
+            result = json.loads(path.read_text())
+            self.assertEqual(result["modules-left"], profile["modules-left"])
+            self.assertEqual(result["modules-center"], [])
+            self.assertEqual(result["modules-right"], ["custom/settings", "custom/power"])
+            self.assertEqual(result["custom/settings"]["on-click"], "picklede-preferences")
+            self.assertEqual(preferences.panel_profile(), profile)
+            with self.assertRaises(ValueError):
+                preferences.write_options({"hidden_modules": ["custom/power"]})
+            self.assertEqual(preferences.read_options(), {"hidden_modules": hidden})
+
     def test_theme_assets_preserve_custom_launchers_and_cancel_safely(self):
         root = Path.home() / "color-test"
         root.mkdir()
@@ -251,8 +269,10 @@ class Session(unittest.TestCase):
         preferences.ROOT.mkdir(parents=True)
         shutil.copy(SHARE / "fuzzel.ini", preferences.ROOT)
         bindings = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]
-        panel = root / "bar.json"
-        panel.write_text('{"layer":"top","height":30,"modules-left":["clock"]}')
+        panel = preferences.ROOT / "waybar.json"
+        original = {"layer": "top", "height": 30, "modules-center": ["clock"],
+                    "modules-right": ["custom/settings"], "custom/settings": {"format": "Settings"}}
+        panel.write_text(json.dumps(original))
         command = f'waybar -c {panel} -s {SHARE / "style.css"}'
         cfg = root / "window.toml"
         cfg.write_text('default_layout="tabbed"\nfocus_on_map=true\n[bindings]\n'
@@ -275,7 +295,17 @@ class Session(unittest.TestCase):
             loader.write(data)
             loader.close()
             return bytes.fromhex(color) * 16 in loader.get_pixbuf().get_pixels()
+        def clock_matches(visible, end):
+            data = sp.check_output(["picklede", "--ctl", "screenshot", "540", "1", "200", "26"],
+                                   env=env, timeout=stream_timeout(end))
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(data)
+            loader.close()
+            pixels = loader.get_pixbuf().get_pixels()
+            color = bytes.fromhex("122330" if visible else "f6f2e9")
+            return pixels.startswith(color * 16) and (pixels == color * (200 * 26)) != visible
         await_ready(lambda end: has_color(8, "122330", end), "Missing initial bar")
+        await_ready(lambda end: clock_matches(True, end), "Missing initial clock")
         os.write(0, b"i")
         await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
                     "Settings did not open", timeout=12)
@@ -320,11 +350,16 @@ class Session(unittest.TestCase):
         for action in ("change", "restore"):
             sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", action],
                    env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
-            expected = ({"default_layout": "stacked", "theme": "Paper", "applets": ["network"],
+            expected = ({"default_layout": "stacked", "theme": "Paper", "hidden_modules": ["clock"], "applets": ["network"],
                          "applications": ["Demo.desktop"]} if action == "change"
                         else {"default_layout": "tabbed", "applets": [], "applications": []})
             self.assertEqual(preferences.read_options(), expected)
+            self.assertEqual(json.loads(panel.read_text()), original)
+            reduced = preferences.ROOT / "generated/waybar-clock.json"
+            self.assertEqual(json.loads(reduced.read_text()), dict(original, **{"modules-center": []}))
             live = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
+            self.assertEqual(live["hidden_modules"], expected.get("hidden_modules", []))
+            await_ready(lambda end: clock_matches(action == "restore", end), "Incorrect clock visibility")
             for key in ("default_layout", "theme"):
                 self.assertEqual(live.get(key), expected.get(key))
             self.assertFalse((root / "unexpected-launch").exists())

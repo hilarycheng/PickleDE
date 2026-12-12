@@ -49,6 +49,9 @@ def exercise():
         default = next(c for c in colors if c.get_label() == "Profile default")
         assert paper.get_active() == restore and default.get_active() != restore
         (default if restore else paper).set_active(True)
+        clock, = widgets(page("Panel"), Gtk.Switch)
+        assert clock.get_active() != restore
+        clock.set_active(restore)
         tray = page("Applets")
         label = next(label for label in widgets(tray, Gtk.Label) if label.get_text() == "NetworkManager")
         network = next(widgets(label.get_parent().get_parent(), Gtk.Switch))

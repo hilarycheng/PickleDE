@@ -22,6 +22,14 @@ if not (ASSETS / "themes.json").is_file():
 THEMES = json.loads((ASSETS / "themes.json").read_text())
 PROFILE = "Profile default"
 LAYOUTS = ("tabbed", "stacked", "horizontal", "vertical")
+MODULES = {
+    "clock": ("Clock", "Date and time"),
+    "tray": ("System tray", "Show icons from running applets"),
+    "network": ("Network", "Connection and Wi-Fi signal"),
+    "bluetooth": ("Bluetooth", "Adapter and connected devices"),
+    "pulseaudio": ("Audio", "Output volume and mute"),
+}
+SECTIONS = ("modules-left", "modules-center", "modules-right")
 APPLETS = {
     "network": ("NetworkManager", "Network and VPN connections", ["nm-applet", "--indicator"]),
     "bluetooth": ("Blueman", "Bluetooth devices", ["blueman-applet"]),
@@ -48,11 +56,13 @@ def read_options():
         raise ValueError("Invalid desktop layout")
     if "theme" in opts and not isinstance(opts["theme"], str):
         raise ValueError("Invalid theme name")
-    for key in ("applets", "applications"):
+    for key in ("applets", "applications", "hidden_modules"):
         items = opts.get(key, [])
         if not isinstance(items, list) or len(items) > 64 or not all(
                 isinstance(i, str) and i and "/" not in i and "\0" not in i for i in items):
             raise ValueError(f"Invalid {key} list")
+    if set(opts.get("hidden_modules", [])) - MODULES.keys():
+        raise ValueError("Unknown panel module")
     return opts
 
 
@@ -70,6 +80,22 @@ def atomic_write(path, payload):
 def fuzzel_config():
     local = ROOT / "fuzzel.ini"
     return local if local.is_file() else ASSETS / "fuzzel.ini"
+
+
+def panel_profile():
+    folder = ROOT if os.getenv("PICKLEDE_PREVIEW_DIR") else ASSETS
+    return json.loads((folder / "waybar.json").read_text())
+
+
+def generate_panel(hidden):
+    if set(hidden) - MODULES.keys():
+        raise ValueError("Unknown panel module")
+    panel = panel_profile()
+    for section in SECTIONS:
+        if section in panel:
+            panel[section] = [key for key in panel[section] if key not in hidden]
+    name = "waybar-" + "-".join(sorted(set(hidden))) + ".json"
+    atomic_write(ROOT / "generated" / name, json.dumps(panel, indent=2).encode())
 
 
 def generate_theme(name):
@@ -98,6 +124,8 @@ def write_options(opts):
         raise ValueError("Choose up to 64 applications and keep settings below 64 KiB")
     if opts.get("theme"):
         generate_theme(opts["theme"])
+    if opts.get("hidden_modules"):
+        generate_panel(opts["hidden_modules"])
     atomic_write(OPTIONS, payload)
 
 
@@ -167,6 +195,7 @@ def startup():
 
 def preferences():
     gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
     from gi.repository import Gtk, Gdk
 
     opts = read_options()
@@ -247,6 +276,16 @@ def preferences():
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         buttons.get(opts.get("theme"), reset).set_active(True)
+        indicators = {}
+        if state.get("hidden_modules") is not None:
+            panel = page("Panel", "Choose what appears in Waybar. Keep the system tray visible for applet icons.")
+            profile = panel_profile()
+            visible = {key for section in SECTIONS for key in profile.get(section, [])}
+            for key, (title, detail) in MODULES.items():
+                if key in visible:
+                    control = Gtk.Switch(active=key not in opts.get("hidden_modules", []))
+                    row(panel, title, detail, control)
+                    indicators[key] = control
         tray = page("Applets", "Start these optional tray applets at your next PickleDE login. Waybar indicators are separate.")
         switches = {}
         for key, (title, description, args) in APPLETS.items():
@@ -293,6 +332,12 @@ def preferences():
                 new = dict(opts, default_layout=LAYOUTS[layout.get_selected()],
                            applets=[k for k, switch in switches.items() if switch.get_active()],
                            applications=[key for key, _, check in entries if check.get_active()])
+                if indicators:
+                    hidden = [key for key, switch in indicators.items() if not switch.get_active()]
+                    if hidden:
+                        new["hidden_modules"] = hidden
+                    else:
+                        new.pop("hidden_modules", None)
                 if reset.get_active():
                     new.pop("theme", None)
                 else:

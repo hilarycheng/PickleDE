@@ -474,6 +474,7 @@ impl ServerState {
         Arc::new(
             json!({"active":d.active+1,"default_layout":self.config.default_layout,"sharing":self.access.enabled,"xwayland":self.config.xwayland,"x11_display":self.x11.display,"windows":windows,"outputs":outputs,
             "theme":self.config.theme.as_ref().map(|t| &t.name),
+            "hidden_modules":self.config.hidden_modules,
             "workspaces":workspaces,"regions":self.config.regions,"plugins":self.plugins.keys().collect::<Vec<_>>()})
             .to_string(),
         )

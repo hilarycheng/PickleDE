@@ -550,7 +550,7 @@ The guest build and QEMU use the same idle scheduling as the headless suite.
 The guest has no display, network, host device passthrough or shared filesystems.
 Only the guest loads vkms, creates test input devices and grants an isolated DRM lease.
 A Wayland client checks an actual page flip, pointer motion and buttons, keyboard focus and key delivery.
-It also reads both virtual scanout buffers and checks four successive single-pixel updates.
+It also reads both virtual scanout buffers after four single-pixel updates and two pairs of separated changes.
 After server exit it checks the inactive CRTC and socket cleanup. The VM then powers off.
 The test uses no host input events. It does not establish physical driver compatibility.
 

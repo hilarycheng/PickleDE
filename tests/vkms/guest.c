@@ -198,8 +198,8 @@ static void test(void) {
     int pixels = memfd_create("guest-window", MFD_CLOEXEC);
     uint32_t expected[64*64] = {0};
     const int size = sizeof expected;
-    CHECK(pixels >= 0 && ftruncate(pixels, 5*size) == 0);
-    struct wl_shm_pool *pool = wl_shm_create_pool(shm, pixels, 5*size);
+    CHECK(pixels >= 0 && ftruncate(pixels, 7*size) == 0);
+    struct wl_shm_pool *pool = wl_shm_create_pool(shm, pixels, 7*size);
     struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool,0,64,64,256,WL_SHM_FORMAT_XRGB8888);
     wl_surface_attach(surface, buffer, 0, 0);
     wl_surface_damage(surface, 0, 0, 64, 64);
@@ -208,20 +208,24 @@ static void test(void) {
     unsigned second = framebuffer(lease, ids[1]);
     CHECK(first != second);
     fprintf(stderr, "Virtual 1280x720 page flip %u -> %u\n", first, second);
-    for (int i = 1; i <= 4; i++) {
-        int x = i * 9, y = i * 13;
-        expected[y*64+x] = 0x35180e * i;
+    for (int i = 1; i <= 6; i++) {
+        int x = i * 9, y = i <= 4 ? i * 13 : i;
+        expected[y*64+x] = (0x35180e * i) & 0xffffff;
+        if (i > 4)
+            expected[(63-y)*64 + (63-x)] = 0x123504 * i;
         CHECK(pwrite(pixels, expected, size, i * size) == size);
         struct wl_buffer *next = wl_shm_pool_create_buffer(pool, i*size, 64, 64, 256, WL_SHM_FORMAT_XRGB8888);
         wl_surface_attach(surface, next, 0, 0);
         wl_surface_damage(surface, x, y, 1, 1);
+        if (i > 4)
+            wl_surface_damage(surface, 63-x, 63-y, 1, 1);
         wl_surface_commit(surface);
         CHECK(wl_display_roundtrip(client) >= 0);
         unsigned current = framebuffer(lease, ids[1]);
         CHECK(current == (i % 2 ? first : second));
         verify_pixels(drm, current, expected);
     }
-    fprintf(stderr, "Virtual KMS retained all four single-pixel updates across both buffers\n");
+    fprintf(stderr, "Virtual KMS retained four single and two paired updates across both buffers\n");
     send_input(mouse, EV_REL, REL_X, 12);
     send_input(mouse, EV_REL, REL_Y, 7);
     send_input(mouse, EV_KEY, BTN_LEFT, 1);

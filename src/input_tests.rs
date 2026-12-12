@@ -145,11 +145,12 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
     );
     let region = ["-f", "%x %y %w %h"].as_slice();
     let output = ["-f", "%o", "-or"].as_slice();
-    for (args, cancel) in [
-        (region, false),
-        (region, true),
-        (output, false),
-        (output, true),
+    for (args, cancel, stationary) in [
+        (region, false, false),
+        (region, true, false),
+        (output, false, false),
+        (output, false, true),
+        (output, true, false),
     ] {
         let mut child = Command::new(tool)
             .args(args)
@@ -178,7 +179,13 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
             display.dispatch_clients(&mut state).unwrap();
             state.render_if_needed().unwrap();
             if !sent && state.shell.views.iter().filter(|v| v.exclusive).count() == 2 {
-                state.pointer_motion((44., 60.).into(), 9);
+                if stationary {
+                    // A second request can arrive while the pointer is still on the same output.
+                    assert_eq!(state.pointer.current_location(), (1600., 200.).into());
+                    assert!(state.pressed_buttons.is_empty());
+                } else {
+                    state.pointer_motion((44., 60.).into(), 9);
+                }
                 let target = state.pointer.current_focus().unwrap();
                 assert!(
                     state
@@ -190,7 +197,9 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
                 if cancel {
                     key_pair(&mut state, 1);
                 } else if args == output {
-                    state.pointer_motion((1600., 200.).into(), 10);
+                    if !stationary {
+                        state.pointer_motion((1600., 200.).into(), 10);
+                    }
                     click(&mut state);
                 } else {
                     state.pointer_motion((1200., 100.).into(), 10);

@@ -253,6 +253,7 @@ The installed portal 1.18.4 also received duplicate replies from wlr 0.7.1. The 
 The private bus has no RealtimeKit service. The scripted cancellation can produce a missing-output diagnostic.
 An isolated test runs the default chooser command `slurp -f %o -or` with a virtual pointer and keyboard.
 Clicking the second monitor returns `HEADLESS-2`. Escape cancels without selecting a monitor.
+A fresh chooser also accepted a second click at the same location without any intervening pointer motion.
 A separate package check replaced the scripted chooser with the wlr backend's default command.
 It ran nested under headless Sway with Pixman. A temporary helper used only the private host's verified socket.
 Escape declined the first request without creating a PipeWire node. A right click selected an output in this version.

@@ -37,7 +37,9 @@ The bridge retries deferred preferences after unlocking.
 If a watch stream closes, the bridge keeps its sleep inhibitor and resubscribes to the same compositor.
 Retries back off from 250 ms to four seconds.
 The bridge checks the control socket before each subscription and before applying each event.
-If the socket disappears or changes, the bridge discards pending events and exits at the next check.
+It monitors the socket path even while the subscription is idle.
+If file monitoring fails, it checks the path once per second.
+If the socket disappears or changes, the bridge discards pending events and stops its watch process.
 Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
 The bridge checks changed output geometry against a fresh query before advancing the display serial.
 It ignores delayed events that describe an older layout. Locked sessions deny display queries and changes.

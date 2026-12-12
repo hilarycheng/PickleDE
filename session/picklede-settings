@@ -355,10 +355,11 @@ def watch(displays, power):
         return
     loop = GLib.MainLoop()
     delay = 250
+    current = None
 
     def retry():
-        nonlocal delay
-        GLib.timeout_add(delay, subscribe)
+        nonlocal delay, pending
+        pending = GLib.timeout_add(delay, subscribe)
         delay = min(delay * 2, 4000)
 
     def same_session():
@@ -369,31 +370,38 @@ def watch(displays, power):
             return False
 
     def subscribe():
+        nonlocal current, pending
+        pending = None
         if not same_session():
             loop.quit()
             return False
         try:
-            launcher = Gio.Subprocess.new(["picklede", "--ctl", "watch"], Gio.SubprocessFlags.STDOUT_PIPE)
-            reader = Gio.DataInputStream.new(launcher.get_stdout_pipe())
-            reader.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, launcher)
+            current = Gio.Subprocess.new(["picklede", "--ctl", "watch"], Gio.SubprocessFlags.STDOUT_PIPE)
+            reader = Gio.DataInputStream.new(current.get_stdout_pipe())
+            reader.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, current)
         except GLib.Error as error:
             warn(error)
+            if current:
+                current.force_exit()
+                current = None
             retry()
         return False
 
     def receive(stream, result, launcher):
-        nonlocal delay
+        nonlocal delay, current
         try:
             line, _ = stream.read_line_finish_utf8(result)
         except GLib.Error as error:
             warn(error)
             line = None
+        if launcher is not current:
+            return
         if not same_session():
-            launcher.force_exit()
             loop.quit()
             return
         if line is None:
             launcher.force_exit()
+            current = None
             retry()
             return
         try:
@@ -406,8 +414,32 @@ def watch(displays, power):
             warn(error)
         stream.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, launcher)
 
-    GLib.idle_add(subscribe)
-    loop.run()
+    def check_socket(*_):
+        if not same_session():
+            loop.quit()
+        return True
+
+    # An idle watch can stay open indefinitely after the socket is replaced.
+    monitor = fallback = None
+    try:
+        monitor = Gio.File.new_for_path(str(path)).monitor_file(Gio.FileMonitorFlags.NONE, None)
+        monitor.connect("changed", check_socket)
+    except GLib.Error as error:
+        warn(error)
+        fallback = GLib.timeout_add_seconds(1, check_socket)
+    pending = GLib.idle_add(subscribe)
+    try:
+        loop.run()
+    finally:
+        if monitor:
+            monitor.cancel()
+        if fallback:
+            GLib.source_remove(fallback)
+        if pending:
+            GLib.source_remove(pending)
+        if current:
+            current.force_exit()
+            current = None
 
 
 def main():

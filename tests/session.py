@@ -237,6 +237,50 @@ class Session(unittest.TestCase):
         sample.assert_called_once_with(SELECTION_TIMEOUT)
         send.assert_called_once_with()
 
+    def test_bridge_detects_idle_control_socket_replacement(self):
+        script = """import runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+watch = runpy.run_path(sys.argv[1])["watch"]
+if sys.argv[2] == "fallback":
+    from gi.repository import Gio, GLib
+    from unittest.mock import Mock
+    Gio.File.new_for_path = Mock(side_effect=GLib.Error("No local monitor"))
+watch(None, SimpleNamespace(update=lambda state: Path("ready").touch()))
+"""
+        for action in ("replace", "unlink", "fallback"):
+            with self.subTest(action=action), socket.socket(socket.AF_UNIX) as server:
+                runtime = Path.home() / ("idle-watch-" + action)
+                runtime.mkdir(mode=0o700)
+                path = runtime / "stub.ctl"
+                server.bind(str(path))
+                server.listen()
+                server.settimeout(4)
+                env = dict(os.environ, PATH=str(ROOT / "bin"), XDG_RUNTIME_DIR=str(runtime),
+                           WAYLAND_DISPLAY="stub")
+                proc = sp.Popen(["/usr/bin/python3", "-B", "-c", script, ROOT / "bin/picklede-settings", action],
+                                cwd=runtime, env=env)
+                try:
+                    with server.accept()[0] as connection:
+                        connection.settimeout(3)
+                        with connection.makefile("rb") as request:
+                            self.assertEqual(request.readline(), b"watch\n")
+                        connection.sendall(b'{"active":1}\n')
+                        await_ready(lambda _: (runtime / "ready").exists(), "Missing initial snapshot")
+                        # Keep the old stream open without sending another event.
+                        if action == "replace":
+                            other = runtime / "replacement"
+                            other.touch()
+                            other.replace(path)
+                        else:
+                            path.unlink()
+                        self.assertEqual(proc.wait(timeout=3), 0)
+                        self.assertEqual(connection.recv(1), b"", "Old CLI still subscribed")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=2)
+
     def test_bridge_resubscribes_without_losing_the_sleep_inhibitor(self):
         fixture = Path.home() / "watch-fixture"
         fixture.mkdir()

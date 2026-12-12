@@ -944,7 +944,7 @@ def preferences():
             return "Cinder" if scheme == "prefer-dark" or (preview and scheme == "default") else "Paper"
 
         def preview_theme(button, name):
-            if not button.get_active():
+            if button is not None and not button.get_active():
                 return
             delete.set_visible(name in custom)
             if name == PROFILE:
@@ -1014,6 +1014,9 @@ def preferences():
             """.encode())
 
         def selected_theme():
+            if not buttons:
+                name = opts.get("theme")
+                return name if name in palettes else PROFILE
             return next((name for name, button in buttons.items() if button.get_active()), PROFILE)
 
         def render_swatches(selected):
@@ -1045,7 +1048,13 @@ def preferences():
             filter_themes()
 
         reset.connect("toggled", preview_theme, PROFILE)
-        render_swatches(opts.get("theme"))
+        preview_theme(None, selected_theme())
+
+        def show_themes(obj, _):
+            if obj.get_visible_child_name() == "Themes" and not buttons:
+                render_swatches(selected_theme())
+
+        stack.connect("notify::visible-child-name", show_themes)
         theme_name = Gtk.Entry(placeholder_text="Theme name", max_length=40)
         theme_name.update_property([Gtk.AccessibleProperty.LABEL], ["Theme name"])
         editor.append(theme_name)
@@ -1193,7 +1202,14 @@ def preferences():
         hint = ("These settings stay inside the preview." if preview
                 else "Apply changes the GNOME settings shared by this account. Some apps need a restart.")
         gtk = page("GTK & GNOME", "Application appearance", hint)
-        collect_gtk, saved_gtk = gtk_preferences(gtk, row, opts)
+        collect_gtk = saved_gtk = None
+
+        def show_gtk(obj, _):
+            nonlocal collect_gtk, saved_gtk
+            if obj.get_visible_child_name() == "GTK & GNOME" and collect_gtk is None:
+                collect_gtk, saved_gtk = gtk_preferences(gtk, row, opts)
+
+        stack.connect("notify::visible-child-name", show_gtk)
         indicators = {}
         collect_panel = None
         if state.get("hidden_modules") is not None:
@@ -1237,24 +1253,33 @@ def preferences():
         programs = page("Startup apps", "Startup applications", "Choose up to 64 applications to open once at login.")
         search = Gtk.SearchEntry(placeholder_text="Find an application")
         programs.append(search)
-        selected = set(opts.get("applications", []))
-        names = {key: app.get_display_name() for key, app in applications().items()}
-        entries = []
-        for key in sorted(names.keys() | selected, key=lambda k: (k not in selected, names.get(k, k).casefold())):
-            label = names.get(key, f"{key} (unavailable)")
-            check = Gtk.CheckButton(label=label, active=key in selected)
-            programs.append(check)
-            entries.append((key, label.casefold(), check))
-        empty = Gtk.Label(label="No matching applications." if entries else "No applications available.",
-                          margin_top=20, visible=not entries)
-        empty.add_css_class("dim-label")
-        programs.append(empty)
-        def filter_apps(entry):
-            text = entry.get_text().casefold()
-            for key, label, check in entries:
-                check.set_visible(text in label or text in key.casefold())
-            empty.set_visible(not any(check.get_visible() for _, _, check in entries))
-        search.connect("search-changed", filter_apps)
+        entries = None
+
+        def show_apps(obj, _):
+            nonlocal entries
+            if obj.get_visible_child_name() != "Startup apps" or entries is not None:
+                return
+            selected = set(opts.get("applications", []))
+            names = {key: app.get_display_name() for key, app in applications().items()}
+            entries = []
+            for key in sorted(names.keys() | selected, key=lambda k: (k not in selected, names.get(k, k).casefold())):
+                label = names.get(key, f"{key} (unavailable)")
+                check = Gtk.CheckButton(label=label, active=key in selected)
+                programs.append(check)
+                entries.append((key, label.casefold(), check))
+            empty = Gtk.Label(label="No matching applications." if entries else "No applications available.",
+                              margin_top=20, visible=not entries)
+            empty.add_css_class("dim-label")
+            programs.append(empty)
+
+            def filter_apps(entry):
+                text = entry.get_text().casefold()
+                for key, label, check in entries:
+                    check.set_visible(text in label or text in key.casefold())
+                empty.set_visible(not any(check.get_visible() for _, _, check in entries))
+            search.connect("search-changed", filter_apps)
+
+        stack.connect("notify::visible-child-name", show_apps)
 
         icons = {"Layout": "view-grid-symbolic", "Themes": "applications-graphics-symbolic",
                  "Wallpaper": "preferences-desktop-wallpaper-symbolic",
@@ -1326,7 +1351,8 @@ def preferences():
                 new = dict(opts, default_layout=LAYOUTS[layout.get_selected()],
                            tab_height=height.get_value_as_int(),
                            applets=[k for k, switch in switches.items() if switch.get_active()],
-                           applications=[key for key, _, check in entries if check.get_active()])
+                           applications=(opts.get("applications", []) if entries is None else
+                                         [key for key, _, check in entries if check.get_active()]))
                 if indicators:
                     hidden = [key for key, switch in indicators.items() if not switch.get_active()]
                     if hidden:
@@ -1342,17 +1368,18 @@ def preferences():
                     new.pop("wallpaper", None)
                 else:
                     new["wallpaper"] = wallpaper
-                if reset.get_active():
+                if selected_theme() == PROFILE:
                     new.pop("theme", None)
                 else:
                     new["theme"] = selected_theme()
                 if collect_panel:
                     collect_panel(new)
-                changes = collect_gtk(new)
+                changes = collect_gtk(new) if collect_gtk else {}
                 apply_options(opts, new, changes)
-                saved_gtk(changes)
-                if reset.get_active() and "color-scheme" in changes:
-                    preview_theme(reset, PROFILE)
+                if saved_gtk:
+                    saved_gtk(changes)
+                if selected_theme() == PROFILE and "color-scheme" in changes:
+                    preview_theme(None, PROFILE)
                 opts.clear()
                 opts.update(new)
                 status.set_text("Applied to this preview." if preview else "Saved. Startup changes take effect at next login.")

@@ -541,6 +541,9 @@ class Session(unittest.TestCase):
         for action in ("change", "restore"):
             sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", action],
                    env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
+            if action == "change":
+                sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", "quick"],
+                       env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
             expected = ({"default_layout": "stacked", "tab_height": 36, "theme": "Paper", "hidden_modules": ["clock"], "applets": ["network"],
                          "applications": ["Demo.desktop"]} if action == "change"
                         else {"default_layout": "tabbed", "tab_height": 28, "applets": [], "applications": []})

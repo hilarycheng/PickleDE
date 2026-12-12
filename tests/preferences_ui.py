@@ -37,6 +37,10 @@ def exercise():
         return True
     try:
         stack = next(widgets(win, Gtk.Stack))
+        assert not list(widgets(stack.get_child_by_name("Startup apps"), Gtk.CheckButton))
+        assert not any(c.get_tooltip_text() for c in widgets(stack.get_child_by_name("Themes"), Gtk.CheckButton))
+        assert not any(w.get_name() in app["INTERFACE_KEYS"]
+                       for w in widgets(stack.get_child_by_name("GTK & GNOME"), Gtk.Widget))
 
         def page(name):
             stack.set_visible_child_name(name)
@@ -45,6 +49,15 @@ def exercise():
 
         def click(label):
             next(b for b in widgets(win, Gtk.Button) if b.get_label() == label).emit("clicked")
+
+        if action == "quick":
+            previous = app["read_options"]()
+            assert previous["applications"] == ["Demo.desktop"]
+            click("Apply")
+            assert any(label.get_text() == "Applied to this preview." for label in widgets(win, Gtk.Label))
+            assert app["read_options"]() == previous
+            completed.append(True)
+            return False
 
         if action in ("panel", "panel-edit", "panel-reset"):
             panel = page("Panel")
@@ -259,6 +272,9 @@ def exercise():
         startup = page("Startup apps")
         search = next(widgets(startup, Gtk.SearchEntry))
         entries = {check.get_label(): check for check in widgets(startup, Gtk.CheckButton)}
+        page("Applets")
+        page("Startup apps")
+        assert len(entries) == len(list(widgets(startup, Gtk.CheckButton)))
         assert "PickleDE Settings" not in entries
         demo = entries["Demo"]
         assert demo.get_active() == restore

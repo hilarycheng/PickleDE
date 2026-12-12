@@ -9,6 +9,8 @@ Run this single shell command from the repository root on Linux.
 CPU 2 is the assigned logical CPU on this host.
 The command uses one CPU, one build job and one test thread.
 Compiler and test processes run at nice 19 with Linux idle CPU and I/O scheduling.
+The Cargo test profile optimizes `png` and `miniz_oxide` for full-screen capture checks.
+The compositor retains debug checks. The release profile and screenshot deadlines stay unchanged.
 The launcher warns if `chrt` or `ionice` cannot apply its idle policy.
 The other limits still apply. Disk scheduling depends on the underlying device and scheduler.
 Use `bash scripts/low-priority cargo check --locked` for the same limits on a separate build.

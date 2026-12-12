@@ -26,3 +26,11 @@ libc = { version = "=0.2.191", optional = true }
 [dev-dependencies]
 wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+
+# Exercise the real capture path at idle priority without spending the shortcut
+# deadline in unoptimized PNG filtering and DEFLATE loops.
+[profile.test.package.png]
+opt-level = 2
+
+[profile.test.package.miniz_oxide]
+opt-level = 2

@@ -658,32 +658,46 @@ def preferences():
 
     def build(application):
         win = Gtk.ApplicationWindow(application=application, title="PickleDE Settings",
-                                    default_width=860, default_height=660)
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=20,
-                         margin_bottom=20, margin_start=20, margin_end=20)
+                                    default_width=980, default_height=680)
+        win.add_css_class("preferences")
+        content = Gtk.Box()
+        win.set_child(content)
+        rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, width_request=202)
+        rail.add_css_class("settings-rail")
+        sidebar = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, visible=False)
+        sidebar.set_child(rail)
+        content.append(sidebar)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=22,
+                         margin_bottom=16, margin_start=22, margin_end=22, hexpand=True)
         try:
             gi.require_version("Adw", "1")
             from gi.repository import Adw
-            win.set_child(Adw.Clamp(child=column, maximum_size=820, tightening_threshold=680))
+            content.append(Adw.Clamp(child=column, maximum_size=840, tightening_threshold=680, hexpand=True))
         except (ValueError, ImportError):
-            win.set_child(column)
+            content.append(column)
         stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
         header = Gtk.HeaderBar(show_title_buttons=False)
         win.set_titlebar(header)
-        switcher = Gtk.StackSwitcher(stack=stack)
+        heading = Gtk.Label(label="PickleDE Settings")
+        heading.add_css_class("heading")
         sections = []
-        status = Gtk.Label(label="Preview only. Changes are discarded on exit." if preview else "",
-                           xalign=0, wrap=True, visible=preview)
+        status = Gtk.Label(xalign=0, wrap=True, visible=False)
+        status.add_css_class("notice")
         status.connect("notify::label", lambda label, _: label.set_visible(bool(label.get_text())))
+        preview_note = Gtk.Label(label="Preview only. Changes clear on exit.", xalign=0, wrap=True, visible=preview)
+        preview_note.add_css_class("dim-label")
+        column.append(preview_note)
         column.append(status)
         column.append(stack)
 
         def page(title, caption, hint):
-            area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
             heading = Gtk.Label(label=caption, xalign=0, wrap=True)
-            heading.add_css_class("title-1")
+            heading.add_css_class("section-heading")
             area.append(heading)
-            area.append(Gtk.Label(label=hint, xalign=0, wrap=True))
+            explanation = Gtk.Label(label=hint, xalign=0, wrap=True, margin_bottom=9)
+            explanation.add_css_class("dim-label")
+            area.append(explanation)
             scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
             scroll.set_child(area)
             sections.append(title)
@@ -728,11 +742,12 @@ def preferences():
         custom = dict(opts.get("custom_themes", {}))
         palettes = THEMES | custom
         actions = Gtk.Box(spacing=8)
-        customize = Gtk.Button(label="Customize", hexpand=True)
+        reset = Gtk.CheckButton(label=PROFILE, hexpand=True)
+        actions.append(reset)
+        customize = Gtk.Button(label="Customize")
         delete = Gtk.Button(label="Delete theme", visible=False)
         actions.append(customize)
         actions.append(delete)
-        appearance.append(actions)
         editor = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, visible=False)
         appearance.append(editor)
         filters = Gtk.Box(spacing=8)
@@ -742,8 +757,7 @@ def preferences():
         filters.append(theme_search)
         filters.append(tone)
         appearance.append(filters)
-        reset = Gtk.CheckButton(label=PROFILE)
-        appearance.append(reset)
+        appearance.append(actions)
         grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=12, row_spacing=4,
                            min_children_per_line=1, max_children_per_line=3, homogeneous=True)
         appearance.append(grid)
@@ -775,21 +789,52 @@ def preferences():
                 return
             delete.set_visible(name in custom)
             if name == PROFILE:
-                palette_css.load_from_data(b"")
-                return
+                gtk = interface_settings()
+                dark = (gtk and gtk.props.settings_schema.has_key("color-scheme")
+                        and gtk.get_string("color-scheme") == "prefer-dark")
+                name = "Midnight" if dark else "Porcelain"
             base, ink, accent, surface = ("#" + value for value in palettes[name])
+            dark = dark_palette(palettes[name])
+            canvas = f"mix({base}, #141517, 0.58)" if dark else f"mix({base}, #f9f9fa, 0.55)"
+            card = f"mix({canvas}, {ink}, 0.055)" if dark else "#ffffff"
+            rail_color = f"shade({canvas}, 0.8)" if dark else f"mix({canvas}, {surface}, 0.55)"
+            line = f"alpha({ink}, 0.10)"
             palette_css.load_from_data(f"""
                 window, headerbar, popover > contents {{
-                    background: {base}; color: {ink}; border-color: {surface};
+                    background: {canvas}; color: {ink}; border-color: {line};
                 }}
-                headerbar {{ box-shadow: inset 0 -1px {surface}; }}
-                .pref-row, button, entry, spinbutton, .keycap, popover listview {{
-                    background: {surface}; color: {ink}; border-color: {surface};
+                window.preferences {{ box-shadow: inset 0 0 0 1px {line}; border-radius: 14px; }}
+                window.preferences > decoration {{ border-radius: 14px; }}
+                headerbar {{ box-shadow: inset 0 -1px {line}; min-height: 48px; }}
+                .settings-rail {{
+                    background: {rail_color}; border-right: 1px solid {line}; padding: 18px 12px 16px;
+                }}
+                .pref-row {{
+                    background: {card}; border: 1px solid {line}; border-radius: 12px;
+                    padding: 12px 15px;
+                }}
+                button, entry, spinbutton, .keycap, popover listview {{
+                    background: {card}; color: {ink}; border: 1px solid {line}; border-radius: 9px;
                     text-shadow: none; box-shadow: none;
                 }}
-                .pref-row button, .pref-row spinbutton {{ background: {base}; }}
+                button {{ padding: 6px 13px; }}
+                .pref-row button, .pref-row spinbutton {{ background: {canvas}; }}
+                spinbutton button {{ padding: 4px 7px; border: none; }}
+                button.round {{ border-radius: 20px; padding: 6px; }}
+                .section-heading {{ font-size: 1.55em; font-weight: 700; }}
+                .notice {{ padding: 9px 14px; border-radius: 10px; background: alpha({accent}, 0.12); }}
+                .settings-rail button {{
+                    background: transparent; border-color: transparent; box-shadow: none;
+                    padding: 10px 12px; border-radius: 9px;
+                }}
+                .settings-rail button:hover {{ background: alpha({ink}, 0.07); }}
+                .settings-rail button:checked {{
+                    background: alpha({accent}, 0.16); color: {accent}; font-weight: 700; border-color: transparent;
+                }}
+                .settings-rail .group-name {{ font-size: 0.85em; font-weight: 600; opacity: 0.7; }}
+                .settings-rail .preview-label {{ color: {accent}; font-weight: 600; }}
                 switch, check, radio {{
-                    background: {base}; border-color: alpha({ink}, 0.55); box-shadow: none;
+                    background: {canvas}; border-color: alpha({ink}, 0.4); box-shadow: none;
                 }}
                 switch slider {{ background: {ink}; border-color: transparent; box-shadow: none; }}
                 switch:checked slider {{ background: {base}; }}
@@ -802,7 +847,14 @@ def preferences():
                 popover listview row:selected {{
                     background: {accent}; color: {base}; border-color: {accent};
                 }}
-                .dim-label {{ opacity: 0.8; }}
+                .dim-label {{ opacity: 0.74; }}
+                .pref-row .dim-label {{ font-size: 0.92em; }}
+                .swatch {{ padding: 4px; border-radius: 13px; border: 2px solid transparent; }}
+                .swatch:hover {{ border-color: alpha({ink}, 0.25); }}
+                .swatch:checked {{ border-color: {accent}; }}
+                .swatch radio {{
+                    -gtk-icon-size: 0; margin: 0; min-width: 0; min-height: 0; border: none; padding: 0; opacity: 0;
+                }}
             """.encode())
 
         def selected_theme():
@@ -813,9 +865,10 @@ def preferences():
             buttons.clear()
             while grid.get_first_child():
                 grid.remove(grid.get_first_child())
-            css = [".pref-row {padding: 11px 14px; border-radius: 10px; background: alpha(currentColor, 0.05);}"]
+            css = []
             for index, (name, (base, text, accent, selection)) in enumerate(palettes.items()):
                 button = Gtk.CheckButton(group=reset, tooltip_text=name)
+                button.add_css_class("swatch")
                 palette = Gtk.Box(spacing=8, hexpand=True)
                 palette.add_css_class("sample" + str(index))
                 palette.append(Gtk.Label(label=name, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END,
@@ -823,10 +876,11 @@ def preferences():
                 palette.append(Gtk.Label(label=" Aa "))
                 button.set_child(palette)
                 button.update_property([Gtk.AccessibleProperty.LABEL], [name])
-                css.append(f".sample{index} {{padding: 9px 12px; border-radius: 8px; background: #{base}; color: #{text};"
-                           f"border: 1px solid #{selection};}}"
+                css.append(f".sample{index} {{padding: 12px 13px; border-radius: 9px; color: #{text};"
+                           f"background: linear-gradient(110deg, #{base} 35%, #{selection});"
+                           f"border: 1px solid alpha(#{text}, 0.13);}}"
                            f".sample{index} label:last-child {{background: #{accent}; color: #{base};"
-                           "padding: 3px; border-radius: 4px; font-weight: bold;}")
+                           "padding: 5px 3px; border-radius: 7px; font-weight: bold;}")
                 buttons[name] = button
                 grid.append(button)
                 button.connect("toggled", preview_theme, name)
@@ -984,21 +1038,60 @@ def preferences():
             empty.set_visible(not any(check.get_visible() for _, _, check in entries))
         search.connect("search-changed", filter_apps)
 
+        icons = {"Layout": "view-grid-symbolic", "Themes": "applications-graphics-symbolic",
+                 "GTK & GNOME": "preferences-desktop-font-symbolic", "Panel": "view-list-symbolic",
+                 "Applets": "application-x-addon-symbolic", "Startup apps": "system-run-symbolic"}
+        nav = {}
+        for name in sections:
+            if name in ("Layout", "Applets"):
+                group = Gtk.Label(label="Desktop" if name == "Layout" else "Session", xalign=0, margin_start=12,
+                                  margin_top=4 if name == "Layout" else 18, margin_bottom=6)
+                group.add_css_class("group-name")
+                rail.append(group)
+            item = Gtk.ToggleButton()
+            if nav:
+                item.set_group(next(iter(nav.values())))
+            line = Gtk.Box(spacing=11)
+            icon = Gio.ThemedIcon.new_from_names([icons[name], "preferences-system-symbolic", "emblem-system-symbolic"])
+            line.append(Gtk.Image(gicon=icon, pixel_size=18))
+            line.append(Gtk.Label(label=name, xalign=0))
+            item.set_child(line)
+            item.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            item.connect("toggled", lambda b, section=name: b.get_active() and stack.set_visible_child_name(section))
+            rail.append(item)
+            nav[name] = item
+        nav[sections[0]].set_active(True)
+        if preview:
+            note = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, vexpand=True, valign=Gtk.Align.END,
+                           margin_top=18, margin_bottom=4, margin_start=12, margin_end=12)
+            mark = Gtk.Label(label="Preview session", xalign=0)
+            mark.add_css_class("preview-label")
+            note.append(mark)
+            detail = Gtk.Label(label="Changes clear on exit.", xalign=0, wrap=True, max_width_chars=18)
+            detail.add_css_class("dim-label")
+            note.append(detail)
+            rail.append(note)
         compact = Gtk.DropDown.new_from_strings(sections)
         compact.update_property([Gtk.AccessibleProperty.LABEL], ["Settings section"])
         header.set_title_widget(compact)
 
         def navigation(surface, width, height):
-            control = switcher if width >= switcher.get_preferred_size().natural_size.width + 200 else compact
+            sidebar.set_visible(width >= 770)
+            preview_note.set_visible(preview and not sidebar.get_visible())
+            control = heading if sidebar.get_visible() else compact
             if header.get_title_widget() != control:
                 header.set_title_widget(control)
         win.connect("realize", lambda w: w.get_surface().connect("layout", navigation))
         compact.connect("notify::selected", lambda dropdown, _: stack.set_visible_child_name(
             sections[dropdown.get_selected()]))
-        stack.connect("notify::visible-child-name", lambda obj, _: compact.set_selected(
-            sections.index(obj.get_visible_child_name())))
+        def current_section(obj, _):
+            name = obj.get_visible_child_name()
+            compact.set_selected(sections.index(name))
+            nav[name].set_active(True)
+        stack.connect("notify::visible-child-name", current_section)
 
-        close = Gtk.Button(label="Close")
+        close = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="Close")
+        close.add_css_class("round")
         close.connect("clicked", lambda *_: win.close())
         header.pack_start(close)
         apply = Gtk.Button(label="Apply", tooltip_text="Ctrl + Enter")

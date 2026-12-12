@@ -90,6 +90,11 @@ def output_strips(png):
     return [data[:1280*3], data[1280*3:]]
 
 
+def session_menu_visible(strips):
+    # Match a solid section of a packaged Fuzzel row. An output repaint alone is insufficient.
+    return any(color * 16 in row for row in strips for color in (b"\x12\x23\x30", b"\x24\x40\x4f"))
+
+
 def drive_selection(token, started, changed_outputs, reply, send):
     """Wait for both overlays and the portal reply within one selection deadline."""
     context = settings.GLib.MainContext.default()
@@ -146,6 +151,19 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def test_session_menu_ignores_transient_output_repaints(self):
+        red, blue = b"\xff\0\0" * 1280, b"\0\0\xff" * 1280
+        blank = bytes(len(red))
+        self.assertFalse(session_menu_visible([red, blue]))
+        self.assertFalse(session_menu_visible([red, blank]))
+        self.assertFalse(session_menu_visible([blank, blank]))
+        theme = (SHARE / "fuzzel.ini").read_text().splitlines()
+        for key in ("background=", "selection="):
+            color = bytes.fromhex(next(line for line in theme if line.startswith(key))[len(key):])[:3]
+            row = red[:1200] + color * 480 + red[2640:]
+            self.assertTrue(session_menu_visible([row, blue]))
+            self.assertTrue(session_menu_visible([red, row]))
+
     def test_private_stream_probes_share_one_deadline_and_reject_late_success(self):
         clock = 0
         def sample(deadline):
@@ -446,9 +464,9 @@ fi
                   "-o", "HEADLESS-2", "-c", "#0000ff")
             await_ready(lambda end: len(samples(end) - blank) == 2)
         if host:
-            def strips(deadline=None):
+            def strips(deadline=None, y=48):
                 timeout = stream_timeout(deadline, 3)
-                png = sp.check_output([binary, "--ctl", "screenshot", "0", "48", "2560", "1"],
+                png = sp.check_output([binary, "--ctl", "screenshot", "0", str(y), "2560", "1"],
                                       env=env, timeout=timeout)
                 return output_strips(png)
             original = strips()
@@ -576,16 +594,17 @@ fi
         cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
         if host and Path("/usr/bin/fuzzel").is_file():
             # Cancel once, then opt in. The pointer must stay still through both menus.
-            def middle(deadline=None):
-                return sp.check_output([binary, "--ctl", "screenshot", "0", "350", "2560", "8"],
-                                       env=env, timeout=stream_timeout(deadline))
-            baseline = middle()
+            def menu_visible(deadline):
+                return session_menu_visible(strips(deadline, 350))
+            def background_visible(deadline):
+                return strips(deadline, 350) == original
+            await_ready(background_visible)
             for answer in (b"e", b"1"):
                 self.assertFalse(sharing())
                 os.write(0, b"m")
-                await_ready(lambda end: middle(end) != baseline)
+                await_ready(menu_visible)
                 os.write(0, answer)
-                await_ready(lambda end: middle(end) == baseline)
+                await_ready(background_visible)
                 if answer == b"e":
                     self.assertFalse(sharing())
                     self.assertEqual(nodes(), initial)

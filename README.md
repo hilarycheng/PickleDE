@@ -86,7 +86,8 @@ Use `picklede --ctl clipboard restore ID` to offer the selected bytes again.
 The in-memory history keeps up to 32 distinct entries and 16 MiB in total.
 The menu lists 120-character previews. Text searches also match content beyond each preview.
 It skips transfers over 4 MiB and supports UTF-8 text, PNG and JPEG.
-The compositor rejects clipboard commands while locked. History disappears when the session exits.
+Locking cancels pending compositor clipboard transfers and rejects new clipboard commands.
+Completed history stays available after unlock and disappears when the session exits.
 
 For text input v3, configure a foreground input method v2 process under the plugin name `input-method`.
 Only this process receives access to the input method manager.

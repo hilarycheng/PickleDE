@@ -287,6 +287,7 @@ impl ServerState {
         for menu in self.shell.menus.drain(..).rev() {
             menu.send_popup_done()
         }
+        self.clipboard.cancel_transfers();
         self.revoke_sharing();
         self.shell.locked = true;
         self.shell.lock_confirmed = false;

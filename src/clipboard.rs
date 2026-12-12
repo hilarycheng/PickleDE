@@ -52,6 +52,7 @@ pub struct Clipboard {
     sender: SyncSender<Item>,
     receiver: Receiver<Item>,
     jobs: Arc<()>,
+    session: Arc<()>,
     pub popup: Option<PopupSurface>,
 }
 
@@ -72,8 +73,17 @@ impl Clipboard {
             sender,
             receiver,
             jobs: Arc::new(()),
+            session: Arc::new(()),
             popup: None,
         }
+    }
+
+    pub fn cancel_transfers(&mut self) {
+        // Invalidate worker tokens and discard any later replies from the old selection.
+        self.session = Arc::new(());
+        self.pending = None;
+        self.drain();
+        (self.sender, self.receiver) = mpsc::sync_channel(4);
     }
 
     fn insert(&mut self, item: Item) {
@@ -122,6 +132,7 @@ impl Clipboard {
             return;
         }
         let slot = self.jobs.clone();
+        let session = Arc::downgrade(&self.session);
         let sender = self.sender.clone();
         let id = self.next;
         self.next += 1;
@@ -132,7 +143,7 @@ impl Clipboard {
                 let deadline = Instant::now() + Duration::from_secs(3);
                 let mut bytes = Vec::new();
                 let mut block = [0u8; 8192];
-                while Instant::now() < deadline {
+                while session.strong_count() != 0 && Instant::now() < deadline {
                     if rx
                         .set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))
                         .is_err()
@@ -244,6 +255,7 @@ impl SelectionHandler for ServerState {
             return;
         }
         let slot = self.clipboard.jobs.clone();
+        let session = Arc::downgrade(&self.clipboard.session);
         let bytes = item.bytes.clone();
         let _ = thread::Builder::new()
             .name("clipboard-send".into())
@@ -258,7 +270,7 @@ impl SelectionHandler for ServerState {
                 let mut out = std::fs::File::from(fd);
                 let mut rest = &bytes[..];
                 let limit = Instant::now() + Duration::from_secs(3);
-                while !rest.is_empty() && Instant::now() < limit {
+                while !rest.is_empty() && Instant::now() < limit && session.strong_count() != 0 {
                     match out.write(rest) {
                         Ok(0) => return,
                         Ok(n) => rest = &rest[n..],
@@ -308,6 +320,51 @@ delegate_text_input_manager!(ServerState);
 mod tests {
     use super::*;
     use smithay::reexports::wayland_server::Display;
+
+    #[test]
+    fn locking_cancels_blocked_clipboard_transfers_but_keeps_completed_history() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let item = Item {
+            id: 1,
+            mime: "text/plain".into(),
+            bytes: Arc::new(b"private".to_vec()),
+        };
+        state.clipboard.insert(item.clone());
+        state.clipboard.pending = Some("text/plain".into());
+        let old_sender = state.clipboard.sender.clone();
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        writer.set_nonblocking(true).unwrap();
+        // Fill the socket before requesting the selection so delivery must wait.
+        let mut filled = 0;
+        loop {
+            match writer.write(&[0; 8192]) {
+                Ok(n) if n > 0 => filled += n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                other => panic!("unexpected socket write: {other:?}"),
+            }
+            assert!(filled <= ITEM_LIMIT);
+        }
+        state.send_selection(
+            SelectionTarget::Clipboard,
+            item.mime.clone(),
+            writer.into(),
+            state.clipboard.seat.clone(),
+            &item,
+        );
+        state.isolate();
+        reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut received = Vec::new();
+        reader.read_to_end(&mut received).unwrap();
+        assert_eq!(received.len(), filled);
+        assert!(state.clipboard.pending.is_none());
+        assert!(old_sender.try_send(Item { id: 2, ..item }).is_err());
+        state.clipboard.drain();
+        assert_eq!(state.clipboard.history.len(), 1);
+        assert_eq!(state.clipboard.history[0].id, 1);
+    }
 
     #[test]
     fn delayed_duplicate_cannot_replace_a_newer_clipboard_id() {

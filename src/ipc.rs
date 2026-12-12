@@ -171,9 +171,51 @@ fn watch_connected(input: &impl AsFd, peer: &impl AsFd) -> io::Result<bool> {
     }
 }
 
+fn waybar_label(message: &str) -> Result<String, serde_json::Error> {
+    #[derive(serde::Deserialize)]
+    struct Workspace {
+        id: u8,
+        visible: bool,
+        focus: Option<u64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Status {
+        locked: Option<bool>,
+        sharing: Option<bool>,
+        active: Option<u8>,
+        #[serde(default)]
+        workspaces: Vec<Workspace>,
+    }
+    // Skip window titles and other fields that never appear in the panel.
+    let state: Status = serde_json::from_str(message)?;
+    if state.locked == Some(true) {
+        return Ok("Locked".into());
+    }
+    let mut label = String::new();
+    for ws in state.workspaces {
+        if ws.visible || ws.focus.is_some() {
+            if !label.is_empty() {
+                label.push_str("  ");
+            }
+            if Some(ws.id) == state.active {
+                label.push_str(&format!("[{}]", ws.id));
+            } else {
+                label.push_str(&ws.id.to_string());
+            }
+        }
+    }
+    if state.sharing == Some(true) {
+        label.push_str("  • Sharing enabled");
+    }
+    Ok(label)
+}
+
 pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let name = env::var("WAYLAND_DISPLAY")?;
-    let request = if matches!(args.first().map(String::as_str), Some("exec")) {
+    let waybar = args == ["waybar"];
+    let request = if waybar {
+        "watch".to_owned()
+    } else if matches!(args.first().map(String::as_str), Some("exec")) {
         format!(
             "exec {}",
             shlex::try_join(args[1..].iter().map(String::as_str))?
@@ -198,6 +240,7 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     writeln!(ControlWriter::new(&stream), "{request}")?;
     let mut reader = BufReader::new(ControlReader::new(&stream, Duration::from_secs(5)));
     let mut streaming = false;
+    let mut previous = None;
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line)? == 0 {
@@ -231,8 +274,18 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             io::stdout().write_all(&data)?;
             return Ok(());
         }
-        io::stdout().write_all(line.as_bytes())?;
-        io::stdout().flush()?;
+        if waybar {
+            let label = waybar_label(&line)?;
+            if previous.as_ref() != Some(&label) {
+                let mut out = io::stdout().lock();
+                writeln!(out, "{}", json!({"text":label}))?;
+                out.flush()?;
+                previous = Some(label);
+            }
+        } else {
+            io::stdout().write_all(line.as_bytes())?;
+            io::stdout().flush()?;
+        }
         if request != "watch" {
             return Ok(());
         }
@@ -501,6 +554,22 @@ impl ServerState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn waybar_follows_occupied_workspaces_and_hides_details_while_locked() {
+        let mut state = serde_json::json!({
+            "active":2, "sharing":true,
+            "workspaces":[{"id":1,"visible":false,"focus":12},{"id":2,"visible":true},
+                {"id":3,"visible":false},{"id":4,"visible":true}]
+        });
+        assert_eq!(
+            super::waybar_label(&state.to_string()).unwrap(),
+            "1  [2]  4  • Sharing enabled"
+        );
+        state["locked"] = true.into();
+        assert_eq!(super::waybar_label(&state.to_string()).unwrap(), "Locked");
+        assert!(super::waybar_label("{").is_err());
+    }
+
     use super::*;
 
     #[test]

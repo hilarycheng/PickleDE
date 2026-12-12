@@ -24,7 +24,7 @@
     "on-click-right": "picklede-tools place"
   },
   "custom/workspace": {
-    "exec": "picklede-tools status",
+    "exec": "exec picklede --ctl waybar",
     "return-type": "json",
     "restart-interval": 2,
     "on-click": "picklede-tools workspace"

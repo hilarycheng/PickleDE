@@ -222,6 +222,7 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 | Arguments after `picklede --ctl` | Result |
 | --- | --- |
 | `query` or `watch` | Print one JSON snapshot or stream changes, one per line |
+| `waybar` | Stream Waybar JSON when visible workspaces, sharing or lock status change |
 | `exec PROGRAM ARGS...` | Launch a program on this display |
 | `workspace N` or `move workspace N` | Select a workspace or send a window to it |
 | `outputs N horizontal` or `outputs N vertical` | Set the virtual output count and arrangement |

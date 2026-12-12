@@ -1953,7 +1953,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                 self.assertEqual(run.call_args.args[0], ["gnome-control-center", name])
                 self.assertEqual(run.call_args.kwargs["env"]["GDK_BACKEND"], "wayland")
         self.assertIn("tray", panel["modules-right"])
-        self.assertIn("picklede-tools status", panel["custom/workspace"]["exec"])
+        self.assertEqual("exec picklede --ctl waybar", panel["custom/workspace"]["exec"])
         for name in ["fuzzel.ini", "style.css", "config.toml"]:
             self.assertIn("e6b786", (SHARE / name).read_text())
         # The session entry can only see stand-ins from the private directory.
@@ -2272,6 +2272,7 @@ sys.stdin.buffer.read(1)
             server.listen()
             server.settimeout(3)
             for args, expected in [(["picklede", "--ctl", "watch"], {"locked": True}),
+                                   (["picklede", "--ctl", "waybar"], {"text": "Locked"}),
                                    (["picklede-tools", "status"], {"text": "Locked"})]:
                 with self.subTest(args=args):
                     proc = sp.Popen(args, env=env, stdout=sp.PIPE)
@@ -2283,10 +2284,13 @@ sys.stdin.buffer.read(1)
                             conn.sendall(b'{"locked":true}\n')
                             self.assertTrue(select.select([proc.stdout], [], [], 3)[0])
                             self.assertEqual(json.loads(os.read(proc.stdout.fileno(), 128)), expected)
-                            if args[0] == "picklede-tools":
+                            if args[-1] in ("waybar", "status"):
                                 state = {"active": 3, "workspaces": [{"id": 3, "visible": True}],
                                          "title": "x" * 70000}
-                                conn.sendall(json.dumps(state).encode() + b'\n{"locked":true}\n')
+                                payload = json.dumps(state).encode() + b"\n"
+                                if args[-1] == "waybar":
+                                    payload += json.dumps(dict(state, title="changed")).encode() + b"\n"
+                                conn.sendall(payload + b'{"locked":true}\n')
                                 updates = bytearray()
                                 def ready(deadline):
                                     if select.select([proc.stdout], [], [], stream_timeout(deadline, 1))[0]:

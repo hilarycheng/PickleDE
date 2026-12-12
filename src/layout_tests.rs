@@ -281,6 +281,57 @@ fn headless_workload_tabbed_cursor() {
 }
 
 #[test]
+fn small_overlay_updates_preserve_tab_titles_and_selection_marks() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.role.set_title("First".into());
+    window.paint(&mut display, &mut state, 0xff382d20, 0);
+    state.command("layout tabbed").unwrap();
+    let mut second = Window::new(&mut display, &mut state);
+    second.role.set_title("Selected".into());
+    second.paint(&mut display, &mut state, 0xff763f20, 0);
+    assert_eq!(state.headers.len(), 2);
+    let surface = second.client.create_surface();
+    let _panel = second.client.panel(&surface, true);
+    roundtrip(&mut second.client, &mut display, &mut state);
+    let size = (OUTPUT_SIZE.0, 30);
+    let mut pixels = vec![0x80342815; (size.0 * size.1) as usize];
+    let base = second.client.create_pixels_buffer(size, &pixels);
+    surface.attach(Some(&base), 0, 0);
+    surface.damage_buffer(0, 0, size.0, size.1);
+    surface.commit();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    let bytes = |state: &mut ServerState| {
+        ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE)
+            .unwrap()
+            .to_vec()
+    };
+    let before = bytes(&mut state);
+    let (_, rect, _) = state.headers.iter().find(|(_, _, active)| *active).unwrap();
+    let x = rect.loc.x + rect.size.w / 2 - 3;
+    for row in 4..18 {
+        pixels[(row * size.0 + x) as usize..(row * size.0 + x + 6) as usize].fill(0x804c6651);
+    }
+    let update = second.client.create_pixels_buffer(size, &pixels);
+    surface.attach(Some(&update), 0, 0);
+    surface.damage_buffer(x, 4, 6, 14);
+    surface.commit();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    let partial = bytes(&mut state);
+    assert!(partial != before);
+    state.frame_damage = None;
+    state.repaint = true;
+    state.render_if_needed().unwrap();
+    assert!(bytes(&mut state) == partial);
+    surface.attach(Some(&base), 0, 0);
+    surface.damage_buffer(x, 4, 6, 14);
+    surface.commit();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert!(bytes(&mut state) == before);
+}
+
+#[test]
 fn real_windows_tile_reflow_and_clip_with_matching_input_coordinates() {
     const RED: u32 = 0xffff0000;
     const BLUE: u32 = 0xff0000ff;

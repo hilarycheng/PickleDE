@@ -53,11 +53,12 @@ fn render(
 }
 
 impl ServerState {
-    pub(super) fn prepare_tab_labels(&mut self) {
+    pub(super) fn prepare_tab_labels(&mut self) -> bool {
         if self.shell.locked || self.shell.blank {
             self.tab_labels.clear();
-            return;
+            return false;
         }
+        let mut changed = false;
         self.tab_labels
             .retain(|&(index, id), _| self.headers.get(index).is_some_and(|header| header.0 == id));
         let light = self.preferences.as_ref().is_some_and(|p| p.light);
@@ -82,6 +83,8 @@ impl ServerState {
             {
                 continue;
             }
+            // A title or app ID change also invalidates a label without moving its bar.
+            changed = true;
             self.tab_labels.remove(&key);
             let (app, title) = if let Some((_, top)) = self.windows.iter().find(|(i, _)| *i == id) {
                 crate::placement::metadata(top)
@@ -100,5 +103,6 @@ impl ServerState {
                 self.tab_labels.insert(key, Label { size, ink, texture });
             }
         }
+        changed
     }
 }

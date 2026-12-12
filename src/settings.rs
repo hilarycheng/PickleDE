@@ -58,6 +58,12 @@ impl ServerState {
                 .map_err(|_| "invalid XKB keymap")?;
         }
         keyboard.change_repeat_info(prefs.rate, prefs.delay);
+        // A narrow tab can change background without having a text label.
+        if self.config.theme.is_none()
+            && self.preferences.as_ref().is_some_and(|p| p.light) != prefs.light
+        {
+            self.frame_damage = None;
+        }
         self.preferences = Some(prefs);
         self.repaint = true;
         Ok(())

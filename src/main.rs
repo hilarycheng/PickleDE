@@ -264,7 +264,7 @@ impl ServerState {
         if self.config.focus_on_map && selected != self.desktop.current().focus {
             self.focus_window();
         }
-        self.prepare_tab_labels();
+        let tabs_changed = self.prepare_tab_labels() || self.headers != old_headers;
         // Without headers the renderer can cull the wallpaper under opaque windows.
         let split = if self.headers.is_empty() {
             0
@@ -311,7 +311,8 @@ impl ServerState {
             });
             let surfaces: Vec<_> = elements.iter().chain(&underneath).collect();
             let (changed, _) = history.damage_output(age, &surfaces)?;
-            // Tab labels and borders are compositor-drawn. Include old positions when a tab moves.
+            // Preserve the strip on client-only updates, including terminal cursor blinks.
+            // Include both sets of positions when tabs move or change appearance.
             damage = changed
                 .into_iter()
                 .flatten()
@@ -320,6 +321,7 @@ impl ServerState {
                     old_headers
                         .iter()
                         .chain(&self.headers)
+                        .filter(|_| tabs_changed)
                         .map(|(_, r, _)| r.to_physical(1)),
                 )
                 .filter_map(|region| region.intersection(whole))
@@ -366,9 +368,18 @@ impl ServerState {
         }
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &underneath, damage)?;
         for (index, (id, rect, active)) in self.headers.iter().enumerate() {
-            if self.shell.locked || self.shell.blank {
+            if self.shell.locked || self.shell.blank || damage.is_empty() {
                 break;
             }
+            let mut bar = rect.to_physical(1);
+            bar.size.w -= 1;
+            bar.size.h -= 1;
+            if bar.size.w <= 0 || bar.size.h <= 0 {
+                continue;
+            }
+            let Some(dirty) = bar.intersection(damage[0]) else {
+                continue;
+            };
             let light = self.preferences.as_ref().is_some_and(|p| p.light);
             let (base, accent) = if let Some(theme) = &self.config.theme {
                 (theme.base, theme.accent)
@@ -384,29 +395,27 @@ impl ServerState {
                     *channel = *channel * 0.86 + highlight * 0.14;
                 }
             }
-            let mut bar = rect.to_physical(1);
-            bar.size.w -= 1;
-            bar.size.h -= 1;
-            if bar.size.w > 0 && bar.size.h > 0 {
-                frame.clear(color.into(), &[bar])?;
-                if *active && bar.size.h >= 12 {
-                    let mut mark = bar;
-                    mark.loc.y += mark.size.h - 2;
-                    mark.size.h = 2;
+            // Clip every pass so a small translucent overlay cannot erase the rest of the strip.
+            frame.clear(color.into(), &[dirty])?;
+            if *active && bar.size.h >= 12 {
+                let mut mark = bar;
+                mark.loc.y += mark.size.h - 2;
+                mark.size.h = 2;
+                if let Some(mark) = mark.intersection(dirty) {
                     frame.clear(rgb(accent).into(), &[mark])?;
                 }
-                if let Some(label) = self.tab_labels.get(&(index, *id)) {
-                    frame.render_texture_at(
-                        &label.texture,
-                        bar.loc,
-                        1,
-                        1.0,
-                        Transform::Normal,
-                        &[Rectangle::from_size(bar.size)],
-                        &[],
-                        1.0,
-                    )?;
-                }
+            }
+            if let Some(label) = self.tab_labels.get(&(index, *id)) {
+                frame.render_texture_at(
+                    &label.texture,
+                    bar.loc,
+                    1,
+                    1.0,
+                    Transform::Normal,
+                    &[Rectangle::new(dirty.loc - bar.loc, dirty.size)],
+                    &[],
+                    1.0,
+                )?;
             }
         }
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, damage)?;

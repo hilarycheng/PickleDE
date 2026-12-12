@@ -97,12 +97,22 @@ fn run_case(test: &str, expected: &[u8]) {
             .unwrap(),
     );
     let start = Instant::now();
+    let mut last_probe = start;
+    let mut longest_gap = Duration::ZERO;
+    let mut probes = 0;
     let (stream, name) = loop {
-        assert!(
-            host.0.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(8),
-            "Private Sway unavailable: {}",
-            fs::read_to_string(&log).unwrap()
-        );
+        if let Some(status) = host.0.try_wait().unwrap() {
+            panic!(
+                "Private Sway exited with {status} after {:?}: {}",
+                start.elapsed(),
+                fs::read_to_string(&log).unwrap()
+            );
+        }
+        let now = Instant::now();
+        longest_gap = longest_gap.max(now.duration_since(last_probe));
+        last_probe = now;
+        probes += 1;
+        // Always check the socket on waking, even if the idle task missed its last poll.
         if let Some(found) = (0..8).find_map(|i| {
             let name = format!("wayland-{i}");
             UnixStream::connect(home.join(&name))
@@ -111,7 +121,17 @@ fn run_case(test: &str, expected: &[u8]) {
         }) {
             break found;
         }
-        thread::sleep(Duration::from_millis(20));
+        let remaining = Duration::from_secs(8).saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            let stats =
+                fs::read_to_string(format!("/proc/{}/schedstat", host.0.id())).unwrap_or_default();
+            panic!(
+                "Private Sway socket unavailable after {:?} ({probes} probes, longest gap {longest_gap:?}, child schedstat {stats:?}): {}",
+                start.elapsed(),
+                fs::read_to_string(&log).unwrap()
+            );
+        }
+        thread::sleep(remaining.min(Duration::from_millis(20)));
     };
     // Never connect to the ambient display or accept a socket owned by another process.
     assert_eq!(
@@ -176,12 +196,13 @@ fn run_case(test: &str, expected: &[u8]) {
             .unwrap(),
     );
     let mut actions = Vec::new();
+    let mut input_times = Vec::new();
     loop {
         if let Some(status) = driver.0.try_wait().unwrap() {
             let trace = fs::read_to_string(&report).unwrap();
             assert!(
                 status.success(),
-                "actions: {actions:?}\n{trace}\n{}",
+                "actions: {actions:?}\ninput (key, start, roundtrip): {input_times:?}\n{trace}\n{}",
                 fs::read_to_string(&log).unwrap()
             );
             if trace.contains("OK (skipped=1)") {
@@ -199,7 +220,8 @@ fn run_case(test: &str, expected: &[u8]) {
         match control.read(&mut byte) {
             Ok(1) => {
                 actions.push(byte[0]);
-                let time = start.elapsed().as_millis() as u32;
+                let sent = start.elapsed();
+                let time = sent.as_millis() as u32;
                 match byte[0] {
                     b'e' => {
                         keyboard.key(time, 1, 1);
@@ -297,6 +319,7 @@ fn run_case(test: &str, expected: &[u8]) {
                     _ => panic!("unexpected private input request"),
                 }
                 queue.roundtrip(&mut PrivateSeat).unwrap();
+                input_times.push((byte[0] as char, sent, start.elapsed() - sent));
             }
             Ok(0) => (),
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),

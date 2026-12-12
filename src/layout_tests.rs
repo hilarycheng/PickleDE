@@ -207,6 +207,80 @@ fn partial_damage_matches_full_render_and_preserves_frame_callbacks() {
 }
 
 #[test]
+fn headless_workload_tabbed_cursor() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let config = tempfile::NamedTempFile::new().unwrap();
+    state.config_path = Some(config.path().to_owned());
+    std::fs::write(config.path(), "default_layout='tabbed'\nfocus_on_map=true").unwrap();
+    state.reload(true).unwrap();
+    let mut editor = Window::new(&mut display, &mut state);
+    editor.paint(&mut display, &mut state, 0xff524436, 0);
+    let mut terminal = Window::new(&mut display, &mut state);
+    terminal.role.set_title("Terminal".into());
+    let base = 0xff282019;
+    let ink = 0xffe6b786;
+    terminal.paint(&mut display, &mut state, base, 0);
+    assert_eq!(state.headers.len(), 2);
+    let (w, h) = terminal.client.latest_size();
+    let (x, y) = (w - 32, h - 42);
+    let mut pixels = vec![base; (w * h) as usize];
+    for row in y..y + 18 {
+        pixels[(row * w + x) as usize..(row * w + x + 8) as usize].fill(ink);
+    }
+    let on = terminal.client.create_pixels_buffer((w, h), &pixels);
+    let off = terminal.buffer.as_ref().unwrap();
+    let initial_frames = terminal.client.frames();
+    let initial_releases = terminal.client.released_buffers();
+    let offset = ((state.tiles[0].rect.loc.y + y) * OUTPUT_SIZE.0 + x) as usize * 4;
+    #[cfg(target_os = "linux")]
+    let thread_ns = || {
+        use smithay::reexports::rustix::time::{ClockId, clock_gettime};
+        std::time::Duration::try_from(clock_gettime(ClockId::ThreadCPUTime))
+            .unwrap()
+            .as_nanos()
+    };
+    #[cfg(target_os = "linux")]
+    let mut costs = Vec::with_capacity(64);
+    for i in 0..72 {
+        let (buffer, color) = if i % 2 == 0 { (&on, ink) } else { (off, base) };
+        #[cfg(target_os = "linux")]
+        let start = thread_ns();
+        terminal.surface.attach(Some(buffer), 0, 0);
+        terminal.surface.damage_buffer(x, y, 8, 18);
+        terminal.client.request_frame(&terminal.surface);
+        terminal.surface.commit();
+        roundtrip(&mut terminal.client, &mut display, &mut state);
+        #[cfg(target_os = "linux")]
+        if i >= 8 {
+            costs.push(thread_ns() - start);
+        }
+        assert_eq!(terminal.client.frames(), initial_frames + i + 1);
+        assert_eq!(terminal.client.released_buffers(), initial_releases + i + 1);
+        let bytes = ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap();
+        assert_eq!(bytes[offset..offset + 4], color.to_ne_bytes());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        costs.sort_unstable();
+        println!(
+            "headless tabbed cursor: 64 updates, thread CPU median {:.1} us, p95 {:.1} us",
+            costs[31] as f64 / 1000.,
+            costs[60] as f64 / 1000.
+        );
+    }
+    let partial = ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE)
+        .unwrap()
+        .to_vec();
+    state.frame_damage = None;
+    state.repaint = true;
+    state.render_if_needed().unwrap();
+    assert!(
+        ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap() == partial
+    );
+}
+
+#[test]
 fn real_windows_tile_reflow_and_clip_with_matching_input_coordinates() {
     const RED: u32 = 0xffff0000;
     const BLUE: u32 = 0xff0000ff;

@@ -526,7 +526,9 @@ The test uses no host input events. It does not establish physical driver compat
 
 ## Measurements and coverage
 
-Use `bash scripts/headless measure` for an isolated idle sample and Wayland input round trips.
+Use `bash scripts/headless measure` for an isolated idle sample, Wayland input and small tabbed window updates.
+The cursor sample alternates two shared buffers and updates an 8×18 rectangle near the bottom of a 1280×720 output.
+Linux reports thread CPU time for 64 updates after eight warmups. Each update includes the client and compositor.
 After a release build, run `bash scripts/headless desktop` for a separate 1920×1080 Linux sample.
 It starts a private compositor, Waybar, workspace monitor, wallpaper and settings bridge at idle priority.
 It opens and closes GTK Settings twice and cycles through the built-in wallpapers and solid color.

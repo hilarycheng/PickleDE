@@ -105,6 +105,8 @@ PickleDE · Wayland preview
 Super + D              Open the Fuzzel application launcher
 Super + Shift + D      Choose a workspace and placement before launch
 Super + Return         Open a terminal
+Super + Space          Switch to the next window
+Super + W / E          Use tabs / horizontal tiles
 Super + Shift + Escape Open the preview menu
 Super + Shift + Q      Close this preview
 
@@ -132,7 +134,7 @@ chmod 700 "$bin/picklede-preview-power"
 import json, pathlib, shlex, sys
 config, stop, bin_dir = map(pathlib.Path, sys.argv[1:4])
 waybar_bin = pathlib.Path(sys.argv[4])
-text = 'xwayland = false\n\n[regions]\nleft = [0, 0, 960, 1080]\nright = [960, 0, 960, 1080]\n\n[bindings]\n'
+text = 'default_layout = "tabbed"\nfocus_on_map = true\nxwayland = false\n\n[regions]\nleft = [0, 0, 960, 1080]\nright = [960, 0, 960, 1080]\n\n[bindings]\n'
 bindings = {
     "Super+Return": f"exec {bin_dir / 'picklede-terminal'}",
     "Super+d": "exec picklede-tools launch",

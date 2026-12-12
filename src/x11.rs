@@ -18,7 +18,7 @@ use smithay::{
     wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
     xwayland::{
         X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
-        xwm::{Reorder, ResizeEdge, XwmId},
+        xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId},
     },
 };
 use std::{os::fd::AsFd, process::Stdio, time::Duration};
@@ -153,7 +153,17 @@ impl XWaylandShellHandler for ServerState {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
         &mut self.x11.shell
     }
-    fn surface_associated(&mut self, _: XwmId, _: WlSurface, _: X11Surface) {
+    fn surface_associated(&mut self, _: XwmId, _: WlSurface, window: X11Surface) {
+        if self.config.focus_on_map
+            && self
+                .desktop
+                .current()
+                .focus
+                .and_then(|id| self.x11.window(id))
+                == Some(&window)
+        {
+            self.focus_window();
+        }
         self.repaint = true
     }
 }
@@ -163,10 +173,14 @@ impl ServerState {
         self.x11.popups.retain(|w| w != window);
         if let Some(pos) = self.x11.windows.iter().position(|(_, w)| w == window) {
             let (id, _) = self.x11.windows.remove(pos);
+            let restore = self.config.focus_on_map && self.desktop.current().focus == Some(id);
             if let Some(ws) = self.desktop.locate(id) {
                 self.desktop.spaces[ws].remove(id)
             }
             self.placement.members.remove(&id);
+            if restore {
+                self.focus_window();
+            }
         }
         self.repaint = true;
     }
@@ -187,6 +201,11 @@ impl XwmHandler for ServerState {
             .expect("XWM is initialized before dispatch")
     }
     fn new_window(&mut self, _: XwmId, _: X11Surface) {}
+    fn property_notify(&mut self, _: XwmId, _: X11Surface, property: WmWindowProperty) {
+        if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class) {
+            self.repaint = true;
+        }
+    }
     fn new_override_redirect_window(&mut self, _: XwmId, _: X11Surface) {}
     fn map_window_request(&mut self, _: XwmId, window: X11Surface) {
         if let Err(e) = window.set_mapped(true) {

@@ -17,6 +17,8 @@ use std::{
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub default_layout: crate::tree::Mode,
+    pub focus_on_map: bool,
     pub xwayland: bool,
     pub idle_lock: u64,
     pub idle_blank: u64,
@@ -301,6 +303,9 @@ impl ServerState {
                 }
             }
         }
+        for space in &mut self.desktop.spaces {
+            space.set_default_layout(next.default_layout);
+        }
         self.config = next;
         Ok(())
     }
@@ -312,6 +317,8 @@ mod tests {
     fn packaged_config_contains_valid_shortcuts_and_services() {
         let config = super::Config::parse(include_str!("../session/config.toml")).unwrap();
         assert!(config.xwayland);
+        assert_eq!(config.default_layout, crate::tree::Mode::Tabbed);
+        assert!(config.focus_on_map);
         for name in [
             "notifications",
             "bar",

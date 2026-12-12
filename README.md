@@ -17,7 +17,7 @@ Use `bash scripts/low-priority cargo check --locked` for the same limits on a se
 The launcher only affects that command and its children.
 
 The Rust toolchain, native build dependencies, and locked Cargo dependencies must already be available locally.
-Rendering requires the native Pixman library; this host provides Pixman 0.42.2.
+Rendering requires Pixman and PangoCairo development libraries, plus a sans-serif font for tab titles.
 Keyboard initialization requires local XKB data for the evdev rules, pc105 model, and US layout.
 The shell needs Bash, `taskset`, `nice`, `mktemp`, `dbus-run-session`, and `timeout`.
 The Linux test drivers use `setpriv --pdeathsig TERM` from util-linux for long-lived child processes.
@@ -127,6 +127,9 @@ Only this process receives access to the input method manager.
 ## Window shortcuts
 
 Super is the logo key. A split places the next window beside or below the selected window.
+The login profile and 1080p preview start all ten workspaces in tabbed mode.
+New tabs receive keyboard focus. Closing a selected tab restores focus to the next visible window.
+Use Super + Space to cycle or Super + Left and Right to change tabs.
 Layout changes affect the selected container. Click a tab or stack strip to select its window.
 The scratchpad recalls the last hidden window in this workspace.
 
@@ -168,6 +171,9 @@ The config must be a regular file of at most 64 KiB. A named pipe is rejected wi
 Super + Return launches Alacritty. Super + D launches Fuzzel.
 
 ```toml
+default_layout = "tabbed"
+focus_on_map = true
+
 [bindings]
 "Super+Return" = "exec alacritty"
 "Super+Shift+b" = "move workspace 2"
@@ -178,6 +184,9 @@ Super + Return launches Alacritty. Super + D launches Fuzzel.
 # status = "/path/to/status-plugin"
 ```
 
+`default_layout` accepts `tabbed`, `stacked`, `horizontal` or `vertical`.
+Reload changes empty workspaces and applies to occupied ones when their last window closes.
+Without these keys the standalone server keeps horizontal tiling and click-to-focus.
 Bindings use XKB key names with optional Super, Ctrl, Alt and Shift.
 Bindings for `lock region` and `launch region=...` must reference a region in the same configuration.
 Plugin entries start separate programs with the session display. Programs can use the same CLI to observe changes and issue commands.
@@ -353,7 +362,7 @@ Log out requests a close on the PickleDE window. The session entry then stops it
 The default server remains headless. The login entry starts a separate fullscreen session.
 Use a disposable test login until hardware, session locking and service behavior have been validated.
 
-Build with a stable Rust toolchain supporting edition 2024, pkg-config, Pixman, libxkbcommon and XKB data.
+Build with a stable Rust toolchain supporting edition 2024, pkg-config, Pixman, PangoCairo, libxkbcommon and XKB data.
 Install Sway, swaylock with ext-session-lock support, Xwayland, Alacritty, Fuzzel, Waybar, Slurp, Mako and notify-send.
 Install Python 3.11 or newer with PyGObject and dbus-python under `/usr/bin/python3`.
 Install GNOME Control Center, GNOME settings schemas, gsd-rfkill and a polkit prompt agent.

@@ -200,6 +200,12 @@ impl ServerState {
             if !was_grabbed
                 && !self.shell.locked
                 && self.shell.exclusive().is_none()
+                && !self
+                    .shell
+                    .views
+                    .iter()
+                    .skip(self.shell.background_count)
+                    .any(|v| Some(&v.surface) == focus.as_ref())
                 && let Some(&(id, _, _)) = self
                     .headers
                     .iter()

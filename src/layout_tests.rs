@@ -927,6 +927,80 @@ fn fullscreen_hides_only_the_panel_on_its_output_and_preserves_overlays() {
 }
 
 #[test]
+fn tabbed_session_maps_clicks_and_restores_focus_without_repacking_on_reload() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let config = tempfile::NamedTempFile::new().unwrap();
+    state.config_path = Some(config.path().to_owned());
+    std::fs::write(config.path(), "default_layout='tabbed'\nfocus_on_map=true").unwrap();
+    state.reload(true).unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.role.set_title("Editor".into());
+    first.paint(&mut display, &mut state, 0xff225566, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.role.set_title("Terminal".into());
+    second.paint(&mut display, &mut state, 0xff123456, 0);
+    assert_eq!(state.tiles.len(), 1);
+    assert_eq!(state.tab_labels.len(), 2);
+    assert_eq!(state.desktop.current().focus, Some(2));
+    assert_eq!(
+        state.keyboard.current_focus().as_ref(),
+        Some(state.tiles[0].toplevel.wl_surface())
+    );
+    let strip = |state: &mut ServerState| {
+        let mut png = Vec::new();
+        state
+            .screenshot("screenshot 0 0 640 18")
+            .unwrap()
+            .png(&mut png)
+            .unwrap();
+        png
+    };
+    let before = strip(&mut state);
+    first.role.set_title("New tab 標題".into());
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert_ne!(before, strip(&mut state));
+    state.pointer_motion((320., 8.).into(), 1);
+    state.pointer_button(0x110, ButtonState::Pressed, 2);
+    state.pointer_button(0x110, ButtonState::Released, 3);
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert_eq!(state.desktop.current().focus, Some(1));
+    assert!(
+        first
+            .client
+            .toplevel_states()
+            .contains(&(xdg_toplevel::State::Activated as u32))
+    );
+    std::fs::write(
+        config.path(),
+        "default_layout='vertical'\nfocus_on_map=true",
+    )
+    .unwrap();
+    state.reload(true).unwrap();
+    state.command("workspace 2").unwrap();
+    state.command("workspace 1").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.headers.len(), 2);
+    first.role.destroy();
+    roundtrip(&mut first.client, &mut display, &mut state);
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert_eq!(state.desktop.current().focus, Some(2));
+    assert_eq!(
+        state.keyboard.current_focus().as_ref(),
+        Some(state.tiles[0].toplevel.wl_surface())
+    );
+    second.role.destroy();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert!(state.tab_labels.is_empty());
+    for space in &mut state.desktop.spaces {
+        space.insert(3);
+        space.insert(4);
+        let scene = space.scene(Rectangle::from_size(OUTPUT_SIZE.into()));
+        assert_eq!(scene.windows[1].1.loc.y, 360);
+    }
+}
+
+#[test]
 fn region_headers_follow_their_window_and_output_for_drawing_and_clicks() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

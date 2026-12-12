@@ -479,11 +479,20 @@ fi
 
     @unittest.skipUnless(Path("/usr/bin/weston-terminal").is_file(), "Weston terminal unavailable")
     def check_terminal_focus(self):
+        self.terminal_focus(False)
+
+    @unittest.skipUnless(all(shutil.which(app) for app in ("weston-terminal", "gedit", "swaybg", "waybar")),
+                         "Preview applications unavailable")
+    def check_preview_tabs(self):
+        self.terminal_focus(True)
+
+    def terminal_focus(self, tabbed):
         host = os.environ["PICKLEDE_TEST_HOST"]
         self.assertRegex(host, r"^wayland-[0-7]$")
         root = Path.home()
         binary = ROOT / "bin/picklede"
-        env = dict(os.environ, WAYLAND_DISPLAY=host, PICKLEDE_OUTPUT_SIZE="1920x1080")
+        env = dict(os.environ, WAYLAND_DISPLAY=host, PICKLEDE_OUTPUT_SIZE="1920x1080",
+                   GDK_BACKEND="wayland", GDK_DEBUG="no-portals", GTK_A11Y="none", NO_AT_BRIDGE="1")
 
         def spawn(*args):
             child = sp.Popen([*WITH_DRIVER, *args], env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
@@ -491,21 +500,53 @@ fi
             self.addCleanup(child.terminate)
             return child
 
-        server = spawn(binary, "--serve", "--nested")
+        config = root / "terminal.toml"
+        config.write_text('default_layout="tabbed"\nfocus_on_map=true' if tabbed else "")
+        server = spawn(binary, "--serve", "--nested", "--config", config)
         env["WAYLAND_DISPLAY"] = "picklede-0"
         def snapshot(deadline):
             self.assertIsNone(server.poll())
             return json.loads(sp.check_output([binary, "--ctl", "query"], env=env,
                                               timeout=stream_timeout(deadline)))
         await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing compositor")
+        if tabbed:
+            panel = root / "waybar.json"
+            panel.write_text('{"layer":"top","height":30,"modules-left":["clock"]}')
+            spawn("waybar", "-c", panel, "-s", SHARE / "style.css")
+            spawn("swaybg", "-c", "#122330")
+            spawn("gedit", "--standalone")
+            def editor_ready(end):
+                windows = snapshot(end)["windows"]
+                return len(windows) == 1 and windows[0]["rect"] == [0, 48, 1920, 1032]
+            await_ready(editor_ready, "Missing editor, Waybar or tab strip", timeout=12)
         for index in range(2):
+            if tabbed and index == 0:
+                continue
             shell = root / f"shell-{index}"
-            shell.write_text(f'#!/bin/sh\nread -r line && touch "$HOME/entered-{index}"\nread -r line\n')
+            shell.write_text(f'#!/bin/sh\nwhile read -r line; do echo y >> "$HOME/entered-{index}"; done\n')
             shell.chmod(0o700)
             spawn("/usr/bin/weston-terminal", f"--shell={shell}", "--font-size=14")
             await_ready(lambda end: len(snapshot(end)["windows"]) == index + 1,
                         f"Terminal {index} failed to map", timeout=8)
         windows = snapshot(None)["windows"]
+        if tabbed:
+            self.assertEqual([w["rect"] for w in windows], [None, [0, 48, 1920, 1032]])
+            def strip():
+                return sp.check_output([binary, "--ctl", "screenshot", "0", "30", "960", "18"],
+                                       env=env, timeout=4)
+            entered = root / "entered-1"
+            os.write(0, b"0")
+            await_ready(lambda _: entered.exists() and entered.read_text() == "y\n",
+                        "New terminal did not get keyboard focus")
+            before = strip()
+            os.write(0, b"A")
+            await_ready(lambda end: snapshot(end)["windows"][0]["rect"], "Editor tab ignored click")
+            self.assertTrue(strip() != before, "Background obscured the active tab")
+            os.write(0, b"B")
+            await_ready(lambda end: snapshot(end)["windows"][1]["rect"], "Terminal tab ignored click")
+            os.write(0, b"0")
+            await_ready(lambda _: entered.read_text() == "y\ny\n", "Reactivated terminal lost keyboard input")
+            return
         self.assertEqual([w["rect"] for w in windows], [[0, 0, 960, 1080], [960, 0, 960, 1080]])
         for index, action in enumerate((b"a", b"b")):
             os.write(0, action)

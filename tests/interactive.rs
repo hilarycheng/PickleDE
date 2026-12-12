@@ -318,9 +318,18 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(t, 28, 1);
                         keyboard.key(t + 1, 28, 0);
                     }
-                    b'a' | b'b' => {
-                        let x = if byte[0] == b'a' { 320 } else { 960 };
-                        pointer.motion_absolute(time, x, 360, 1280, 720);
+                    b'a' | b'b' | b'A' | b'B' => {
+                        let x = if byte[0].eq_ignore_ascii_case(&b'a') {
+                            320
+                        } else {
+                            960
+                        };
+                        let y = if byte[0].is_ascii_uppercase() {
+                            26
+                        } else {
+                            360
+                        };
+                        pointer.motion_absolute(time, x, y, 1280, 720);
                         pointer.frame();
                         pointer.button(time + 1, 0x110, ButtonState::Pressed);
                         pointer.frame();
@@ -399,6 +408,11 @@ fn run_case(test: &str, expected: &[u8]) {
 #[test]
 fn terminal_clicks_route_keys_on_a_scaled_1080p_desktop() {
     run_case("Session.check_terminal_focus", b"a0b0");
+}
+
+#[test]
+fn terminal_and_editor_tabs_above_wallpaper_on_a_private_seat() {
+    run_case("Session.check_preview_tabs", b"0AB0");
 }
 
 #[test]

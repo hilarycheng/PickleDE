@@ -65,6 +65,7 @@ pub struct Shell {
     recovery: LockerRecovery,
     pub pending: Option<SessionLocker>,
     pub views: Vec<View>,
+    pub background_count: usize,
     pub last_input: Instant,
     pub blank: bool,
     pub retry: Option<Instant>,
@@ -89,6 +90,7 @@ impl Shell {
             recovery: LockerRecovery::Available,
             pending: None,
             views: Vec::new(),
+            background_count: 0,
             last_input: Instant::now(),
             blank: false,
             retry: None,
@@ -389,6 +391,7 @@ impl ServerState {
 
     pub fn update_views(&mut self) -> bool {
         let mut views = Vec::new();
+        self.shell.background_count = 0;
         let output = output_size();
         if self.shell.locked {
             self.shell.surfaces.retain(|(s, _)| s.alive());
@@ -438,6 +441,7 @@ impl ServerState {
                     upper.push((if data.layer == Layer::Overlay { 1 } else { 0 }, view))
                 }
             }
+            self.shell.background_count = views.len();
             for tile in &self.tiles {
                 let mut view = View::new(tile.toplevel.wl_surface(), tile.rect, false);
                 view.origin = tile.origin;

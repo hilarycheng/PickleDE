@@ -3,7 +3,8 @@ use smithay::utils::{Logical, Rectangle};
 pub type Rect = Rectangle<i32, Logical>;
 pub type Id = u64;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
     #[default]
     Horizontal,
@@ -71,6 +72,13 @@ pub struct Scene {
 }
 
 impl Tree {
+    pub fn with_mode(mode: Mode) -> Self {
+        Self {
+            mode,
+            ..Self::default()
+        }
+    }
+
     fn index(&self, id: Id) -> Option<usize> {
         self.children.iter().position(|c| c.contains(id))
     }

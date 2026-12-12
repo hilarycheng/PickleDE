@@ -20,6 +20,7 @@ mod seat_timeout;
 mod settings;
 mod shell;
 mod space;
+mod tabs;
 mod tree;
 mod x11;
 
@@ -151,6 +152,7 @@ struct ServerState {
     surface_outputs: std::collections::HashSet<(wl_surface::WlSurface, wl_output::WlOutput)>,
     logical_outputs: Vec<output_info::LogicalOutput>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
+    tab_labels: tabs::Labels,
     intercepted: Vec<smithay::input::keyboard::Keycode>,
     shm: ShmState,
     renderer: PixmanRenderer,
@@ -213,6 +215,7 @@ impl ServerState {
             surface_outputs: Default::default(),
             logical_outputs: Vec::new(),
             headers: Vec::new(),
+            tab_labels: Default::default(),
             intercepted: Vec::new(),
             shm: ShmState::new::<Self>(display, []),
             renderer,
@@ -234,28 +237,44 @@ impl ServerState {
             return Ok(());
         }
 
+        let selected = self.desktop.current().focus;
         let layout_changed = self.update_tiles() | self.update_views();
-        let elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<PixmanRenderer>>> = self
-            .shell
-            .views
-            .iter()
-            .filter(|_| !self.shell.blank)
-            .rev()
-            .flat_map(|tile| {
-                render_elements_from_surface_tree(
-                    &mut self.renderer,
-                    &tile.surface,
-                    tile.origin.to_physical(1),
-                    1.0,
-                    1.0,
-                    Kind::Unspecified,
-                )
-                .into_iter()
-                .filter_map(|element| {
-                    CropRenderElement::from_element(element, 1.0, tile.rect.to_physical(1))
+        if self.config.focus_on_map && selected != self.desktop.current().focus {
+            self.focus_window();
+        }
+        self.prepare_tab_labels();
+        // Without headers the renderer can cull the wallpaper under opaque windows.
+        let split = if self.headers.is_empty() {
+            0
+        } else {
+            self.shell.background_count
+        };
+        let (background, foreground) = self.shell.views.split_at(split);
+        let mut elements = |views: &[shell::View]| -> Vec<
+            CropRenderElement<WaylandSurfaceRenderElement<PixmanRenderer>>,
+        > {
+            views
+                .iter()
+                .filter(|_| !self.shell.blank)
+                .rev()
+                .flat_map(|tile| {
+                    render_elements_from_surface_tree(
+                        &mut self.renderer,
+                        &tile.surface,
+                        tile.origin.to_physical(1),
+                        1.0,
+                        1.0,
+                        Kind::Unspecified,
+                    )
+                    .into_iter()
+                    .filter_map(|element| {
+                        CropRenderElement::from_element(element, 1.0, tile.rect.to_physical(1))
+                    })
                 })
-            })
-            .collect();
+                .collect()
+        };
+        let underneath = elements(background);
+        let elements = elements(foreground);
         let screen_size = self.desktop.size();
         let damage = [Rectangle::from_size(screen_size.into())];
         let mut target = self.renderer.bind(&mut self.framebuffer)?;
@@ -263,8 +282,9 @@ impl ServerState {
             .renderer
             .render(&mut target, screen_size.into(), Transform::Normal)?;
         frame.clear(Color32F::BLACK, &damage)?;
-        for (_, rect, active) in &self.headers {
-            if self.shell.locked {
+        draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &underneath, &damage)?;
+        for (id, rect, active) in &self.headers {
+            if self.shell.locked || self.shell.blank {
                 break;
             }
             let light = self.preferences.as_ref().is_some_and(|p| p.light);
@@ -282,6 +302,18 @@ impl ServerState {
             bar.size.h -= 1;
             if bar.size.w > 0 && bar.size.h > 0 {
                 frame.clear(color.into(), &[bar])?;
+                if let Some(label) = self.tab_labels.get(id) {
+                    frame.render_texture_at(
+                        &label.texture,
+                        bar.loc,
+                        1,
+                        1.0,
+                        Transform::Normal,
+                        &[Rectangle::from_size(bar.size)],
+                        &[],
+                        1.0,
+                    )?;
+                }
             }
         }
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, &damage)?;
@@ -472,6 +504,14 @@ impl XdgShellHandler for ServerState {
     }
 
     fn new_toplevel(&mut self, _: ToplevelSurface) {}
+
+    fn title_changed(&mut self, _: ToplevelSurface) {
+        self.repaint = true;
+    }
+
+    fn app_id_changed(&mut self, _: ToplevelSurface) {
+        self.repaint = true;
+    }
 
     fn toplevel_destroyed(&mut self, _: ToplevelSurface) {
         self.repaint = true;

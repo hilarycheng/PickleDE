@@ -3,6 +3,7 @@ use crate::tree::{Direction, Id, Mode, Rect, Scene, Tree};
 #[derive(Default, Clone, Debug)]
 pub struct Space {
     tree: Tree,
+    default_layout: Mode,
     order: Vec<Id>,
     floats: Vec<(Id, Rect)>,
     scratch: Vec<Id>,
@@ -25,6 +26,13 @@ pub fn fit(mut rect: Rect, area: Rect) -> Rect {
 }
 
 impl Space {
+    pub fn set_default_layout(&mut self, mode: Mode) {
+        self.default_layout = mode;
+        if self.order.is_empty() {
+            self.tree = Tree::with_mode(mode);
+        }
+    }
+
     pub fn contains(&self, id: Id) -> bool {
         self.order.contains(&id)
     }
@@ -65,6 +73,9 @@ impl Space {
     pub fn remove(&mut self, id: Id) {
         self.tree.remove(id);
         self.order.retain(|i| *i != id);
+        if self.order.is_empty() {
+            self.tree = Tree::with_mode(self.default_layout);
+        }
         self.floats.retain(|(i, _)| *i != id);
         self.scratch.retain(|i| *i != id);
         if self.fullscreen == Some(id) {

@@ -472,7 +472,7 @@ impl ServerState {
                 "workspace":ws+1,"rect":rect,"floating":s.floating(*id),"fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}));
         }
         Arc::new(
-            json!({"active":d.active+1,"sharing":self.access.enabled,"x11_display":self.x11.display,"windows":windows,"outputs":outputs,
+            json!({"active":d.active+1,"default_layout":self.config.default_layout,"sharing":self.access.enabled,"x11_display":self.x11.display,"windows":windows,"outputs":outputs,
             "workspaces":workspaces,"regions":self.config.regions,"plugins":self.plugins.keys().collect::<Vec<_>>()})
             .to_string(),
         )

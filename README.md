@@ -36,6 +36,7 @@ With Waybar and Fuzzel installed, the suite checks pixels on a private virtual d
 Install GTK 4 introspection data to exercise PickleDE Settings, application selection and palette changes.
 Weston Terminal, gedit, swaybg, Waybar and Fuzzel enable the private 1080p preview checks.
 Run `bash scripts/headless interactive preview_script` to check the launcher and type into its disposable shell.
+With grim installed, the check waits for a resized preview frame before clicking the scaled tabs.
 Run `bash scripts/headless interactive desktop_preferences` to check the panel, launcher and GTK controls.
 With Mako and notify-send installed, the suite checks notification creation, replacement, dismissal and theme switching.
 Install PipeWire tools, GStreamer tools, its PipeWire plugin and xdg-desktop-portal-wlr for the stream test.
@@ -360,7 +361,9 @@ Re-entry accepts the next click even if the parent dropped the previous release.
 Closing the parent window stops this instance. Nested mode excludes inherited device descriptors.
 Use a dedicated host for a login session. A nested window cannot secure or lock a general-purpose parent desktop.
 
-Run `bash scripts/picklede-preview-1080p.sh` from a Wayland session to open a 1920×1080 preview.
+Run `bash scripts/picklede-preview-1080p.sh` from a Wayland session to open a 1920×1080 preview window.
+The parent controls its outer size. The virtual desktop stays at 1920×1080 as you resize the window.
+Add `--fullscreen` to request the entire display. Regular nested sessions still request fullscreen.
 Build `target/release/picklede` first. The launcher uses a temporary HOME, runtime directory and D-Bus session.
 Install Weston Terminal, gedit, swaybg, Waybar, Fuzzel and the GTK 4 Python bindings for this preview.
 Click Settings on Waybar to try preferences. The preview discards them on exit and skips login applications.

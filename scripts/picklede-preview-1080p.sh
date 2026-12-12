@@ -19,9 +19,15 @@ done
 waybar_bin=$(command -v waybar)
 # Keep the initial clients and programs launched from Waybar on one private bus.
 if [[ ${1:-} != --private-session ]]; then
+  if (( $# > 1 )) || [[ $# == 1 && $1 != --fullscreen ]]; then
+    printf 'Usage: %s [--fullscreen]\n' "$0" >&2
+    exit 2
+  fi
   exec dbus-run-session --config-file="$repo/tests/session-bus.conf" -- \
-    bash "$repo/scripts/picklede-preview-1080p.sh" --private-session
+    bash "$repo/scripts/picklede-preview-1080p.sh" --private-session "$@"
 fi
+fullscreen=0
+if [[ ${2:-} == --fullscreen ]]; then fullscreen=1; fi
 
 live=$(mktemp -d /tmp/picklede-interactive.XXXXXXXX)
 chmod 700 "$live"
@@ -198,6 +204,7 @@ printf 'Starting PickleDE on the current Wayland display. Press Super+Shift+Q to
 export PICKLEDE_SESSION=0
 (
   export PICKLEDE_PREVIEW_PID=$BASHPID
+  export PICKLEDE_PREVIEW_FULLSCREEN=$fullscreen
   exec bash "$repo/scripts/low-priority" "$binary" --serve --nested --config "$config/config.toml"
 ) &
 session_pid=$!

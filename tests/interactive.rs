@@ -371,17 +371,16 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(t, 28, 1);
                         keyboard.key(t + 1, 28, 0);
                     }
-                    b'a' | b'b' | b'A' | b'B' => {
-                        let x = if byte[0].eq_ignore_ascii_case(&b'a') {
-                            320
-                        } else {
-                            960
-                        };
-                        let y = if byte[0].is_ascii_uppercase() {
+                    b'a' | b'b' | b'A' | b'B' | b'[' | b']' => {
+                        let (x, y) = match byte[0] {
+                            b'a' => (320, 360),
+                            b'b' => (960, 360),
                             // Hit the lower part of a 28-pixel tab on the scaled 1080p output.
-                            36
-                        } else {
-                            360
+                            b'A' => (320, 36),
+                            b'B' => (960, 36),
+                            // The same tabs in a 960x540 preview at (160, 90).
+                            b'[' => (400, 117),
+                            _ => (880, 117),
                         };
                         pointer.motion_absolute(time, x, y, 1280, 720);
                         pointer.frame();
@@ -477,7 +476,17 @@ fn terminal_and_editor_tabs_above_wallpaper_on_a_private_seat() {
 
 #[test]
 fn preview_script_focuses_terminal_and_cleans_up_on_a_private_seat() {
-    run_case("Session.check_private_preview", b"jABjikeQ");
+    let expected: &[u8] = if Path::new("/usr/bin/grim").is_file() {
+        b"j[]jikeQ"
+    } else {
+        b"jABjikeQ"
+    };
+    run_case("Session.check_private_preview", expected);
+}
+
+#[test]
+fn preview_script_can_still_request_fullscreen() {
+    run_case("Session.check_private_fullscreen_preview", b"jABjikeQ");
 }
 
 #[test]

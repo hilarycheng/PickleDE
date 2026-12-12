@@ -826,7 +826,7 @@ fi
 
     @unittest.skipUnless(all(shutil.which(app) for app in ("weston-terminal", "gedit", "swaybg", "waybar", "fuzzel")),
                          "Preview applications unavailable")
-    def check_private_preview(self):
+    def check_private_preview(self, fullscreen=False):
         """Run the launcher only inside the headless harness with its own staged programs."""
         host = os.environ["PICKLEDE_TEST_HOST"]
         self.assertRegex(host, r"^wayland-[0-7]$")
@@ -852,7 +852,8 @@ fi
                         'exec /usr/bin/mktemp -d "$HOME/picklede-interactive.XXXXXXXX"\n')
         temp.chmod(0o700)
         env = dict(os.environ, PATH=f"{repo}:/usr/bin:/bin", WAYLAND_DISPLAY=host)
-        proc = sp.Popen([*WITH_DRIVER, "bash", repo / "scripts/picklede-preview-1080p.sh"],
+        args = ["--fullscreen"] if fullscreen else []
+        proc = sp.Popen([*WITH_DRIVER, "bash", repo / "scripts/picklede-preview-1080p.sh", *args],
                         cwd=root, env=env, stdin=sp.DEVNULL)
         self.addCleanup(proc.wait, timeout=5)
         self.addCleanup(proc.terminate)
@@ -870,6 +871,22 @@ fi
             windows = query(end)["windows"]
             return len(windows) == 2 and any(w["rect"] == [0, 58, 1920, 1022] for w in windows)
         await_ready(mapped, "Missing preview tools or 1080p output", timeout=16)
+        # Query the test seat explicitly. The preview has its own private runtime.
+        ipc, = root.glob("sway-ipc.*.sock")
+        self.assertTrue(ipc.is_socket())
+        def clients(node):
+            if node.get("app_id"):
+                yield node
+            for child in node["nodes"] + node["floating_nodes"]:
+                yield from clients(child)
+        def host_window(deadline=None):
+            tree = json.loads(sp.check_output(["swaymsg", "-s", ipc, "-r", "-t", "get_tree"],
+                                              timeout=stream_timeout(deadline)))
+            preview, = clients(tree)
+            return preview
+        preview = host_window()
+        self.assertEqual(bool(preview["fullscreen_mode"]), fullscreen)
+        self.assertEqual(preview["app_id"], "org.picklede.Preview")
         state = query()
         self.assertEqual(state["default_layout"], "tabbed")
         self.assertEqual(state["regions"], {"left": [0, 0, 960, 1080], "right": [960, 0, 960, 1080]})
@@ -882,7 +899,23 @@ fi
         os.write(0, b"j")
         await_ready(lambda _: marker.exists(), "Initial shell did not receive keyboard input")
         marker.unlink()
-        for i, action in enumerate((b"A", b"B")):
+        actions = (b"A", b"B")
+        if not fullscreen and shutil.which("grim"):
+            command = (f'[con_id={preview["id"]}] floating enable, border none, '
+                       'resize set width 960 px height 540 px, move position 160 px 90 px')
+            sp.run(["swaymsg", "-s", ipc, "-q", "-t", "command", command], timeout=3, check=True)
+            frame = dict(x=160, y=90, width=960, height=540)
+            await_ready(lambda end: host_window(end)["rect"] == frame, "Preview window did not resize")
+            # Sway reports the new rect before presenting it. Wait for the launcher at its new origin.
+            def resized(end):
+                strip = sp.check_output(["grim", "-t", "ppm", "-g", "162,91 28x1", "-"],
+                                        env=dict(os.environ, WAYLAND_DISPLAY=host),
+                                        timeout=stream_timeout(end))
+                return bytes.fromhex("65cabe") * 12 in strip
+            await_ready(resized, "Preview frame did not reach the resized window")
+            self.assertTrue(mapped(None), "The parent resize changed the virtual desktop")
+            actions = (b"[", b"]")
+        for i, action in enumerate(actions):
             os.write(0, action)
             await_ready(lambda end: query(end)["workspaces"][0]["focus"] == windows[i]["id"],
                         "Preview tab ignored a click")
@@ -900,6 +933,9 @@ fi
         os.write(0, b"Q")
         self.assertEqual(proc.wait(timeout=8), 0)
         self.assertFalse(live.exists(), "Preview directory survived session exit")
+
+    def check_private_fullscreen_preview(self):
+        self.check_private_preview(fullscreen=True)
 
     def terminal_focus(self, tabbed):
         host = os.environ["PICKLEDE_TEST_HOST"]

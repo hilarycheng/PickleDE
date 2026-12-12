@@ -1,4 +1,4 @@
-//! Fullscreen presentation on a dedicated Wayland seat provider.
+//! Wayland presentation on a dedicated seat or in a preview window.
 use crate::{ServerState, output_size};
 use calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic};
 use smithay::{
@@ -178,9 +178,18 @@ pub fn attach(
     let viewport = viewporter.get_viewport(&surface, &q, ());
     let shell = wm.get_xdg_surface(&surface, &q, ());
     let role = shell.get_toplevel(&q, ());
-    role.set_title("PickleDE".into());
-    role.set_app_id("org.picklede.Session".into());
-    role.set_fullscreen(None);
+    let preview = std::env::var_os("PICKLEDE_PREVIEW_DIR").is_some()
+        && std::env::var("PICKLEDE_SESSION").as_deref() == Ok("0");
+    if preview {
+        role.set_title("PickleDE Preview".into());
+        role.set_app_id("org.picklede.Preview".into());
+    } else {
+        role.set_title("PickleDE".into());
+        role.set_app_id("org.picklede.Session".into());
+    }
+    if !preview || std::env::var("PICKLEDE_PREVIEW_FULLSCREEN").as_deref() == Ok("1") {
+        role.set_fullscreen(None);
+    }
     surface.commit();
     let cursor = compositor.create_surface(&q, ());
     let arrow = buffer(&shm, &q, (16, 22), 2)?;

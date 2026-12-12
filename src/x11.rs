@@ -55,15 +55,10 @@ impl X11 {
             if window.is_activated() != active {
                 let _ = window.set_activated(active);
             }
-            if active {
-                if let Some(conn) = &self.focus {
-                    let _ = conn.set_input_focus(
-                        InputFocus::NONE,
-                        window.window_id(),
-                        x11rb::CURRENT_TIME,
-                    );
-                    let _ = conn.flush();
-                }
+            if active && let Some(conn) = &self.focus {
+                let _ =
+                    conn.set_input_focus(InputFocus::NONE, window.window_id(), x11rb::CURRENT_TIME);
+                let _ = conn.flush();
             }
         }
     }
@@ -176,11 +171,11 @@ impl ServerState {
         self.repaint = true;
     }
     fn x11_fullscreen(&mut self, w: X11Surface, enable: bool) {
-        if let Some(&(id, _)) = self.x11.windows.iter().find(|(_, window)| w == *window) {
-            if let Some(ws) = self.desktop.locate(id) {
-                self.desktop.spaces[ws].set_fullscreen(id, enable);
-                self.repaint = true;
-            }
+        if let Some(&(id, _)) = self.x11.windows.iter().find(|(_, window)| w == *window)
+            && let Some(ws) = self.desktop.locate(id)
+        {
+            self.desktop.spaces[ws].set_fullscreen(id, enable);
+            self.repaint = true;
         }
     }
 }
@@ -211,10 +206,10 @@ impl XwmHandler for ServerState {
                 .map(|(i, _)| *i)
         });
         self.place_app(id, window.class(), parent, parent, window.pid());
-        if let Some(ws) = self.desktop.locate(id) {
-            if window.is_fullscreen() {
-                self.desktop.spaces[ws].set_fullscreen(id, true)
-            }
+        if let Some(ws) = self.desktop.locate(id)
+            && window.is_fullscreen()
+        {
+            self.desktop.spaces[ws].set_fullscreen(id, true)
         }
         self.x11.windows.push((id, window));
         self.repaint = true;

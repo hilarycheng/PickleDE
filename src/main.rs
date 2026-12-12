@@ -395,10 +395,10 @@ impl CompositorHandler for ServerState {
             .popup_surfaces()
             .iter()
             .find(|p| p.wl_surface() == surface)
+            && !popup.is_initial_configure_sent()
+            && popup.send_configure().is_err()
         {
-            if !popup.is_initial_configure_sent() && popup.send_configure().is_err() {
-                popup.send_popup_done();
-            }
+            popup.send_popup_done();
         }
         self.repaint = true;
         if let Some(toplevel) = self
@@ -406,10 +406,9 @@ impl CompositorHandler for ServerState {
             .toplevel_surfaces()
             .iter()
             .find(|toplevel| toplevel.wl_surface() == surface)
+            && !toplevel.is_initial_configure_sent()
         {
-            if !toplevel.is_initial_configure_sent() {
-                self.configure_new_toplevel(toplevel);
-            }
+            self.configure_new_toplevel(toplevel);
         }
     }
 

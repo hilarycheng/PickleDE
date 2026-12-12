@@ -128,11 +128,10 @@ impl Dispatch<wl_registry::WlRegistry, ()> for SyncState {
             interface,
             version,
         } = event
+            && interface == wl_output::WlOutput::interface().name
         {
-            if interface == wl_output::WlOutput::interface().name {
-                state.output_count += 1;
-                state.output = Some(registry.bind(name, version.min(4), queue, ()));
-            }
+            state.output_count += 1;
+            state.output = Some(registry.bind(name, version.min(4), queue, ()));
         }
     }
 }

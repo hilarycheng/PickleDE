@@ -172,17 +172,17 @@ pub fn attach(
     handle.insert_source(
         Generic::new(listener, Interest::READ, Mode::Level),
         move |_, listener, _| {
-            if let Ok((stream, _)) = listener.accept() {
-                if Arc::strong_count(&clients) <= 32 {
-                    let slot = clients.clone();
-                    let send = tx.clone();
-                    let _ = thread::Builder::new()
-                        .name("control".into())
-                        .spawn(move || {
-                            let _slot = slot;
-                            let _ = serve(stream, send);
-                        });
-                }
+            if let Ok((stream, _)) = listener.accept()
+                && Arc::strong_count(&clients) <= 32
+            {
+                let slot = clients.clone();
+                let send = tx.clone();
+                let _ = thread::Builder::new()
+                    .name("control".into())
+                    .spawn(move || {
+                        let _slot = slot;
+                        let _ = serve(stream, send);
+                    });
             }
             Ok(PostAction::Continue)
         },

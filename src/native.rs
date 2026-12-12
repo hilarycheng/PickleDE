@@ -57,10 +57,10 @@ impl NativeOutput {
         if current.mode().is_some() || current.framebuffer().is_some() {
             return Err(io::Error::other("refusing an active CRTC"));
         }
-        if let Some(encoder) = info.current_encoder() {
-            if card.get_encoder(encoder)?.crtc().is_some() {
-                return Err(io::Error::other("refusing an active connector"));
-            }
+        if let Some(encoder) = info.current_encoder()
+            && card.get_encoder(encoder)?.crtc().is_some()
+        {
+            return Err(io::Error::other("refusing an active connector"));
         }
         let resources = card.resource_handles()?;
         let mut compatible = false;
@@ -286,10 +286,10 @@ impl Scanout for DrmOutput {
 
 impl Drop for DrmOutput {
     fn drop(&mut self) {
-        if self.activated {
-            if let Err(error) = self.card.set_crtc(self.crtc, None, (0, 0), &[], None) {
-                eprintln!("Failed to disable native output: {error}");
-            }
+        if self.activated
+            && let Err(error) = self.card.set_crtc(self.crtc, None, (0, 0), &[], None)
+        {
+            eprintln!("Failed to disable native output: {error}");
         }
         for buffer in self.buffers.drain(..) {
             if let Err(error) = self.card.destroy_framebuffer(buffer.framebuffer) {

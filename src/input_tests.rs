@@ -480,7 +480,6 @@ fn native_records_route_through_headless_wayland_clients() {
             .process_records(&encode_event(1, 30, 3), &mut state)
             .is_err()
     );
-    drop(send);
     // An idle nonblocking descriptor is harmless; disconnect ends native input.
     assert!(keyboard.read_ready(receiver.as_fd(), &mut state).is_ok());
     drop(sender);

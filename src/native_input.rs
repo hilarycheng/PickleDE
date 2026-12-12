@@ -151,7 +151,7 @@ impl Reader {
         bytes: &[u8],
         state: &mut ServerState,
     ) -> io::Result<()> {
-        if bytes.len() > READ_SIZE || bytes.len() % EVENT_SIZE != 0 {
+        if bytes.len() > READ_SIZE || !bytes.len().is_multiple_of(EVENT_SIZE) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "invalid native input record batch",

@@ -267,10 +267,10 @@ impl Tree {
 
     pub fn neighbor(&self, id: Id, dir: Direction, skip: &[Id]) -> Option<Id> {
         let i = self.index(id)?;
-        if let Node::Group(child) = &self.children[i] {
-            if let Some(found) = child.neighbor(id, dir, skip) {
-                return Some(found);
-            }
+        if let Node::Group(child) = &self.children[i]
+            && let Some(found) = child.neighbor(id, dir, skip)
+        {
+            return Some(found);
         }
         let axis = match self.mode {
             Mode::Tabbed => Mode::Horizontal,

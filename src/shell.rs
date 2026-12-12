@@ -443,22 +443,20 @@ impl ServerState {
                 .popup
                 .as_ref()
                 .filter(|p| p.alive() && mapped(p.wl_surface()))
-            {
-                if let Some(parent) = popup
+                && let Some(parent) = popup
                     .get_parent()
                     .and_then(|p| views.iter().find(|v| v.surface == p.surface))
-                {
-                    let cursor = popup.text_input_rectangle();
-                    let bbox =
-                        smithay::desktop::utils::bbox_from_surface_tree(popup.wl_surface(), (0, 0));
-                    let mut rect = Rect::new(parent.origin + cursor.loc, bbox.size);
-                    rect.loc.y = rect.loc.y.saturating_add(cursor.size.h);
-                    views.push(View::new(
-                        popup.wl_surface(),
-                        crate::space::fit(rect, Rect::from_size(self.desktop.size().into())),
-                        false,
-                    ))
-                }
+            {
+                let cursor = popup.text_input_rectangle();
+                let bbox =
+                    smithay::desktop::utils::bbox_from_surface_tree(popup.wl_surface(), (0, 0));
+                let mut rect = Rect::new(parent.origin + cursor.loc, bbox.size);
+                rect.loc.y = rect.loc.y.saturating_add(cursor.size.h);
+                views.push(View::new(
+                    popup.wl_surface(),
+                    crate::space::fit(rect, Rect::from_size(self.desktop.size().into())),
+                    false,
+                ))
             }
         }
         let changed = views != self.shell.views;

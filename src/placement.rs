@@ -173,10 +173,11 @@ fn process_chain(mut pid: u32) -> Vec<u32> {
         let Some(parent) = fields.next().and_then(|s| s.parse().ok()) else {
             break;
         };
-        if let Some(pgrp) = fields.next().and_then(|s| s.parse().ok()) {
-            if pgrp != parent && pgrp > 1 {
-                ids.push(pgrp)
-            }
+        if let Some(pgrp) = fields.next().and_then(|s| s.parse().ok())
+            && pgrp != parent
+            && pgrp > 1
+        {
+            ids.push(pgrp)
         }
         pid = parent;
     }
@@ -204,10 +205,9 @@ impl ServerState {
             .output
             .map(|i| i - 1)
             .filter(|i| *i < self.desktop.visible.len())
+            && rule.workspace.is_none()
         {
-            if rule.workspace.is_none() {
-                ws = self.desktop.visible[index]
-            }
+            ws = self.desktop.visible[index]
         }
         let rect = rule
             .region
@@ -377,10 +377,11 @@ impl ServerState {
 
     pub fn move_unlocked(&mut self, ws: usize) -> Result<(), String> {
         let id = self.desktop.current().focus.ok_or("no focused window")?;
-        if let Some(g) = self.placement.group(id) {
-            if g.locked && ws != g.workspace {
-                return Err("window group is locked".into());
-            }
+        if let Some(g) = self.placement.group(id)
+            && g.locked
+            && ws != g.workspace
+        {
+            return Err("window group is locked".into());
         }
         self.desktop.move_to(ws)?;
         if let Some(key) = self.placement.members.get(&id) {

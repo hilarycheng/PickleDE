@@ -120,19 +120,20 @@ impl ServerState {
                     }
                     return FilterResult::Intercept(None);
                 }
-                if state == KeyState::Pressed && !data.shell.locked {
-                    if let Some(cmd) = data.shortcut(mods, sym) {
-                        data.intercepted.push(key);
-                        return FilterResult::Intercept(Some(cmd));
-                    }
+                if state == KeyState::Pressed
+                    && !data.shell.locked
+                    && let Some(cmd) = data.shortcut(mods, sym)
+                {
+                    data.intercepted.push(key);
+                    return FilterResult::Intercept(Some(cmd));
                 }
                 FilterResult::Forward
             },
         );
-        if let Some(Some(cmd)) = action {
-            if let Err(error) = self.command(&cmd) {
-                eprintln!("shortcut: {error}");
-            }
+        if let Some(Some(cmd)) = action
+            && let Err(error) = self.command(&cmd)
+        {
+            eprintln!("shortcut: {error}");
         }
     }
 
@@ -165,15 +166,16 @@ impl ServerState {
                 }
                 return;
             }
-            if !was_grabbed && !self.shell.locked && self.shell.exclusive().is_none() {
-                if let Some(&(id, _, _)) = self
+            if !was_grabbed
+                && !self.shell.locked
+                && self.shell.exclusive().is_none()
+                && let Some(&(id, _, _)) = self
                     .headers
                     .iter()
                     .find(|(_, rect, _)| rect.to_f64().contains(pointer.current_location()))
-                {
-                    self.select_window(id);
-                    return;
-                }
+            {
+                self.select_window(id);
+                return;
             }
             if self.pressed_buttons.len() >= 32 || self.pressed_buttons.contains(&button) {
                 return;
@@ -216,15 +218,16 @@ impl ServerState {
                 time,
             },
         );
-        if state == ButtonState::Pressed && !was_grabbed {
-            if let Some(start) = pointer.grab_start_data() {
-                pointer.set_grab(
-                    self,
-                    crate::input_grab::TilingGrab::new(start),
-                    serial,
-                    Focus::Keep,
-                );
-            }
+        if state == ButtonState::Pressed
+            && !was_grabbed
+            && let Some(start) = pointer.grab_start_data()
+        {
+            pointer.set_grab(
+                self,
+                crate::input_grab::TilingGrab::new(start),
+                serial,
+                Focus::Keep,
+            );
         }
         pointer.frame(self);
         if state == ButtonState::Released {

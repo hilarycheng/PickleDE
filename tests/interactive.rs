@@ -318,6 +318,15 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(t, 28, 1);
                         keyboard.key(t + 1, 28, 0);
                     }
+                    b'a' | b'b' => {
+                        let x = if byte[0] == b'a' { 320 } else { 960 };
+                        pointer.motion_absolute(time, x, 360, 1280, 720);
+                        pointer.frame();
+                        pointer.button(time + 1, 0x110, ButtonState::Pressed);
+                        pointer.frame();
+                        pointer.button(time + 2, 0x110, ButtonState::Released);
+                        pointer.frame();
+                    }
                     b'w' => {
                         // The workspace label is the only left-hand module on the test bar.
                         pointer.motion_absolute(time, 14, 14, 1280, 720);
@@ -385,6 +394,11 @@ fn run_case(test: &str, expected: &[u8]) {
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn terminal_clicks_route_keys_on_a_scaled_1080p_desktop() {
+    run_case("Session.check_terminal_focus", b"a0b0");
 }
 
 #[test]

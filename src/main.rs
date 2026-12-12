@@ -418,6 +418,7 @@ impl SeatHandler for ServerState {
         let client = focused
             .filter(|_| !self.shell.locked)
             .and_then(Resource::client);
+        self.activate_toplevel(focused);
         self.x11.activate(focused);
         smithay::wayland::selection::data_device::set_data_device_focus(&self.handle, seat, client);
     }

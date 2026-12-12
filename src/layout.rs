@@ -1,7 +1,10 @@
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
-    desktop::utils::bbox_from_surface_tree,
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
+    desktop::{PopupKind, find_popup_root_surface, utils::bbox_from_surface_tree},
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel,
+        wayland_server::protocol::wl_surface::WlSurface,
+    },
     utils::{Logical, Point, Rectangle},
     wayland::{
         compositor::with_states,
@@ -64,6 +67,32 @@ fn configure(
 }
 
 impl ServerState {
+    pub(super) fn activate_toplevel(&self, focused: Option<&WlSurface>) {
+        // The owner stays active while one of its menus receives keyboard events.
+        let owner = self
+            .xdg_shell
+            .popup_surfaces()
+            .iter()
+            .find(|popup| Some(popup.wl_surface()) == focused)
+            .and_then(|popup| find_popup_root_surface(&PopupKind::Xdg(popup.clone())).ok());
+        let active = owner.as_ref().or(focused).filter(|_| !self.shell.locked);
+        for (_, top) in &self.windows {
+            if !top.alive() {
+                continue;
+            }
+            let changed = top.with_pending_state(|state| {
+                if Some(top.wl_surface()) == active {
+                    state.states.set(xdg_toplevel::State::Activated)
+                } else {
+                    state.states.unset(xdg_toplevel::State::Activated)
+                }
+            });
+            if changed {
+                top.send_pending_configure();
+            }
+        }
+    }
+
     pub(super) fn configure_new_toplevel(&self, toplevel: &ToplevelSurface) {
         // Unmapped clients receive a suggested size without reserving space from mapped windows.
         let candidates: Vec<_> = self

@@ -353,6 +353,8 @@ fn input_routes_to_the_focused_client_and_clears_on_unmap() {
     let events = first.events(&mut display, &mut state);
     assert!(events.contains(&InputEvent::PointerEnter(first.surface.clone(), 2.0, 1.0)));
     assert!(events.contains(&InputEvent::KeyboardEnter(first.surface.clone())));
+    let activated = xdg_toplevel::State::Activated as u32;
+    assert!(first.client.toplevel_states().contains(&activated));
     assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
     assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Released)));
     assert_eq!(
@@ -385,6 +387,8 @@ fn input_routes_to_the_focused_client_and_clears_on_unmap() {
         0.25,
         0.25
     )));
+    assert!(!first.client.toplevel_states().contains(&activated));
+    assert!(second.client.toplevel_states().contains(&activated));
     assert!(events.contains(&InputEvent::KeyboardEnter(second.surface.clone())));
     assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
     assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Released)));

@@ -388,7 +388,7 @@ impl ServerState {
         let space = &mut self.desktop.spaces[ws];
         space.insert(id);
         if rule.floating || parent.is_some() {
-            space.float_window(id, Rect::from_size(crate::OUTPUT_SIZE.into()))
+            space.float_window(id, Rect::from_size(output_size().into()))
         }
         if rule.fullscreen {
             space.set_fullscreen(id, true)

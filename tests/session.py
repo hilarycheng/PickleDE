@@ -477,6 +477,46 @@ fi
                 self.check_tray(lambda end: pixels(0, 1180, 100, end))
             stop(proc)
 
+    @unittest.skipUnless(Path("/usr/bin/weston-terminal").is_file(), "Weston terminal unavailable")
+    def check_terminal_focus(self):
+        host = os.environ["PICKLEDE_TEST_HOST"]
+        self.assertRegex(host, r"^wayland-[0-7]$")
+        root = Path.home()
+        binary = ROOT / "bin/picklede"
+        env = dict(os.environ, WAYLAND_DISPLAY=host, PICKLEDE_OUTPUT_SIZE="1920x1080")
+
+        def spawn(*args):
+            child = sp.Popen([*WITH_DRIVER, *args], env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+            self.addCleanup(child.wait, timeout=3)
+            self.addCleanup(child.terminate)
+            return child
+
+        server = spawn(binary, "--serve", "--nested")
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        def snapshot(deadline):
+            self.assertIsNone(server.poll())
+            return json.loads(sp.check_output([binary, "--ctl", "query"], env=env,
+                                              timeout=stream_timeout(deadline)))
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing compositor")
+        for index in range(2):
+            shell = root / f"shell-{index}"
+            shell.write_text(f'#!/bin/sh\nread -r line && touch "$HOME/entered-{index}"\nread -r line\n')
+            shell.chmod(0o700)
+            spawn("/usr/bin/weston-terminal", f"--shell={shell}", "--font-size=14")
+            await_ready(lambda end: len(snapshot(end)["windows"]) == index + 1,
+                        f"Terminal {index} failed to map", timeout=8)
+        windows = snapshot(None)["windows"]
+        self.assertEqual([w["rect"] for w in windows], [[0, 0, 960, 1080], [960, 0, 960, 1080]])
+        for index, action in enumerate((b"a", b"b")):
+            os.write(0, action)
+            await_ready(lambda end: snapshot(end)["workspaces"][0]["focus"] == windows[index]["id"],
+                        f"Click did not focus terminal {index}")
+            os.write(0, b"0")
+            await_ready(lambda _: (root / f"entered-{index}").exists(),
+                        f"Terminal {index} did not receive Return")
+        sp.run([binary, "--ctl", "floating"], env=env, check=True, timeout=4)
+        self.assertEqual(snapshot(None)["windows"][1]["rect"], [480, 270, 960, 540])
+
     def test_busy_tray_context_cannot_starve_pixel_checks(self):
         context = Mock()
         context.pending.return_value = True

@@ -139,12 +139,21 @@ The suite separately drives the default slurp chooser on two virtual outputs and
 Wayland clients use the seat data device for drag and drop and text or image selections.
 Run `picklede --ctl clipboard` for recent entries or `picklede --ctl clipboard search WORDS` to filter them.
 Use `picklede --ctl clipboard restore ID` to offer the selected bytes again.
-The in-memory history keeps up to 32 distinct entries and 16 MiB in total.
+By default the in-memory history keeps up to 32 distinct entries and 16 MiB of content.
+Run `picklede --ctl clipboard usage` for the entry count, saved bytes, byte limit and text-only flag.
+Run `picklede --ctl clipboard clear` to discard history and cancel pending searches and reads.
+The current selection stays available for pasting. A restored selection can still hold its own data.
+
+In `desktop.json`, set `"clipboard_mib": 2` for a 2 MiB limit or use 0 to disable history.
+Set `"clipboard_text_only": true` to exclude images. Use `picklede --ctl reload` after editing the file.
+The limit accepts whole numbers from 0 to 16. Lowering it discards oversized entries and then the oldest entries.
+Turning off images removes saved images. Later increases do not recover removed entries.
+
 Super + C opens a list of 120-character previews. Type to filter these previews.
 The menu displays embedded NUL bytes as ␀. Restoring the entry preserves the original bytes.
 Choose **Search full text** to find text beyond a preview, then select a matching entry.
 Escape cancels the search and preserves the current clipboard.
-It skips transfers over 4 MiB and supports UTF-8 text, PNG and JPEG.
+History supports UTF-8 text, PNG and JPEG. It skips transfers larger than 4 MiB or the configured total limit.
 Restored UTF-8 text offers plain text and `UTF8_STRING` alongside the original type.
 Images and invalid UTF-8 keep their original type only.
 Clients using temporary Wayland windows for clipboard access still need keyboard focus.

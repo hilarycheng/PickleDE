@@ -992,12 +992,18 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
         fs::read_to_string(runtime.join("lock-args")).unwrap(),
         "-c\n1c1a19\n"
     );
-    let denied = ctl(runtime, &["clipboard", "search", "example"])
-        .env("WAYLAND_DISPLAY", "picklede-1")
-        .output()
-        .unwrap();
-    assert!(!denied.status.success());
-    assert!(String::from_utf8_lossy(&denied.stderr).contains("session locked"));
+    for args in [
+        &["clipboard", "search", "example"][..],
+        &["clipboard", "usage"],
+        &["clipboard", "clear"],
+    ] {
+        let denied = ctl(runtime, args)
+            .env("WAYLAND_DISPLAY", "picklede-1")
+            .output()
+            .unwrap();
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("session locked"));
+    }
     control("picklede-0", &["workspace", "1"]);
     wait_for_lock(true);
     let until = Instant::now() + TIMEOUT;

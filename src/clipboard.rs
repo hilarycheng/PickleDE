@@ -32,7 +32,8 @@ use std::{
 };
 
 const ITEM_LIMIT: usize = 4 * 1024 * 1024;
-const HISTORY_LIMIT: usize = 16 * 1024 * 1024;
+pub const MAX_MIB: u8 = 16;
+const MIB: usize = 1024 * 1024;
 const COUNT: usize = 32;
 const PREVIEW_CHARS: usize = 120;
 const TEXT_TYPES: [&str; 5] = [
@@ -88,6 +89,9 @@ pub struct Clipboard {
     seat: Seat<ServerState>,
     pending: Option<String>,
     history: VecDeque<Item>,
+    history_limit: usize,
+    text_only: bool,
+    generation: Arc<()>,
     next: u64,
     sender: SyncSender<Item>,
     receiver: Receiver<Item>,
@@ -110,6 +114,9 @@ impl Clipboard {
             seat,
             pending: None,
             history: VecDeque::new(),
+            history_limit: usize::from(MAX_MIB) * MIB,
+            text_only: false,
+            generation: Arc::new(()),
             next: 1,
             sender,
             receiver,
@@ -128,8 +135,58 @@ impl Clipboard {
         (self.sender, self.receiver) = mpsc::sync_channel(4);
     }
 
+    fn invalidate_history_jobs(&mut self) {
+        // A clear must revoke stale readers and searches without interrupting a paste.
+        self.generation = Arc::new(());
+        self.pending = None;
+        (self.sender, self.receiver) = mpsc::sync_channel(4);
+    }
+
+    pub fn clear_history(&mut self) {
+        self.invalidate_history_jobs();
+        self.history.clear();
+    }
+
+    pub fn set_policy(&mut self, mib: Option<u8>, text_only: bool) {
+        let limit = usize::from(mib.unwrap_or(MAX_MIB).min(MAX_MIB)) * MIB;
+        if limit < self.history_limit || (text_only && !self.text_only) {
+            self.drain();
+            self.invalidate_history_jobs();
+            self.history
+                .retain(|item| item.bytes.len() <= limit && (!text_only || text_type(&item.mime)));
+        }
+        self.history_limit = limit;
+        self.text_only = text_only;
+        self.trim_history();
+    }
+
+    fn history_bytes(&self) -> usize {
+        self.history.iter().map(|i| i.bytes.len()).sum()
+    }
+
+    fn trim_history(&mut self) {
+        let mut bytes = self.history_bytes();
+        while self.history.len() > COUNT || bytes > self.history_limit {
+            bytes -= self.history.pop_back().unwrap().bytes.len();
+        }
+    }
+
+    pub fn usage(&mut self) -> String {
+        self.drain();
+        serde_json::json!({
+            "count": self.history.len(),
+            "bytes": self.history_bytes(),
+            "limit_bytes": self.history_limit,
+            "text_only": self.text_only,
+        })
+        .to_string()
+    }
+
     fn insert(&mut self, item: Item) {
-        if item.bytes.is_empty() || item.bytes.len() > ITEM_LIMIT {
+        if item.bytes.is_empty()
+            || item.bytes.len() > ITEM_LIMIT.min(self.history_limit)
+            || (self.text_only && !text_type(&item.mime))
+        {
             return;
         }
         if let Some(index) = self
@@ -145,11 +202,7 @@ impl Clipboard {
         }
         let pos = self.history.partition_point(|i| i.id > item.id);
         self.history.insert(pos, item);
-        while self.history.len() > COUNT
-            || self.history.iter().map(|i| i.bytes.len()).sum::<usize>() > HISTORY_LIMIT
-        {
-            self.history.pop_back();
-        }
+        self.trim_history();
     }
 
     fn drain(&mut self) {
@@ -160,6 +213,9 @@ impl Clipboard {
 
     // Smithay installs the new offer after the new_selection callback returns.
     pub fn fetch(&mut self) {
+        if self.history_limit == 0 {
+            return;
+        }
         self.drain();
         let Some(mime) = self.pending.take() else {
             return;
@@ -175,6 +231,8 @@ impl Clipboard {
         }
         let slot = self.jobs.clone();
         let session = Arc::downgrade(&self.session);
+        let generation = Arc::downgrade(&self.generation);
+        let limit = ITEM_LIMIT.min(self.history_limit);
         let sender = self.sender.clone();
         let id = self.next;
         self.next += 1;
@@ -185,7 +243,10 @@ impl Clipboard {
                 let deadline = Instant::now() + Duration::from_secs(3);
                 let mut bytes = Vec::new();
                 let mut block = [0u8; 8192];
-                while session.strong_count() != 0 && Instant::now() < deadline {
+                while session.strong_count() != 0
+                    && generation.strong_count() != 0
+                    && Instant::now() < deadline
+                {
                     if rx
                         .set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))
                         .is_err()
@@ -197,9 +258,7 @@ impl Clipboard {
                             let _ = sender.try_send(Item::from_transfer(id, mime, bytes));
                             return;
                         }
-                        Ok(n) if bytes.len() + n <= ITEM_LIMIT => {
-                            bytes.extend_from_slice(&block[..n])
-                        }
+                        Ok(n) if bytes.len() + n <= limit => bytes.extend_from_slice(&block[..n]),
                         _ => return,
                     }
                 }
@@ -214,6 +273,7 @@ impl Clipboard {
         Ok(Search {
             history: self.history.clone(),
             session: Arc::downgrade(&self.session),
+            generation: Arc::downgrade(&self.generation),
             _slot: self.searches.clone(),
         })
     }
@@ -228,6 +288,7 @@ impl Clipboard {
 pub struct Search {
     history: VecDeque<Item>,
     session: std::sync::Weak<()>,
+    generation: std::sync::Weak<()>,
     _slot: Arc<()>,
 }
 
@@ -277,7 +338,7 @@ impl Search {
         let found: Vec<_> = self
             .history
             .iter()
-            .take_while(|_| self.session.strong_count() != 0)
+            .take_while(|_| self.session.strong_count() != 0 && self.generation.strong_count() != 0)
             .filter_map(|item| {
                 let text = if text_type(&item.mime) {
                     // A preview needs at most four UTF-8 bytes per character.
@@ -301,6 +362,9 @@ impl Search {
         let reply = serde_json::Value::Array(found).to_string();
         if self.session.strong_count() == 0 {
             return Err("session locked");
+        }
+        if self.generation.strong_count() == 0 {
+            return Err("clipboard history changed");
         }
         Ok(reply)
     }
@@ -332,12 +396,16 @@ impl SelectionHandler for ServerState {
         source: Option<SelectionSource>,
         _: Seat<Self>,
     ) {
-        if self.shell.locked || target != SelectionTarget::Clipboard {
+        if self.shell.locked
+            || target != SelectionTarget::Clipboard
+            || self.clipboard.history_limit == 0
+        {
             return;
         }
         let types = source.map(|s| s.mime_types()).unwrap_or_default();
         self.clipboard.pending = ["image/png", "image/jpeg"]
             .into_iter()
+            .filter(|_| !self.clipboard.text_only)
             .chain(TEXT_TYPES)
             .find_map(|mime| types.iter().find(|s| s.eq_ignore_ascii_case(mime)).cloned());
     }
@@ -640,6 +708,50 @@ mod tests {
                 after.saturating_sub(before)
             );
         }
+    }
+
+    #[test]
+    fn history_limits_revoke_stale_jobs_but_keep_the_active_selection() {
+        let d = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&d.handle()).unwrap();
+        let history = &mut state.clipboard;
+        let text = |id| Item::from_transfer(id, "text/plain".into(), vec![id as u8; MIB]);
+        for id in 1..=3 {
+            history.insert(text(id));
+        }
+        history.insert(Item::from_transfer(4, "image/png".into(), vec![1]));
+        let old_search = history.search_snapshot().unwrap();
+        let sender = history.sender.clone();
+        let session = Arc::downgrade(&history.session);
+        history.pending = Some("image/jpeg".into());
+        history.set_policy(Some(2), true);
+        assert_eq!(old_search.run(""), Err("clipboard history changed"));
+        assert!(sender.try_send(text(5)).is_err());
+        assert!(history.pending.is_none());
+        assert_eq!(history.history_bytes(), 2 * MIB);
+        assert_eq!(history.history.front().unwrap().id, 3);
+        assert_eq!(history.history.back().unwrap().id, 2);
+        history.insert(Item::from_transfer(6, "image/jpeg".into(), vec![1]));
+        history.insert(Item::from_transfer(
+            7,
+            "text/plain".into(),
+            vec![1; 2 * MIB + 1],
+        ));
+        assert_eq!(history.history.front().unwrap().id, 3);
+        let search = history.search_snapshot().unwrap();
+        let sender = history.sender.clone();
+        history.clear_history();
+        assert_eq!(search.run(""), Err("clipboard history changed"));
+        assert!(sender.try_send(text(8)).is_err());
+        assert!(session.upgrade().is_some());
+        history.insert(text(9));
+        history.set_policy(Some(0), false);
+        history.insert(text(10));
+        assert_eq!(history.search(""), "[]");
+        history.set_policy(None, false);
+        history.insert(text(11));
+        assert_eq!(history.history.len(), 1);
+        assert_eq!(history.history.front().unwrap().id, 11);
     }
 
     #[test]

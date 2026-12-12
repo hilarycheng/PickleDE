@@ -501,6 +501,7 @@ pub fn attach(
                 return;
             }
             let result = match msg.as_str() {
+                "clipboard usage" if !state.shell.locked => Ok(Arc::new(state.clipboard.usage())),
                 "query" | "watch" | "watch desktop" => {
                     let desktop_only = msg == "watch desktop";
                     let snapshot = state.snapshot_for(desktop_only);

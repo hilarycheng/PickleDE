@@ -2756,12 +2756,14 @@ sys.stdin.buffer.read(1)
         runtime = Path.home() if host else Path.home() / "clipboard"
         if not host:
             runtime.mkdir(mode=0o700)
-        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0")
+        config = runtime / "clipboard-config/picklede"
+        config.mkdir(parents=True)
+        (config / "config.toml").touch()
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0",
+                   XDG_CONFIG_HOME=str(config.parent), PICKLEDE_SESSION="1")
         if host:
             self.assertRegex(host, r"^wayland-[0-7]$")
             self.assertTrue((runtime / host).is_socket())
-            config = Path.home() / "config/picklede"
-            config.mkdir(parents=True)
             (config / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
             env.update(PATH=f"{ROOT / 'bin'}:/usr/bin:/bin", LANG="C.UTF-8")
             shortcut = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]["Super+c"]
@@ -2800,12 +2802,14 @@ sys.stdin.buffer.read(1)
                 ctl("workspace", "1", deadline=deadline)
                 return True
             await_ready(focused, "Clipboard helper did not map its surface")
-        def copy(mime, data):
+        def copy(mime, data, record=True):
             process = sp.Popen(["wl-copy", "--foreground", "--type", mime], env=env, stdin=sp.PIPE)
             self.addCleanup(stop, process)
             process.stdin.write(data)
             process.stdin.close()
             focus_helper(process)
+            if not record:
+                return
             entry_id = None
             def captured(deadline):
                 nonlocal entry_id
@@ -2876,6 +2880,38 @@ sys.stdin.buffer.read(1)
         self.assertEqual(paste("UTF8_STRING"), text)
         ctl("clipboard", "restore", str(image))
         self.assertEqual(paste("image/png"), data)
+        def usage():
+            return json.loads(ctl("clipboard", "usage"))
+        self.assertEqual(usage(), {"count": 2, "bytes": len(data) + len(text),
+                                   "limit_bytes": 16 * 1024**2, "text_only": False})
+        options = config / "desktop.json"
+        options.write_text('{"clipboard_mib":17}')
+        bad = sp.run([binary, "--ctl", "reload"], capture_output=True, env=env, timeout=5)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn(b"invalid clipboard history limit", bad.stderr)
+        self.assertEqual(usage()["count"], 2)
+        options.write_text('{"clipboard_mib":1,"clipboard_text_only":true}')
+        ctl("reload")
+        self.assertEqual(usage(), {"count": 1, "bytes": len(text),
+                                   "limit_bytes": 1024**2, "text_only": True})
+        self.assertEqual(paste("image/png"), data)
+        copy("image/png", data, record=False)
+        self.assertEqual(paste("image/png"), data)
+        self.assertEqual(usage()["count"], 1)
+        ctl("clipboard", "restore", str(entry))
+        ctl("clipboard", "clear")
+        self.assertEqual(json.loads(ctl("clipboard")), [])
+        self.assertEqual(paste(mime), text)
+        options.write_text('{"clipboard_mib":0}')
+        ctl("reload")
+        copy(mime, b"not recorded", record=False)
+        self.assertEqual(paste(mime), b"not recorded")
+        self.assertEqual(usage()["bytes"], 0)
+        self.assertEqual(usage()["limit_bytes"], 0)
+        options.write_text("{}")
+        ctl("reload")
+        self.assertGreater(copy(mime, b"back on"), image)
+        self.assertEqual(usage()["count"], 1)
 
     @unittest.skipUnless(all(Path("/usr/bin", app).is_file() for app in ("fuzzel", "weston-simple-shm")),
                          "Fuzzel or weston-simple-shm unavailable")

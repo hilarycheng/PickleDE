@@ -57,6 +57,10 @@ impl ServerState {
             return self.preferences(json);
         }
         let words: Vec<_> = command.split_whitespace().collect();
+        if let ["clipboard", "clear"] = words.as_slice() {
+            self.clipboard.clear_history();
+            return Ok(());
+        }
         if let ["clipboard", "restore", id] = words.as_slice() {
             return self.restore(id.parse().map_err(|_| "invalid item number")?);
         }

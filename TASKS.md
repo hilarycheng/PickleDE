@@ -211,3 +211,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Verify accumulated native damage by reading both scanout buffers in a virtual KMS guest.
 - [x] Offer optional CPU, memory and disk indicators without starting additional services.
 - [x] Match keyboard focus accents and solid lock backgrounds to the selected palette.
+- [x] Bound clipboard search memory and support text-only history, lower limits and clearing without interrupting paste.

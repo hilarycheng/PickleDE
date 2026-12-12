@@ -29,6 +29,10 @@ pub struct Config {
     pub startup: bool,
     #[serde(skip)]
     pub wayland_only: bool,
+    #[serde(skip)]
+    pub clipboard_mib: Option<u8>,
+    #[serde(skip)]
+    pub clipboard_text_only: bool,
     pub default_layout: crate::tree::Mode,
     pub tab_height: Option<i32>,
     pub focus_on_map: bool,
@@ -46,6 +50,9 @@ pub struct Config {
 #[serde(default)]
 struct DesktopOptions {
     wayland_only: bool,
+    #[serde(deserialize_with = "clipboard_limit")]
+    clipboard_mib: Option<u8>,
+    clipboard_text_only: bool,
     default_layout: Option<crate::tree::Mode>,
     tab_height: Option<i32>,
     theme: Option<String>,
@@ -59,6 +66,11 @@ struct DesktopOptions {
     applets: Vec<String>,
     applet_apps: Vec<String>,
     applications: Vec<String>,
+}
+
+// Only an absent limit uses the default. Reject an explicit null like the GTK editor.
+fn clipboard_limit<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<u8>, D::Error> {
+    u8::deserialize(value).map(Some)
 }
 
 const PANEL_MODULES: [&str; 5] = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
@@ -144,6 +156,12 @@ impl DesktopOptions {
 
     fn validate(self) -> Result<Self, String> {
         validate_tab_height(self.tab_height)?;
+        if self
+            .clipboard_mib
+            .is_some_and(|n| n > crate::clipboard::MAX_MIB)
+        {
+            return Err("invalid clipboard history limit".into());
+        }
         if self.appearance_slot > 1 || self.custom_themes.len() > 32 {
             return Err("invalid appearance preferences".into());
         }
@@ -310,7 +328,7 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
             }
             argv(exe)?;
         }
-        ["reload" | "disabled" | "lock-session"] => {}
+        ["reload" | "disabled" | "lock-session"] | ["clipboard", "clear"] => {}
         ["workspace", n] | ["move", "workspace", n] => {
             number(n, 10)?;
         }
@@ -372,6 +390,8 @@ impl Config {
                 Ok(mut opts) => {
                     config.startup = opts.has_startup();
                     config.wayland_only = opts.wayland_only;
+                    config.clipboard_mib = opts.clipboard_mib;
+                    config.clipboard_text_only = opts.clipboard_text_only;
                     config.apply_panel(
                         opts.hidden_modules,
                         &file,
@@ -760,6 +780,8 @@ impl ServerState {
             space.tab_height = next.tab_height;
         }
         self.repaint |= self.config.tab_height != next.tab_height;
+        self.clipboard
+            .set_policy(next.clipboard_mib, next.clipboard_text_only);
         self.config = next;
         Ok(())
     }
@@ -805,6 +827,22 @@ mod tests {
             };
             assert!(invalid.validate().is_err());
         }
+    }
+
+    #[test]
+    fn clipboard_preferences_reject_invalid_limits_and_format_flags() {
+        for bad in ["-1", "17", "1.5", "true", "\"3\"", "null"] {
+            let text = format!(r#"{{"clipboard_mib":{bad}}}"#);
+            assert!(
+                serde_json::from_str::<DesktopOptions>(&text)
+                    .map_err(|e| e.to_string())
+                    .and_then(DesktopOptions::validate)
+                    .is_err(),
+                "{text}"
+            );
+        }
+        assert!(serde_json::from_str::<DesktopOptions>(r#"{"clipboard_text_only":1}"#).is_err());
+        assert!(Config::parse("[bindings]\n\"Super+Shift+c\"=\"clipboard clear\"").is_ok());
     }
 
     #[test]

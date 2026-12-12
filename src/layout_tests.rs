@@ -134,6 +134,55 @@ fn assert_columns(state: &mut ServerState, columns: &[(usize, u32)]) {
 }
 
 #[test]
+fn partial_damage_matches_full_render_and_preserves_frame_callbacks() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff282019, 0);
+    let (w, h) = OUTPUT_SIZE;
+    let mut pixels = vec![0xff282019; (w * h) as usize];
+    for y in 42..46 {
+        pixels[(y * w + 117) as usize..(y * w + 123) as usize].fill(0xffd19c61);
+    }
+    let buffer = window.client.create_pixels_buffer(OUTPUT_SIZE, &pixels);
+    window.surface.attach(Some(&buffer), 0, 0);
+    window.surface.damage_buffer(117, 42, 6, 4);
+    window.surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    let bytes = |state: &mut ServerState| {
+        ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE)
+            .unwrap()
+            .to_vec()
+    };
+    let partial = bytes(&mut state);
+    assert!(
+        partial
+            .chunks_exact(4)
+            .zip(pixels)
+            .all(|(p, v)| p == v.to_ne_bytes())
+    );
+    let count = window.client.frames();
+    window.client.request_frame(&window.surface);
+    window.surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(window.client.frames(), count + 1);
+    assert!(bytes(&mut state) == partial);
+    state.frame_damage = None;
+    state.repaint = true;
+    state.render_if_needed().unwrap();
+    assert!(bytes(&mut state) == partial);
+    state.shell.blank = true;
+    state.repaint = true;
+    state.render_if_needed().unwrap();
+    crate::tests::assert_framebuffer(&mut state, false);
+    assert!(state.frame_damage.is_none());
+    state.shell.blank = false;
+    state.repaint = true;
+    state.render_if_needed().unwrap();
+    assert!(bytes(&mut state) == partial);
+}
+
+#[test]
 fn real_windows_tile_reflow_and_clip_with_matching_input_coordinates() {
     const RED: u32 = 0xffff0000;
     const BLUE: u32 = 0xff0000ff;

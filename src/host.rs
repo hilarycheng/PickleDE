@@ -260,6 +260,7 @@ pub fn attach(
                 return Ok(PostAction::Remove);
             }
             state.repaint |= host.events.resized || (host.deferred && host.ready());
+            host.deferred |= host.events.resized;
             host.events.resized = false;
             let input = std::mem::take(&mut host.events.input);
             let resized_pointer = if old_size != host.events.size

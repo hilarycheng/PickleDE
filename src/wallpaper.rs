@@ -115,12 +115,16 @@ impl Background {
         &self,
         frame: &mut PixmanFrame<'_, '_>,
         dst: Rectangle<i32, Physical>,
+        damage: Rectangle<i32, Physical>,
         covered: &[Rectangle<i32, Physical>],
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let Some((_, texture)) = &self.current else {
             return Ok(());
         };
-        let mut visible = dst.subtract_rects(covered.iter().copied());
+        let Some(damaged) = dst.intersection(damage) else {
+            return Ok(());
+        };
+        let mut visible = damaged.subtract_rects(covered.iter().copied());
         if visible.is_empty() {
             return Ok(());
         }
@@ -169,6 +173,7 @@ pub fn attach(
         match result.and_then(texture) {
             Ok(image) => {
                 state.background.current = Some((name, image));
+                state.frame_damage = None;
                 state.repaint = true;
                 if let Err(error) = state.render_if_needed() {
                     eprintln!("wallpaper repaint: {error}");

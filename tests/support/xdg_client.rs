@@ -180,7 +180,7 @@ impl XdgClient {
         self.create_pixels_buffer(size, &vec![pixel; (size.0 * size.1) as usize])
     }
 
-    fn create_pixels_buffer(&self, size: (i32, i32), pixels: &[u32]) -> wl_buffer::WlBuffer {
+    pub fn create_pixels_buffer(&self, size: (i32, i32), pixels: &[u32]) -> wl_buffer::WlBuffer {
         let mut file = tempfile::tempfile().unwrap();
         let bytes: Vec<_> = pixels
             .iter()

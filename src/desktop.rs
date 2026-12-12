@@ -198,6 +198,7 @@ impl ServerState {
         };
         if self.desktop.size() != size {
             self.revoke_sharing();
+            self.frame_damage = None;
             self.framebuffer = self
                 .renderer
                 .create_buffer(Fourcc::Argb8888, size.into())

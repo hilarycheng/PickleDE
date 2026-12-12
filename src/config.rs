@@ -690,12 +690,16 @@ impl ServerState {
         self.x11.enabled = Some(next.xwayland);
         if self.config.theme != next.theme {
             self.config.theme = next.theme.clone();
+            self.frame_damage = None;
             self.repaint = true;
         }
         if self.config.plugins.get("screencast") != next.plugins.get("screencast") {
             self.access.stop();
         }
-        self.repaint |= self.config.wallpaper != next.wallpaper;
+        if self.config.wallpaper != next.wallpaper {
+            self.frame_damage = None;
+            self.repaint = true;
+        }
         self.config.wallpaper = next.wallpaper;
         self.background.request(next.wallpaper);
         self.plugins

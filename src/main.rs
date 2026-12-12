@@ -41,6 +41,7 @@ use smithay::{
         allocator::Fourcc,
         renderer::{
             Bind, Color32F, Frame, Offscreen, Renderer,
+            damage::OutputDamageTracker,
             element::{
                 Element, Kind,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
@@ -157,6 +158,7 @@ struct ServerState {
     shm: ShmState,
     renderer: PixmanRenderer,
     framebuffer: Image<'static, 'static>,
+    frame_damage: Option<OutputDamageTracker>,
     #[cfg(all(feature = "native-drm", target_os = "linux"))]
     native_output: Option<native::NativeOutput>,
     repaint: bool,
@@ -221,6 +223,7 @@ impl ServerState {
             shm: ShmState::new::<Self>(display, []),
             renderer,
             framebuffer,
+            frame_damage: None,
             #[cfg(all(feature = "native-drm", target_os = "linux"))]
             native_output: None,
             repaint: true,
@@ -256,6 +259,7 @@ impl ServerState {
         }
 
         let selected = self.desktop.current().focus;
+        let old_headers = std::mem::take(&mut self.headers);
         let layout_changed = self.update_tiles() | self.update_views();
         if self.config.focus_on_map && selected != self.desktop.current().focus {
             self.focus_window();
@@ -294,20 +298,50 @@ impl ServerState {
         let underneath = elements(background);
         let elements = elements(foreground);
         let screen_size = self.desktop.size();
-        let damage = [Rectangle::from_size(screen_size.into())];
+        let show_background = !self.shell.locked && !self.shell.blank;
+        // The offscreen buffer always holds the last complete frame. Discard history on
+        // lock, blank or any failed render. Neither side of a lock may reuse the other.
+        let mut tracker = self.frame_damage.take();
+        let whole = Rectangle::from_size(screen_size.into());
+        let mut damage = Some(whole);
+        if show_background {
+            let age = usize::from(tracker.is_some());
+            let history = tracker.get_or_insert_with(|| {
+                OutputDamageTracker::new(screen_size, 1.0, Transform::Normal)
+            });
+            let surfaces: Vec<_> = elements.iter().chain(&underneath).collect();
+            let (changed, _) = history.damage_output(age, &surfaces)?;
+            // Tab labels and borders are compositor-drawn. Include old positions when a tab moves.
+            damage = changed
+                .into_iter()
+                .flatten()
+                .copied()
+                .chain(
+                    old_headers
+                        .iter()
+                        .chain(&self.headers)
+                        .map(|(_, r, _)| r.to_physical(1)),
+                )
+                .filter_map(|region| region.intersection(whole))
+                .reduce(|a, b| a.merge(b));
+        } else {
+            tracker = None;
+        }
+        let damage = damage.as_slice();
         let mut target = self.renderer.bind(&mut self.framebuffer)?;
         let mut frame = self
             .renderer
             .render(&mut target, screen_size.into(), Transform::Normal)?;
-        let show_background = !self.shell.locked && !self.shell.blank;
         let clear = if show_background && self.config.wallpaper == Some("solid") {
             let [r, g, b] = self.config.theme.as_ref().map_or([28, 26, 25], |t| t.base);
             Color32F::new(r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.)
         } else {
             Color32F::BLACK
         };
-        frame.clear(clear, &damage)?;
-        if self.background.ready() && show_background {
+        if !damage.is_empty() {
+            frame.clear(clear, damage)?;
+        }
+        if self.background.ready() && show_background && !damage.is_empty() {
             // Opaque tiles usually cover most of the wallpaper. Bound the clipping work for complex windows.
             let covered: Vec<_> = elements
                 .iter()
@@ -326,10 +360,11 @@ impl ServerState {
                 .collect();
             for index in 0..self.desktop.visible.len() {
                 let area = Rectangle::new(self.desktop.origin(index).into(), output_size().into());
-                self.background.draw(&mut frame, area, &covered)?;
+                self.background
+                    .draw(&mut frame, area, damage[0], &covered)?;
             }
         }
-        draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &underneath, &damage)?;
+        draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &underneath, damage)?;
         for (index, (id, rect, active)) in self.headers.iter().enumerate() {
             if self.shell.locked || self.shell.blank {
                 break;
@@ -374,10 +409,12 @@ impl ServerState {
                 }
             }
         }
-        draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, &damage)?;
+        draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, damage)?;
         let sync = frame.finish()?;
         self.renderer.wait(&sync)?;
-        if let Some(host) = &mut self.host {
+        if let Some(host) = &mut self.host
+            && (!damage.is_empty() || host.deferred)
+        {
             if host.ready() {
                 host.present(
                     screen_size,
@@ -389,12 +426,15 @@ impl ServerState {
             }
         }
         #[cfg(all(feature = "native-drm", target_os = "linux"))]
-        if let Some(output) = self.native_output.as_mut() {
+        if let Some(output) = self.native_output.as_mut()
+            && !damage.is_empty()
+        {
             output.present(Self::framebuffer_bytes(
                 &mut self.framebuffer,
                 output_size(),
             )?)?;
         }
+        self.frame_damage = tracker;
         self.repaint = false;
         if self.host.is_none() {
             self.confirm_lock()
@@ -806,6 +846,7 @@ fn run_server(
                 native::NativeOutput::from_stdin()
                     .map_err(|error| format!("native DRM output: {error}"))?,
             );
+            state.frame_damage = None;
             state.repaint = true;
         }
         #[cfg(not(all(feature = "native-drm", target_os = "linux")))]

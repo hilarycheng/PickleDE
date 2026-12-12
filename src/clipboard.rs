@@ -56,7 +56,10 @@ pub struct Item {
 }
 
 impl Item {
-    fn from_transfer(id: u64, mime: String, bytes: Vec<u8>) -> Self {
+    fn from_transfer(id: u64, mime: String, mut bytes: Vec<u8>) -> Self {
+        // A final short read can leave nearly half a growing buffer unused.
+        // Release that capacity on the reader thread before retaining the entry.
+        bytes.shrink_to_fit();
         // Validate on the reader thread so restoring a large entry never scans it.
         let utf8 = text_type(&mime) && std::str::from_utf8(&bytes).is_ok();
         Self {
@@ -228,6 +231,46 @@ pub struct Search {
     _slot: Arc<()>,
 }
 
+fn contains_lowercase(text: &str, query: &str) -> bool {
+    const BLOCK: usize = 64 * 1024;
+    if query.is_empty() {
+        return true;
+    }
+    // Uppercase Greek sigma depends on the letters around it. Fold that case as one string.
+    if text.len() <= BLOCK || query.len() > BLOCK / 2 || text.contains('Σ') {
+        return text.to_lowercase().contains(query);
+    }
+    let mut folded = String::with_capacity(BLOCK + query.len());
+    let mut rest = text;
+    loop {
+        let mut n = rest.len().min(BLOCK);
+        while !rest.is_char_boundary(n) {
+            n -= 1;
+        }
+        let part = &rest[..n];
+        if part.is_ascii() {
+            let start = folded.len();
+            folded.push_str(part);
+            folded[start..].make_ascii_lowercase();
+        } else {
+            folded.push_str(&part.to_lowercase());
+        }
+        if folded.contains(query) {
+            return true;
+        }
+        if n == rest.len() {
+            return false;
+        }
+        // Keep only the folded suffix that could match across the next boundary.
+        let mut cut = folded.len().saturating_sub(query.len() - 1);
+        while !folded.is_char_boundary(cut) {
+            cut += 1;
+        }
+        folded.drain(..cut);
+        rest = &rest[n..];
+    }
+}
+
 impl Search {
     pub fn run(self, query: &str) -> Result<String, &'static str> {
         let query = query.to_lowercase();
@@ -247,7 +290,7 @@ impl Search {
                 } else {
                     std::borrow::Cow::Borrowed(item.mime.as_str())
                 };
-                (query.is_empty() || text.to_lowercase().contains(&query)).then(|| {
+                contains_lowercase(&text, &query).then(|| {
                     serde_json::json!({
                         "id": item.id, "type": item.mime, "size": item.bytes.len(),
                         "preview": text.chars().take(PREVIEW_CHARS).collect::<String>()
@@ -531,6 +574,32 @@ mod tests {
         assert_eq!(found.as_array().unwrap().len(), 1);
         assert_eq!(found[0]["id"], 2);
         assert_eq!(found[0]["preview"], prefix);
+    }
+
+    #[test]
+    fn retained_items_release_growth_capacity_and_search_preserves_unicode_case() {
+        let mut payload = Vec::with_capacity(ITEM_LIMIT);
+        payload.resize(ITEM_LIMIT / 2 + 1, b'a');
+        let item = Item::from_transfer(1, "text/plain".into(), payload);
+        assert_eq!(item.bytes.capacity(), item.bytes.len());
+        let mut text = "A".repeat(64 * 1024 - 1);
+        text.push_str("ΟΣ Καφές 檔案");
+        for query in ["ος", "οσ", "καφές", "檔案", "missing"] {
+            assert_eq!(
+                contains_lowercase(&text, query),
+                text.to_lowercase().contains(query)
+            );
+        }
+        assert!(!contains_lowercase(&"A".repeat(65537), "檔案"));
+        let mut mixed = "檔".repeat(21_845);
+        mixed.push_str("案İÉ🖥ABC");
+        for query in ["檔案", "檔案i\u{307}é", "🖥abc", "i", "檔🖥", "a"] {
+            assert_eq!(
+                contains_lowercase(&mixed, query),
+                mixed.to_lowercase().contains(query)
+            );
+        }
+        assert!(contains_lowercase("", ""));
     }
 
     #[test]

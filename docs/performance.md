@@ -97,6 +97,21 @@ The stacked title test used 12 mixed-language titles, including a long title and
 Texture storage fell from 1,657,584 bytes at `5109bf4` to 133,776 at `0616716`.
 Both frame hashes matched on the same host. Fonts affect both texture dimensions and pixel values.
 
+## Clipboard search
+
+The release test searches one 4 MiB ASCII entry three times in a fresh test process.
+One match crosses a 64 KiB boundary, another ends at the last byte, and the last query has no match.
+The peak column shows the increase in Linux `VmHWM` after loading the entry.
+
+| Search path | Peak increase in three runs | Elapsed time for three queries |
+| --- | --- | --- |
+| Lowercase the whole entry (`bb71824`) | 4,224, 4,096, 4,096 KiB | 15.7, 14.9, 12.4 ms |
+| Fold blocks and retain a matching suffix | 64, 128, 256 KiB | 10.5, 10.5, 9.2 ms |
+
+Large UTF-8 entries also use blocks. Greek capital sigma needs context, so those entries keep whole-string case conversion.
+Very long queries also use that fallback. Invalid UTF-8 may require a separate replacement string.
+Resident peaks vary with allocator reuse. These samples exclude the launcher and IPC clients.
+
 ## Screenshot peaks
 
 Each release run captured three complete 1920×1080 PNGs after closing Settings.

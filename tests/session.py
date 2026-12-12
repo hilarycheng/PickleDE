@@ -2,6 +2,7 @@
 import json
 import os
 import shlex
+import shutil
 import socket
 from pathlib import Path
 import subprocess as sp
@@ -489,6 +490,50 @@ fi
         self.assertNotIn("Unable to receive IPC response", errors, errors)
         self.assertFalse((Path.home() / "picklede-0.ctl").exists())
         self.assertFalse((Path.home() / "picklede-0").exists())
+
+    @unittest.skipUnless(shutil.which("mako") and shutil.which("notify-send"), "Mako or notify-send unavailable")
+    def test_notification_lifecycle(self):
+        dbus = settings.dbus
+        bus = dbus.SessionBus()
+        service = "org.freedesktop.Notifications"
+        self.assertFalse(bus.name_has_owner(service))
+        command = tomllib.loads((SHARE / "config.toml").read_text())["plugins"]["notifications"]
+        path = Path.home() / "notification.toml"
+        path.write_text("[plugins]\nnotifications=" + json.dumps(command) + "\n")
+        binary = ROOT / "bin/picklede"
+        server = sp.Popen([binary, "--serve", "--config", path], stdout=sp.DEVNULL)
+        env = dict(os.environ, WAYLAND_DISPLAY="picklede-0")
+        def wait_for(condition, message):
+            for _ in range(80):
+                self.assertIsNone(server.poll())
+                if condition():
+                    return
+                time.sleep(0.05)
+            self.fail(message)
+        def pixels():
+            return sp.check_output([binary, "--ctl", "screenshot", "900", "0", "380", "160"],
+                                   env=env, timeout=4)
+        def notify(title, *args):
+            return int(sp.check_output(["notify-send", "-p", "-t", "0", *args, title], env=env, timeout=4))
+        try:
+            wait_for(lambda: bus.name_has_owner(service), "Mako did not acquire its private bus name")
+            daemon = dbus.Interface(bus.get_object(service, "/org/freedesktop/Notifications"), service)
+            initial = pixels()
+            notification = notify("First")
+            wait_for(lambda: pixels() != initial, "Missing notification")
+            first = pixels()
+            self.assertEqual(notify("Updated notification", "-r", str(notification)), notification)
+            wait_for(lambda: pixels() != first, "Notification did not update")
+            daemon.CloseNotification(dbus.UInt32(notification), timeout=3)
+            wait_for(lambda: pixels() == initial, "Notification did not disappear")
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=4)
+            except sp.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=2)
+        self.assertFalse(bus.name_has_owner(service))
 
     def test_packaged_plugins_receive_only_the_private_display(self):
         plugins = tomllib.loads((SHARE / "config.toml").read_text())["plugins"]

@@ -22,6 +22,7 @@ PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless
 
 Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python, dpkg-deb, binutils and Xwayland.
 With Waybar and Fuzzel installed, the suite checks pixels on a private virtual desktop.
+With Mako and notify-send installed, it checks notification creation, replacement and dismissal on the same private desktop.
 Install PipeWire tools, GStreamer tools, its PipeWire plugin and xdg-desktop-portal-wlr for the stream test.
 Install swaybg to verify capture of the second virtual output with distinct background colors.
 Install xdg-desktop-portal to verify the public ScreenCast API and its PipeWire socket in the private session.

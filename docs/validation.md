@@ -192,7 +192,10 @@ Waybar and Fuzzel render on a virtual output with hardware-dependent modules exc
 Waybar runs the packaged workspace helper against the private IPC socket.
 The test checks panel pixels across workspace switches and sharing changes, including restoration of the original display.
 A private StatusNotifierItem registers a tray icon and disconnects. The tray returns to its original pixels.
-Service doubles cover radio, audio, notifications, authentication, suspend sequencing and missing services.
+Service doubles cover radio, audio, authentication, suspend sequencing and missing services.
+The notification test ran with Ubuntu's Mako 1.8.0 extracted under a temporary directory.
+It checked the shipped plugin command, replacement by notification ID and removal from the virtual display.
+The private notification bus name disappeared when the test desktop exited.
 Interactive authentication, actual suspend, physical power management and a login-manager installation require separate testing.
 A lock inside a nested window only protects PickleDE content.
 

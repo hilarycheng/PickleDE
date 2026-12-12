@@ -7,7 +7,7 @@ use std::{
     io::{Read, Write},
     os::{
         fd::{AsFd, OwnedFd},
-        unix::net::UnixStream,
+        unix::{net::UnixStream, process::CommandExt},
     },
     path::Path,
     process::{Child, Command, Stdio},
@@ -54,9 +54,41 @@ delegate_noop!(PrivateSeat: ignore ZwlrVirtualPointerV1);
 struct Guard(Child);
 impl Drop for Guard {
     fn drop(&mut self) {
+        use smithay::reexports::rustix::process::{Pid, Signal, kill_process_group};
+        // Each guard owns a private group. Killing just timeout can orphan its helpers.
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = kill_process_group(Pid::from_child(&self.0), Signal::KILL);
+        }
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+#[test]
+fn aborted_driver_does_not_leave_a_session_helper_waiting() {
+    let (mut parent, child) = UnixStream::pair().unwrap();
+    parent
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut command = Command::new("/usr/bin/timeout");
+    command
+        .env_clear()
+        .process_group(0)
+        .args(["6s", "/bin/sh", "-c", "printf R; read -r finish"])
+        .stdin(Stdio::from(OwnedFd::from(child.try_clone().unwrap())))
+        .stdout(Stdio::from(OwnedFd::from(child)));
+    let driver = Guard(command.spawn().unwrap());
+    drop(command);
+    let mut reply = [0];
+    parent.read_exact(&mut reply).unwrap();
+    assert_eq!(reply, [b'R']);
+    drop(driver);
+    let result = parent.read(&mut reply);
+    drop(parent);
+    assert!(
+        matches!(result, Ok(0)),
+        "session helper retained the socket: {result:?}"
+    );
 }
 
 fn run_case(test: &str, expected: &[u8]) {
@@ -69,7 +101,8 @@ fn run_case(test: &str, expected: &[u8]) {
     let private = |program: &str| {
         let mut cmd = Command::new(program);
         let absent = format!("unix:path={}/absent", home.display());
-        cmd.env_clear()
+        cmd.process_group(0)
+            .env_clear()
             .env("HOME", home)
             .env("PATH", "/usr/bin:/bin")
             .env("TMPDIR", home)

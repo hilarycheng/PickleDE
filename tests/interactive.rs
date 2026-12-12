@@ -10,7 +10,7 @@ use std::{
         unix::{net::UnixStream, process::CommandExt},
     },
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -28,6 +28,8 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
+#[path = "support/attached_child.rs"]
+mod attached_child;
 #[path = "support/display_socket.rs"]
 mod display_socket;
 #[path = "../src/seat_timeout.rs"]
@@ -72,7 +74,7 @@ fn aborted_driver_does_not_leave_a_session_helper_waiting() {
     parent
         .set_read_timeout(Some(Duration::from_secs(3)))
         .unwrap();
-    let mut command = Command::new("/usr/bin/timeout");
+    let mut command = attached_child::command("/usr/bin/timeout");
     command
         .env_clear()
         .process_group(0)
@@ -101,7 +103,7 @@ fn run_case(test: &str, expected: &[u8]) {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     let private = |program: &str| {
-        let mut cmd = Command::new(program);
+        let mut cmd = attached_child::command(program);
         let absent = format!("unix:path={}/absent", home.display());
         cmd.process_group(0)
             .env_clear()

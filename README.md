@@ -20,7 +20,7 @@ The Rust toolchain, native build dependencies, and locked Cargo dependencies mus
 Rendering requires the native Pixman library; this host provides Pixman 0.42.2.
 Keyboard initialization requires local XKB data for the evdev rules, pc105 model, and US layout.
 The shell needs Bash, `taskset`, `nice`, `mktemp`, `dbus-run-session`, and `timeout`.
-The Linux session tests use `setpriv --pdeathsig TERM` from util-linux for long-lived child processes.
+The Linux test drivers use `setpriv --pdeathsig TERM` from util-linux for long-lived child processes.
 The environment must permit CPU 2 affinity and local Unix socket creation.
 If a sandbox blocks socket binding, use a permitted local shell.
 

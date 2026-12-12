@@ -1,4 +1,7 @@
-use std::{fs, process::Command};
+use std::fs;
+
+#[path = "support/attached_child.rs"]
+mod attached_child;
 
 #[test]
 fn session_install_and_service_doubles() {
@@ -7,7 +10,7 @@ fn session_install_and_service_doubles() {
     // A detached helper can hold a pipe open after timeout has already exited.
     let stdout = runtime.join("session.out");
     let stderr = runtime.join("session.err");
-    let status = Command::new("timeout")
+    let status = attached_child::command("timeout")
         .stdin(std::process::Stdio::null())
         .stdout(fs::File::create(&stdout).unwrap())
         .stderr(fs::File::create(&stderr).unwrap())

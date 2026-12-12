@@ -18,6 +18,8 @@ use wayland_client::{
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+#[path = "support/attached_child.rs"]
+mod attached_child;
 #[path = "support/display_socket.rs"]
 mod display_socket;
 
@@ -29,7 +31,7 @@ struct Server(Child);
 
 impl Server {
     fn start(runtime: Option<&Path>) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_picklede"));
+        let mut command = attached_child::command(env!("CARGO_BIN_EXE_picklede"));
         command
             .arg("--serve")
             .env_remove("DISPLAY")
@@ -343,6 +345,26 @@ fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn compositor_stops_if_its_spawning_thread_exits() {
+    let runtime = tempfile::tempdir().unwrap();
+    let child_dir = runtime.path().to_owned();
+    let (send, receive) = std::sync::mpsc::channel();
+    let (finish, release) = std::sync::mpsc::channel::<()>();
+    // Linux delivers the parent death signal when the thread that spawned it exits.
+    let driver = thread::spawn(move || {
+        send.send(Server::start(Some(&child_dir))).unwrap();
+        let _ = release.recv_timeout(TIMEOUT);
+    });
+    let mut server = receive.recv_timeout(TIMEOUT).unwrap();
+    let _client = server.connect(&runtime.path().join("picklede-0"));
+    drop(finish);
+    driver.join().unwrap();
+    assert!(server.wait().success());
+    assert!(fs::read_dir(runtime.path()).unwrap().next().is_none());
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn full_display_queue_returns_to_the_startup_loop() {
     let runtime = tempfile::tempdir().unwrap();
     let path = runtime.path().join("busy");
@@ -378,7 +400,7 @@ fn native_output_rejects_non_drm_input_without_changing_it() {
     let mut input = tempfile::tempfile_in(runtime.path()).unwrap();
     input.write_all(b"private native output test").unwrap();
     let mut server = Server(
-        Command::new(env!("CARGO_BIN_EXE_picklede"))
+        attached_child::command(env!("CARGO_BIN_EXE_picklede"))
             .args(["--serve", "--drm-lease-stdin"])
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
@@ -493,7 +515,7 @@ fn native_input_rejects_ordinary_files_without_reading_them() {
         input.write_all(b"private input descriptor test").unwrap();
         input.seek(SeekFrom::Start(0)).unwrap();
         let mut server = Server(
-            Command::new(env!("CARGO_BIN_EXE_picklede"))
+            attached_child::command(env!("CARGO_BIN_EXE_picklede"))
                 .args(["--serve", option, "0"])
                 .env_remove("DISPLAY")
                 .env_remove("WAYLAND_DISPLAY")
@@ -685,7 +707,7 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
     )
     .unwrap();
     let mut server = Server(
-        Command::new(env!("CARGO_BIN_EXE_picklede"))
+        attached_child::command(env!("CARGO_BIN_EXE_picklede"))
             .arg("--serve")
             .arg("--config")
             .arg(&config)
@@ -853,7 +875,7 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     let mut parent = Server::start(Some(runtime));
     let _connection = parent.connect(&runtime.join("picklede-0"));
     let mut child = Server(
-        Command::new(env!("CARGO_BIN_EXE_picklede"))
+        attached_child::command(env!("CARGO_BIN_EXE_picklede"))
             .args(["--serve", "--nested"])
             .env("PATH", runtime)
             .env(LOCKER, std::env::current_exe().unwrap())

@@ -79,8 +79,17 @@ impl Clipboard {
         if item.bytes.is_empty() || item.bytes.len() > ITEM_LIMIT {
             return;
         }
-        self.history
-            .retain(|i| i.mime != item.mime || i.bytes != item.bytes);
+        if let Some(index) = self
+            .history
+            .iter()
+            .position(|i| i.mime == item.mime && i.bytes == item.bytes)
+        {
+            // Selection order is assigned before the transfer workers start.
+            if self.history[index].id >= item.id {
+                return;
+            }
+            self.history.remove(index);
+        }
         let pos = self.history.partition_point(|i| i.id > item.id);
         self.history.insert(pos, item);
         while self.history.len() > COUNT
@@ -283,6 +292,32 @@ delegate_text_input_manager!(ServerState);
 mod tests {
     use super::*;
     use smithay::reexports::wayland_server::Display;
+
+    #[test]
+    fn delayed_duplicate_cannot_replace_a_newer_clipboard_id() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let item = |id, text: &str| Item {
+            id,
+            mime: "text/plain".into(),
+            bytes: Arc::new(text.as_bytes().to_vec()),
+        };
+        for entry in [item(2, "other"), item(3, "repeat")] {
+            state.clipboard.sender.try_send(entry).unwrap();
+        }
+        let menu: serde_json::Value =
+            serde_json::from_str(&state.clipboard.search("repeat")).unwrap();
+        assert_eq!(menu[0]["id"], 3);
+        state.clipboard.sender.try_send(item(1, "repeat")).unwrap();
+        state.restore(3).unwrap();
+        assert_eq!(state.clipboard.history.len(), 2);
+        assert_eq!(state.clipboard.history[0].id, 3);
+        state.clipboard.insert(item(4, "repeat"));
+        assert_eq!(state.clipboard.history.len(), 2);
+        assert_eq!(state.clipboard.history[0].id, 4);
+        assert_eq!(state.clipboard.history[1].id, 2);
+    }
+
     #[test]
     fn history_limits_item_size_count_and_total_bytes() {
         let d = Display::<ServerState>::new().unwrap();

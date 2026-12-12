@@ -7,8 +7,8 @@ The separate virtual seat command and prerequisites are in the [README](../READM
 
 ## Latest release checks on 2026-12-12
 
-The headless suite tested source commit `3c2d3db` using cached builds.
-All 196 Cargo test executions passed. Counts include repeated tests across configurations.
+The headless suite tested commit `1ae23d2` using cached builds.
+All 200 Cargo test executions passed. Counts include repeated tests across configurations.
 
 ```bash
 CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless suite
@@ -17,21 +17,32 @@ cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
 
 | Cargo features | Passed | Failed | Ignored |
 | --- | ---: | ---: | ---: |
-| Default | 47 | 0 | 0 |
-| native-drm | 50 | 0 | 0 |
-| native-input | 48 | 0 | 0 |
-| All features | 51 | 0 | 0 |
+| Default | 48 | 0 | 0 |
+| native-drm | 51 | 0 | 0 |
+| native-input | 49 | 0 | 0 |
+| All features | 52 | 0 | 0 |
 
 Rust 1.97.1 passed strict Clippy and formatting checks. All 21 earlier Clippy warnings were resolved.
 The session scripts passed shell syntax checks. The packaged desktop entry passed `desktop-file-validate`.
 The extracted package matched the stripped all-features release executable and its eleven accompanying files.
-The local amd64 package SHA-256 was `68796688ed319eab857c0b20d9dd7b6f477bd3f5a850f699be70d798bcccd37c`.
+The local amd64 package SHA-256 was `499e741c51e1db2f94eb80a28e164d5a762cc3e83da10d0f653e0221be5fa7f2`.
 
 The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
-The same executable also passed all 14 Python session tests in a fresh temporary home and private bus.
+The same executable passed all 17 Python session tests with a temporary home and private bus.
 No Python tests were skipped. Each Cargo session harness counts these checks as a single test.
-The release run logged PyGObject deprecations, private portal errors and a closed socket during headless Sway shutdown.
-The compositor tests verified the session bus name disappeared after shutdown.
+Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
+The private Sway test closed the nested desktop before host shutdown and verified socket and bus name cleanup.
+Tests cover incomplete pointer schemas and invalid saved output layouts, including a private login with a malformed file.
+Waybar 0.9.24 logged `basic_string::_M_create` during startup. The cause remains unknown.
+The isolated bus lacks the desktop appearance portal and a system bus by design.
+Workspace, sharing and tray rendering checks passed in five consecutive fresh environments.
+
+During a rerun at `2fcbb7f`, the private login check failed under `native-input`.
+The 45-second session deadline expired before unittest printed the traceback. The original cause remains unconfirmed.
+Three isolated login runs and a separate `native-input` session run passed.
+The harness now stops at the first Python failure and prints the private Sway log on failure.
+After 120 seconds the harness requests termination. It allows five seconds before forcing shutdown.
+Individual service timeouts remain unchanged. The final `native-input` session run passed in 4.84 seconds.
 
 Regression checks include delayed duplicate clipboard reads, large text previews and cancellation during lock.
 They cover PNG revocation during encoding and settings bridge reconnection without losing the sleep inhibitor.
@@ -159,6 +170,8 @@ It uses synthetic data and has no timing threshold.
 - The native presenter uses two scanout buffers and waits for page flip confirmation.
 - IPC accepts 32 concurrent connections, 32 queued messages and four pending replies per connection.
 - A command occupies at most 8,192 bytes. A slow subscriber can reconnect for a fresh snapshot.
+- Each capture session can retain four images. Pending Wayland frame requests do not occupy image slots.
+- Four virtual outputs can request frames together. Revocation invalidates old requests even after sharing restarts.
 - Clipboard history retains at most 32 entries, 4 MiB each and 16 MiB overall.
 - Four concurrent IPC searches can share stored bytes. Each snapshot stays alive only during its search.
 - A lock cancels pending history results and compositor clipboard transfers. Previously delivered bytes cannot be recalled.

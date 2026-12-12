@@ -764,7 +764,7 @@ fn desktop_protocols_show_application_menus_without_tiling_them() {
     let mut window = Window::new(&mut display, &mut state);
     window.paint(&mut display, &mut state, 0xff223344, 0);
     let count = window.client.configure_serials().len();
-    let (surface, shell, popup) = window.client.menu(&window.shell);
+    let (surface, shell, popup) = window.client.menu(&window.shell, false);
     roundtrip(&mut window.client, &mut display, &mut state);
     shell.ack_configure(window.client.configure_serials()[count]);
     let buffer = window.client.create_solid_buffer((150, 90), 0xff448866);
@@ -809,7 +809,7 @@ fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
     let mut menus = Vec::new();
     for color in [0xff448866, 0xff663311] {
         let count = window.client.configure_serials().len();
-        let (surface, shell, popup) = window.client.menu(&parent);
+        let (surface, shell, popup) = window.client.menu(&parent, false);
         roundtrip(&mut window.client, &mut display, &mut state);
         shell.ack_configure(window.client.configure_serials()[count]);
         let buffer = window.client.create_solid_buffer((150, 90), color);

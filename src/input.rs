@@ -158,8 +158,15 @@ impl ServerState {
         let serial = SERIAL_COUNTER.next_serial();
         let was_grabbed = pointer.is_grabbed();
         if state == ButtonState::Pressed {
+            let focus = pointer
+                .current_focus()
+                .and_then(|surface| self.mapped_root(&surface));
             if let Some(menu) = self.shell.menus.last()
-                && pointer.current_focus().as_ref() != Some(menu.wl_surface())
+                && focus.as_ref() != Some(menu.wl_surface())
+                // An exclusive layer above the menu needs the first press of a drag.
+                && !self.shell.views.iter().rev()
+                    .take_while(|view| &view.surface != menu.wl_surface())
+                    .any(|view| view.exclusive && Some(&view.surface) == focus.as_ref())
             {
                 for menu in self.shell.menus.drain(..).rev() {
                     menu.send_popup_done();
@@ -181,9 +188,6 @@ impl ServerState {
                 return;
             }
             self.pressed_buttons.push(button);
-            let focus = pointer
-                .current_focus()
-                .and_then(|surface| self.mapped_root(&surface));
             let focus = self.shell.exclusive().or(focus);
             if let Some((id, _)) = self
                 .x11

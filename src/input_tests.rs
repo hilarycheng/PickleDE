@@ -119,8 +119,19 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
     window.surface.commit();
     roundtrip(&mut window.client, &mut display, &mut state);
     state.pointer_motion((0., 0.).into(), 1);
-    click(&mut state);
+    state.pointer_button(LEFT, ButtonState::Pressed, 2);
+    roundtrip(&mut window.client, &mut display, &mut state);
     let focus = state.keyboard.current_focus().unwrap();
+    // Keep a grabbed application menu open while invoking the screenshot shortcut.
+    let (menu, shell, _popup) = window.client.menu(&window.shell, true);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    shell.ack_configure(*window.client.configure_serials().last().unwrap());
+    let menu_buffer = window.client.create_solid_buffer((150, 90), 0xff556677);
+    menu.attach(Some(&menu_buffer), 0, 0);
+    menu.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    state.pointer_button(LEFT, ButtonState::Released, 3);
+    assert_eq!(state.shell.menus.len(), 1);
     let capture = |state: &mut ServerState, bounds: &str| {
         let image = state.screenshot(&format!("screenshot {bounds}")).unwrap();
         let mut bytes = Vec::new();
@@ -160,6 +171,15 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
             display.dispatch_clients(&mut state).unwrap();
             state.render_if_needed().unwrap();
             if !sent && state.shell.views.iter().filter(|v| v.exclusive).count() == 2 {
+                state.pointer_motion((44., 60.).into(), 9);
+                let target = state.pointer.current_focus().unwrap();
+                assert!(
+                    state
+                        .shell
+                        .views
+                        .iter()
+                        .any(|v| v.surface == target && v.exclusive)
+                );
                 if cancel {
                     key_pair(&mut state, 1);
                 } else {
@@ -180,7 +200,8 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
         roundtrip(&mut window.client, &mut display, &mut state);
         assert_eq!(state.keyboard.current_focus().as_ref(), Some(&focus));
         assert!(!state.pointer.is_grabbed());
-        assert_eq!(state.shell.views.len(), 1);
+        assert_eq!(state.shell.views.len(), 2);
+        assert_eq!(state.shell.menus.len(), 1);
         if cancel {
             assert!(result.stdout.is_empty());
         } else {
@@ -189,6 +210,14 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
             assert!(capture(&mut state, bounds) == before);
         }
     }
+    state.pointer_motion((44., 60.).into(), 20);
+    assert_eq!(
+        state.pointer.current_focus().unwrap(),
+        state.shell.menus[0].wl_surface().clone()
+    );
+    state.pointer_motion((300., 200.).into(), 21);
+    click(&mut state);
+    assert!(state.shell.menus.is_empty());
 }
 
 #[test]

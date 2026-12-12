@@ -243,12 +243,13 @@ impl ServerState {
             if !popup.alive() || !mapped(popup.wl_surface()) || !popup.ensure_configured() {
                 continue;
             }
-            let Some(parent) = popup
+            let Some(parent_index) = popup
                 .get_parent_surface()
-                .and_then(|s| views.iter().find(|v| v.surface == s))
+                .and_then(|s| views.iter().position(|v| v.surface == s))
             else {
                 continue;
             };
+            let parent = &views[parent_index];
             let (mut rect, offset) = with_states(popup.wl_surface(), |s| {
                 let rect = s
                     .data_map
@@ -279,7 +280,14 @@ impl ServerState {
                 .map_or_else(|| Rect::from_size(self.desktop.size().into()), |t| t.rect);
             let mut view = View::new(popup.wl_surface(), crate::space::fit(rect, bounds), false);
             view.origin -= offset;
-            views.push(view);
+            // Keep menus below an exclusive selector, including menus nested in other menus.
+            let index = views
+                .iter()
+                .enumerate()
+                .skip(parent_index + 1)
+                .find(|(_, v)| v.exclusive)
+                .map_or(views.len(), |(index, _)| index);
+            views.insert(index, view);
         }
     }
 

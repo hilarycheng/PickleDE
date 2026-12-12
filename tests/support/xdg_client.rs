@@ -494,6 +494,7 @@ impl XdgClient {
     pub fn menu(
         &self,
         parent: &xdg_surface::XdgSurface,
+        grab: bool,
     ) -> (
         wl_surface::WlSurface,
         xdg_surface::XdgSurface,
@@ -509,6 +510,12 @@ impl XdgClient {
         pos.set_anchor(xdg_positioner::Anchor::BottomRight);
         pos.set_gravity(xdg_positioner::Gravity::BottomRight);
         let popup = shell.get_popup(Some(parent), &pos, q, ());
+        if grab {
+            popup.grab(
+                self.state.seat.as_ref().unwrap(),
+                self.state.transfer.serial,
+            );
+        }
         pos.destroy();
         surface.commit();
         (surface, shell, popup)

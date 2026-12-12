@@ -1247,6 +1247,40 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertEqual(result.stdout, "")
         self.assertIn("control connection timed out", result.stderr)
 
+    def test_closed_watches_release_slots_without_another_desktop_event(self):
+        runtime = Path.home() / "watch-slots"
+        runtime.mkdir(mode=0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0")
+        binary = ROOT / "bin/picklede"
+        endpoint = runtime / "picklede-0.ctl"
+        server = sp.Popen([binary, "--serve"], env=env, stdout=sp.DEVNULL)
+        try:
+            await_ready(lambda _: endpoint.is_socket(), "Missing private control socket")
+            with socket.socket(socket.AF_UNIX) as live:
+                live.settimeout(3)
+                live.connect(str(endpoint))
+                live.sendall(b"watch\n")
+                with live.makefile("rb") as events:
+                    self.assertEqual(json.loads(events.readline())["active"], 1)
+                    # Exceed the slot limit cumulatively, never concurrently.
+                    for _ in range(64):
+                        with socket.socket(socket.AF_UNIX) as watch:
+                            watch.settimeout(3)
+                            watch.connect(str(endpoint))
+                            watch.sendall(b"watch\n")
+                            with watch.makefile("rb") as reader:
+                                self.assertEqual(json.loads(reader.readline())["active"], 1)
+                    reply = sp.check_output([binary, "--ctl", "workspace", "2"], env=env, timeout=3)
+                    self.assertEqual(reply, b"ok\n")
+                    self.assertEqual(json.loads(events.readline())["active"], 2)
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=3)
+            except sp.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=2)
+
     def test_idle_watch_exits_when_its_output_pipe_closes(self):
         runtime = Path.home() / "idle-pipe"
         runtime.mkdir(mode=0o700)

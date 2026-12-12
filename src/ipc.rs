@@ -5,6 +5,7 @@ use smithay::reexports::wayland_server::Display;
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, Read, Write},
+    os::fd::AsFd,
     os::unix::{
         fs::{MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -18,7 +19,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub type Sink = SyncSender<Arc<String>>;
+pub struct Sink {
+    replies: SyncSender<Arc<String>>,
+    ready: io::PipeWriter,
+}
 pub struct Control(PathBuf, u64);
 impl Drop for Control {
     fn drop(&mut self) {
@@ -114,16 +118,15 @@ impl Read for ControlReader<'_> {
     }
 }
 
-fn watch_connected(stream: &UnixStream) -> io::Result<bool> {
+fn watch_connected(input: &impl AsFd, peer: &impl AsFd) -> io::Result<bool> {
     use smithay::reexports::rustix::{
         event::{PollFd, PollFlags, poll},
         io::Errno,
     };
-    let output = io::stdout();
     // An empty mask still reports a reader going away, without polling for writability.
     let mut fds = [
-        PollFd::new(stream, PollFlags::IN),
-        PollFd::new(&output, PollFlags::empty()),
+        PollFd::new(input, PollFlags::IN),
+        PollFd::new(peer, PollFlags::empty()),
     ];
     loop {
         match poll(&mut fds, None) {
@@ -200,7 +203,7 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         let buffered = !reader.buffer().is_empty();
-        if !buffered && !watch_connected(&stream)? {
+        if !buffered && !watch_connected(&stream, &io::stdout())? {
             return Ok(());
         }
         reader.get_mut().begin_message(buffered);
@@ -209,7 +212,13 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 enum Message {
-    Text(String, Sink, std::sync::Weak<()>),
+    Text(
+        String,
+        SyncSender<Arc<String>>,
+        std::sync::Weak<()>,
+        Option<io::PipeWriter>,
+    ),
+    WatchClosed,
     Capture(String, SyncSender<Result<crate::capture::Image, String>>),
     Clipboard(SyncSender<Result<crate::clipboard::Search, &'static str>>),
 }
@@ -260,35 +269,40 @@ fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result
             Err(e) => return writeln!(stream, "error {e}"),
         }
     }
-    let watch = msg == "watch";
+    let (mut updates, ready) = if msg == "watch" {
+        // Poll for a queued update and peer closure together, without idle wakeups.
+        let (read, write) = io::pipe()?;
+        smithay::reexports::rustix::io::ioctl_fionbio(&write, true)?;
+        (Some(read), Some(write))
+    } else {
+        (None, None)
+    };
     let (sender, replies) = mpsc::sync_channel(4);
     let live = Arc::new(());
     if tx
-        .try_send(Message::Text(msg, sender, Arc::downgrade(&live)))
+        .try_send(Message::Text(msg, sender, Arc::downgrade(&live), ready))
         .is_err()
     {
         return writeln!(stream, "error busy");
     }
-    loop {
-        match replies.recv_timeout(Duration::from_secs(5)) {
-            Ok(line) => {
-                writeln!(stream, "{line}")?;
-                if !watch || line.starts_with("error ") {
-                    break;
-                }
+    let result = (|| {
+        while let Ok(line) = replies.recv_timeout(Duration::from_secs(5)) {
+            writeln!(stream, "{line}")?;
+            let Some(input) = &mut updates else { break };
+            if line.starts_with("error ")
+                || !watch_connected(input, &stream)?
+                || input.read(&mut [0])? == 0
+            {
+                break;
             }
-            Err(mpsc::RecvTimeoutError::Timeout) if watch => {
-                stream.set_nonblocking(true)?;
-                let read = stream.read(&mut [0]);
-                stream.set_nonblocking(false)?;
-                if !matches!(read,Err(e) if e.kind()==io::ErrorKind::WouldBlock) {
-                    break;
-                }
-            }
-            Err(_) => break,
         }
+        Ok(())
+    })();
+    if updates.is_some() {
+        drop(live);
+        let _ = tx.try_send(Message::WatchClosed);
     }
-    Ok(())
+    result
 }
 
 pub fn attach(
@@ -329,16 +343,27 @@ pub fn attach(
             } else {
                 state.clipboard.search_snapshot()
             });
-        } else if let channel::Event::Msg(Message::Text(msg, sink, live)) = event {
+        } else if let channel::Event::Msg(Message::WatchClosed) = event {
+            state.listeners.retain(|(_, live)| live.strong_count() != 0);
+            if state.listeners.is_empty() {
+                state.last_snapshot = None;
+            }
+        } else if let channel::Event::Msg(Message::Text(msg, sink, live, ready)) = event {
             if live.strong_count() == 0 {
                 return;
             }
             let result = match msg.as_str() {
                 "query" | "watch" => {
                     let snapshot = state.snapshot();
-                    if msg == "watch" {
+                    if let Some(ready) = ready {
                         state.listeners.retain(|(_, live)| live.strong_count() != 0);
-                        state.listeners.push((sink.clone(), live));
+                        state.listeners.push((
+                            Sink {
+                                replies: sink.clone(),
+                                ready,
+                            },
+                            live,
+                        ));
                         state.last_snapshot = Some(snapshot.clone());
                     }
                     Ok(snapshot)
@@ -418,8 +443,10 @@ impl ServerState {
         }
         let snapshot = self.snapshot();
         if self.last_snapshot.as_ref() != Some(&snapshot) {
-            self.listeners.retain(|(tx, live)| {
-                live.strong_count() != 0 && tx.try_send(snapshot.clone()).is_ok()
+            self.listeners.retain_mut(|(sink, live)| {
+                live.strong_count() != 0
+                    && sink.replies.try_send(snapshot.clone()).is_ok()
+                    && sink.ready.write_all(&[1]).is_ok()
             });
             self.last_snapshot = Some(snapshot);
         }

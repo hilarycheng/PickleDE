@@ -49,6 +49,29 @@ SELECTION_TIMEOUT = 4
 APPLY_MONITORS = "uua(iiduba(ssa{sv}))a{sv}"
 
 
+def stream_timeout(deadline, limit=4):
+    if deadline is None:
+        return limit
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise AssertionError("Private stream deadline expired before the next probe")
+    return min(remaining, limit)
+
+
+def await_ready(condition):
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        ready = condition(deadline)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if ready:
+            return
+        time.sleep(min(0.04, remaining))
+    raise AssertionError(f"Private stream did not converge at {condition.__name__} "
+                         f"(session.py line {condition.__code__.co_firstlineno})")
+
+
 def output_strips(png):
     """Read both output samples from one compositor frame without opening a display."""
     import gi
@@ -123,6 +146,21 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def test_private_stream_probes_share_one_deadline_and_reject_late_success(self):
+        clock = 0
+        def sample(deadline):
+            nonlocal clock
+            self.assertEqual(stream_timeout(deadline, 3), 3)
+            clock = 3.75
+            self.assertEqual(stream_timeout(deadline), 0.25)
+            clock = 4.1
+            return True
+        with patch.object(time, "monotonic", side_effect=lambda: clock):
+            with self.assertRaisesRegex(AssertionError, "did not converge at sample"):
+                await_ready(sample)
+            with self.assertRaisesRegex(AssertionError, "deadline expired"):
+                stream_timeout(4)
+
     def test_chooser_waits_for_both_outputs_in_the_same_frame(self):
         frames = Mock(side_effect=[[True, False], [False, True], [True, True],
                                    [False, True], [False, False]])
@@ -373,16 +411,8 @@ fi
                     proc.wait(timeout=2)
             self.addCleanup(stop)
             return proc
-        def await_ready(condition):
-            deadline = time.monotonic() + 4
-            while time.monotonic() < deadline:
-                if condition():
-                    return
-                time.sleep(0.04)
-            self.fail(f"Private stream did not converge at {condition.__name__} "
-                      f"(session.py line {condition.__code__.co_firstlineno})")
         media = spawn("/usr/bin/pipewire", "-c", str(Path("tests/pipewire.conf").resolve()))
-        await_ready(lambda: (Path.home() / "picklede-test").is_socket())
+        await_ready(lambda _: (Path.home() / "picklede-test").is_socket())
         binary = str(ROOT / "bin/picklede")
         if host:
             self.assertEqual(Path.home(), Path(os.environ["XDG_RUNTIME_DIR"]))
@@ -402,20 +432,22 @@ fi
             server = spawn(binary, "--serve", "--nested", "--config", str(path))
         else:
             server = spawn(binary, "--serve", "--config", str(path))
-        await_ready(lambda: bus.name_has_owner(service))
+        daemon = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                               introspect=False), "org.freedesktop.DBus")
+        await_ready(lambda end: daemon.NameHasOwner(service, timeout=stream_timeout(end)))
         env["WAYLAND_DISPLAY"] = "picklede-0"
         if backgrounds:
             sp.run([binary, "--ctl", "outputs", "2", "horizontal"], check=True, timeout=4, env=env)
-            def samples():
+            def samples(deadline=None):
                 return {sp.check_output([binary, "--ctl", "screenshot", x, "10", "1", "1"],
-                                        env=env, timeout=4) for x in ("10", "1290")}
+                                        env=env, timeout=stream_timeout(deadline)) for x in ("10", "1290")}
             blank = samples()
             spawn("/usr/bin/swaybg", "-o", "HEADLESS-1", "-c", "#ff0000",
                   "-o", "HEADLESS-2", "-c", "#0000ff")
-            await_ready(lambda: len(samples() - blank) == 2)
+            await_ready(lambda end: len(samples(end) - blank) == 2)
         if host:
             def strips(deadline=None):
-                timeout = 3 if deadline is None else max(0.001, min(3, deadline - time.monotonic()))
+                timeout = stream_timeout(deadline, 3)
                 png = sp.check_output([binary, "--ctl", "screenshot", "0", "48", "2560", "1"],
                                       env=env, timeout=timeout)
                 return output_strips(png)
@@ -432,9 +464,9 @@ fi
             sp.run([binary, "--ctl", "share", mode], check=True, timeout=4, env=env)
         share("start")
         owner = bus.get_name_owner(service)
-        def backend_replaced():
+        def backend_replaced(deadline):
             try:
-                return bus.get_name_owner(service) != owner
+                return daemon.GetNameOwner(service, timeout=stream_timeout(deadline)) != owner
             except dbus.DBusException as error:
                 if error.get_dbus_name() == "org.freedesktop.DBus.Error.NameHasNoOwner":
                     return False
@@ -466,8 +498,8 @@ fi
                 "org.picklede.Test", *args, dbus.Dictionary(options or {}, signature="sv"), timeout=4)
             self.assertEqual(reply, expected, name)
             return result
-        def nodes():
-            objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=3))
+        def nodes(deadline=None):
+            objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=stream_timeout(deadline, 3)))
             return {o["id"] for o in objects if o["type"] == "PipeWire:Interface:Node"}
         options = {"types": dbus.UInt32(1), "cursor_mode": dbus.UInt32(1), "persist_mode": dbus.UInt32(0)}
         initial = nodes()
@@ -500,15 +532,15 @@ fi
             consumer = spawn("gst-launch-1.0", "-q", "pipewiresrc", f"path={node}", "num-buffers=10",
                              "!", "video/x-raw,width=1280,height=720",
                              "!", "filesink", "buffer-mode=unbuffered", f"location={raw}")
-            def ports():
-                objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=3))
+            def ports(deadline=None):
+                objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=stream_timeout(deadline, 3)))
                 return {o["info"]["direction"]:o["id"] for o in objects
                         if o["type"] == "PipeWire:Interface:Port"}
-            await_ready(lambda: len(ports()) == 2)
+            await_ready(lambda end: len(ports(end)) == 2)
             ids = ports()
             sp.run(["pw-link", str(ids["output"]), str(ids["input"])], env=env, check=True, timeout=3)
             frame_size = 1280 * 720 * 4
-            await_ready(lambda: raw.exists() and raw.stat().st_size >= frame_size)
+            await_ready(lambda _: raw.exists() and raw.stat().st_size >= frame_size)
             with raw.open("rb") as stream:
                 frame = stream.read(frame_size)
             # Check every BGR pixel. The unused XRGB padding byte can vary.
@@ -518,41 +550,42 @@ fi
                                 f"Incorrect channel {index} from {output}")
             self.assertIsNone(consumer.poll())
         if host:
-            def sharing():
-                return json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=4))["sharing"]
+            def sharing(deadline=None):
+                result = sp.check_output([binary, "--ctl", "query"], env=env, timeout=stream_timeout(deadline))
+                return json.loads(result)["sharing"]
             self.assertTrue(sharing())
             os.write(0, b"s")
-            await_ready(lambda: not sharing())
+            await_ready(lambda end: not sharing(end))
         else:
             share("stop")
-        await_ready(lambda: node not in nodes())
+        await_ready(lambda end: node not in nodes(end))
         await_ready(backend_replaced)
         if consumer:
             consumer.terminate()
             consumer.wait(timeout=3)
-        await_ready(lambda: nodes() == initial)
+        await_ready(lambda end: nodes(end) == initial)
 
         # Keep a second session open while reapplying, rejecting and changing the layout.
         if host:
             # The pointer remains at three quarters of the parent surface throughout.
             for n in ("1", "2"):
                 sp.run([binary, "--ctl", "outputs", n, "horizontal"], check=True, timeout=4, env=env)
-            await_ready(lambda: strips() == original)
+            await_ready(lambda end: strips(end) == original)
         owner = bus.get_name_owner(service)
         portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
         cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
         if host and Path("/usr/bin/fuzzel").is_file():
             # Cancel once, then opt in. The pointer must stay still through both menus.
-            def middle():
+            def middle(deadline=None):
                 return sp.check_output([binary, "--ctl", "screenshot", "0", "350", "2560", "8"],
-                                       env=env, timeout=4)
+                                       env=env, timeout=stream_timeout(deadline))
             baseline = middle()
             for answer in (b"e", b"1"):
                 self.assertFalse(sharing())
                 os.write(0, b"m")
-                await_ready(lambda: middle() != baseline)
+                await_ready(lambda end: middle(end) != baseline)
                 os.write(0, answer)
-                await_ready(lambda: middle() == baseline)
+                await_ready(lambda end: middle(end) == baseline)
                 if answer == b"e":
                     self.assertFalse(sharing())
                     self.assertEqual(nodes(), initial)
@@ -572,13 +605,13 @@ fi
         self.assertEqual(bus.get_name_owner(service), owner)
         self.assertIn(resized_node, nodes())
         configure("1" if backgrounds else "2").check_returncode()
-        await_ready(lambda: nodes() == initial)
+        await_ready(lambda end: nodes(end) == initial)
         await_ready(backend_replaced)
         snapshot = json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=4))
         self.assertFalse(snapshot["sharing"])
         configure(count).check_returncode()
         if host:
-            await_ready(lambda: strips() == original)
+            await_ready(lambda end: strips(end) == original)
 
         frontend_path = Path("/usr/libexec/xdg-desktop-portal")
         descriptor = Path("/usr/share/xdg-desktop-portal/portals/wlr.portal")
@@ -594,16 +627,16 @@ fi
                        GSETTINGS_SCHEMA_DIR="/usr/share/glib-2.0/schemas",
                        GIO_USE_VFS="local", GDK_BACKEND="wayland", GTK_A11Y="none", NO_AT_BRIDGE="1")
             app = spawn(str(frontend_path))
-            await_ready(lambda: bus.name_has_owner(name))
+            await_ready(lambda end: daemon.NameHasOwner(name, timeout=stream_timeout(end)))
             share("start")
-            self.check_public_cast(bus, name, nodes, await_ready, output)
-            await_ready(lambda: nodes() == initial)
+            self.check_public_cast(bus, name, nodes, output)
+            await_ready(lambda end: nodes(end) == initial)
             share("stop")
             self.assertIsNone(app.poll())
         self.assertIsNone(media.poll())
         self.assertIsNone(server.poll())
 
-    def check_public_cast(self, bus, name, nodes, await_ready, output):
+    def check_public_cast(self, bus, name, nodes, output):
         dbus = settings.dbus
         obj = bus.get_object(name, "/org/freedesktop/portal/desktop", introspect=False)
         portal = dbus.Interface(obj, "org.freedesktop.portal.ScreenCast")
@@ -623,7 +656,7 @@ fi
             if interactive:
                 self.drive_chooser("public", started, lambda: responses[handle][0] if handle in responses else None)
             else:
-                def ready():
+                def ready(_):
                     context.iteration(False)
                     return handle in responses
                 await_ready(ready)

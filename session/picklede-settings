@@ -28,8 +28,8 @@ def warn(error):
     print(f"picklede-settings: {error}", file=sys.stderr, flush=True)
 
 
-def ctl(*args):
-    return sp.check_output(["picklede", "--ctl", *args], text=True, timeout=2)
+def ctl(*args, timeout=2):
+    return sp.check_output(["picklede", "--ctl", *args], text=True, timeout=timeout)
 
 
 def host(command):
@@ -318,17 +318,24 @@ class Power:
             if not self.locked:
                 self.settings.apply()
             return
+        until = time.monotonic() + 3
+
+        def remaining():
+            left = until - time.monotonic()
+            if left <= 0:
+                raise ValueError("No lock confirmation before the sleep deadline")
+            return min(2, left)
+
         try:
-            snapshot = json.loads(ctl("query"))
+            snapshot = json.loads(ctl("query", timeout=remaining()))
             if not snapshot.get("locked"):
-                ctl("lock-session")
-                snapshot = json.loads(ctl("query"))
-            until = time.monotonic() + 3
+                ctl("lock-session", timeout=remaining())
+                snapshot = json.loads(ctl("query", timeout=remaining()))
             while not (snapshot.get("locked") and snapshot.get("lock_confirmed")):
-                if time.monotonic() >= until:
-                    raise ValueError("No lock confirmation before the sleep deadline")
-                time.sleep(0.05)
-                snapshot = json.loads(ctl("query"))
+                time.sleep(min(0.05, remaining()))
+                snapshot = json.loads(ctl("query", timeout=remaining()))
+            # A query may finish just as the deadline expires.
+            remaining()
             self.locked = True
         except ERRORS as error:
             warn(error)

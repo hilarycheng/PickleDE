@@ -1564,8 +1564,9 @@ GLib.MainLoop().run()
         unavailable.connect_to_signal.side_effect = settings.dbus.DBusException("missing login service")
         self.assertIsNone(settings.Power(bridge, unavailable).login)
         power = settings.Power(bridge, login)
-        def request(*args):
+        def request(*args, timeout):
             events.append(args)
+            self.assertTrue(0 < timeout <= 2)
             os.fstat(fd)
             if len(events) == 3:
                 return '{"locked":true,"lock_confirmed":false}'
@@ -1586,15 +1587,40 @@ GLib.MainLoop().run()
             bridge.apply.assert_called_once()
             self.assertEqual(login.Inhibit.call_count, 2)
 
+    def test_sleep_deadline_includes_the_initial_query_and_lock_request(self):
+        clock = 0
+        timeouts = []
+        def slow_request(*args, timeout=2):
+            nonlocal clock
+            timeouts.append(timeout)
+            clock += 1.25 if len(timeouts) <= 2 else 0.6
+            return '{"locked":true,"lock_confirmed":true}' if len(timeouts) == 3 else '{}'
+
+        login = Mock()
+        login.Inhibit.return_value.take.return_value = os.open(os.devnull, os.O_RDONLY)
+        power = settings.Power(Mock(), login)
+        try:
+            with patch.object(settings, "ctl", side_effect=slow_request), \
+                 patch.object(settings.time, "monotonic", side_effect=lambda: clock), \
+                 patch.object(settings, "warn") as warn:
+                power.sleep(True)
+            self.assertIsNotNone(power.fd, "A late reply released the sleep inhibitor")
+            os.fstat(power.fd)
+            self.assertEqual(timeouts, [2, 1.75, 0.5])
+            warn.assert_called_once()
+        finally:
+            if power.fd is not None:
+                os.close(power.fd)
+
     def test_pending_lock_keeps_sleep_inhibitor_on_timeout(self):
         login = Mock()
         with open(os.devnull, "rb") as inhibitor:
             login.Inhibit.return_value.take.return_value = inhibitor.fileno()
             power = settings.Power(Mock(), login)
             with patch.object(settings, "ctl", return_value='{"locked":true,"lock_confirmed":false}') as ctl, \
-                 patch.object(settings.time, "monotonic", side_effect=[0, 3]), patch.object(settings, "warn") as warn:
+                 patch.object(settings.time, "monotonic", side_effect=[0, 0, 3]), patch.object(settings, "warn") as warn:
                 power.sleep(True)
-                ctl.assert_called_once_with("query")
+                ctl.assert_called_once_with("query", timeout=2)
                 warn.assert_called_once()
                 self.assertEqual(power.fd, inhibitor.fileno())
                 os.fstat(power.fd)

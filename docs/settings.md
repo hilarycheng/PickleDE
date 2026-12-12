@@ -24,6 +24,10 @@ An activatable bus name counts as available. This check cannot verify credential
 | Suspend | The helper requests a lock and waits for `lock_confirmed` before releasing logind's delay inhibitor. | On timeout the helper retains the inhibitor. logind controls the final deadline. |
 | Resume | The bridge reacquires its inhibitor and restores output power and preferences. | Workspaces remain in the existing compositor process. Restart recovery is unavailable. |
 
+The lock check, lock request and confirmation share one three-second deadline before sleep.
+Each command uses at most two seconds of the remaining time.
+The helper retains the inhibitor if confirmation arrives late.
+
 GSettings persists preferences in the user session. Supported changes apply after a short debounce.
 The bridge requests the DisplayConfig bus name after activation setup and the initial sleep inhibitor request finish.
 It skips automatic logind introspection before the two-second Inhibit request.

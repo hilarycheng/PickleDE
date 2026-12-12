@@ -10,4 +10,5 @@ for name in config.toml host.conf style.css waybar.json fuzzel.ini panels.json t
     install -Dm644 "session/$name" "$root/share/picklede/$name"
 done
 install -Dm644 session/PickleDE.desktop "$root/share/wayland-sessions/PickleDE.desktop"
+install -Dm644 session/org.picklede.Preferences.desktop "$root/share/picklede/applications/org.picklede.Preferences.desktop"
 install -Dm644 session/picklede-portals.conf "$root/share/xdg-desktop-portal/picklede-portals.conf"

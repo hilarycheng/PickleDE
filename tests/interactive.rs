@@ -309,6 +309,17 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(time, 1, 1);
                         keyboard.key(time + 1, 1, 0);
                     }
+                    b'f' => {
+                        // Search for "picklede settings" in the private application launcher.
+                        let mut t = time;
+                        for code in [
+                            25, 23, 46, 37, 38, 18, 32, 18, 57, 31, 18, 20, 20, 23, 49, 34, 31, 28,
+                        ] {
+                            keyboard.key(t, code, 1);
+                            keyboard.key(t + 1, code, 0);
+                            t += 2;
+                        }
+                    }
                     b'n' => {
                         // Type the suffix "needle" and confirm the search.
                         let mut t = time;
@@ -440,7 +451,7 @@ fn run_case(test: &str, expected: &[u8]) {
 
 #[test]
 fn desktop_preferences_open_and_save_on_a_private_seat() {
-    run_case("Session.check_preferences_window", b"ikT2Tee");
+    run_case("Session.check_preferences_window", b"ikT2TeelfT0e");
 }
 
 #[test]

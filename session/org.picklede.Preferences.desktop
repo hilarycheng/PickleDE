@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PickleDE Settings
+Comment=Choose layouts, themes, tray applets and startup applications
+Exec=picklede-preferences
+TryExec=picklede-preferences
+Icon=preferences-desktop
+Categories=Settings;DesktopSettings;
+Keywords=Theme;Autostart;Tray;Tabs;Layout;

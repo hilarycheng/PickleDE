@@ -401,7 +401,8 @@ The settings helper uses swaybg for local wallpaper files and switches images wi
 
 ### PickleDE Settings
 
-Click **Settings** in Waybar or press Super + Alt + Space. Right-click Settings for GNOME Control Center.
+Click **Settings** in Waybar, search for **PickleDE Settings** in Fuzzel or press Super + Alt + Space.
+Right-click Settings for GNOME Control Center.
 Use **Layout** to choose a default for empty workspaces. Press Apply or Ctrl + Enter to save.
 The session stores choices in `$XDG_CONFIG_HOME/picklede/desktop.json` (normally `~/.config/picklede/desktop.json`).
 These override the corresponding profile defaults. Existing TOML files remain intact.
@@ -423,7 +424,7 @@ Both lists start empty. Changes take effect at the next PickleDE login and never
 | Super + Ctrl + Shift + Space | Choose a theme |
 | Super + Shift + D | Choose workspace, output, region and placement lock before launching |
 | Super + C | Search and restore clipboard entries |
-| Super + comma | Open Settings |
+| Super + comma | Open GNOME Control Center |
 | Print or Shift + Print | Save a desktop or region screenshot under ~/Pictures/Screenshots |
 | Super + Shift + Escape | Lock, enable sharing, stop sharing or log out |
 | Super + Shift + P | Revoke sharing and disconnect active streams |

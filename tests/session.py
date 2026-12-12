@@ -233,9 +233,23 @@ class Session(unittest.TestCase):
         host = os.environ["PICKLEDE_TEST_HOST"]
         self.assertRegex(host, r"^wayland-[0-7]$")
         root = Path.home()
+        # Refuse any system application discovered outside the private XDG tree.
+        safe = root / "safe"
+        safe.mkdir()
+        gate = safe / "picklede"
+        gate.write_text('#!/bin/sh\nif [ "$1" = --ctl ] && [ "$2" = exec ]; then\n'
+                        '  [ "$#" = 3 ] && [ "$3" = picklede-preferences ] || exit 2\nfi\n'
+                        'exec "$HOME/usr/bin/picklede" "$@"\n')
+        gate.chmod(0o700)
+        (root / "xdg").mkdir()
+        (root / "cache").mkdir()
         env = dict(os.environ, WAYLAND_DISPLAY=host, PICKLEDE_PREVIEW_DIR=str(root),
-                   PATH=f"{ROOT / 'bin'}:/usr/bin:/bin", GDK_BACKEND="wayland", GSK_RENDERER="cairo",
+                   PATH=f"{safe}:{ROOT / 'bin'}:/usr/bin:/bin", GDK_BACKEND="wayland", GSK_RENDERER="cairo",
+                   XDG_DATA_DIRS=str(SHARE), XDG_DATA_HOME=str(root / "xdg"), XDG_CACHE_HOME=str(root / "cache"),
+                   GSETTINGS_SCHEMA_DIR="/usr/share/glib-2.0/schemas", LANG="C.UTF-8",
                    GTK_A11Y="none", GDK_DEBUG="no-portals", XDG_CURRENT_DESKTOP="PickleDE")
+        preferences.ROOT.mkdir(parents=True)
+        shutil.copy(SHARE / "fuzzel.ini", preferences.ROOT)
         bindings = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]
         panel = root / "bar.json"
         panel.write_text('{"layer":"top","height":30,"modules-left":["clock"]}')
@@ -243,7 +257,7 @@ class Session(unittest.TestCase):
         cfg = root / "window.toml"
         cfg.write_text('default_layout="tabbed"\nfocus_on_map=true\n[bindings]\n'
                        + "".join(f'"{key}"={json.dumps(bindings[key])}\n'
-                                 for key in ("Super+Alt+space", "Super+Ctrl+Shift+space"))
+                                 for key in ("Super+Alt+space", "Super+Ctrl+Shift+space", "Super+d"))
                        + f'[plugins]\nbar={json.dumps(command)}\n')
         server = sp.Popen([*WITH_DRIVER, "picklede", "--serve", "--nested", "--config", cfg],
                           env=env, stdout=sp.DEVNULL, stdin=sp.DEVNULL)
@@ -254,12 +268,6 @@ class Session(unittest.TestCase):
         def windows(end):
             data = sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=stream_timeout(end))
             return json.loads(data)["windows"]
-        os.write(0, b"i")
-        await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
-                    "Settings did not open", timeout=12)
-        os.write(0, b"k")
-        await_ready(lambda _: preferences.OPTIONS.is_file(), "Settings did not save")
-        self.assertEqual(preferences.read_options()["default_layout"], "tabbed")
         def has_color(y, color, end):
             data = sp.check_output(["picklede", "--ctl", "screenshot", "0", str(y), "1280", "1"],
                                    env=env, timeout=stream_timeout(end))
@@ -268,6 +276,12 @@ class Session(unittest.TestCase):
             loader.close()
             return bytes.fromhex(color) * 16 in loader.get_pixbuf().get_pixels()
         await_ready(lambda end: has_color(8, "122330", end), "Missing initial bar")
+        os.write(0, b"i")
+        await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
+                    "Settings did not open", timeout=12)
+        os.write(0, b"k")
+        await_ready(lambda _: preferences.OPTIONS.is_file(), "Settings did not save")
+        self.assertEqual(preferences.read_options()["default_layout"], "tabbed")
         os.write(0, b"T")
         await_ready(lambda end: has_color(360, "122330", end), "Theme menu did not open")
         os.write(0, b"2")
@@ -280,6 +294,19 @@ class Session(unittest.TestCase):
         await_ready(lambda end: not has_color(360, "121827", end), "Menu did not close")
         os.write(0, b"e")
         await_ready(lambda end: not windows(end), "Escape did not close Settings")
+        # Search for the session's Settings entry rather than relying on menu order.
+        os.write(0, b"l")
+        await_ready(lambda end: has_color(360, "121827", end), "Missing application launcher")
+        os.write(0, b"f")
+        await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
+                    "Settings did not open from Fuzzel", timeout=12)
+        os.write(0, b"T")
+        await_ready(lambda end: has_color(360, "121827", end), "Missing quick theme chooser")
+        os.write(0, b"0")
+        await_ready(lambda _: "theme" not in preferences.read_options(), "Profile colors not restored")
+        await_ready(lambda end: has_color(8, "122330", end), "Original bar color not restored")
+        os.write(0, b"e")
+        await_ready(lambda end: not windows(end), "Settings window still open")
 
     def test_desktop_startup_runs_selected_entries_once_per_login(self):
         runtime = Path.home() / "startup"

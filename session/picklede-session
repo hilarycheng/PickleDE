@@ -4,6 +4,7 @@ export XDG_CURRENT_DESKTOP=PickleDE XDG_SESSION_DESKTOP=PickleDE XDG_SESSION_TYP
 if [ "${1:-}" = --desktop ]; then
     : "${SWAYSOCK:?Start from the PickleDE session entry}"
     export PICKLEDE_SESSION=1
+    export XDG_DATA_DIRS="/usr/share/picklede:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
     config="${XDG_CONFIG_HOME:-$HOME/.config}/picklede/config.toml"
     if [ ! -f "$config" ]; then config=/usr/share/picklede/config.toml; fi
     stop_host() {

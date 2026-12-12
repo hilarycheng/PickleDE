@@ -90,6 +90,7 @@ chmod 700 "$live/welcome-shell" "$bin/picklede-terminal"
 export PICKLEDE_PREVIEW_DIR="$live"
 sed -i "s|^terminal=.*$|terminal=$bin/picklede-terminal -e|" "$config/fuzzel.ini"
 mkdir -p "$live/home/.local/share/applications"
+cp "$repo/session/org.picklede.Preferences.desktop" "$live/home/.local/share/applications/"
 cat > "$live/home/.local/share/applications/picklede-terminal.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application

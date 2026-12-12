@@ -168,6 +168,6 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Package the session, default configuration, and required desktop tools.
 - [x] Document installation, startup, default shortcuts, and the headless test command.
 - [ ] Run the headless suite from a clean environment.
-- [ ] Measure idle resource use and input responsiveness in a repeatable headless workload.
-- [ ] Bound queues, buffers, and caches that grow during that workload.
-- [ ] Record remaining hardware validation and integration limitations.
+- [x] Measure idle resource use and input responsiveness in a repeatable headless workload.
+- [x] Bound queues, buffers, and caches that grow during that workload.
+- [x] Record remaining hardware validation and integration limitations.

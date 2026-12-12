@@ -1,0 +1,60 @@
+# Headless validation
+
+All automated checks run without the operator's desktop, display manager, system bus, physical inputs or GPU output.
+Use `bash scripts/headless` from the repository root.
+Use `bash scripts/headless measure` to print measurements from the default debug build.
+The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
+
+## Workload and results
+
+The measurements below used CPU 2, nice 19, one build job and serial tests on Linux x86-64.
+They describe one run. Scheduling load, build profile and processor speed affect the results.
+
+| Workload | Observation |
+| --- | --- |
+| Standalone server with one idle socket and one 1280×720 output | RSS stayed at 15,124 KiB and the open descriptor count stayed at 16. |
+| Two seconds after a 180 ms startup allowance | The process accrued zero user and kernel ticks at 100 Hz. |
+| Simulated key press and release through the seat to a Wayland client | Median 98.1 µs, p95 126.7 µs and maximum 200.1 µs. |
+
+The idle test uses Linux process statistics. Zero measured ticks does not establish zero CPU use.
+The input test warms up with 32 pairs and times 256 pairs with a monotonic clock.
+It verifies both events after each client round trip and checks that window groups are released.
+The test runs the client and server in the same process over a private socket.
+It excludes physical device delays, screen refresh and application drawing.
+The idle server excludes desktop services, plugins, nested presentation and XWayland.
+
+## Capacity limits
+
+- The nested presenter reuses two SHM buffers. It defers another submission if both are busy.
+- A parent dispatch accepts at most 1,024 input events. Overflow closes the nested session to avoid stuck keys.
+- Pointer routing tracks up to 32 simultaneous buttons. Releasing a grab clears held state.
+- The native presenter uses two scanout buffers and waits for page flip confirmation.
+- IPC accepts 32 concurrent connections, 32 queued messages and four pending replies per connection.
+- A command occupies at most 8,192 bytes. A slow subscriber can reconnect for a fresh snapshot.
+- Clipboard history retains at most 32 entries, 4 MiB each and 16 MiB overall.
+- Configuration limits plugins to 16. Tracked application children are limited to 256.
+- Output count is bounded at four. These limits do not cap memory allocated by client applications.
+
+## What the tests establish
+
+The virtual seat test booted Linux 6.8.0-155-generic with vkms in a headless QEMU guest.
+A real DRM lease, page flip, guest evdev devices, Wayland input and CRTC teardown passed.
+The tests do not establish physical GPU behavior, external lease provisioning, hotplug, VT switching or real device compatibility.
+
+The private login test uses Sway's headless backend, Pixman and the packaged settings bridge.
+It calls the display service over an isolated bus and checks a change from one to two outputs.
+Waybar and Fuzzel render on a virtual output with hardware-dependent modules excluded.
+Service doubles cover radio, audio, notifications, authentication, suspend sequencing and missing services.
+Interactive authentication, actual suspend, physical power management and a login-manager installation require separate testing.
+A lock inside a nested window only protects PickleDE content.
+
+The stream test uses a private PipeWire daemon with no hardware providers, a portal frontend double and the wlr backend.
+A GStreamer receiver checks a 1280×720 raw frame. Revocation removes the stream node.
+The test uses a preselected output. Browser prompts and the live permission chooser remain unverified.
+The SHM-only backend supplies both format identifiers for [the xdpw 0.7.1 startup check](https://github.com/emersion/xdg-desktop-portal-wlr/blob/v0.7.1/src/screencast/screencast.c#L176-L193).
+It exposes no DMA-BUF allocator. Only the configured portal process sees screencopy.
+
+XWayland tests exercise a synthetic Steam launcher, transient dialog and game identifier.
+XKB may warn about unavailable multimedia key names. The child can report a closed connection during compositor shutdown.
+Actual Steam, GPU-accelerated games and detached launchers remain unverified.
+See [settings integration](settings.md) for GNOME panel coverage and limitations.

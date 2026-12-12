@@ -494,3 +494,44 @@ fn native_records_route_through_headless_wayland_clients() {
     first.destroy(&mut display, &mut state);
     second.destroy(&mut display, &mut state);
 }
+
+#[test]
+fn headless_workload_input_roundtrip() {
+    use std::time::Instant;
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut client = Window::new(&mut display, &mut state, false);
+    click(&mut state);
+    client.events(&mut display, &mut state);
+    let mut samples = Vec::with_capacity(256);
+    for i in 0..288 {
+        let start = Instant::now();
+        key_pair(&mut state, 30);
+        let events = client.events(&mut display, &mut state);
+        let elapsed = start.elapsed().as_nanos();
+        assert_eq!(
+            events,
+            [
+                InputEvent::Key(30, wl_keyboard::KeyState::Pressed),
+                InputEvent::Key(30, wl_keyboard::KeyState::Released),
+            ]
+        );
+        if i >= 32 {
+            samples.push(elapsed);
+        }
+        assert!(state.pressed_buttons.is_empty());
+        assert!(state.intercepted.is_empty());
+        assert_eq!(state.placement.groups.len(), 1);
+    }
+    samples.sort_unstable();
+    println!(
+        "headless input: {} pairs, median {:.1} us, p95 {:.1} us, maximum {:.1} us",
+        samples.len(),
+        samples[127] as f64 / 1000.,
+        samples[243] as f64 / 1000.,
+        samples[255] as f64 / 1000.
+    );
+    client.destroy(&mut display, &mut state);
+    assert!(state.placement.groups.is_empty());
+    assert!(state.windows.is_empty());
+}

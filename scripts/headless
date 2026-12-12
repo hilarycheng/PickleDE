@@ -25,8 +25,9 @@ EOF
 fi
 run_headless() {
     taskset -c "${PICKLEDE_CPU:-2}" nice -n 19 timeout --kill-after=5s 300s dbus-run-session --config-file=tests/session-bus.conf -- \
-        cargo test --locked --offline --jobs 1 "$@" -- --test-threads=1
+        cargo test --locked --offline --jobs 1 "$@" -- --test-threads=1 "${report[@]}"
 }
+report=()
 case "${1:-suite}" in
     suite)
         run_headless
@@ -37,6 +38,7 @@ case "${1:-suite}" in
     default) run_headless ;;
     x11) run_headless --test wayland private_xwayland ;;
     session) run_headless --test session ;;
+    measure) report=(--show-output); run_headless headless_workload ;;
     protocols) run_headless --bin picklede desktop_protocols ;;
     all) run_headless --all-features ;;
     *) exit 2 ;;

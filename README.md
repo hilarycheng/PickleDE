@@ -339,3 +339,8 @@ Only the guest loads vkms, creates test input devices and grants an isolated DRM
 A Wayland client checks an actual page flip, pointer motion and buttons, keyboard focus and key delivery.
 After server exit it checks the inactive CRTC and socket cleanup. The VM then powers off.
 The test uses no host input events. It does not establish physical driver compatibility.
+
+## Measurements and coverage
+
+Use `bash scripts/headless measure` for an isolated idle sample and Wayland input round trips.
+See [validation results](docs/validation.md) for tested conditions, service doubles, limits and remaining integration checks.

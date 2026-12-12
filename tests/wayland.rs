@@ -816,3 +816,60 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     kill_process(Pid::from_child(&parent.0), Signal::TERM).unwrap();
     assert!(parent.wait().success());
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn headless_workload_idle_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::start(Some(dir.path()));
+    let _client = server.connect(&dir.path().join("picklede-0"));
+    let root = format!("/proc/{}", server.0.id());
+    let sample = || {
+        let stat = fs::read_to_string(format!("{root}/stat")).unwrap();
+        let cpu: u64 = stat
+            .rsplit_once(") ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .skip(11)
+            .take(2)
+            .map(|s| s.parse::<u64>().unwrap())
+            .sum();
+        let status = fs::read_to_string(format!("{root}/status")).unwrap();
+        let rss = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        let fds = fs::read_dir(format!("{root}/fd")).unwrap().count();
+        (cpu, rss, fds)
+    };
+    thread::sleep(Duration::from_millis(180));
+    let a = sample();
+    let start = Instant::now();
+    thread::sleep(Duration::from_secs(2));
+    let b = sample();
+    let elapsed = start.elapsed().as_secs_f64();
+    let clock = Command::new("getconf").arg("CLK_TCK").output().unwrap();
+    let hz: f64 = std::str::from_utf8(&clock.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    println!(
+        "headless idle: {elapsed:.3} s, {} ticks at {hz} Hz, {:.2}% of one CPU, RSS {} to {} KiB, {} to {} file descriptors",
+        b.0 - a.0,
+        100. * (b.0 - a.0) as f64 / hz / elapsed,
+        a.1,
+        b.1,
+        a.2,
+        b.2
+    );
+    assert_eq!(a.2, b.2);
+    kill_process(Pid::from_child(&server.0), Signal::TERM).unwrap();
+    assert!(server.wait().success());
+}

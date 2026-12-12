@@ -45,6 +45,17 @@ struct Events {
     keyboard: Option<wl_keyboard::WlKeyboard>,
 }
 
+impl Events {
+    fn push(&mut self, event: Input) {
+        if self.input.len() == 1024 {
+            // Stop on an overflowing parent stream. Dropping releases could leave keys held.
+            self.closed = true;
+        } else {
+            self.input.push(event);
+        }
+    }
+}
+
 struct Buffer {
     file: File,
     buffer: wl_buffer::WlBuffer,
@@ -316,13 +327,13 @@ impl Dispatch<wl_seat::WlSeat, ()> for Events {
             s.keyboard.get_or_insert_with(|| seat.get_keyboard(q, ()));
         } else if let Some(k) = s.keyboard.take() {
             k.release();
-            s.input.push(Input::Leave)
+            s.push(Input::Leave)
         }
         if caps.contains(wl_seat::Capability::Pointer) {
             s.pointer.get_or_insert_with(|| seat.get_pointer(q, ()));
         } else if let Some(p) = s.pointer.take() {
             p.release();
-            s.input.push(Input::Leave)
+            s.push(Input::Leave)
         }
     }
 }
@@ -341,7 +352,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Events {
                 state: WEnum::Value(k),
                 time,
                 ..
-            } if key <= 767 => s.input.push(Input::Key(
+            } if key <= 767 => s.push(Input::Key(
                 key,
                 if k == wl_keyboard::KeyState::Pressed {
                     KeyState::Pressed
@@ -350,7 +361,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Events {
                 },
                 time,
             )),
-            wl_keyboard::Event::Leave { .. } => s.input.push(Input::Leave),
+            wl_keyboard::Event::Leave { .. } => s.push(Input::Leave),
             _ => (),
         }
     }
@@ -376,19 +387,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Events {
                 s.cursor.attach(Some(&s.arrow), 0, 0);
                 s.cursor.damage(0, 0, 16, 22);
                 s.cursor.commit();
-                s.input.push(Input::Motion(surface_x, surface_y, 0))
+                s.push(Input::Motion(surface_x, surface_y, 0))
             }
             Event::Motion {
                 surface_x,
                 surface_y,
                 time,
-            } => s.input.push(Input::Motion(surface_x, surface_y, time)),
+            } => s.push(Input::Motion(surface_x, surface_y, time)),
             Event::Button {
                 button,
                 state: WEnum::Value(b),
                 time,
                 ..
-            } => s.input.push(Input::Button(
+            } => s.push(Input::Button(
                 button,
                 if b == wl_pointer::ButtonState::Pressed {
                     ButtonState::Pressed
@@ -401,7 +412,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Events {
                 axis: WEnum::Value(axis),
                 value,
                 time,
-            } => s.input.push(Input::Scroll(
+            } => s.push(Input::Scroll(
                 if axis == wl_pointer::Axis::VerticalScroll {
                     Axis::Vertical
                 } else {

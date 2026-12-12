@@ -28,6 +28,11 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
+#[path = "../src/seat_timeout.rs"]
+mod seat_timeout;
+
+const ROUNDTRIP_TIMEOUT: Duration = Duration::from_secs(8);
+
 struct PrivateSeat;
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for PrivateSeat {
     fn event(
@@ -139,7 +144,11 @@ fn run_case(test: &str, expected: &[u8]) {
         smithay::reexports::rustix::process::Pid::from_child(&host.0)
     );
     let conn = Connection::from_socket(stream).unwrap();
-    let (globals, mut queue) = registry_queue_init::<PrivateSeat>(&conn).unwrap();
+    let (globals, mut queue) =
+        seat_timeout::request(&conn, "private registry", ROUNDTRIP_TIMEOUT, || {
+            registry_queue_init::<PrivateSeat>(&conn)
+        })
+        .unwrap();
     let q = queue.handle();
     let seat: WlSeat = globals.bind(&q, 1..=1, ()).unwrap();
     let keyboards: ZwpVirtualKeyboardManagerV1 = globals.bind(&q, 1..=1, ()).unwrap();
@@ -162,7 +171,10 @@ fn run_case(test: &str, expected: &[u8]) {
     keymap.write_all(text.as_bytes()).unwrap();
     keymap.write_all(&[0]).unwrap();
     keyboard.keymap(1, keymap.as_fd(), text.len() as u32 + 1);
-    queue.roundtrip(&mut PrivateSeat).unwrap();
+    seat_timeout::request(&conn, "virtual keymap", ROUNDTRIP_TIMEOUT, || {
+        queue.roundtrip(&mut PrivateSeat)
+    })
+    .unwrap();
 
     // The test sends a single action only after observing the corresponding surface.
     let (mut control, child) = UnixStream::pair().unwrap();
@@ -318,7 +330,16 @@ fn run_case(test: &str, expected: &[u8]) {
                     }
                     _ => panic!("unexpected private input request"),
                 }
-                queue.roundtrip(&mut PrivateSeat).unwrap();
+                seat_timeout::request(&conn, "virtual input", ROUNDTRIP_TIMEOUT, || {
+                    queue.roundtrip(&mut PrivateSeat)
+                })
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "{error}, actions {actions:?}, previous input {input_times:?}\n{}\n{}",
+                        fs::read_to_string(&report).unwrap_or_default(),
+                        fs::read_to_string(&log).unwrap_or_default()
+                    )
+                });
                 input_times.push((byte[0] as char, sent, start.elapsed() - sent));
             }
             Ok(0) => (),

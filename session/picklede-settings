@@ -212,8 +212,19 @@ def restore_outputs():
 
 class Displays(dbus.service.Object):
     def __init__(self, bus):
-        name = dbus.service.BusName(MUTTER, bus, do_not_queue=True)
-        super().__init__(name, "/org/gnome/Mutter/DisplayConfig")
+        # BusName uses the library's default timeout even after a successful handshake.
+        try:
+            owner = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                      "org.freedesktop.DBus", "RequestName", "su",
+                                      (MUTTER, dbus.bus.NAME_FLAG_DO_NOT_QUEUE), timeout=2)
+            if owner not in (dbus.bus.REQUEST_NAME_REPLY_PRIMARY_OWNER,
+                             dbus.bus.REQUEST_NAME_REPLY_ALREADY_OWNER):
+                raise dbus.exceptions.NameExistsException(MUTTER)
+            super().__init__(bus, "/org/gnome/Mutter/DisplayConfig")
+        except dbus.DBusException:
+            # Close the private connection so a late reply cannot leave the name reserved.
+            bus.close()
+            raise
         self.serial = 0
         self.heads = []
 
@@ -541,9 +552,11 @@ def main():
             try:
                 displays = Displays(display_bus())
             except (dbus.exceptions.NameExistsException, *ERRORS) as error:
-                warn(error)
+                warn(f"DisplayConfig: {error}")
         watch(displays, power)
     finally:
+        if displays:
+            displays.connection.close()
         if settings.wallpaper:
             settings.wallpaper.terminate()
 

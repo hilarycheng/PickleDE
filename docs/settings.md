@@ -34,6 +34,7 @@ The helper retains the inhibitor if confirmation arrives late.
 GSettings persists preferences in the user session. Supported changes apply after a short debounce.
 The bridge requests the DisplayConfig bus name after activation setup and the initial sleep inhibitor request finish.
 It waits up to two seconds for a private session bus connection before starting the power watch.
+The name request has its own two-second deadline. A failed request closes the private connection without joining a name queue.
 A late connection cannot publish DisplayConfig. The single background connection attempt ends when the bus responds or the bridge exits.
 Wallpaper URI conversion and socket monitoring use local files without starting a remote filesystem service.
 The bridge allows two seconds for the asynchronous logind connection and two seconds for the Inhibit request.

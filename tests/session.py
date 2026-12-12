@@ -2065,6 +2065,30 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         self.assertEqual(values["shortcuts"], {"Ctrl+Alt+t":"alacritty"})
         self.assertEqual(values["variant"], "intl")
 
+    def test_display_name_timeout_closes_the_private_connection(self):
+        bus = Mock()
+        bus.call_blocking.side_effect = settings.dbus.DBusException(
+            "No reply", name="org.freedesktop.DBus.Error.NoReply")
+        with self.assertRaisesRegex(settings.dbus.DBusException, "No reply"):
+            settings.Displays(bus)
+        bus.call_blocking.assert_called_once_with(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "RequestName", "su", (settings.MUTTER, settings.dbus.bus.NAME_FLAG_DO_NOT_QUEUE), timeout=2)
+        bus.close.assert_called_once_with()
+
+    def test_display_name_conflict_keeps_the_existing_service(self):
+        bus = settings.dbus.SessionBus(private=True)
+        self.addCleanup(bus.close)
+        first = settings.Displays(bus)
+        second = settings.dbus.SessionBus(private=True)
+        with self.assertRaises(settings.dbus.exceptions.NameExistsException):
+            settings.Displays(second)
+        self.assertFalse(second.get_is_connected())
+        owner = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                  "org.freedesktop.DBus", "GetNameOwner", "s",
+                                  (settings.MUTTER,), timeout=2)
+        self.assertEqual(owner, first.connection.get_unique_name())
+
     def test_silent_session_bus_does_not_block_power_updates(self):
         runtime = Path.home() / "silent-display"
         runtime.mkdir(mode=0o700)

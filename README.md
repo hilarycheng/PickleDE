@@ -56,7 +56,8 @@ Install slurp to test cross-output selection and Escape cancellation on an isola
 Install GdkPixbuf introspection data for the interactive two-output checks (`gir1.2-gdkpixbuf-2.0` on Ubuntu).
 With Waybar and Fuzzel installed, the suite checks pixels on a private virtual desktop.
 Install GTK 4 introspection data to exercise PickleDE Settings, application selection and palette changes.
-Weston Terminal, gedit, swaybg, Waybar and Fuzzel enable the private 1080p preview checks.
+Weston Terminal, gedit, Waybar and Fuzzel enable the private 1080p preview checks.
+Use swaybg for the separate GNOME wallpaper and layer tests.
 Run `bash scripts/headless interactive preview_script` to check the launcher and type into its disposable shell.
 With grim installed, the check waits for a resized preview frame before clicking the scaled tabs.
 Run `bash scripts/headless interactive desktop_preferences` to check the panel, launcher and GTK controls.
@@ -454,18 +455,31 @@ These override the corresponding profile defaults. Existing TOML files remain in
 When reload rejects an edit, Settings restores the previous preferences file.
 Reopen a stale Settings window after changing preferences elsewhere, including the quick theme chooser.
 Malformed preferences leave the running configuration intact. A fresh login can still start with the profile defaults.
-**Themes** shows 24 built-in palettes. Search by name or filter by light and dark backgrounds.
+**Themes** offers 28 built-in palettes. Search by name or filter by light, dark or custom colors.
+Start with Cinder for warm charcoal and amber, or Paper for a light background.
+Select **Customize** to edit background, text, accent and selection colors. Save up to 32 custom palettes.
 Select **Profile default** to restore the profile colors.
 Selecting a sample previews it in Settings. Apply updates the desktop. Close discards any unsaved preview.
 Super + Ctrl + Shift + Space opens the quick chooser. Confirm a theme with Return or cancel with Escape.
 Changing the theme updates tab labels and restarts the packaged Waybar and Mako when their commands change.
 New Fuzzel menus use the chosen palette. The helper writes generated files under `picklede/generated/` in the config directory.
-The picker preserves your original Fuzzel configuration, system GTK settings, wallpaper and other application themes.
+The picker preserves your original Fuzzel configuration. GTK and wallpaper follow a palette only when configured to do so.
+
+**Wallpaper** offers the GNOME background at login, Nightfall, Daybreak and a solid theme color.
+**Follow desktop** chooses Nightfall for dark palettes and Daybreak for light ones.
+The compositor shares one built-in texture across outputs. A solid background needs no wallpaper texture or helper.
+**GTK & GNOME** controls the account's color scheme, supported themes, fonts, text scale, cursor and animations.
+See [application appearance](docs/settings.md#application-appearance) before changing shared settings.
 
 **Panel** shows switches for the clock, tray, network, Bluetooth and audio indicators in the supplied Waybar profile.
+Adjust height, font size, icons, spacing, corners and borders. The live sample shows the effective height.
+The panel can follow the desktop palette or use a different one.
+Enable **Desktop shortcuts** for a bottom row of color or GTK icons behind the windows.
+The same Waybar process draws both rows. The shortcut row reserves no window space.
 The preview omits hardware controls. Profiles with custom panel commands or configuration paths keep their own controls.
 Changes restart Waybar using a generated copy. The original file and the Settings button remain available.
 **Applets** offers NetworkManager, Blueman, pasystray and udiskie. Install each desired applet separately.
+**Add applet** selects up to 32 other installed tray applications. **Remove** drops one from the next login.
 Keep the system tray visible for these icons. Hide duplicate Waybar indicators in **Panel**.
 **Startup apps** lists installed desktop applications. Search by name and tick up to 64 entries.
 Both lists start empty. Changes take effect at the next PickleDE login and never start programs on reload.

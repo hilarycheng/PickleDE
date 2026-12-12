@@ -182,12 +182,25 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Configure the default layout and tab height without regrouping occupied workspaces.
 - [x] Open PickleDE Settings from Waybar, Fuzzel and the keyboard.
 - [x] Select Waybar indicators, optional tray applets and installed startup applications separately.
-- [x] Choose among ten palettes and restore the desktop profile from the quick chooser.
+- [x] Choose among 28 palettes and restore the desktop profile from the quick chooser.
 - [x] Preserve settings across failed reloads and reject stale edits.
 - [x] Exercise the 1080p launcher, terminal input, tab selection and cleanup on a private software seat.
 - [x] Verify scaled tab clicks after moving and resizing the preview, with an optional fullscreen mode.
 - [x] Preserve terminal keyboard focus when clicking passive panels and restore it after an interactive panel closes.
-- [x] Preview all ten palettes in Settings before applying them to the desktop.
+- [x] Preview built-in and custom palettes in Settings before applying them to the desktop.
 - [x] Expose hidden tray controls and missing applet packages from the Applets page.
 - [x] Check delayed tray registration and bound the wait when the panel is unavailable.
 - [x] Match display controls and automatic half-screen placement to the current virtual output.
+
+## Desktop appearance and resource use
+
+- [x] Edit custom palettes and stage GTK and GNOME changes until the compositor accepts the settings.
+- [x] Share one built-in wallpaper texture across outputs and offer a solid color without a texture.
+- [x] Tune Waybar height, fonts, icons, palette, spacing, borders and corners with a live preview.
+- [x] Offer optional desktop shortcuts in the existing Waybar process and test all five preview actions.
+- [x] Add and remove installed tray applications and avoid duplicate login launches.
+- [x] Defer startup application discovery, palette widgets and GTK theme discovery until requested.
+- [x] Offer a Wayland-only next login while preserving the current X11 display.
+- [x] Measure private 1080p startup, idle PSS, workspace switches and screenshot peaks.
+- [x] Reuse unchanged pixels in the compositor and track stale rows in both nested buffers.
+- [x] Stream screenshot scanlines and copy authorized screencast regions directly into shared memory.

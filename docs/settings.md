@@ -21,7 +21,7 @@ A timeout warning on stderr identifies the affected bus.
 | Displays | The settings helper owns org.gnome.Mutter.DisplayConfig on the dedicated session bus. | One to four virtual outputs share the compositor's startup size and follow connector order. |
 | Keyboard | GSettings input sources, key repeat and custom media-key bindings feed the XKB seat. | The selected XKB source takes priority. Configure an IME plugin for other methods. |
 | Mouse and touchpad | The session sends speed, natural scrolling, handedness, tapping and event settings to Sway. | Requires the dedicated seat provider. |
-| Appearance | GTK apps read desktop preferences. The profile follows the color scheme for tabs and stacks. | Local wallpaper files use swaybg. Preview 24 palettes in Settings before applying them to tabs, Waybar, Fuzzel and standard Mako notifications. |
+| Appearance | GTK apps read desktop preferences. The profile follows the color scheme for tabs and stacks. | Preview 28 built-in palettes and personal colors. Local GNOME wallpaper files use swaybg. |
 | Networking and Wi-Fi | NetworkManager exposes connection state and settings. The GNOME rfkill helper supports radio controls. | Mobile data also requires ModemManager. |
 | Bluetooth | BlueZ supplies adapters, pairing and device status. | Radio controls depend on the rfkill helper. |
 | Sound | The panel and bar use PulseAudio compatibility. Media keys use wpctl. | Requires PipeWire, pipewire-pulse and WirePlumber. |
@@ -71,6 +71,31 @@ Mako handles notifications independently of GNOME per-application filters.
 The test suite checks service doubles, private D-Bus serialization and in-memory settings changes.
 It does not run an interactive GNOME session or make changes to real devices.
 
+## Application appearance
+
+Open **PickleDE Settings → GTK & GNOME**. Available controls follow the installed GNOME interface schema.
+Apply writes only explicit changes to the account's GNOME settings. Other sessions using that account can see them.
+The private preview uses a temporary settings backend and discards its changes on exit.
+
+| Control | Behavior |
+| --- | --- |
+| Color scheme | Choose Default, Light, Dark or Follow desktop. Following the palette also works from the quick chooser. |
+| GTK theme and accent | Select a local GTK theme. The GNOME accent control appears when available. App support varies. |
+| Icons and cursor | Choose installed themes and adjust cursor size. A compositor can supply its own pointer. |
+| Fonts and text scale | Choose interface, document and monospace fonts. Text scale ranges from 0.5 to 3.0. |
+| Animations | Change the GNOME animation preference for applications that honor it. |
+| Restore defaults | Stage schema defaults for writable controls on this page. Click Apply to confirm. |
+
+Palette previews stay inside Settings until Apply. A failed compositor reload discards staged GTK changes.
+Some apps need a restart. PickleDE does not install themes or write global GTK CSS.
+The theme editor accepts six-digit RGB values. Use a unique name of up to 40 characters.
+Switching themes saves generated assets under the PickleDE config directory.
+Two alternating directories keep the previous panel files available if a reload fails.
+
+The preview starts with **Wallpaper → Follow desktop**. A normal login keeps the GNOME wallpaper by default.
+Choose **Solid theme color** for the lowest memory use. Switch back to **Use GNOME wallpaper** to display a local image.
+The built-in scenes use a centered crop on each output. Locking or blanking suppresses the desktop background.
+
 ## Login services and applets
 
 The [login profile](../session/config.toml) starts XWayland, Waybar, Mako, the authentication agent, the settings bridge, gsd-rfkill and the screencast backend.
@@ -88,6 +113,10 @@ The profile's `xwayland` field still requires a session restart when changed dir
 Waybar hosts StatusNotifierItem icons. GNOME Shell extensions require GNOME Shell.
 Use **Panel** to hide a duplicate indicator. Leave **System tray** enabled for applet icons.
 Use **Applets** to select optional programs for the next login.
+Use **Add applet** to search installed applications. Choose one that supplies a StatusNotifierItem.
+The launcher cannot add a tray icon to an application lacking tray support.
+Choose **Remove** to drop an entry, including an unavailable application. This leaves the installed program intact.
+The selection uses desktop file IDs. Login skips missing and hidden entries.
 
 | Applet | Ubuntu package | Login command |
 | --- | --- | --- |
@@ -99,7 +128,9 @@ Use **Applets** to select optional programs for the next login.
 Missing programs show the Ubuntu package name. A previously selected missing applet can still be disabled.
 If the tray is hidden, choose **Show tray** in **Applets** and press **Apply** to display icons.
 **Startup apps** lists desktop entries visible to PickleDE. Search by application name or desktop file ID.
-The two lists start empty. Disabling an entry prevents its next launch and leaves running processes alone.
+The lists start empty. An empty configuration skips the startup helper.
+An application selected in both lists starts once. Remove it from both lists to prevent startup.
+Editing the lists leaves running processes alone.
 When Waybar starts, the login helper waits up to three seconds for the tray watcher before launching selected applets.
 Hiding the tray skips that wait. The desktop remains usable while the helper waits.
 The 1080p preview uses a temporary home and skips both lists. Its Waybar excludes the three hardware indicators.

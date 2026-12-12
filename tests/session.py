@@ -310,7 +310,7 @@ class Session(unittest.TestCase):
             changed = active.with_name(f"appearance-{updated['appearance_slot']}")
             self.assertIn("#122720", (changed / "panel.css").read_text())
             generated = json.loads((changed / "waybar.json").read_text())
-            self.assertEqual(generated["height"], 46)
+            self.assertEqual(generated["height"], 57)
             self.assertNotIn("Settings", generated["custom/settings"]["format"])
             preferences.apply_options(updated, {"panel": preferences.PANEL_DEFAULTS})
             self.assertEqual(preferences.read_options(), {})
@@ -566,11 +566,29 @@ class Session(unittest.TestCase):
             live = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
             self.assertEqual(live["theme"], actual.get("theme"))
             await_ready(lambda end: has_color(8, base, end), f"Bar did not update after {action}")
-        os.write(0, b"w")
-        await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
-                    "Waybar click did not launch Settings", timeout=12)
-        os.write(0, b"e")
-        await_ready(lambda end: not windows(end), "Waybar-launched Settings did not close")
+        for action, height in (("panel", 46), ("panel-edit", 60), ("panel-reset", 30)):
+            sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", action],
+                   env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
+            actual = preferences.read_options()
+            live = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
+            self.assertIsNone(live["theme"])
+            self.assertEqual(live["panel"], preferences.PANEL_DEFAULTS | actual.get("panel", {}))
+            self.assertEqual(json.loads(panel.read_text()), original)
+            if action == "panel-reset":
+                self.assertEqual(actual, expected)
+                await_ready(lambda end: clock_matches(True, end), "Reset did not restore the clock")
+            else:
+                self.assertEqual(actual["panel"]["height"], height)
+                self.assertEqual(live["hidden_modules"], ["clock"])
+                await_ready(lambda end: has_color(0, "91432b", end), "Missing Waybar border")
+                await_ready(lambda end: has_color(height - 7, "f6f2e9", end), "Wrong panel style")
+            os.write(0, b"w")
+            await_ready(lambda end: any(w["title"] == "PickleDE Settings" and w["rect"]
+                                        and w["rect"][1] == height + 28 for w in windows(end)),
+                        f"Missing Settings window or wrong work area after {action}", timeout=12)
+            os.write(0, b"e")
+            await_ready(lambda end: not windows(end), "Waybar-launched Settings did not close")
+        self.assertFalse((root / "unexpected-launch").exists())
 
     @unittest.skipUnless(shutil.which("waybar") and shutil.which("dbus-send"), "Tray tools unavailable")
     def test_login_applet_registers_after_delayed_waybar(self):

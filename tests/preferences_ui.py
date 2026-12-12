@@ -46,6 +46,48 @@ def exercise():
         def click(label):
             next(b for b in widgets(win, Gtk.Button) if b.get_label() == label).emit("clicked")
 
+        if action in ("panel", "panel-edit", "panel-reset"):
+            panel = page("Panel")
+            fields = {w.get_name()[6:]: w for w in widgets(panel, Gtk.Widget) if w.get_name().startswith("panel-")}
+            assert fields.keys() == app["PANEL_DEFAULTS"].keys(), fields.keys()
+            before = app["preferences_bytes"]()
+            if action == "panel":
+                assert fields["height"].get_value_as_int() == 30
+                assert not fields["launcher_icon"].get_sensitive()
+                for key, value in (("height", 46), ("font_size", 16), ("icon_size", 20),
+                                   ("tray_spacing", 11), ("radius", 12), ("border_width", 2)):
+                    fields[key].set_value(value)
+                for key, value in (("icons", "both"), ("launcher_icon", "diamond"), ("border", "solid")):
+                    fields[key].set_selected(list(app["PANEL_CHOICES"][key]).index(value))
+                themes = fields["theme"].get_model()
+                fields["theme"].set_selected(next(i for i in range(themes.get_n_items())
+                                                  if themes.get_string(i) == "Paper"))
+                assert fields["launcher_icon"].get_sensitive()
+                assert any("Paper  ·  46 px" == l.get_text() for l in widgets(panel, Gtk.Label))
+                next(w for w in widgets(panel, Gtk.Switch)).set_active(False)
+            else:
+                assert fields["theme"].get_selected_item().get_string() == "Paper"
+                if action == "panel-edit":
+                    assert fields["height"].get_value_as_int() == 46
+                    fields["height"].set_value(20)
+                    fields["icon_size"].set_value(36)
+                    fields["icons"].set_selected(2)
+                    fields["border"].set_selected(4)
+                    assert any("57 px to fit" in l.get_text() for l in widgets(panel, Gtk.Label))
+                    fields["height"].set_value(60)
+                else:
+                    assert fields["height"].get_value_as_int() == 60
+                    click("Reset appearance")
+                    assert fields["height"].get_value_as_int() == 30
+                    clock = next(widgets(panel, Gtk.Switch))
+                    assert not clock.get_active()
+                    clock.set_active(True)
+            assert app["preferences_bytes"]() == before
+            click("Apply")
+            assert any(label.get_text() == "Applied to this preview." for label in widgets(win, Gtk.Label))
+            completed.append(True)
+            return False
+
         if action == "gtk":
             wallpaper = page("Wallpaper")
             follow = next(c for c in widgets(wallpaper, Gtk.CheckButton) if c.get_label() == "Follow desktop")

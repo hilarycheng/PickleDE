@@ -463,7 +463,7 @@ fn run_case(test: &str, expected: &[u8]) {
 
 #[test]
 fn desktop_preferences_open_and_save_on_a_private_seat() {
-    run_case("Session.check_preferences_window", b"ikT2TeelfT0ewe");
+    run_case("Session.check_preferences_window", b"ikT2TeelfT0ewewewe");
 }
 
 #[test]

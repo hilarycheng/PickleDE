@@ -118,15 +118,57 @@ def status():
 
 
 def doctor(panel):
-    import dbus
-    from gi.repository import Gio
-    inventory = {}
-    for kind, connect in [("session", dbus.SessionBus), ("system", dbus.SystemBus)]:
+    from gi.repository import Gio, GLib
+    buses = {"session": Gio.BusType.SESSION, "system": Gio.BusType.SYSTEM}
+    methods = ("ListNames", "ListActivatableNames")
+    inventory = {kind: set() for kind in buses}
+    pending = {(kind, method) for kind in buses for method in methods}
+    loop = GLib.MainLoop()
+    cancel = Gio.Cancellable()
+
+    def finish(key):
+        pending.discard(key)
+        if not pending:
+            loop.quit()
+
+    def listed(bus, result, key):
         try:
-            bus = connect()
-            inventory[kind] = set(bus.list_names()) | set(bus.list_activatable_names())
-        except dbus.DBusException:
-            inventory[kind] = set()
+            reply = bus.call_finish(result)
+            if not cancel.is_cancelled():
+                inventory[key[0]].update(reply[0])
+        except GLib.Error:
+            pass
+        finish(key)
+
+    def connected(_, result, kind):
+        try:
+            bus = Gio.bus_get_finish(result)
+        except GLib.Error:
+            for method in methods:
+                finish((kind, method))
+            return
+        bus.set_exit_on_close(False)
+        for method in methods:
+            bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                     method, None, GLib.VariantType.new("(as)"), Gio.DBusCallFlags.NO_AUTO_START,
+                     2000, cancel, listed, (kind, method))
+
+    def expired():
+        for kind in sorted({kind for kind, _ in pending}):
+            print(f"picklede-tools: {kind} bus check timed out", file=sys.stderr)
+        cancel.cancel()
+        loop.quit()
+        return False
+
+    # Include both handshakes in one deadline. Keep replies from the healthy bus.
+    timer = GLib.timeout_add(2000, expired)
+    try:
+        for kind, bus_type in buses.items():
+            Gio.bus_get(bus_type, cancel, connected, kind)
+        loop.run()
+    finally:
+        if not cancel.is_cancelled():
+            GLib.source_remove(timer)
     schemas = Gio.SettingsSchemaSource.get_default()
     panels = json.loads(theme("panels.json").read_text())
     if panel and panel not in panels:

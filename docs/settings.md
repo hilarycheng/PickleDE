@@ -10,6 +10,9 @@ Use `picklede-tools doctor system users` to check one entry.
 The package builder reads the same provider list. Core packages are required. Additional services are recommended.
 The Ubuntu panel requires GNOME Shell and its dock in a GNOME session. Those packages are suggestions only.
 An activatable bus name counts as available. This check cannot verify credentials, hardware or service health.
+Both bus connections and their name queries share a two-second deadline.
+If one bus stalls, the report keeps the other bus's replies and lists unconfirmed names as missing.
+A timeout warning on stderr identifies the affected bus.
 
 | Panel | Implementation | Limits |
 | --- | --- | --- |

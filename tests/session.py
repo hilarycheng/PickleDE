@@ -1948,6 +1948,41 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         self.assertEqual(list(settings.pointer_commands(None, {"left-handed": "mouse"})),
                          ["input type:touchpad left_handed disabled"])
 
+    def test_doctor_reports_the_healthy_bus_during_a_stalled_handshake(self):
+        runtime = Path.home() / "doctor"
+        panels = runtime / "picklede"
+        panels.mkdir(parents=True)
+        names = {"system": "org.picklede.MockSystem", "session": "org.picklede.MockSession"}
+        (panels / "panels.json").write_text(json.dumps({"demo": {
+            "system": [names["system"]], "session": [names["session"]], "providers": []}}))
+        bus = settings.dbus.SessionBus()
+        owners = [settings.dbus.service.BusName(name, bus, do_not_queue=True) for name in names.values()]
+        self.addCleanup(owners.clear)
+        self.assertTrue(all(has_owner(bus, name) for name in names.values()))
+        for stalled in names:
+            with self.subTest(stalled=stalled), socket.socket(socket.AF_UNIX) as silent:
+                endpoint = runtime / stalled
+                silent.bind(str(endpoint))
+                silent.listen()
+                silent.settimeout(2)
+                env = dict(os.environ, XDG_CONFIG_HOME=str(runtime),
+                           DBUS_SYSTEM_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"])
+                env[f"DBUS_{stalled.upper()}_BUS_ADDRESS"] = "unix:path=" + str(endpoint)
+                proc = sp.Popen([ROOT / "bin/picklede-tools", "doctor", "demo"], env=env,
+                                stdout=sp.PIPE, stderr=sp.PIPE)
+                try:
+                    with silent.accept()[0] as peer:
+                        peer.settimeout(2)
+                        self.assertTrue(peer.recv(128))
+                        output, errors = proc.communicate(timeout=4)
+                    self.assertEqual(proc.returncode, 0, errors)
+                    self.assertEqual(json.loads(output)["missing"], [names[stalled]])
+                    self.assertEqual(errors.decode().strip(), f"picklede-tools: {stalled} bus check timed out")
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.communicate(timeout=2)
+
     def test_gsettings_changes_and_missing_helpers(self):
         with patch.object(tools,"theme",return_value=SHARE / "panels.json"), patch("builtins.print") as output:
             tools.main("doctor","network")

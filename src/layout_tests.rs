@@ -615,6 +615,47 @@ fn clipboard_drag_and_input_method_use_wayland_clients() {
 }
 
 #[test]
+fn four_pending_output_frames_do_not_consume_the_image_budget() {
+    use std::{os::unix::fs::FileExt, sync::atomic::Ordering};
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(4, false).unwrap();
+    let (server, client) = UnixStream::pair().unwrap();
+    let data = Arc::new(ClientState::default());
+    data.portal.store(true, Ordering::Release);
+    display.handle().insert_client(server, data).unwrap();
+    let mut portal = XdgClient::new(Connection::from_socket(client).unwrap());
+    portal.discover_globals();
+    for _ in 0..2 {
+        roundtrip(&mut portal, &mut display, &mut state);
+    }
+    state.command("share start").unwrap();
+    let frames: Vec<_> = (1..=4).map(|i| portal.frame_for_output(i)).collect();
+    roundtrip(&mut portal, &mut display, &mut state);
+    for frame in &frames {
+        let file = portal.copy_frame(frame);
+        roundtrip(&mut portal, &mut display, &mut state);
+        assert_eq!(portal.frame_status().0, Some(true));
+        let mut pixels = [0; 12];
+        file.read_exact_at(&mut pixels, 0).unwrap();
+        assert_eq!(pixels.as_slice(), 0xff000000u32.to_ne_bytes().repeat(3));
+    }
+    let screenshot = "screenshot 0 0 1 1";
+    let images: Vec<_> = (0..4)
+        .map(|_| state.screenshot(screenshot).unwrap())
+        .collect();
+    assert_eq!(
+        state.screenshot(screenshot).err().as_deref(),
+        Some("capture busy")
+    );
+    drop(images);
+    assert!(state.screenshot(screenshot).is_ok());
+    for frame in frames {
+        frame.destroy();
+    }
+}
+
+#[test]
 fn desktop_protocols_enforce_lock_and_per_frame_permission() {
     use std::{os::unix::fs::FileExt, sync::atomic::Ordering};
     let mut display = Display::<ServerState>::new().unwrap();
@@ -659,8 +700,11 @@ fn desktop_protocols_enforce_lock_and_per_frame_permission() {
     }
     let stale = portal.frame();
     roundtrip(&mut portal, &mut display, &mut state);
+    // Keep the old permission alive across revocation and a new sharing session.
+    let old_image = state.screenshot("screenshot 0 0 1 1").unwrap();
     state.command("share stop").unwrap();
     state.command("share start").unwrap();
+    assert!(old_image.png(Vec::new()).is_err());
     let file = portal.copy_frame(&stale);
     roundtrip(&mut portal, &mut display, &mut state);
     assert_eq!(portal.frame_status().0, Some(false));

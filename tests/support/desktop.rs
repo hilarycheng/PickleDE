@@ -101,12 +101,17 @@ impl XdgClient {
         (d.locked, d.size)
     }
     pub fn frame(&mut self) -> frame::ZwlrScreencopyFrameV1 {
+        self.frame_for_output(1)
+    }
+    pub fn frame_for_output(&mut self, index: usize) -> frame::ZwlrScreencopyFrameV1 {
         let d = &mut self.state.desktop;
         d.status = None;
         d.frame_size = None;
+        let name = format!("HEADLESS-{index}");
+        let (output, _) = d.output_names.iter().find(|(_, n)| n == &name).unwrap();
         d.capture.as_ref().unwrap().capture_output_region(
             0,
-            d.output.as_ref().unwrap(),
+            output,
             1277,
             719,
             6,

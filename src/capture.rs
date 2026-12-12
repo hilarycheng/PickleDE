@@ -19,7 +19,7 @@ use smithay::{
 use std::{
     io::Write,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -129,6 +129,7 @@ impl ServerState {
         {
             return Err("capture outside desktop".into());
         }
+        // Only the active session and allocated images hold strong references.
         if Arc::strong_count(&self.access.epoch) > 4 {
             return Err("capture busy".into());
         }
@@ -166,7 +167,7 @@ impl ServerState {
 pub struct Request {
     area: Option<Rect>,
     used: AtomicBool,
-    valid: Arc<AtomicBool>,
+    epoch: Weak<AtomicBool>,
 }
 impl GlobalDispatch<Manager, ()> for ServerState {
     fn bind(
@@ -240,7 +241,7 @@ impl Dispatch<Manager, ()> for ServerState {
             Request {
                 area,
                 used: AtomicBool::new(false),
-                valid: state.access.epoch.clone(),
+                epoch: Arc::downgrade(&state.access.epoch),
             },
         );
         let Some(rect) = area else {
@@ -285,7 +286,7 @@ impl Dispatch<Frame, Request> for ServerState {
             frame.post_error(frame::Error::AlreadyUsed, "frame already copied");
             return;
         }
-        if !data.valid.load(Ordering::Acquire)
+        if !data.epoch.ptr_eq(&Arc::downgrade(&state.access.epoch))
             || !state.access.enabled
             || !state.capture(rect).is_ok_and(|image| image.copy(&buffer))
         {

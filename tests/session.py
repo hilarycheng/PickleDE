@@ -305,9 +305,14 @@ fi
         activation = ROOT / "bin/dbus-update-activation-environment"
         activation.write_text("#!/bin/sh\nexit 0\n")
         activation.chmod(0o700)
+        # The Sway process can exit before the session script finishes its EXIT trap.
+        entry = Path.home() / "login-test"
+        entry.write_text('#!/bin/sh\n"$HOME/usr/bin/picklede-session" "$@"\n'
+                         'printf "%s\\n" "$?" > "$HOME/session-status"\n')
+        entry.chmod(0o700)
+        status = Path.home() / "session-status"
         host = Path.home() / "host.conf"
-        host.write_text((SHARE / "host.conf").read_text().replace("/usr/bin/picklede-session",
-                                                                 str(ROOT / "bin/picklede-session")))
+        host.write_text((SHARE / "host.conf").read_text().replace("/usr/bin/picklede-session", str(entry)))
         env = dict(os.environ, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1",
                    WLR_RENDERER="pixman", LIBGL_ALWAYS_SOFTWARE="1", WLR_LIBINPUT_NO_DEVICES="1",
                    XDG_CURRENT_DESKTOP="PickleDE", XDG_SESSION_TYPE="wayland",
@@ -336,10 +341,29 @@ fi
             # Only address the private headless host started by this test.
             ipc = Path.home() / f"sway-ipc.{os.getuid()}.{proc.pid}.sock"
             self.assertTrue(ipc.is_socket())
+            def mapped(node):
+                if node.get("app_id") == "org.picklede.Session":
+                    return node["visible"] and node["fullscreen_mode"] != 0
+                return any(mapped(child) for child in node["nodes"] + node["floating_nodes"])
+            # D-Bus name ownership alone does not establish that Sway has mapped the desktop.
+            for _ in range(60):
+                tree = sp.check_output(["/usr/bin/swaymsg", "-s", str(ipc), "-r", "-t", "get_tree"],
+                                       env=env, timeout=3)
+                if mapped(json.loads(tree)):
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail("Missing fullscreen PickleDE session on the private host")
             with patch.dict(os.environ, PICKLEDE_SESSION="1", SWAYSOCK=str(ipc)), \
                  patch.object(tools, "menu", return_value="exit"):
                 tools.main("power")
             self.assertEqual(proc.wait(timeout=5), 0)
+            for _ in range(60):
+                if status.exists() and status.stat().st_size:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(status.is_file(), "Session entry did not finish")
+            self.assertEqual(status.read_text().strip(), "0", log.read_text())
         finally:
             proc.terminate()
             try:

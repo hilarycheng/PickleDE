@@ -263,6 +263,12 @@ impl ServerState {
                 self.desktop.move_workspace(self.desktop.active, head)
             }
             ["focus", "output", i] => self.desktop.switch(self.desktop.visible[number(i, n)?]),
+            ["focus", "window", value] => {
+                let id = value.parse::<Id>().map_err(|_| "invalid window ID")?;
+                let ws = self.desktop.locate(id).ok_or("unknown window ID")?;
+                self.desktop.spaces[ws].reveal(id);
+                self.desktop.select(id);
+            }
             ["outputs", count] => {
                 self.outputs(number(count, MAX_OUTPUTS)? + 1, self.desktop.vertical)?
             }

@@ -234,6 +234,7 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 | `workspace N` or `move workspace N` | Select a workspace or send a window to it |
 | `outputs N horizontal` or `outputs N vertical` | Set the virtual output count and arrangement |
 | `focus output N`, `move output N`, `workspace output N` | Focus an output, send a window, or move the active workspace |
+| `focus window ID` | Switch to a window from `query`, including a hidden tab or scratchpad window |
 | `split MODE` or `layout MODE` | Use horizontal, vertical, tabbed or stacked layout |
 | `focus DIR`, `move DIR`, `resize DIR PX` | Use left, right, up or down with a signed resize amount |
 | `move DX DY`, `resize DW DH` | Adjust the floating window in pixels |
@@ -255,6 +256,8 @@ The CLI allows five seconds for the first reply line and another five for a scre
 An idle watch waits indefinitely. Each update must finish within five seconds of its first bytes.
 Closing the output pipe stops an idle watch or Waybar status helper without waiting for another update.
 The server releases disconnected watch slots even when the desktop stays idle.
+Focusing a window by ID preserves placement and raises it on its assigned workspace.
+It restores tiling if another fullscreen window covers the target. Unknown IDs leave the current focus unchanged.
 
 ## Placement and locks
 

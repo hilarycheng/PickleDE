@@ -69,6 +69,9 @@ impl Space {
     pub fn hidden(&self, id: Id) -> bool {
         self.scratch.contains(&id)
     }
+    pub fn reveal(&mut self, id: Id) {
+        self.scratch.retain(|item| *item != id);
+    }
     pub fn insert(&mut self, id: Id) {
         let near = self.focus.filter(|i| !self.floating(*i));
         self.tree.insert(id, near);

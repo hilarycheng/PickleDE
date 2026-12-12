@@ -308,6 +308,10 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
         ["workspace", n] | ["move", "workspace", n] => {
             number(n, 10)?;
         }
+        ["focus", "window", id] => {
+            id.parse::<std::num::NonZeroU64>()
+                .map_err(|_| "invalid window ID")?;
+        }
         ["focus" | "move" | "workspace", "output", n]
         | ["outputs", n]
         | ["outputs", n, "horizontal" | "vertical"] => {

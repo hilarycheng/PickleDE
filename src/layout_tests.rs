@@ -1402,6 +1402,45 @@ fn added_outputs_fail_atomically_without_enough_unlocked_workspaces() {
 }
 
 #[test]
+fn focus_by_id_recalls_only_the_target_and_keeps_its_workspace() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut editor = Window::new(&mut display, &mut state);
+    editor.paint(&mut display, &mut state, 0xff123456, 0);
+    state.command("scratchpad hide").unwrap();
+    let mut settings = Window::new(&mut display, &mut state);
+    settings.paint(&mut display, &mut state, 0xff392b27, 0);
+    state.command("floating").unwrap();
+    state.command("lock workspace").unwrap();
+    state.command("scratchpad hide").unwrap();
+    state.command("workspace 3").unwrap();
+    let before = state.snapshot();
+    for id in ["0", "-1", "3", "18446744073709551616", "invalid"] {
+        assert!(state.command(&format!("focus window {id}")).is_err());
+        assert_eq!(state.snapshot(), before);
+    }
+    state.command("focus window 1").unwrap();
+    assert_eq!(state.desktop.active, 0);
+    assert_eq!(state.desktop.current().focus, Some(1));
+    assert!(state.desktop.current().hidden(2));
+    state.command("fullscreen").unwrap();
+    state.command("focus window 2").unwrap();
+    roundtrip(&mut settings.client, &mut display, &mut state);
+    assert_eq!(state.desktop.current().fullscreen, None);
+    assert_eq!(state.desktop.current().focus, Some(2));
+    assert!(state.desktop.current().floating(2));
+    assert!(state.command("scratchpad show").is_err());
+    assert!(state.command("move workspace 3").is_err());
+    assert_eq!(
+        state.keyboard.current_focus().as_ref(),
+        Some(state.windows[1].1.wl_surface())
+    );
+    state.isolate();
+    assert!(state.command("focus window 1").is_err());
+    assert!(state.keyboard.current_focus().is_none());
+}
+
+#[test]
 fn group_lock_keeps_a_transferred_scratchpad_hidden_until_recalled() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

@@ -61,13 +61,13 @@ case "${1:-suite}" in
         run_headless --test session --test interactive
         ;;
     measure) report=(--show-output); run_headless headless_workload ;;
-    desktop)
+    desktop|desktop-nested)
         binary=$(realpath -e -- "${2:-target/release/picklede}")
         bash scripts/low-priority timeout --kill-after=5s 75s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
             HOME="$TMPDIR" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR/config" \
             XDG_DATA_HOME="$TMPDIR/data" XDG_CACHE_HOME="$TMPDIR/cache" DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SYSTEM_BUS_ADDRESS" \
             GSETTINGS_BACKEND=memory DESTDIR="$TMPDIR" PICKLEDE_BIN="$binary" \
-            dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -B tests/desktop_usage.py
+            dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -B tests/desktop_usage.py "$1"
         ;;
     protocols) run_headless --bin picklede desktop_protocols ;;
     all) run_headless --all-features ;;

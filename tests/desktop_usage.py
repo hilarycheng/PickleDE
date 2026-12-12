@@ -1,9 +1,11 @@
 """Measure the isolated 1080p desktop and Settings. Run through scripts/headless desktop."""
+import atexit
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess as sp
+import sys
 import time
 
 import gi
@@ -98,8 +100,34 @@ def wait(test, description):
     raise RuntimeError("Timed out waiting for " + description)
 
 
+driver = ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--"]
+nested = sys.argv[1:] == ["desktop-nested"]
+args = []
+if nested:
+    host_config = home / "private.conf"
+    host_config.write_text("xwayland disable\ndefault_border none\noutput HEADLESS-1 mode 1920x1080\n")
+    host_env = dict(os.environ, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="pixman",
+                    WLR_LIBINPUT_NO_DEVICES="1", DBUS_SESSION_BUS_ADDRESS=f"unix:path={home}/absent")
+    with (home / "host.log").open("wb") as log:
+        host = sp.Popen([*driver, "/usr/bin/sway", "--config", host_config], env=host_env, stdin=sp.DEVNULL,
+                        stdout=sp.DEVNULL, stderr=log)
+
+    @atexit.register
+    def close_private_parent():
+        host.terminate()
+        host.wait(timeout=4)
+
+    def parent_socket():
+        if host.poll() is not None:
+            raise RuntimeError((home / "host.log").read_text()[-2000:])
+        return next((s.name for s in home.glob("wayland-[0-7]") if s.is_socket()), None)
+
+    wait(parent_socket, "private headless Sway")
+    env["WAYLAND_DISPLAY"] = parent_socket()
+    args.append("--nested")
+
 started = time.monotonic()
-server = sp.Popen(["/usr/bin/setpriv", "--pdeathsig", "TERM", "--", "picklede", "--serve", "--config", path],
+server = sp.Popen([*driver, "picklede", "--serve", *args, "--config", path],
                   env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
 try:
     env["WAYLAND_DISPLAY"] = "picklede-0"
@@ -132,6 +160,24 @@ try:
         wait(lambda: not state()["windows"], "Settings close")
     time.sleep(0.5)
     report("closed", server)
+    if nested:
+        # Include Waybar's follow-up updates. Give the virtual display time to recycle its buffers.
+        def cpu_ns():
+            return int(Path("/proc", str(server.pid), "schedstat").read_text().split()[0])
+        start_cpu = cpu_ns()
+        elapsed = []
+        for n in range(48):
+            then = time.monotonic_ns()
+            ctl("workspace", "1" if n % 2 else "2")
+            elapsed.append((time.monotonic_ns() - then) // 1000)
+            time.sleep(0.03)
+            if n in (0, 47) and state()["active"] != (1 if n else 2):
+                raise RuntimeError("Workspace switch did not take effect")
+        time.sleep(0.3)
+        cpu_us = (cpu_ns() - start_cpu) // 1000
+        elapsed.sort()
+        report("switches", server, dict(count=len(elapsed), cpu_us=cpu_us, median_us=elapsed[24], p95_us=elapsed[45]))
+        report("private_host", host)
     for n in range(3):
         for name in ("daybreak", "nightfall", "solid"):
             (config / "desktop.json").write_text(json.dumps({"wallpaper": name}))

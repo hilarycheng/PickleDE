@@ -505,9 +505,13 @@ The test uses no host input events. It does not establish physical driver compat
 Use `bash scripts/headless measure` for an isolated idle sample and Wayland input round trips.
 After a release build, run `bash scripts/headless desktop` for a separate 1920×1080 Linux sample.
 It starts a private compositor, Waybar, workspace monitor, wallpaper and settings bridge at idle priority.
-It opens and closes GTK Settings twice on the private output.
+It opens and closes GTK Settings twice and cycles through the built-in wallpapers and solid color.
 Each JSON line reports process PSS in KiB, idle CPU ticks or elapsed milliseconds.
 The sample excludes the parent compositor, test bus, hardware services, authentication, notifications, XWayland and login applications.
+Use `bash scripts/headless desktop-nested` to include presentation to a private 1080p headless Sway output.
+The nested test measures 48 workspace switches and reports the parent separately.
+The `switches` record includes compositor main thread CPU time and CLI round trips in microseconds.
+CLI latency includes process startup and scheduling. It excludes physical input and display refresh.
 Scheduler contention affects elapsed times. Compare several runs under similar load.
 Linux reports thread CPU time alongside elapsed time for the same 256 input pairs.
 The slowest 13 pairs also show the fraction of elapsed time spent off CPU.

@@ -312,7 +312,7 @@ fn silent_parent_cannot_block_registry_discovery() {
         Duration::from_millis(100),
         || registry_queue_init::<Events>(&connection),
     );
-    let error = result.err().expect("silent parent answered a request");
+    let error = result.expect_err("silent parent answered a request");
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     assert!(error.to_string().contains("parent registry"));
     assert!(reader.join().unwrap().unwrap() > 0);

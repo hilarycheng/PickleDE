@@ -8,8 +8,13 @@ if [ "${1:-}" = --desktop ]; then
     if [ ! -f "$config" ]; then config=/usr/share/picklede/config.toml; fi
     stop_host() {
         [ -S "$SWAYSOCK" ] || return 0
-        # Sway can remove its socket before acknowledging the exit command.
-        if ! message=$(swaymsg -q -s "$SWAYSOCK" exit 2>&1) && [ -S "$SWAYSOCK" ]; then
+        # Sway may close the IPC connection just before unlinking its socket.
+        message=$(swaymsg -q -s "$SWAYSOCK" exit 2>&1) && return 0
+        for attempt in 1 2 3 4; do
+            [ -S "$SWAYSOCK" ] || return 0
+            sleep 0.05
+        done
+        if [ -S "$SWAYSOCK" ]; then
             printf '%s\n' "$message" >&2
         fi
     }

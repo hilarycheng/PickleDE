@@ -408,9 +408,12 @@ fi
         self.assertIn("picklede-tools status", panel["custom/workspace"]["exec"])
         for name in ["fuzzel.ini", "style.css", "config.toml"]:
             self.assertIn("65cabe", (SHARE / name).read_text())
-        # The session entry can only see these three stand-ins.
+        # The session entry can only see stand-ins from the private directory.
         fake = ROOT / "fake"
         fake.mkdir()
+        pause = fake / "sleep"
+        pause.write_text('#!/bin/sh\nif [ "$CLOSING" = 1 ]; then /usr/bin/unlink "$SWAYSOCK"; fi\n')
+        pause.chmod(0o700)
         for cmd in ["sway", "picklede", "swaymsg"]:
             path = fake / cmd
             path.write_text('#!/bin/sh\necho "$0 $*" >> "$HOME/log"\n')
@@ -426,13 +429,16 @@ fi
             (fake / "swaymsg").write_text('#!/bin/sh\necho "$0 $*" >> "$HOME/log"\necho "seat still running" >&2\nexit 1\n')
             failure = sp.run([entry, "--desktop"], env=desktop, timeout=3, capture_output=True, text=True)
             self.assertIn("seat still running", failure.stderr)
-        ipc.unlink()
+            closing = sp.run([entry, "--desktop"], env=dict(desktop, CLOSING="1"),
+                             timeout=3, capture_output=True, check=True)
+            self.assertEqual(closing.stderr, b"")
+            self.assertFalse(ipc.exists())
         ended = sp.run([entry, "--desktop"], env=desktop, timeout=3, check=True, capture_output=True)
         self.assertEqual(ended.stderr, b"")
         log = (Path.home() / "log").read_text()
         self.assertIn("sway --config /usr/share/picklede/host.conf", log)
         self.assertIn("picklede --serve --nested --config /usr/share/picklede/config.toml", log)
-        self.assertEqual(log.count("swaymsg "), 2)
+        self.assertEqual(log.count("swaymsg "), 3)
         self.assertIn(f"swaymsg -q -s {ipc} exit", log)
 
     def test_package_resolves_the_panel_inventory(self):

@@ -256,17 +256,26 @@ fn run_case(test: &str, expected: &[u8]) {
                         pointer.button(time + 2, 0x110, ButtonState::Released);
                         pointer.frame();
                     }
-                    b't' | b'h' => {
-                        // Super+0 selects workspace ten and Super+1 returns to the first.
-                        let code = if byte[0] == b't' { 11 } else { 2 };
+                    b't' | b'h' | b'v' | b'l' => {
+                        // Super+0, Super+1, Super+C and Super+D.
+                        let code = match byte[0] {
+                            b't' => 11,
+                            b'h' => 2,
+                            b'v' => 46,
+                            _ => 32,
+                        };
                         keyboard.key(time, 125, 1);
                         keyboard.key(time + 1, code, 1);
                         keyboard.key(time + 2, code, 0);
                         keyboard.key(time + 3, 125, 0);
                     }
-                    b's' | b'm' => {
-                        // Super+Shift+P revokes sharing. Super+Shift+Escape opens the session menu.
-                        let code = if byte[0] == b's' { 25 } else { 1 };
+                    b's' | b'm' | b'L' => {
+                        // Super+Shift+P, Super+Shift+Escape and Super+Shift+D.
+                        let code = match byte[0] {
+                            b's' => 25,
+                            b'm' => 1,
+                            _ => 32,
+                        };
                         keyboard.key(time, 125, 1);
                         keyboard.key(time + 1, 42, 1);
                         keyboard.key(time + 2, code, 1);
@@ -309,12 +318,12 @@ fn portal_chooser_on_a_private_seat() {
 
 #[test]
 fn fuzzel_tracks_a_detached_wayland_application() {
-    run_case("Session.check_detached_launcher", b"e21200");
+    run_case("Session.check_detached_launcher", b"leLee21200");
 }
 
 #[test]
 fn fuzzel_searches_text_beyond_the_clipboard_preview() {
-    run_case("Session.test_wayland_clipboard_tools", b"2e2n0");
+    run_case("Session.test_wayland_clipboard_tools", b"ve2e2n0");
 }
 
 #[test]

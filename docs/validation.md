@@ -246,6 +246,9 @@ The wl-clipboard test uses a separate runtime directory. It explicitly focuses e
 It copies, searches, restores and pastes multiline UTF-8 text and a PNG from the test compositor.
 After restoration it requests the original UTF-8 type, plain text and `UTF8_STRING` and compares the bytes.
 The interactive test opens the clipboard menu while the active selection contains a PNG.
+The private keyboard sends Super+C and Escape before the search test. The PNG remains unchanged.
+The sample contains an embedded NUL byte. Fuzzel displays a visible symbol in its place.
+The test compares the restored bytes with the original, including the NUL.
 Cancelling full-text search preserves the PNG. A second search finds a suffix beyond the visible preview.
 The test selects that match and checks the complete text with wl-paste.
 Interactive authentication, actual suspend, physical power management and a login-manager installation require separate testing.
@@ -304,6 +307,8 @@ It exposes no DMA-BUF allocator. Only the configured portal process sees screenc
 XWayland tests exercise a synthetic Steam launcher, transient dialog and game identifier.
 XKB may warn about unavailable multimedia key names. The child can report a closed connection during compositor shutdown.
 A temporary launcher started a separate process session and exited before the Wayland client connected.
+The private keyboard opens both packaged launch menus with Super+D and Super+Shift+D.
+Escape dismisses each menu without starting the test application.
 Originally the window appeared unlocked on workspace 1. The updated build restored the lock on workspace 3.
 The fullscreen client stayed within its 610×480 region until explicitly unlocked.
 Regression tests cover output removal while waiting and a second client after unlocking and moving the group.

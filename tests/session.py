@@ -1034,6 +1034,17 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertEqual(list(folder.iterdir()), [existing])
         self.assertEqual(existing.read_bytes(), b"previous screenshot")
 
+    def cancel_menu_shortcut(self, key, pixels):
+        baseline = pixels()
+        for action, visible in ((key, True), (b"e", False)):
+            os.write(0, action)
+            for _ in range(100):
+                if (pixels() != baseline) == visible:
+                    break
+                time.sleep(0.03)
+            else:
+                self.fail(f"Menu did not respond to private input {action!r}")
+
     @unittest.skipUnless(shutil.which("wl-copy") and shutil.which("wl-paste"), "wl-clipboard unavailable")
     def test_wayland_clipboard_tools(self):
         binary = ROOT / "bin/picklede"
@@ -1051,7 +1062,11 @@ owned = bus.name_has_owner({settings.MUTTER!r})
             config.mkdir(parents=True)
             (config / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
             env.update(PATH=f"{ROOT / 'bin'}:/usr/bin:/bin", LANG="C.UTF-8")
-            server = sp.Popen([binary, "--serve", "--nested"], env=dict(env, WAYLAND_DISPLAY=host),
+            shortcut = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]["Super+c"]
+            self.assertEqual(shortcut, "exec picklede-tools clipboard")
+            path = config / "config.toml"
+            path.write_text(f'[bindings]\n"Super+c"={json.dumps(shortcut)}\n')
+            server = sp.Popen([binary, "--serve", "--nested", "--config", path], env=dict(env, WAYLAND_DISPLAY=host),
                               stdin=sp.DEVNULL, stdout=sp.DEVNULL)
         else:
             server = sp.Popen([binary, "--serve"], env=env, stdout=sp.DEVNULL)
@@ -1116,6 +1131,8 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertTrue(found[0]["preview"].startswith("prefix\0"))
         self.assertNotIn("needle", found[0]["preview"])
         if host:
+            self.cancel_menu_shortcut(b"v", lambda: ctl("screenshot", "330", "260", "620", "180"))
+            self.assertEqual(paste("image/png"), data)
             # A selection highlight can change before the next prompt has even started.
             launches = runtime / "menus"
             launcher = ROOT / "bin/fuzzel"
@@ -1200,6 +1217,12 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         (config / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
         path = config / "config.toml"
         path.write_text("[regions]\nleft=[0,0,640,720]\n'notes&docs'=[430,75,610,480]\n")
+        bindings = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]
+        with path.open("a") as shortcuts:
+            shortcuts.write("[bindings]\n")
+            for key, action in (("Super+d", "launch"), ("Super+Shift+d", "place")):
+                self.assertEqual(bindings[key], "exec picklede-tools " + action)
+                shortcuts.write(f'"{key}"={json.dumps(bindings[key])}\n')
         binary = ROOT / "bin/picklede"
 
         def spawn(*args):
@@ -1236,6 +1259,9 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
             return json.loads(ctl("query"))["windows"]
         def image():
             return ctl("screenshot", "330", "260", "620", "180")
+        self.cancel_menu_shortcut(b"l", image)
+        self.cancel_menu_shortcut(b"L", image)
+        self.assertFalse((root / "child").exists())
         blank = image()
         # A highlight repaint in the previous menu must not trigger the next key.
         menus = root / "menus"

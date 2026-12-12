@@ -272,7 +272,7 @@ watch = runpy.run_path(sys.argv[1])["watch"]
 if sys.argv[2] == "fallback":
     from gi.repository import Gio, GLib
     from unittest.mock import Mock
-    Gio.File.new_for_path = Mock(side_effect=GLib.Error("No local monitor"))
+    Gio.Vfs.get_local = Mock(side_effect=GLib.Error("No local monitor"))
 watch(None, SimpleNamespace(update=lambda state: Path("ready").touch()))
 """
         for action in ("replace", "unlink", "fallback"):
@@ -2020,6 +2020,48 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         self.assertEqual(values["shortcuts"], {"Ctrl+Alt+t":"alacritty"})
         self.assertEqual(values["variant"], "intl")
 
+    def test_silent_session_bus_does_not_block_power_updates(self):
+        runtime = Path.home() / "silent-display"
+        runtime.mkdir(mode=0o700)
+        for name, body in [
+            ("dbus-update-activation-environment", "exit 0"),
+            ("picklede", """if [ "$2" = watch ]; then
+    echo '{"locked":true,"blank":true}'
+    exec /usr/bin/sleep 8
+fi"""),
+            ("swaymsg", """if [ "$2" = 'output * power off' ]; then
+    : > "$XDG_RUNTIME_DIR/power-off"
+fi""")]:
+            program = runtime / name
+            program.write_text("#!/bin/sh\n" + body + "\n")
+            program.chmod(0o700)
+        endpoint = runtime / "stub.ctl"
+        endpoint.touch()
+        address = runtime / "silent"
+        env = dict(os.environ, XDG_CONFIG_HOME=str(runtime), XDG_RUNTIME_DIR=str(runtime),
+                   PICKLEDE_SESSION="1", PATH=str(runtime), WAYLAND_DISPLAY="stub",
+                   SWAYSOCK=str(runtime / "seat"), DBUS_SESSION_BUS_ADDRESS=f"unix:path={address}")
+        with socket.socket(socket.AF_UNIX) as silent:
+            silent.bind(str(address))
+            silent.listen()
+            silent.settimeout(4)
+            proc = sp.Popen([ROOT / "bin/picklede-settings"], env=env, stderr=sp.PIPE)
+            try:
+                with silent.accept()[0] as peer:
+                    peer.settimeout(2)
+                    self.assertTrue(peer.recv(128))
+                    await_ready(lambda _: (runtime / "power-off").exists(),
+                                "Session bus handshake blocked the power watch")
+                    endpoint.unlink()
+                    _, errors = proc.communicate(timeout=3)
+                    self.assertEqual(proc.returncode, 0, errors)
+                    self.assertIn(b"Session bus", errors)
+                    self.assertIn(b"timed out", errors)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate(timeout=2)
+
     def test_silent_system_bus_does_not_block_display_startup(self):
         runtime = Path.home() / "silent-login"
         runtime.mkdir(mode=0o700)
@@ -2234,7 +2276,19 @@ GLib.MainLoop().run()
             prefs.items["background"].set_string("picture-uri", "https://example.invalid/wallpaper.png")
             prefs.apply()
             spawn.return_value.terminate.assert_called_once()
+            background = prefs.items["background"]
+            background.set_string("picture-uri", picture.as_uri().replace("file://", "file://example.invalid"))
+            prefs.apply()
             self.assertEqual(spawn.call_count, 1)
+            background.set_string("picture-uri", "file://missing-path")
+            with patch.object(settings, "warn") as warn:
+                prefs.apply()
+            warn.assert_called_once()
+            self.assertEqual(spawn.call_count, 1)
+            background.set_string("picture-uri", picture.as_uri().replace("file://", "file://localhost"))
+            prefs.apply()
+            self.assertEqual(spawn.call_count, 2)
+            spawn.assert_called_with(["swaybg", "-i", str(picture), "-m", "fill"])
 
     def test_invalid_output_layout_never_reaches_the_compositor(self):
         path = Path.home() / "bad-outputs.json"

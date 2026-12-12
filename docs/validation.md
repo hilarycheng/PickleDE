@@ -5,7 +5,100 @@ Use `bash scripts/headless` from the repository root.
 Use `bash scripts/headless measure` to print measurements from the default debug build.
 The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
 
-## Latest release checks on 2026-12-12
+## Tabbed desktop validation on 2026-12-12
+
+Builds and tests at `00c745d` used CPU 2, nice 19 and idle CPU and I/O scheduling.
+Each build used one job. Each test binary used one test thread.
+The command used a fresh temporary target directory and the default debug profile.
+
+```bash
+env -u CARGO_TARGET_DIR -u PICKLEDE_TEST_TIMEOUT -u CARGO_PROFILE_TEST_DEBUG bash scripts/headless suite
+CARGO_TARGET_DIR="$PWD/target" bash scripts/headless package target/picklede-desktop_0.1.0_amd64.deb
+```
+
+All 316 Cargo test executions passed. These counts include repeated tests across configurations.
+Each session driver counts as one Cargo test. Test time sums test binary durations and excludes compilation.
+
+| Cargo features | Build | Test time | Passed | Failed | Ignored |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 5m 09s | 136.06 s | 77 | 0 | 0 |
+| `native-drm` | 1m 15s | 84.26 s | 80 | 0 | 0 |
+| `native-input` | 30.91s | 81.71 s | 78 | 0 | 0 |
+| All features | 48.24s | 102.27 s | 81 | 0 | 0 |
+
+### Cold build deadlines
+
+Previously the initial compilation and tests shared a 300-second timeout.
+Two fresh targets with `CARGO_PROFILE_TEST_DEBUG=0` took about 372 and 290 seconds for the first configuration.
+The longer run used 274 seconds for compilation and 98 seconds for tests.
+Both runs had an explicit 900-second timeout. The previous default would have cut the longer run short.
+
+The later check with normal debug information spent 309 seconds on its initial build alone.
+That already exceeded the previous combined limit.
+
+The default launcher now gives `cargo test --no-run` up to 600 seconds per configuration.
+A successful build starts a separate 300-second test deadline. Individual service and client limits remain unchanged.
+The regression check verifies that a build timeout returns status 124 without running the tests.
+An explicit `PICKLEDE_TEST_TIMEOUT` still selects one combined deadline. The check used a 35-second override.
+These measurements identify one timeout risk. They do not establish why every earlier run stalled.
+
+### Package checks
+
+The local amd64 package passed all 11 interactive checks and the session driver.
+The standard driver found 61 Python tests. It skipped only the Mako check.
+A second isolated run used Ubuntu Mako 1.8.0 from a temporary directory. All 61 tests passed.
+The archive SHA-256 was `458bf3be1924a581807f84bb25b5d5aa8fded9752b4358164c8000661b3613bc`.
+All 15 payload files matched the staged release by SHA-256 and mode after stripping the executable.
+All 52 dependency, recommendation and suggestion names appeared in the local APT index.
+The checks installed no packages and made no changes to a live desktop.
+
+### Window and input checks
+
+- Both preview modes used a 1920×1080 virtual desktop. Only `--fullscreen` requested a fullscreen parent surface.
+- Delayed editor startup previously stole the terminal's initial focus. The launcher now waits for the Welcome tab.
+- The private keyboard created a file in the disposable shell on startup and again after switching tabs.
+- **Keep running** restored terminal input. Both **Close this preview** and Super + Shift + Q removed the temporary profile.
+- The window moved to (160, 90) and resized to 960×540 on a private 1280×720 Sway output.
+- Sway reported the requested rectangle before displaying the resized frame. The check waits for the launcher pixels before clicking.
+- Clicking a passive Waybar clock previously redirected the next Return. The terminal now receives it.
+- A separate protocol check confirms on-demand panels can still receive and release keyboard focus.
+- DisplayConfig, launcher labels and default placement regions track the actual virtual output size.
+- Explicit region coordinates take precedence. An odd-width output assigns the extra pixel to the right half.
+
+### Settings and services
+
+- The GTK check opens Settings through Waybar, Fuzzel and the shortcut. It saves changes and reopens the window.
+- An early launcher check selected another application inside the private session. The fixture now restricts launches to PickleDE Settings.
+- All ten palette previews changed the Settings foreground without writing preferences. Applying and resetting restored the expected colors.
+- The chooser check identifies Fuzzel by its border and background. A matching Settings background alone cannot trigger input.
+- The Mako check verifies notification replacement, dismissal and colors after switching to Midnight and restoring profile defaults.
+- GTK also tested the default layout, tab height, indicator switches, hidden tray shortcut, applet selection and startup search.
+- A test applet registered once on a delayed Waybar watcher. The test found its icon on the private display.
+- Login tests used stand-ins for optional applets and startup programs. A reload never launched them again.
+- Two Settings writers could not overwrite a newer edit. Rejected reloads preserved the previous file and running configuration.
+
+The packaged binary passed the virtual DRM lease, page flip, input and shutdown checks in QEMU with Linux 6.8.0-155-generic.
+A private X11 display answered xdpyinfo immediately before the compositor received SIGTERM.
+XWayland reported a broken pipe only after that signal. The compositor exited successfully.
+The Wayland sockets, X11 socket and display lock disappeared.
+
+Strict all-feature Clippy, rustfmt, script syntax and desktop entry checks passed.
+These checks exclude physical GPU drivers, hotplug, real login devices, suspend and resume.
+GNOME Shell extensions and hardware-backed applet behavior remain outside this test coverage.
+
+### Idle and input sample on `3e21a80`
+
+The default debug workload ran on CPU 2 at nice 19 with idle CPU and I/O scheduling.
+The standalone server stayed at 19,780 KiB RSS and 16 descriptors over two seconds.
+It recorded zero CPU ticks at 100 Hz. This excludes Waybar, XWayland, other applications and nested presentation.
+
+The client recorded 256 key pairs. Median elapsed time was 105.9 µs, p95 was 140.3 µs and maximum was 173.5 µs.
+Thread CPU time had a median of 104.8 µs and p95 of 139.2 µs.
+The slowest 13 pairs spent 0.8% of their elapsed time off CPU.
+Listing previews from 16 MiB of clipboard data took 246.3 µs.
+These are single-run measurements. They exclude physical input latency and monitor refresh.
+
+## Earlier release checks at `7329dc7`
 
 The headless suite passed at `7329dc7` with idle CPU and I/O scheduling.
 All 276 Cargo test executions passed. Counts include repeated tests across configurations.

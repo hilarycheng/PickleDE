@@ -1453,39 +1453,39 @@ owned = bus.name_has_owner({settings.MUTTER!r})
             return child
 
         def wait_for(condition, description):
-            deadline = time.monotonic() + 5
-            while not condition():
-                self.assertLess(time.monotonic(), deadline, description)
-                time.sleep(0.03)
+            await_ready(condition, description, timeout=5)
 
-        spawn(binary, "--serve", "--nested", "--config", path)
+        server = spawn(binary, "--serve", "--nested", "--config", path)
         env["WAYLAND_DISPLAY"] = "picklede-0"
-        wait_for(lambda: (root / "picklede-0.ctl").is_socket(), "Missing compositor")
-        def ctl(*args):
-            return sp.check_output([binary, "--ctl", *args], env=env, timeout=4)
+        def ready(_):
+            self.assertIsNone(server.poll(), "Private screenshot compositor exited during startup")
+            return (root / "picklede-0.ctl").is_socket()
+        wait_for(ready, "Missing compositor")
+        def ctl(*args, deadline=None):
+            return sp.check_output([binary, "--ctl", *args], env=env, timeout=stream_timeout(deadline))
         ctl("outputs", "2", "horizontal")
-        def strips():
-            return output_strips(ctl("screenshot", "0", "90", "2560", "1"))
+        def strips(deadline=None):
+            return output_strips(ctl("screenshot", "0", "90", "2560", "1", deadline=deadline))
         blank = strips()
         spawn("/usr/bin/swaybg", "-o", "HEADLESS-1", "-c", "#ff0000", "-o", "HEADLESS-2", "-c", "#0000ff")
-        wait_for(lambda: len(set(strips()) - set(blank)) == 2, "Missing output backgrounds")
+        wait_for(lambda end: len(set(strips(end)) - set(blank)) == 2, "Missing output backgrounds")
         original = strips()
         folder = root / "Pictures/Screenshots"
         saved = root / "saved"
         for action in (b"e", b"d"):
             os.write(0, b"r")
-            wait_for(lambda: all(a != b for a, b in zip(original, strips())), "Shift+Print did not open slurp")
+            wait_for(lambda end: all(a != b for a, b in zip(original, strips(end))), "Shift+Print did not open slurp")
             os.write(0, action)
-            wait_for(lambda: strips() == original, "Slurp did not dismiss both overlays")
+            wait_for(lambda end: strips(end) == original, "Slurp did not dismiss both overlays")
             if action == b"e":
                 self.assertFalse(saved.exists())
                 self.assertFalse(folder.exists())
-        wait_for(lambda: saved.exists() and saved.stat().st_size, "Missing region screenshot")
+        wait_for(lambda _: saved.exists() and saved.read_bytes().endswith(b"\n"), "Missing region screenshot")
         region, = saved.read_text().splitlines()
         # Both endpoints count. Host x=600..700 maps to desktop x=1200..1400.
         self.assertTrue(Path(region).read_bytes() == ctl("screenshot", "1200", "100", "201", "81"))
         os.write(0, b"p")
-        wait_for(lambda: len(saved.read_text().splitlines()) == 2, "Missing full screenshot")
+        wait_for(lambda _: saved.read_bytes().count(b"\n") == 2, "Missing full screenshot")
         whole = Path(saved.read_text().splitlines()[1])
         self.assertTrue(whole.read_bytes() == ctl("screenshot"))
         self.assertCountEqual(folder.iterdir(), [Path(region), whole])

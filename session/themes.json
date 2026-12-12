@@ -5,8 +5,22 @@
   "Ember":    ["2b1c19", "fff4e8", "ffaf7a", "533326"],
   "Forest":   ["122720", "ebf8ea", "99df9c", "274937"],
   "Graphite": ["191a1d", "f6f6f7", "e0d7bf", "36383e"],
+  "Kowloon":  ["15152c", "f5f2ff", "fa91ce", "39365c"],
+  "Lagoon":   ["062a30", "e0faff", "74e6f5", "154652"],
+  "Plum":     ["301a2d", "ffeef7", "ffb7cb", "543149"],
+  "Amber":    ["241f15", "fff4ce", "ffc55c", "453821"],
+  "Moss":     ["1b2517", "f1f8df", "b1dc72", "354528"],
+  "Denim":    ["192633", "edf6ff", "85ccff", "2a455b"],
+  "Ink":      ["090a0c", "f6f6f6", "ffffff", "343639"],
+  "Lava":     ["23191b", "fff3f1", "ff9288", "48272a"],
   "Paper":    ["f6f2e9", "2d2722", "91432b", "e9ded0"],
   "Glacier":  ["edf5fc", "172c40", "165e92", "d7e6f3"],
   "Jasmine":  ["f4f8ea", "1b3126", "276341", "dbead4"],
-  "Blossom":  ["fff1f4", "38202d", "952951", "f6dbe4"]
+  "Blossom":  ["fff1f4", "38202d", "952951", "f6dbe4"],
+  "Lavender": ["f4efff", "2a1e43", "663596", "e3d7f6"],
+  "Seafoam":  ["e9faf5", "10352e", "086454", "c9ebe1"],
+  "Porcelain":["f7faff", "1b2844", "354ea8", "dce4fa"],
+  "Citrus":   ["fff7d9", "392604", "834508", "f9e4a8"],
+  "Clay":     ["fcece3", "45261c", "943b22", "f4d6c5"],
+  "Chalk":    ["ffffff", "101219", "151a21", "dee2e7"]
 }

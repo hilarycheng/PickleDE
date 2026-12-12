@@ -21,7 +21,7 @@ A timeout warning on stderr identifies the affected bus.
 | Displays | The settings helper owns org.gnome.Mutter.DisplayConfig on the dedicated session bus. | One to four virtual outputs share the compositor's startup size and follow connector order. |
 | Keyboard | GSettings input sources, key repeat and custom media-key bindings feed the XKB seat. | The selected XKB source takes priority. Configure an IME plugin for other methods. |
 | Mouse and touchpad | The session sends speed, natural scrolling, handedness, tapping and event settings to Sway. | Requires the dedicated seat provider. |
-| Appearance | GTK apps read desktop preferences. The profile follows the color scheme for tabs and stacks. | Local wallpaper files use swaybg. Preview ten palettes in Settings before applying them to tabs, Waybar, Fuzzel and standard Mako notifications. |
+| Appearance | GTK apps read desktop preferences. The profile follows the color scheme for tabs and stacks. | Local wallpaper files use swaybg. Preview 24 palettes in Settings before applying them to tabs, Waybar, Fuzzel and standard Mako notifications. |
 | Networking and Wi-Fi | NetworkManager exposes connection state and settings. The GNOME rfkill helper supports radio controls. | Mobile data also requires ModemManager. |
 | Bluetooth | BlueZ supplies adapters, pairing and device status. | Radio controls depend on the rfkill helper. |
 | Sound | The panel and bar use PulseAudio compatibility. Media keys use wpctl. | Requires PipeWire, pipewire-pulse and WirePlumber. |

@@ -331,10 +331,17 @@ def preferences():
             desktop.append(shortcut)
         appearance = page("Themes", "Desktop colors",
                           "Preview colors here. Apply to tabs, Waybar, Fuzzel and standard notifications.")
+        filters = Gtk.Box(spacing=8)
+        theme_search = Gtk.SearchEntry(placeholder_text="Find a theme", hexpand=True)
+        tone = Gtk.DropDown.new_from_strings(["All", "Dark", "Light"])
+        tone.update_property([Gtk.AccessibleProperty.LABEL], ["Palette filter"])
+        filters.append(theme_search)
+        filters.append(tone)
+        appearance.append(filters)
         reset = Gtk.CheckButton(label=PROFILE)
         appearance.append(reset)
         grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=12, row_spacing=4,
-                           min_children_per_line=1, max_children_per_line=2, homogeneous=True)
+                           min_children_per_line=1, max_children_per_line=3, homogeneous=True)
         appearance.append(grid)
         buttons = {}
         css = [".pref-row {padding: 11px 14px; border-radius: 10px; background: alpha(currentColor, 0.05);}"]
@@ -352,6 +359,21 @@ def preferences():
                        "padding: 3px; border-radius: 4px; font-weight: bold;}")
             buttons[name] = button
             grid.append(button)
+        no_match = Gtk.Label(label="No matching themes.", visible=False)
+        appearance.append(no_match)
+        def filter_themes(*_):
+            query = theme_search.get_text().strip().casefold()
+            choice = tone.get_selected()
+            found = False
+            for name, button in buttons.items():
+                r, g, b = bytes.fromhex(THEMES[name][0])
+                dark = 299 * r + 587 * g + 114 * b < 128000
+                visible = query in name.casefold() and choice in (0, 1 if dark else 2)
+                button.get_parent().set_visible(visible)
+                found |= visible
+            no_match.set_visible(not found)
+        theme_search.connect("search-changed", filter_themes)
+        tone.connect("notify::selected", filter_themes)
         provider = Gtk.CssProvider()
         provider.load_from_data("\n".join(css).encode())
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,

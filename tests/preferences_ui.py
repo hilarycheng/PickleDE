@@ -47,10 +47,24 @@ def exercise():
         height = next(widgets(page("Layout"), Gtk.SpinButton))
         assert height.get_value_as_int() == (36 if restore else 28)
         height.set_value(28 if restore else 36)
-        colors = list(widgets(page("Themes"), Gtk.CheckButton))
+        themes = page("Themes")
+        colors = list(widgets(themes, Gtk.CheckButton))
         paper = next(c for c in colors if any(label.get_text() == "Paper" for label in widgets(c, Gtk.Label)))
         default = next(c for c in colors if c.get_label() == "Profile default")
         assert paper.get_active() == restore and default.get_active() != restore
+        tone = next(widgets(themes, Gtk.DropDown))
+        theme_search = next(widgets(themes, Gtk.SearchEntry))
+        assert len(app["THEMES"]) >= 24
+        tone.set_selected(1)
+        assert not paper.get_parent().get_visible()
+        tone.set_selected(2)
+        assert paper.get_parent().get_visible()
+        theme_search.set_text("sEaFoAm")
+        theme_search.emit("search-changed")
+        assert not paper.get_parent().get_visible()
+        assert sum(c.get_parent().get_visible() for c in colors if c != default) == 1
+        theme_search.set_text("")
+        tone.set_selected(0)
         before = app["preferences_bytes"]()
         for name, (_, expected_ink, _, _) in app["THEMES"].items():
             swatch = next(c for c in colors if any(label.get_text() == name for label in widgets(c, Gtk.Label)))

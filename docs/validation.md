@@ -33,7 +33,9 @@ No Python tests were skipped. Each Cargo session harness counts these checks as 
 Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
 The private Sway test closed the nested desktop before host shutdown and verified socket and bus name cleanup.
 Tests cover incomplete pointer schemas and invalid saved output layouts, including a private login with a malformed file.
-Waybar 0.9.24 logged `basic_string::_M_create` during startup. The cause remains unknown.
+Waybar 0.9.24 logged `basic_string::_M_create` with the original XDG description, even with an empty configuration.
+Appending the connector in parentheses restored its output identifier and cleared the error.
+The panel test selects `PickleDE output 1` by that identifier on the private desktop.
 The isolated bus lacks the desktop appearance portal and a system bus by design.
 Workspace, sharing and tray rendering checks passed in five consecutive fresh environments.
 

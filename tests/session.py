@@ -100,6 +100,8 @@ fi
         # Avoid device modules, portal activation and external actions.
         config["modules-center"] = []
         config["modules-right"] = ["tray"]
+        # Exercise selection by the identifier Waybar derives from the XDG description.
+        config["output"] = "PickleDE output 1"
         path = Path.home() / "bar.json"
         path.write_text(json.dumps(config))
         env = dict(os.environ, WAYLAND_DISPLAY="picklede-0", GDK_BACKEND="wayland",

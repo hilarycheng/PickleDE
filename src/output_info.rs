@@ -72,12 +72,15 @@ impl Dispatch<Manager, ()> for ServerState {
                 return;
             };
             if logical.version() >= 2 {
-                logical.name(if state.native {
+                let name = if state.native {
                     "LEASE-1".into()
                 } else {
                     format!("HEADLESS-{}", index + 1)
-                });
-                logical.description(format!("PickleDE output {}", index + 1));
+                };
+                // Waybar 0.9.24 strips the parenthesized connector to derive its output identifier.
+                let description = format!("PickleDE output {} ({name})", index + 1);
+                logical.name(name);
+                logical.description(description);
             }
             let item = LogicalOutput {
                 index,

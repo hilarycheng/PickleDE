@@ -13,6 +13,7 @@ The release samples used all Cargo features. Measurements within a section share
 | Applets and Startup apps | Empty lists skip the login helper. Each selected application can add a resident process. |
 | Panel → Usage | CPU, RAM and Disk run inside Waybar. They start disabled and report system usage. |
 | Panel → Desktop shortcuts | The optional lower row runs in the existing Waybar process. |
+| Clipboard | Set a 0–16 MiB limit or keep only text. A zero limit skips history reads. |
 | Settings | Reopening Settings brings back the existing window. Use `--new-window` only when you need another copy. |
 
 ## Reproduce the samples

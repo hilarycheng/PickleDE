@@ -140,6 +140,9 @@ Wayland clients use the seat data device for drag and drop and text or image sel
 Run `picklede --ctl clipboard` for recent entries or `picklede --ctl clipboard search WORDS` to filter them.
 Use `picklede --ctl clipboard restore ID` to offer the selected bytes again.
 By default the in-memory history keeps up to 32 distinct entries and 16 MiB of content.
+Open **Settings → Clipboard** to adjust the limit, turn image storage off or clear saved entries.
+**Apply** saves the limit and image preference. **Clear history… → Clear now** acts immediately.
+**Refresh** shows usage without listing copied content. The page never polls in the background.
 Run `picklede --ctl clipboard usage` for the entry count, saved bytes, byte limit and text-only flag.
 Run `picklede --ctl clipboard clear` to discard history and cancel pending searches and reads.
 The current selection stays available for pasting. A restored selection can still hold its own data.

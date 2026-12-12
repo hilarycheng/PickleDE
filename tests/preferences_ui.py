@@ -1,4 +1,5 @@
 """Exercise the installed GTK controls on the private PickleDE seat."""
+import json
 import os
 from pathlib import Path
 import runpy
@@ -35,8 +36,21 @@ def exercise():
                 if window.get_title() == "PickleDE Settings" and window.get_mapped()), None)
     if not win:
         return True
+    if action == "clipboard":
+        def usage():
+            return json.loads(app["ctl"]("clipboard", "usage"))
+        if not win.is_active():
+            return True
+        if not getattr(win, "seeded", False):
+            data = Gdk.ContentProvider.new_for_value("temporary selection")
+            assert win.get_display().get_clipboard().set_content(data)
+            win.seeded = True
+            return True
+        if not usage()["count"]:
+            return True
     try:
         stack = next(widgets(win, Gtk.Stack))
+        assert not list(widgets(stack.get_child_by_name("Clipboard"), Gtk.SpinButton))
         assert not list(widgets(stack.get_child_by_name("Startup apps"), Gtk.CheckButton))
         assert not any(c.get_tooltip_text() for c in widgets(stack.get_child_by_name("Themes"), Gtk.CheckButton))
         assert not any(w.get_name() in app["INTERFACE_KEYS"]
@@ -55,6 +69,45 @@ def exercise():
             assert previous["applications"] == ["Demo.desktop"]
             click("Apply")
             assert any(label.get_text() == "Applied to this preview." for label in widgets(win, Gtk.Label))
+            assert app["read_options"]() == previous
+            completed.append(True)
+            return False
+
+        if action == "clipboard":
+            previous = app["read_options"]()
+            area = page("Clipboard")
+            limit = next(widgets(area, Gtk.SpinButton))
+            images = next(widgets(area, Gtk.Switch))
+            assert images.get_active() and limit.get_value_as_int() == 16
+            click("Refresh")
+            assert any("1 entry" in label.get_text() for label in widgets(area, Gtk.Label))
+            click("Clear history…")
+            cancel = next(b for b in widgets(area, Gtk.Button) if b.get_label() == "Cancel")
+            assert cancel.get_visible()
+            cancel.emit("clicked")
+            assert not cancel.get_visible() and usage()["count"] == 1
+            click("Clear history…")
+            click("Clear now")
+            assert not usage()["count"] and win.get_display().get_clipboard().is_local()
+            assert not next(b for b in widgets(area, Gtk.Button) if b.get_label() == "Clear history…").get_sensitive()
+            limit.set_value(2)
+            images.set_active(False)
+            assert app["read_options"]() == previous
+            click("Apply")
+            assert usage() == {"bytes": 0, "count": 0, "text_only": True, "limit_bytes": 2 * 1024**2}
+            assert app["read_options"]() == previous | {"clipboard_mib": 2, "clipboard_text_only": True}
+            limit.set_value(0)
+            assert not images.get_sensitive()
+            click("Apply")
+            assert usage()["limit_bytes"] == 0
+            assert any(label.get_text() == "History is off." for label in widgets(area, Gtk.Label))
+            page("Layout")
+            page("Clipboard")
+            assert len(list(widgets(area, Gtk.SpinButton))) == 1
+            limit.set_value(16)
+            images.set_active(True)
+            click("Apply")
+            assert usage()["limit_bytes"] == 16 * 1024**2
             assert app["read_options"]() == previous
             completed.append(True)
             return False

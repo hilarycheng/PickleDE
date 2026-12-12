@@ -232,6 +232,14 @@ def validate_startup(opts):
         raise ValueError("Choose up to 32 installed tray applications")
 
 
+def validate_clipboard(opts):
+    limit = opts.get("clipboard_mib", 16)
+    if type(limit) is not int or not 0 <= limit <= 16:
+        raise ValueError("Clipboard history must be between 0 and 16 MiB")
+    if not isinstance(opts.get("clipboard_text_only", False), bool):
+        raise ValueError("Invalid clipboard format preference")
+
+
 def read_options():
     data = preferences_bytes()
     if data is None:
@@ -247,6 +255,7 @@ def read_options():
     validate_palettes(opts)
     validate_panel(opts)
     validate_startup(opts)
+    validate_clipboard(opts)
     for key in ("applets", "applications", "hidden_modules"):
         items = opts.get(key, [])
         if not isinstance(items, list) or len(items) > 64 or not all(
@@ -440,6 +449,7 @@ def write_options(opts):
     validate_palettes(opts)
     validate_panel(opts)
     validate_startup(opts)
+    validate_clipboard(opts)
     if opts.get("theme") and opts["theme"] not in THEMES and opts["theme"] not in opts.get("custom_themes", {}):
         raise ValueError("Unknown theme")
     opts = opts.copy()
@@ -904,6 +914,89 @@ def panel_preferences(area, opts, indicators, palettes, selected_theme):
     return refresh, collect
 
 
+def clipboard_preferences(area, row, opts):
+    from gi.repository import Gtk
+
+    limit = Gtk.SpinButton.new_with_range(0, 16, 1)
+    limit.set_value(opts.get("clipboard_mib", 16))
+    row(area, "History limit (MiB)", "Set to 0 and press Apply to clear and turn off history.", limit)
+    images = Gtk.Switch(active=not opts.get("clipboard_text_only", False))
+    row(area, "Keep images", "Turn off to save text only. Apply removes saved images.", images)
+    images.set_sensitive(limit.get_value_as_int() > 0)
+    limit.connect("value-changed", lambda spin: images.set_sensitive(spin.get_value_as_int() > 0))
+
+    heading = Gtk.Label(label="Current session", xalign=0, margin_top=12)
+    heading.add_css_class("heading")
+    area.append(heading)
+    usage = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+    refresh = Gtk.Button(label="Refresh", valign=Gtk.Align.CENTER)
+    summary = Gtk.Box(spacing=12)
+    summary.add_css_class("pref-row")
+    summary.append(usage)
+    summary.append(refresh)
+    area.append(summary)
+    actions = Gtk.Box(spacing=6)
+    ask = Gtk.Button(label="Clear history…")
+    confirm = Gtk.Button(label="Clear now", visible=False)
+    confirm.add_css_class("destructive-action")
+    cancel = Gtk.Button(label="Cancel", visible=False)
+    for button in (ask, confirm, cancel):
+        actions.append(button)
+    row(area, "Clear saved entries", "You can still paste the current selection.", actions)
+
+    def confirming(active):
+        if active:
+            # Keep Cancel under the original pointer position on a double click.
+            cancel.set_size_request(ask.get_allocated_width(), -1)
+        ask.set_visible(not active)
+        cancel.set_visible(active)
+        confirm.set_visible(active)
+        if active:
+            cancel.grab_focus()
+
+    def update(*_):
+        confirming(False)
+        try:
+            data = json.loads(ctl("clipboard", "usage"))
+            count = data["count"]
+            size = GLib.format_size_full(data["bytes"], GLib.FormatSizeFlags.IEC_UNITS)
+            cap = data["limit_bytes"] // (1024 * 1024)
+            text = "1 entry" if count == 1 else f"{count} entries"
+            usage.set_text(f"{text}  ·  {size} of {cap} MiB" if cap else "History is off.")
+            ask.set_sensitive(count > 0)
+        except (*ERRORS, KeyError, TypeError):
+            usage.set_text("History usage is unavailable. Try Refresh.")
+            ask.set_sensitive(False)
+
+    def clear(_):
+        try:
+            ctl("clipboard", "clear")
+        except ERRORS:
+            confirming(False)
+            usage.set_text("Could not clear history. Try Refresh.")
+            return
+        update()
+
+    refresh.connect("clicked", update)
+    ask.connect("clicked", lambda _: confirming(True))
+    cancel.connect("clicked", lambda _: confirming(False))
+    confirm.connect("clicked", clear)
+
+    def collect(new):
+        limit.update()
+        value = limit.get_value_as_int()
+        if value == 16:
+            new.pop("clipboard_mib", None)
+        else:
+            new["clipboard_mib"] = value
+        if images.get_active():
+            new.pop("clipboard_text_only", None)
+        else:
+            new["clipboard_text_only"] = True
+
+    return collect, update
+
+
 def open_preferences():
     # Scope startup to this compositor. Two previews may share the same D-Bus session.
     display = os.environ.get("WAYLAND_DISPLAY", "")
@@ -1141,7 +1234,7 @@ def preferences(state=None):
                 }}
                 switch slider {{ background: {ink}; border-color: transparent; box-shadow: none; }}
                 switch:checked slider {{ background: {base}; }}
-                switch:disabled {{ opacity: 0.4; }}
+                switch:disabled, .pref-row button:disabled {{ opacity: 0.4; }}
                 button:hover, entry:focus-within, spinbutton:focus-within {{
                     box-shadow: inset 0 0 0 1px {accent};
                     outline-color: {accent};
@@ -1534,10 +1627,23 @@ def preferences(state=None):
 
         stack.connect("notify::visible-child-name", show_apps)
 
+        history = page("Clipboard", "Clipboard history",
+                       "Super + C shows up to 32 recent entries. Each can use up to 4 MiB. Oldest entries expire first.")
+        collect_history = refresh_history = None
+
+        def show_history(obj, _):
+            nonlocal collect_history, refresh_history
+            if obj.get_visible_child_name() == "Clipboard":
+                if collect_history is None:
+                    collect_history, refresh_history = clipboard_preferences(history, row, opts)
+                refresh_history()
+        stack.connect("notify::visible-child-name", show_history)
+
         icons = {"Layout": "view-grid-symbolic", "Themes": "applications-graphics-symbolic",
                  "Wallpaper": "preferences-desktop-wallpaper-symbolic",
                  "GTK & GNOME": "preferences-desktop-font-symbolic", "Panel": "view-list-symbolic",
-                 "Applets": "application-x-addon-symbolic", "Startup apps": "system-run-symbolic"}
+                 "Applets": "application-x-addon-symbolic", "Startup apps": "system-run-symbolic",
+                 "Clipboard": "edit-paste-symbolic"}
         nav = {}
         for name in sections:
             if name in ("Layout", "Applets"):
@@ -1636,8 +1742,12 @@ def preferences(state=None):
                     new["theme"] = selected_theme()
                 if collect_panel:
                     collect_panel(new)
+                if collect_history:
+                    collect_history(new)
                 changes = collect_gtk(new) if collect_gtk else {}
                 apply_options(opts, new, changes)
+                if stack.get_visible_child_name() == "Clipboard":
+                    refresh_history()
                 if saved_gtk:
                     saved_gtk(changes)
                 if selected_theme() == PROFILE and "color-scheme" in changes:

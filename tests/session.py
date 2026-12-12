@@ -688,6 +688,9 @@ class Session(unittest.TestCase):
                         f"Missing Settings window or wrong work area after {action}", timeout=12)
             os.write(0, b"e")
             await_ready(lambda end: not windows(end), "Waybar-launched Settings did not close")
+        sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", "clipboard"],
+               env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
+        self.assertEqual(preferences.read_options(), expected)
         self.assertFalse((root / "unexpected-launch").exists())
 
     @unittest.skipUnless(shutil.which("waybar") and shutil.which("dbus-send"), "Tray tools unavailable")
@@ -765,6 +768,23 @@ echo "$?" >> "$XDG_RUNTIME_DIR/registered"
                 self.assertGreaterEqual(elapsed, 2.95)
             self.assertLess(elapsed, 1 if hidden else 5)
             self.assertEqual(calls[-1], ("exec", "nm-applet", "--indicator"))
+
+    def test_clipboard_preferences_validate_format_and_storage(self):
+        root = Path.home() / "history-options"
+        root.mkdir()
+        opts = root / "desktop.json"
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", opts):
+            for data in [{"clipboard_mib": n} for n in (-1, 17, 2.5, False, "4", None)] + [
+                    {"clipboard_text_only": 1}, {"clipboard_text_only": "false"}]:
+                opts.write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    preferences.read_options()
+                with self.assertRaises(ValueError):
+                    preferences.write_options(data)
+            for value in (0, 4, 16):
+                data = {"clipboard_mib": value, "clipboard_text_only": True}
+                preferences.write_options(data)
+                self.assertEqual(preferences.read_options(), data)
 
     def test_tray_applications_validate_ids_and_respect_login_scope(self):
         root = Path.home() / "tray-app-choices"

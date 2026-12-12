@@ -25,6 +25,8 @@ pub struct Config {
     pub panel: Option<PanelOptions>,
     #[serde(skip)]
     pub wallpaper: Option<&'static str>,
+    #[serde(skip)]
+    pub startup: bool,
     pub default_layout: crate::tree::Mode,
     pub tab_height: Option<i32>,
     pub focus_on_map: bool,
@@ -52,6 +54,7 @@ struct DesktopOptions {
     panel: Option<PanelOptions>,
     hidden_modules: BTreeSet<String>,
     applets: Vec<String>,
+    applet_apps: Vec<String>,
     applications: Vec<String>,
 }
 
@@ -124,6 +127,10 @@ fn validate_tab_height(height: Option<i32>) -> Result<(), String> {
 }
 
 impl DesktopOptions {
+    fn has_startup(&self) -> bool {
+        !self.applets.is_empty() || !self.applet_apps.is_empty() || !self.applications.is_empty()
+    }
+
     fn validate(self) -> Result<Self, String> {
         validate_tab_height(self.tab_height)?;
         if self.appearance_slot > 1 || self.custom_themes.len() > 32 {
@@ -158,6 +165,17 @@ impl DesktopOptions {
             {
                 return Err("invalid startup list".into());
             }
+        }
+        if self.applet_apps.len() > 32
+            || self.applet_apps.iter().any(|id| {
+                !id.ends_with(".desktop")
+                    || id.len() <= ".desktop".len()
+                    || id.len() > 255
+                    || id.contains('/')
+                    || id.chars().any(char::is_control)
+            })
+        {
+            return Err("invalid tray application list".into());
         }
         if self
             .hidden_modules
@@ -336,6 +354,7 @@ impl Config {
             };
             match options.and_then(DesktopOptions::validate) {
                 Ok(mut opts) => {
+                    config.startup = opts.has_startup();
                     config.apply_panel(
                         opts.hidden_modules,
                         &file,
@@ -769,6 +788,26 @@ mod tests {
                 ..Default::default()
             };
             assert!(invalid.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn login_only_needs_a_helper_for_requested_applications() {
+        for (options, launch) in [
+            (r#"{"theme":"Cinder","applets":[]}"#, false),
+            (r#"{"applets":["network"]}"#, true),
+            (r#"{"applications":["example.desktop"]}"#, true),
+            (r#"{"applet_apps":["org.example.Sync.desktop"]}"#, true),
+        ] {
+            let parsed: DesktopOptions = serde_json::from_str(options).unwrap();
+            assert_eq!(parsed.validate().unwrap().has_startup(), launch);
+        }
+        for invalid in ["../bad.desktop", ".desktop", "sh", "demo\n.desktop"] {
+            let opts = DesktopOptions {
+                applet_apps: vec![invalid.into()],
+                ..Default::default()
+            };
+            assert!(opts.validate().is_err());
         }
     }
 

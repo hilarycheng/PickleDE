@@ -208,6 +208,17 @@ def preferences_bytes():
     return data
 
 
+def valid_tray_app(key):
+    return (isinstance(key, str) and key.endswith(".desktop") and len(key) > len(".desktop")
+            and len(key.encode()) <= 255 and "/" not in key and not re.search(r"[\x00-\x1f\x7f-\x9f]", key))
+
+
+def validate_tray_apps(opts):
+    entries = opts.get("applet_apps", [])
+    if not isinstance(entries, list) or len(entries) > 32 or not all(map(valid_tray_app, entries)):
+        raise ValueError("Choose up to 32 installed tray applications")
+
+
 def read_options():
     data = preferences_bytes()
     if data is None:
@@ -222,6 +233,7 @@ def read_options():
         raise ValueError("Invalid theme name")
     validate_palettes(opts)
     validate_panel(opts)
+    validate_tray_apps(opts)
     for key in ("applets", "applications", "hidden_modules"):
         items = opts.get(key, [])
         if not isinstance(items, list) or len(items) > 64 or not all(
@@ -358,6 +370,7 @@ def appearance_assets(opts):
 def write_options(opts):
     validate_palettes(opts)
     validate_panel(opts)
+    validate_tray_apps(opts)
     if opts.get("theme") and opts["theme"] not in THEMES and opts["theme"] not in opts.get("custom_themes", {}):
         raise ValueError("Unknown theme")
     opts = opts.copy()
@@ -474,7 +487,9 @@ def startup():
     if os.getenv("PICKLEDE_SESSION") != "1" or os.getenv("PICKLEDE_PREVIEW_DIR"):
         return
     opts = read_options()
-    if not opts.get("applets") and not opts.get("applications"):
+    tray_apps = opts.get("applet_apps", [])
+    programs = dict.fromkeys(tray_apps + opts.get("applications", []))
+    if not opts.get("applets") and not programs:
         return
     # A freshly started Xwayland advertises its display asynchronously.
     deadline = time.monotonic() + 5
@@ -488,7 +503,7 @@ def startup():
         if not state.get("xwayland") or time.monotonic() >= deadline:
             break
         time.sleep(0.1)
-    if (opts.get("applets") and "bar" in state.get("plugins", [])
+    if ((opts.get("applets") or tray_apps) and "bar" in state.get("plugins", [])
             and "tray" not in (state.get("hidden_modules") or [])):
         wait_for_tray()
         if json.loads(ctl("query")).get("locked"):
@@ -499,9 +514,9 @@ def startup():
                 ctl("exec", *args)
             except ERRORS as error:
                 print(f"Cannot start {key}: {error}", file=sys.stderr)
-    if opts.get("applications"):
+    if programs:
         visible = applications()
-        for key in dict.fromkeys(opts["applications"]):
+        for key in programs:
             if key in visible:
                 try:
                     visible[key].launch([], None)

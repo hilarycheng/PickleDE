@@ -967,7 +967,7 @@ fn run_server(
     if std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
         && std::env::var("PICKLEDE_AUTOSTART").as_deref() == Ok("1")
         && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
-        && config::desktop_options().is_some_and(|path| path.is_file())
+        && state.config.startup
         && let Err(error) = state.command("exec picklede-preferences --startup")
     {
         eprintln!("Desktop startup: {error}");

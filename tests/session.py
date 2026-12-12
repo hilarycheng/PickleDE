@@ -669,6 +669,42 @@ echo "$?" >> "$XDG_RUNTIME_DIR/registered"
             self.assertLess(elapsed, 1 if hidden else 5)
             self.assertEqual(calls[-1], ("exec", "nm-applet", "--indicator"))
 
+    def test_tray_applications_validate_ids_and_respect_login_scope(self):
+        root = Path.home() / "tray-app-choices"
+        root.mkdir()
+        opts = root / "desktop.json"
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", opts):
+            for invalid in ("foo", [None], [".desktop"], ["../bad.desktop"], ["a\n.desktop"],
+                            ["A" * 248 + ".desktop"], ["demo.desktop"] * 33):
+                data = {"applet_apps": invalid}
+                opts.write_text(json.dumps(data))
+                with self.assertRaises(ValueError):
+                    preferences.read_options()
+                with self.assertRaises(ValueError):
+                    preferences.write_options(data)
+            opts.write_text("{}")
+            config = {"applet_apps": ["demo.desktop", "missing.desktop", "demo.desktop"]}
+            preferences.write_options(config)
+            self.assertEqual(preferences.read_options(), config)
+            app = Mock()
+            with patch.dict(os.environ, PICKLEDE_SESSION="1"), \
+                    patch.object(preferences, "applications", return_value={"demo.desktop": app}), \
+                    patch.object(preferences, "ctl", return_value='{"plugins":["bar"]}') as ctl, \
+                    patch.object(preferences, "wait_for_tray") as wait:
+                with patch.dict(os.environ, PICKLEDE_PREVIEW_DIR=str(root)):
+                    preferences.startup()
+                with patch.dict(os.environ, PICKLEDE_SESSION="0"):
+                    preferences.startup()
+                ctl.assert_not_called()
+                app.launch.assert_not_called()
+                ctl.side_effect = ['{"plugins":["bar"]}', '{"locked":true}']
+                preferences.startup()
+                wait.assert_called_once_with()
+                app.launch.assert_not_called()
+                ctl.side_effect = None
+                preferences.startup()
+                app.launch.assert_called_once_with([], None)
+
     def test_desktop_startup_runs_selected_entries_once_per_login(self):
         runtime = Path.home() / "startup"
         runtime.mkdir(mode=0o700)
@@ -680,13 +716,18 @@ echo "$?" >> "$XDG_RUNTIME_DIR/registered"
         cfg.write_text('default_layout="tabbed"\n')
         opts = config / "desktop.json"
         opts.write_text(json.dumps({"default_layout": "stacked", "applets": ["network", "network", "volume", "storage"],
+                                    "applet_apps": ["tray.desktop", "hidden.desktop", "example.desktop", "gone.desktop"],
                                     "applications": ["example.desktop", "example.desktop"]}))
-        for script in ("nm-applet", "blueman-applet", "pasystray", "udiskie", "example"):
+        for script in ("nm-applet", "blueman-applet", "pasystray", "udiskie", "example", "tray", "hidden"):
             path = runtime / script
             path.write_text('#!/bin/sh\n[ -z "$PICKLEDE_AUTOSTART" ] || exit 1\necho "$WAYLAND_DISPLAY $*" >> "$0.log"\n')
             path.chmod(0o700)
         (apps / "example.desktop").write_text(
             f"[Desktop Entry]\nType=Application\nName=Example\nExec={runtime}/example hello\n")
+        (apps / "tray.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Tray\nExec={runtime}/tray ready\n")
+        (apps / "hidden.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Hidden\nExec={runtime}/hidden\nNoDisplay=true\n")
         env = dict(os.environ, PATH=f"{runtime}:{ROOT / 'bin'}:/usr/bin:/bin",
                    XDG_CONFIG_HOME=str(runtime), XDG_RUNTIME_DIR=str(runtime), XDG_DATA_HOME=str(apps.parent),
                    XDG_DATA_DIRS=str(apps.parent), PICKLEDE_SESSION="1", PICKLEDE_AUTOSTART="1")
@@ -704,7 +745,7 @@ echo "$?" >> "$XDG_RUNTIME_DIR/registered"
         self.assertEqual(json.loads(ctl("query"))["default_layout"], "stacked")
         def started(_):
             return all((runtime / name).exists() and (runtime / name).stat().st_size
-                       for name in ["nm-applet.log", "pasystray.log", "udiskie.log", "example.log"])
+                       for name in ["nm-applet.log", "pasystray.log", "udiskie.log", "example.log", "tray.log"])
         await_ready(started, "Missing applet or startup app", timeout=8)
         opts.write_text('{"default_layout":"vertical","applets":["bluetooth"]}')
         ctl("reload")
@@ -713,11 +754,14 @@ echo "$?" >> "$XDG_RUNTIME_DIR/registered"
         self.assertEqual((runtime / "pasystray.log").read_text(), "picklede-0 \n")
         self.assertEqual((runtime / "udiskie.log").read_text(), "picklede-0 --tray --no-automount\n")
         self.assertEqual((runtime / "example.log").read_text(), "picklede-0 hello\n")
+        self.assertEqual((runtime / "tray.log").read_text(), "picklede-0 ready\n")
+        self.assertFalse((runtime / "hidden.log").exists())
         self.assertFalse((runtime / "blueman-applet.log").exists())
         self.assertEqual(cfg.read_text(), 'default_layout="tabbed"\n')
         original = opts.read_bytes()
         for malformed in ("{", '{"theme":"../invalid"}', '{"hidden_modules":["unknown"]}', '{"tab_height":17}',
-                          '{"default_layout":"wrong"}', '{"applications":["bad/file"]}', 'x' * 65537):
+                          '{"default_layout":"wrong"}', '{"applications":["bad/file"]}', '{"applet_apps":["sh"]}',
+                          '{"applet_apps":["../test.desktop"]}', 'x' * 65537):
             opts.write_text(malformed)
             rejected = sp.run([binary, "--ctl", "reload"], env=env, timeout=3, capture_output=True)
             self.assertNotEqual(rejected.returncode, 0)

@@ -188,10 +188,16 @@ def display_file():
 
 def restore_outputs():
     path = display_file()
-    if path.is_file():
-        count, direction = json.loads(path.read_text())
-        if count in (1, 2, 3, 4) and direction in ("horizontal", "vertical"):
-            ctl("outputs", str(count), direction)
+    if not path.is_file():
+        return
+    try:
+        layout = json.loads(path.read_text())
+    except RecursionError as error:
+        raise ValueError("Invalid saved output layout") from error
+    if (not isinstance(layout, list) or len(layout) != 2 or type(layout[0]) is not int
+            or not 1 <= layout[0] <= 4 or layout[1] not in ("horizontal", "vertical")):
+        raise ValueError("Invalid saved output layout")
+    ctl("outputs", str(layout[0]), layout[1])
 
 
 class Displays(dbus.service.Object):

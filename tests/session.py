@@ -299,6 +299,9 @@ fi
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text("[plugins]\nsettings='picklede-settings'\n")
         self.addCleanup(config.unlink)
+        saved = settings.display_file()
+        saved.write_text("null")
+        self.addCleanup(saved.unlink)
         activation = ROOT / "bin/dbus-update-activation-environment"
         activation.write_text("#!/bin/sh\nexit 0\n")
         activation.chmod(0o700)
@@ -350,6 +353,8 @@ fi
                 time.sleep(0.04)
             self.assertFalse(bus.name_has_owner(name))
         errors = log.read_text()
+        self.assertIn("Invalid saved output layout", errors)
+        self.assertEqual(saved.read_text(), "null")
         self.assertNotIn("BrokenPipe", errors, errors)
         self.assertNotIn("Unable to connect to", errors, errors)
         self.assertNotIn("Unable to receive IPC response", errors, errors)
@@ -613,6 +618,17 @@ fi
             prefs.apply()
             spawn.return_value.terminate.assert_called_once()
             self.assertEqual(spawn.call_count, 1)
+
+    def test_invalid_output_layout_never_reaches_the_compositor(self):
+        path = Path.home() / "bad-outputs.json"
+        with patch.object(settings, "display_file", return_value=path), patch.object(settings, "ctl") as ctl:
+            for data in ("null", "{}", "{", '[true, "vertical"]', '[1.0, "horizontal"]',
+                         '[5, "vertical"]', '[2, "invalid"]', "[" * 2000):
+                with self.subTest(data=data[:30]):
+                    path.write_text(data)
+                    with self.assertRaises(ValueError):
+                        settings.restore_outputs()
+                    ctl.assert_not_called()
 
     def test_virtual_display_api(self):
         bus = settings.dbus.SessionBus()

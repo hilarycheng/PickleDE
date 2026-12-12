@@ -7,8 +7,8 @@ The separate virtual seat command and prerequisites are in the [README](../READM
 
 ## Latest release checks on 2026-12-12
 
-The headless suite passed at `a14990e` and again at `c00cc5f` after the service timing checks changed.
-Each run passed all 200 Cargo test executions. Counts include repeated tests across configurations.
+The headless suite passed at `2ee0b65` after the detached launcher fix.
+All 212 Cargo test executions passed. Counts include repeated tests across configurations.
 
 ```bash
 CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless suite
@@ -17,19 +17,19 @@ cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
 
 | Cargo features | Passed | Failed | Ignored |
 | --- | ---: | ---: | ---: |
-| Default | 48 | 0 | 0 |
-| native-drm | 51 | 0 | 0 |
-| native-input | 49 | 0 | 0 |
-| All features | 52 | 0 | 0 |
+| Default | 51 | 0 | 0 |
+| native-drm | 54 | 0 | 0 |
+| native-input | 52 | 0 | 0 |
+| All features | 55 | 0 | 0 |
 
 Rust 1.97.1 passed strict Clippy and formatting checks. All 21 earlier Clippy warnings were resolved.
 The session scripts passed shell syntax checks. The packaged desktop entry passed `desktop-file-validate`.
 The extracted package matched the stripped all-features release executable and its eleven accompanying files.
 All 45 dependency names were present in the local APT index. The host received no package installation.
-The local amd64 package SHA-256 was `228106f33ab896c5dd820af32e4009b94124c35eb8f4a9d271e46a5e103ef629`.
+The local amd64 package SHA-256 was `4502ce075624bc754c2a7803656622b054cfc5e83eb9ee6b94a9ec81d05ba3d9`.
 
 The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
-The same executable passed all 21 Python session tests with a temporary home and private bus.
+The same executable passed all 24 Python session tests with a temporary home and private bus.
 This separate package run included an extracted copy of Mako on its private PATH. No Python tests were skipped.
 Each Cargo run counts the session harness as one test. Its system-only PATH lacks Mako on this host.
 Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
@@ -53,6 +53,8 @@ Ten consecutive runs passed with these assertions. The `native-input` session ha
 An isolated fixture reproduced a shutdown warning when socket removal followed IPC disconnection.
 The session entry now waits up to 200 ms for socket removal after a failed exit request.
 If the socket remains, the entry reports the error. The original intermittent failure remains unattributed.
+A separate regression test reproduced a delayed monitor event invalidating the current display serial.
+The settings bridge now rechecks changed geometry against the compositor and ignores obsolete events.
 
 Regression checks include delayed duplicate clipboard reads, large text previews and cancellation during lock.
 They cover PNG revocation during encoding and settings bridge reconnection without losing the sleep inhibitor.
@@ -257,6 +259,9 @@ Escape declined the first request without creating a PipeWire node. A right clic
 Selecting the second output delivered the expected blue frame. Revocation and resizing removed the nodes.
 The public portal also returned the selected monitor position and a connection to the private PipeWire instance.
 This manual headless check used temporary test code outside the regular suite.
+Two runs timed out during output selection before resizing. The exact cause remains unknown.
+The final fixture kept the same virtual input devices and monitored an image strip across both displays.
+It checked that the chooser disappeared after each selection. Five consecutive runs passed with the packaged executable.
 Browser prompts remain unverified.
 The SHM-only backend supplies both format identifiers for [the xdpw 0.7.1 startup check](https://github.com/emersion/xdg-desktop-portal-wlr/blob/v0.7.1/src/screencast/screencast.c#L176-L193).
 It exposes no DMA-BUF allocator. Only the configured portal process sees screencopy.

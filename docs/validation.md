@@ -7,8 +7,8 @@ The separate virtual seat command and prerequisites are in the [README](../READM
 
 ## Latest release checks on 2026-12-12
 
-The headless suite tested commit `1ae23d2` using cached builds.
-All 200 Cargo test executions passed. Counts include repeated tests across configurations.
+The headless suite passed at `a14990e` and again at `c00cc5f` after the service timing checks changed.
+Each run passed all 200 Cargo test executions. Counts include repeated tests across configurations.
 
 ```bash
 CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless suite
@@ -25,11 +25,13 @@ cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
 Rust 1.97.1 passed strict Clippy and formatting checks. All 21 earlier Clippy warnings were resolved.
 The session scripts passed shell syntax checks. The packaged desktop entry passed `desktop-file-validate`.
 The extracted package matched the stripped all-features release executable and its eleven accompanying files.
-The local amd64 package SHA-256 was `499e741c51e1db2f94eb80a28e164d5a762cc3e83da10d0f653e0221be5fa7f2`.
+All 45 dependency names were present in the local APT index. The host received no package installation.
+The local amd64 package SHA-256 was `228106f33ab896c5dd820af32e4009b94124c35eb8f4a9d271e46a5e103ef629`.
 
 The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
-The same executable passed all 17 Python session tests with a temporary home and private bus.
-No Python tests were skipped. Each Cargo session harness counts these checks as a single test.
+The same executable passed all 21 Python session tests with a temporary home and private bus.
+This separate package run included an extracted copy of Mako on its private PATH. No Python tests were skipped.
+Each Cargo run counts the session harness as one test. Its system-only PATH lacks Mako on this host.
 Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
 The private Sway test closed the nested desktop before host shutdown and verified socket and bus name cleanup.
 Tests cover incomplete pointer schemas and invalid saved output layouts, including a private login with a malformed file.
@@ -44,7 +46,13 @@ The 45-second session deadline expired before unittest printed the traceback. Th
 Three isolated login runs and a separate `native-input` session run passed.
 The harness now stops at the first Python failure and prints the private Sway log on failure.
 After 120 seconds the harness requests termination. It allows five seconds before forcing shutdown.
-Individual service timeouts remain unchanged. The final `native-input` session run passed in 4.84 seconds.
+Individual service timeouts remain unchanged.
+Ten further runs passed before the shutdown changes.
+The updated test waits for the fullscreen window and checks the session script's final exit code.
+Ten consecutive runs passed with these assertions. The `native-input` session harness passed separately.
+An isolated fixture reproduced a shutdown warning when socket removal followed IPC disconnection.
+The session entry now waits up to 200 ms for socket removal after a failed exit request.
+If the socket remains, the entry reports the error. The original intermittent failure remains unattributed.
 
 Regression checks include delayed duplicate clipboard reads, large text previews and cancellation during lock.
 They cover PNG revocation during encoding and settings bridge reconnection without losing the sleep inhibitor.
@@ -196,9 +204,12 @@ Service doubles cover radio, audio, authentication, suspend sequencing and missi
 The notification test ran with Ubuntu's Mako 1.8.0 extracted under a temporary directory.
 It checked the shipped plugin command, replacement by notification ID and removal from the virtual display.
 The private notification bus name disappeared when the test desktop exited.
+The harness allows the bus to finish processing disconnects. It retries a missing portal owner during backend replacement.
 The screenshot helper saved a 2560×720 desktop and a 4×1 selection spanning the two outputs.
 The test validates PNG dimensions and private file permissions with scripted selection and notification helpers.
 Cancellation and invalid regions produced no files or success notices.
+Simulated disk exhaustion left the previous screenshot intact and removed the partial file.
+Display settings tests cover failed writes, rejected configurations and failure to replace the saved layout.
 Interactive authentication, actual suspend, physical power management and a login-manager installation require separate testing.
 A lock inside a nested window only protects PickleDE content.
 

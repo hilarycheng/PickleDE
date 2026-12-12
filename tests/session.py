@@ -1122,6 +1122,23 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertIn("Recommends: accountsservice", fields)
         self.assertIn("Suggests: gnome-shell", fields)
 
+    @unittest.skipUnless(os.uname().sysname == "Linux", "Linux Unix socket backlog semantics")
+    def test_cli_bounds_the_wait_for_a_busy_control_socket(self):
+        runtime = Path.home() / "busy-control"
+        runtime.mkdir(mode=0o700)
+        path = str(runtime / "stub.ctl")
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="stub")
+        with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as first:
+            server.bind(path)
+            server.listen(0)
+            first.settimeout(2)
+            first.connect(path)
+            result = sp.run([ROOT / "bin/picklede", "--ctl", "query"], env=env,
+                            capture_output=True, text=True, timeout=4)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("control connection timed out", result.stderr)
+
     def test_cli_rejects_interrupted_control_replies(self):
         import zlib
         def chunk(tag, payload):

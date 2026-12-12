@@ -198,6 +198,7 @@ The private Unix stream socket uses the display name with a `.ctl` suffix and mo
 Send one UTF-8 command per connection, ending in a newline. Replies use `ok`, `error MESSAGE`, or JSON.
 The server accepts 32 simultaneous connections and commands up to 8192 bytes. A stalled subscriber can miss updates and disconnect.
 Reconnect with `watch` to receive the current state.
+On Linux, the CLI waits up to two seconds for space in the control socket's connection queue.
 
 ## Placement and locks
 

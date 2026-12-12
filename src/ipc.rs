@@ -40,8 +40,10 @@ fn path(name: &str) -> io::Result<PathBuf> {
 }
 
 pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
+    use smithay::reexports::rustix::net::{
+        self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType,
+    };
     let name = env::var("WAYLAND_DISPLAY")?;
-    let mut stream = UnixStream::connect(path(&name)?)?;
     let request = if matches!(args.first().map(String::as_str), Some("exec")) {
         format!(
             "exec {}",
@@ -63,7 +65,21 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     if request.is_empty() || request.len() > 8192 || request.contains(['\r', '\n', '\0']) {
         return Err("invalid command".into());
     }
+    // A full Unix socket backlog can stall connect before the first write.
+    let address = SocketAddrUnix::new(path(&name)?)?;
+    let mut stream = UnixStream::from(net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC,
+        None,
+    )?);
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    if let Err(error) = net::connect(&stream, &address) {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            return Err("control connection timed out".into());
+        }
+        return Err(error.into());
+    }
     writeln!(stream, "{request}")?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut reader = BufReader::new(stream);

@@ -1134,6 +1134,44 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertEqual(log.count("swaymsg "), 3)
         self.assertIn(f"swaymsg -q -s {ipc} exit", log)
 
+    def test_session_shutdown_ignores_a_retained_host_error_descriptor(self):
+        fake = ROOT / "retained-error"
+        fake.mkdir()
+        for name in ("timeout", "sleep"):
+            (fake / name).symlink_to("/usr/bin/" + name)
+        for name, body in [("picklede", "#!/bin/sh\nexit 7\n"), ("swaymsg", """#!/usr/bin/python3
+import os, socket, sys
+with socket.socket(socket.AF_UNIX) as peer:
+    peer.connect(os.environ["SWAYSOCK"])
+    socket.send_fds(peer, [b"e"], [2])
+print("seat still running", file=sys.stderr)
+sys.exit(1)
+""")]:
+            command = fake / name
+            command.write_text(body)
+            command.chmod(0o700)
+        ipc = fake / "seat.sock"
+        env = dict(os.environ, PATH=str(fake), SWAYSOCK=str(ipc), XDG_RUNTIME_DIR=str(fake))
+        with socket.socket(socket.AF_UNIX) as seat:
+            seat.bind(str(ipc))
+            seat.listen()
+            seat.settimeout(3)
+            proc = sp.Popen([ROOT / "bin/picklede-session", "--desktop"], env=env, stderr=sp.PIPE)
+            try:
+                with seat.accept()[0] as peer:
+                    peer.settimeout(3)
+                    _, fds, _, _ = socket.recv_fds(peer, 1, 1)
+                # Keep the command's stderr open even after it finishes.
+                with os.fdopen(fds[0], "wb"):
+                    _, errors = proc.communicate(timeout=2)
+                self.assertEqual(proc.returncode, 7)
+                self.assertIn(b"seat still running", errors)
+                self.assertFalse(list(fake.glob("picklede-exit.*")))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate(timeout=2)
+
     def test_session_shutdown_bounds_an_unresponsive_host_request(self):
         fake = ROOT / "stalled-host"
         fake.mkdir()

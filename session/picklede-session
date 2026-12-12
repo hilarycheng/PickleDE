@@ -8,10 +8,22 @@ if [ "${1:-}" = --desktop ]; then
     if [ ! -f "$config" ]; then config=/usr/share/picklede/config.toml; fi
     stop_host() {
         [ -S "$SWAYSOCK" ] || return 0
+        # A helper can retain stderr after timeout exits. Never wait for pipe EOF here.
+        log=$(/usr/bin/mktemp -- "${XDG_RUNTIME_DIR:-/tmp}/picklede-exit.XXXXXXXX") || log=/dev/null
+        code=0
+        timeout --kill-after=1s 2s swaymsg -q -s "$SWAYSOCK" exit >"$log" 2>&1 || code=$?
+        message=""
+        if [ "$log" != /dev/null ]; then
+            if [ "$code" -ne 0 ]; then
+                message=$(/usr/bin/head -c 4096 -- "$log") || :
+            fi
+            /usr/bin/unlink -- "$log" || :
+        fi
         # Sway may close the IPC connection just before unlinking its socket.
-        message=$(timeout --kill-after=1s 2s swaymsg -q -s "$SWAYSOCK" exit 2>&1) && return 0
-        case $? in
+        case "$code" in
+            0) return 0 ;;
             124|137) message="Host exit request timed out" ;;
+            *) message=${message:-Host exit request failed} ;;
         esac
         for attempt in 1 2 3 4; do
             [ -S "$SWAYSOCK" ] || return 0

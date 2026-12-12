@@ -3,7 +3,7 @@ use crate::{
     desktop::{MAX_OUTPUTS, number},
     space,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use smithay::input::keyboard::{ModifiersState, xkb};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,6 +21,8 @@ pub struct Config {
     pub theme: Option<Theme>,
     #[serde(skip)]
     pub hidden_modules: Option<BTreeSet<String>>,
+    #[serde(skip)]
+    pub panel: Option<PanelOptions>,
     pub default_layout: crate::tree::Mode,
     pub tab_height: Option<i32>,
     pub focus_on_map: bool,
@@ -42,12 +44,47 @@ struct DesktopOptions {
     theme: Option<String>,
     custom_themes: BTreeMap<String, [String; 4]>,
     appearance_slot: u8,
+    #[serde(rename = "gtk_follow")]
+    _gtk_follow: bool,
+    panel: Option<PanelOptions>,
     hidden_modules: BTreeSet<String>,
     applets: Vec<String>,
     applications: Vec<String>,
 }
 
 const PANEL_MODULES: [&str; 5] = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PanelOptions {
+    height: u8,
+    font_size: u8,
+    icon_size: u8,
+    tray_spacing: u8,
+    icons: String,
+    launcher_icon: String,
+    theme: String,
+    border: String,
+    border_width: u8,
+    radius: u8,
+}
+
+impl Default for PanelOptions {
+    fn default() -> Self {
+        Self {
+            height: 30,
+            font_size: 13,
+            icon_size: 16,
+            tray_spacing: 7,
+            icons: "text".into(),
+            launcher_icon: "grid".into(),
+            theme: String::new(),
+            border: "none".into(),
+            border_width: 1,
+            radius: 0,
+        }
+    }
+}
 
 fn validate_tab_height(height: Option<i32>) -> Result<(), String> {
     if height.is_some_and(|h| !(18..=48).contains(&h)) {
@@ -98,6 +135,25 @@ impl DesktopOptions {
             .any(|s| !PANEL_MODULES.contains(&s.as_str()))
         {
             return Err("unknown panel module".into());
+        }
+        if let Some(panel) = &self.panel
+            && (!(20..=80).contains(&panel.height)
+                || !(9..=28).contains(&panel.font_size)
+                || !(10..=48).contains(&panel.icon_size)
+                || panel.tray_spacing > 24
+                || !(1..=6).contains(&panel.border_width)
+                || panel.radius > 24
+                || !matches!(panel.icons.as_str(), "text" | "both" | "icons")
+                || !matches!(panel.launcher_icon.as_str(), "grid" | "diamond" | "menu")
+                || !matches!(
+                    panel.border.as_str(),
+                    "none" | "solid" | "dashed" | "dotted" | "double"
+                )
+                || (!panel.theme.is_empty()
+                    && !self.custom_themes.contains_key(&panel.theme)
+                    && !built_in_themes()?.contains_key(&panel.theme)))
+        {
+            return Err("invalid Waybar preferences".into());
         }
         Ok(self)
     }
@@ -250,7 +306,12 @@ impl Config {
             };
             match options.and_then(DesktopOptions::validate) {
                 Ok(mut opts) => {
-                    config.apply_panel(opts.hidden_modules, &file)?;
+                    config.apply_panel(
+                        opts.hidden_modules,
+                        &file,
+                        opts.panel.map(|p| (p, opts.appearance_slot)),
+                        reloading,
+                    )?;
                     config.tab_height = opts.tab_height.or(config.tab_height);
                     if let Some(mode) = opts.default_layout {
                         config.default_layout = mode;
@@ -270,7 +331,13 @@ impl Config {
         Ok(config)
     }
 
-    fn apply_panel(&mut self, hidden: BTreeSet<String>, file: &Path) -> Result<(), String> {
+    fn apply_panel(
+        &mut self,
+        hidden: BTreeSet<String>,
+        file: &Path,
+        tuning: Option<(PanelOptions, u8)>,
+        reloading: bool,
+    ) -> Result<(), String> {
         let Some(bar) = self.plugins.get_mut("bar") else {
             return Ok(());
         };
@@ -295,6 +362,36 @@ impl Config {
         }
         // Only the supplied Waybar profile can be replaced by a generated copy.
         self.hidden_modules = Some(BTreeSet::new());
+        if let Some(style) = args
+            .windows(2)
+            .position(|v| v[0] == "-s" || v[0] == "--style")
+            && Path::new(&args[style + 1]) == source.with_file_name("style.css")
+        {
+            self.panel = Some(PanelOptions::default());
+            if let Some((options, slot)) = tuning
+                && options != PanelOptions::default()
+            {
+                let dir = file
+                    .with_file_name("generated")
+                    .join(format!("appearance-{slot}"));
+                let profile = dir.join("waybar.json");
+                let css = dir.join("panel.css");
+                if profile.is_file() && css.is_file() {
+                    args[i + 1] = profile.to_string_lossy().into_owned();
+                    args[style + 1] = css.to_string_lossy().into_owned();
+                    *bar = shlex::try_join(args.iter().map(String::as_str))
+                        .map_err(|e| e.to_string())?;
+                    self.hidden_modules = Some(hidden);
+                    self.panel = Some(options);
+                    return Ok(());
+                } else if reloading {
+                    return Err(format!(
+                        "{}: generated Waybar files are missing",
+                        file.display()
+                    ));
+                }
+            }
+        }
         if hidden.is_empty() {
             return Ok(());
         }
@@ -356,6 +453,8 @@ impl Config {
                 && let Some(pair) = args
                     .windows(2)
                     .position(|v| v[0] == "-s" || v[0] == "--style")
+                && (Path::new(&args[pair + 1]) == file.with_file_name("style.css")
+                    || args[pair + 1] == "/usr/share/picklede/style.css")
             {
                 args[pair + 1] = css.to_string_lossy().into_owned();
                 *bar =
@@ -615,6 +714,82 @@ mod tests {
     }
 
     #[test]
+    fn panel_tuning_is_bounded_and_only_uses_staged_files() {
+        for invalid in [
+            r#"{"height":19}"#,
+            r#"{"font_size":29}"#,
+            r#"{"icon_size":9}"#,
+            r#"{"tray_spacing":25}"#,
+            r#"{"icons":"icon;"}"#,
+            r#"{"launcher_icon":"unknown"}"#,
+            r#"{"theme":"../bad"}"#,
+            r#"{"border":"custom"}"#,
+            r#"{"border_width":0}"#,
+            r#"{"radius":25}"#,
+            r#"{"height":true}"#,
+            r#"{"css":"bad"}"#,
+        ] {
+            let parsed =
+                serde_json::from_str::<DesktopOptions>(&format!(r#"{{"panel":{invalid}}}"#));
+            assert!(
+                parsed
+                    .map_err(|e| e.to_string())
+                    .and_then(DesktopOptions::validate)
+                    .is_err(),
+                "{invalid}"
+            );
+        }
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("desktop.json");
+        let profile = include_str!("../session/config.toml");
+        let mut config = Config::parse(profile).unwrap();
+        let options = || {
+            Some((
+                PanelOptions {
+                    height: 42,
+                    theme: "Orchid".into(),
+                    ..Default::default()
+                },
+                1,
+            ))
+        };
+        assert!(
+            config
+                .apply_panel(BTreeSet::new(), &file, options(), true)
+                .is_err()
+        );
+        let generated = root.path().join("generated/appearance-1");
+        fs::create_dir_all(&generated).unwrap();
+        fs::write(generated.join("waybar.json"), "{}").unwrap();
+        fs::write(generated.join("panel.css"), "").unwrap();
+        let hidden = BTreeSet::from(["tray".to_owned()]);
+        config
+            .apply_panel(hidden.clone(), &file, options(), true)
+            .unwrap();
+        assert_eq!(config.hidden_modules, Some(hidden));
+        assert_eq!(config.panel.as_ref().unwrap().height, 42);
+        fs::create_dir(root.path().join("generated/Paper")).unwrap();
+        fs::write(root.path().join("generated/Paper/style.css"), "").unwrap();
+        config
+            .apply_theme("Paper".to_string(), &file, None, 0)
+            .unwrap();
+        let command = argv(&config.plugins["bar"]).unwrap();
+        assert_eq!(Path::new(&command[2]), generated.join("waybar.json"));
+        assert_eq!(Path::new(&command[4]), generated.join("panel.css"));
+        let mut custom =
+            Config::parse(&profile.replace("/usr/share/picklede/style.css", "/custom/style.css"))
+                .unwrap();
+        custom
+            .apply_panel(BTreeSet::new(), &file, options(), true)
+            .unwrap();
+        custom
+            .apply_theme("Paper".to_string(), &file, None, 0)
+            .unwrap();
+        assert!(custom.panel.is_none());
+        assert!(custom.plugins["bar"].ends_with("/custom/style.css"));
+    }
+
+    #[test]
     fn panel_preferences_leave_custom_waybar_profiles_untouched() {
         let root = tempfile::tempdir().unwrap();
         let generated = root.path().join("generated");
@@ -626,6 +801,8 @@ mod tests {
             .apply_panel(
                 ["clock".to_string()].into(),
                 &root.path().join("desktop.json"),
+                Some((PanelOptions::default(), 1)),
+                true,
             )
             .unwrap();
         assert!(config.hidden_modules.is_none());

@@ -268,6 +268,59 @@ class Session(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preferences.write_options({"gtk_follow": "false"})
 
+    def test_waybar_appearance_keeps_actions_and_switches_generated_files_safely(self):
+        root = Path.home() / "tuned-bar"
+        path = root / "desktop.json"
+        original = preferences.panel_profile()
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", path), \
+                patch.object(preferences, "ctl") as ctl:
+            panel = {"theme": "Plum", "height": 42, "font_size": 16, "icons": "both", "launcher_icon": "diamond",
+                     "icon_size": 22, "tray_spacing": 11, "border": "dashed", "border_width": 2, "radius": 14}
+            first = {"theme": "Paper", "panel": panel, "hidden_modules": ["network"]}
+            preferences.apply_options({}, first)
+            active = root / "generated" / f"appearance-{first['appearance_slot']}"
+            style = (active / "panel.css").read_text()
+            accent = preferences.THEMES["Plum"][2]
+            for rule in ("font-size: 16px", f"border: 2px dashed #{accent}", "border-radius: 14px", "#301a2d"):
+                self.assertIn(rule, style)
+            profile = json.loads((active / "waybar.json").read_text())
+            self.assertEqual(profile["height"], 42)
+            self.assertEqual(profile["tray"], {"icon-size": 22, "spacing": 11})
+            self.assertNotIn("network", profile["modules-right"])
+            self.assertIn("◆", profile["custom/start"]["format"])
+            for key in ("custom/start", "custom/settings", "custom/power"):
+                self.assertIn(original[key]["format"], profile[key]["format"])
+                for prop in ("on-click", "on-click-right"):
+                    self.assertEqual(original[key].get(prop), profile[key].get(prop))
+            still_pinned = dict(first, theme="Forest")
+            preferences.apply_options(first, still_pinned)
+            self.assertEqual(first["appearance_slot"], still_pinned["appearance_slot"])
+            self.assertEqual(style, (active / "panel.css").read_text())
+            tiny = {"icons": "icons", "height": 20, "icon_size": 36, "border": "double"}
+            updated = dict(still_pinned, panel=tiny)
+            ctl.side_effect = sp.TimeoutExpired("reload", 4)
+            with self.assertRaisesRegex(ValueError, "could not be applied"):
+                preferences.apply_options(still_pinned, updated)
+            self.assertEqual(style, (active / "panel.css").read_text())
+            self.assertEqual(preferences.read_options(), still_pinned)
+            ctl.side_effect = None
+            preferences.apply_options(still_pinned, updated)
+            self.assertNotEqual(updated["appearance_slot"], first["appearance_slot"])
+            changed = active.with_name(f"appearance-{updated['appearance_slot']}")
+            self.assertIn("#122720", (changed / "panel.css").read_text())
+            generated = json.loads((changed / "waybar.json").read_text())
+            self.assertEqual(generated["height"], 46)
+            self.assertNotIn("Settings", generated["custom/settings"]["format"])
+            preferences.apply_options(updated, {"panel": preferences.PANEL_DEFAULTS})
+            self.assertEqual(preferences.read_options(), {})
+            self.assertEqual(preferences.panel_profile(), original)
+            for bad in ({"height": 0}, {"height": True}, {"icon_size": 49}, {"tray_spacing": -1},
+                        {"border": "none; color: red"}, {"theme": "../bad"}, {"theme": []}, {"radius": 25},
+                        {"icons": "custom"}, {"font_size": 8}, {"css": "foo"}, "broken"):
+                with self.assertRaises(ValueError):
+                    preferences.write_options({"panel": bad})
+            self.assertEqual(preferences.read_options(), {})
+
     def test_gtk_preview_scopes_themes_and_never_falls_back_to_the_user_backend(self):
         root = Path.home() / "gtk-preview"
         with patch.dict(os.environ, PICKLEDE_SESSION="0", PICKLEDE_PREVIEW_DIR=""):
@@ -405,7 +458,8 @@ class Session(unittest.TestCase):
                     "modules-left": ["custom/settings"], "custom/settings": settings_button,
                     "modules-right": ["tray"]}
         panel.write_text(json.dumps(original))
-        command = f'waybar -c {panel} -s {SHARE / "style.css"}'
+        shutil.copy(SHARE / "style.css", preferences.ROOT)
+        command = f'waybar -c {panel} -s {preferences.ROOT / "style.css"}'
         cfg = root / "window.toml"
         cfg.write_text('default_layout="tabbed"\ntab_height=28\nfocus_on_map=true\n[bindings]\n'
                        + "".join(f'"{key}"={json.dumps(bindings[key])}\n'

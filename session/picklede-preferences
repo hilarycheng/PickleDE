@@ -32,6 +32,18 @@ MODULES = {
     "pulseaudio": ("Audio", "Output volume and mute"),
 }
 SECTIONS = ("modules-left", "modules-center", "modules-right")
+PANEL_SIZES = {
+    # Default, minimum and maximum values in pixels.
+    "height": (30, 20, 80), "font_size": (13, 9, 28), "icon_size": (16, 10, 48),
+    "tray_spacing": (7, 0, 24), "border_width": (1, 1, 6), "radius": (0, 0, 24),
+}
+PANEL_CHOICES = {
+    "icons": {"text": "Text", "both": "Icons and text", "icons": "Icons only"},
+    "launcher_icon": {"grid": "▦  Grid", "diamond": "◆  Diamond", "menu": "☰  Menu"},
+    "border": {"none": "None", "solid": "Solid", "dashed": "Dashed", "dotted": "Dotted", "double": "Double"},
+}
+PANEL_DEFAULTS = {k: v[0] for k, v in PANEL_SIZES.items()} | {k: next(iter(v)) for k, v in PANEL_CHOICES.items()}
+PANEL_DEFAULTS["theme"] = ""
 APPLETS = {
     "network": ("NetworkManager", "Network and VPN connections", ["nm-applet", "--indicator"]),
     "bluetooth": ("Blueman", "Bluetooth devices", ["blueman-applet"]),
@@ -69,6 +81,21 @@ def validate_palettes(opts):
 def dark_palette(colors):
     r, g, b = bytes.fromhex(colors[0])
     return 299 * r + 587 * g + 114 * b < 128000
+
+
+def validate_panel(opts):
+    panel = opts.get("panel", {})
+    if not isinstance(panel, dict) or panel.keys() - PANEL_DEFAULTS.keys():
+        raise ValueError("Unknown Waybar setting")
+    for key, value in panel.items():
+        if key in PANEL_SIZES:
+            _, minimum, maximum = PANEL_SIZES[key]
+            if type(value) is not int or not minimum <= value <= maximum:
+                raise ValueError(f"Waybar {key} must be between {minimum} and {maximum}")
+        else:
+            choices = ("", *THEMES, *opts.get("custom_themes", {})) if key == "theme" else PANEL_CHOICES[key]
+            if not isinstance(value, str) or value not in choices:
+                raise ValueError(f"Unknown Waybar {key}")
 
 
 def interface_settings():
@@ -191,6 +218,7 @@ def read_options():
     if "theme" in opts and not isinstance(opts["theme"], str):
         raise ValueError("Invalid theme name")
     validate_palettes(opts)
+    validate_panel(opts)
     for key in ("applets", "applications", "hidden_modules"):
         items = opts.get(key, [])
         if not isinstance(items, list) or len(items) > 64 or not all(
@@ -222,15 +250,70 @@ def panel_profile():
     return json.loads((folder / "waybar.json").read_text())
 
 
-def generate_panel(hidden):
+def panel_dimensions(panel, tray):
+    border = 0 if panel["border"] == "none" else panel["border_width"]
+    if panel["border"] == "double":
+        border = max(3, border)
+    # Reserve enough room for text, tray icons and the border even at the smallest requested height.
+    content = (panel["font_size"] * 3 + 1) // 2
+    if tray or panel["icons"] != "text":
+        content = max(content, panel["icon_size"] + 4)
+    height = max(panel["height"], content + 2 * border)
+    return height, border, min(panel["radius"], height // 2)
+
+
+def panel_labels(panel):
+    start = PANEL_CHOICES["launcher_icon"][panel["launcher_icon"]][0]
+    for key, label, icon in (("custom/start", "PickleDE", start), ("custom/settings", "Settings", "⚙"),
+                             ("custom/power", "Session", "⏻")):
+        if panel["icons"] == "text":
+            yield key, label
+        else:
+            # Pango sizes use 1/1024 points. Match the nominal panel size at 96 DPI.
+            symbol = f'<span size="{panel["icon_size"] * 768}">{icon}</span>'
+            yield key, symbol if panel["icons"] == "icons" else symbol + "  " + label
+
+
+def panel_palette(opts):
+    name = opts.get("panel", {}).get("theme") or opts.get("theme") or "Harbour"
+    return (THEMES | opts.get("custom_themes", {})).get(name, THEMES["Harbour"])
+
+
+def generate_panel(hidden, opts=None):
     if set(hidden) - MODULES.keys():
         raise ValueError("Unknown panel module")
     panel = panel_profile()
     for section in SECTIONS:
         if section in panel:
             panel[section] = [key for key in panel[section] if key not in hidden]
-    name = "waybar-" + "-".join(sorted(set(hidden))) + ".json"
-    atomic_write(ROOT / "generated" / name, json.dumps(panel, indent=2).encode())
+    folder = ROOT / "generated"
+    if opts is None:
+        name = "waybar-" + "-".join(sorted(set(hidden))) + ".json"
+    else:
+        folder /= f"appearance-{opts['appearance_slot']}"
+        name = "waybar.json"
+        tuning = PANEL_DEFAULTS | opts["panel"]
+        visible = {key for section in SECTIONS for key in panel.get(section, [])}
+        height, width, radius = panel_dimensions(tuning, "tray" in visible)
+        panel["height"] = height
+        if "tray" in visible:
+            panel.setdefault("tray", {}).update({"icon-size": tuning["icon_size"], "spacing": tuning["tray_spacing"]})
+        for key, label in panel_labels(tuning):
+            if key in visible:
+                control = panel[key]
+                if tuning["icons"] != "text":
+                    control.setdefault("tooltip-format", control["format"])
+                control["format"] = label
+        colors = panel_palette(opts)
+        css = panel_css(colors)
+        css += f'* {{ font-size: {tuning["font_size"]}px; }}\n'
+        css += (f'window#waybar {{ border: {width}px {tuning["border"]} #{colors[2]}; '
+                f'border-radius: {radius}px; }}\n')
+        inner = max(0, radius - width)
+        css += f'#custom-start {{ border-radius: {inner}px 0 0 {inner}px; }}\n'
+        css += f'#custom-power {{ border-radius: 0 {inner}px {inner}px 0; }}\n'
+        atomic_write(folder / "panel.css", css.encode())
+    atomic_write(folder / name, json.dumps(panel, indent=2).encode())
 
 
 def panel_css(palette):
@@ -258,16 +341,30 @@ def generate_theme(name, custom, slot):
     atomic_write(folder / "fuzzel.ini", output.getvalue().encode())
 
 
+def appearance_assets(opts):
+    name = opts.get("theme")
+    custom = opts.get("custom_themes", {})
+    desktop = (name, custom[name]) if name in custom else None
+    panel = None
+    if opts.get("panel"):
+        panel = (opts["panel"], panel_palette(opts), set(opts.get("hidden_modules", [])))
+    return desktop, panel
+
+
 def write_options(opts):
     validate_palettes(opts)
+    validate_panel(opts)
+    if opts.get("theme") and opts["theme"] not in THEMES and opts["theme"] not in opts.get("custom_themes", {}):
+        raise ValueError("Unknown theme")
     opts = opts.copy()
+    if PANEL_DEFAULTS | opts.get("panel", {}) == PANEL_DEFAULTS:
+        opts.pop("panel", None)
     custom = opts.get("custom_themes", {})
-    if opts.get("theme") in custom:
+    if opts.get("theme") in custom or opts.get("panel"):
         # Stage changed assets away from the running bar. A rejected reload keeps its old files.
         previous = read_options()
         slot = previous.get("appearance_slot", 0)
-        if previous.get("theme") != opts["theme"] or previous.get("custom_themes", {}).get(
-                opts["theme"]) != custom[opts["theme"]]:
+        if appearance_assets(previous) != appearance_assets(opts):
             slot = 1 - slot
         opts["appearance_slot"] = slot
     else:
@@ -277,7 +374,9 @@ def write_options(opts):
         raise ValueError("Choose up to 64 applications and keep settings below 64 KiB")
     if opts.get("theme"):
         generate_theme(opts["theme"], custom, opts.get("appearance_slot", 0))
-    if opts.get("hidden_modules"):
+    if opts.get("panel"):
+        generate_panel(opts.get("hidden_modules", []), opts)
+    elif opts.get("hidden_modules"):
         generate_panel(opts["hidden_modules"])
     atomic_write(OPTIONS, payload)
     return payload

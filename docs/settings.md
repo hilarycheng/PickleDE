@@ -27,6 +27,8 @@ An activatable bus name counts as available. This check cannot verify credential
 GSettings persists preferences in the user session. Supported changes apply after a short debounce.
 Custom shortcuts override TOML bindings and launch an argument vector without shell expansion.
 The bridge retries deferred preferences after unlocking.
+If a watch stream closes, the bridge keeps its sleep inhibitor and resubscribes to the same compositor.
+Retries back off from 250 ms to four seconds. Removing or replacing the control socket ends the bridge.
 Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
 Permanent changes use `$XDG_CONFIG_HOME/picklede/outputs.json` or the matching path under `~/.config`.
 Create additional virtual outputs with `picklede --ctl outputs 2 horizontal` before arranging them.

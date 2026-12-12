@@ -31,6 +31,47 @@ tools = load("picklede-tools")
 
 
 class Session(unittest.TestCase):
+    def test_bridge_resubscribes_without_losing_the_sleep_inhibitor(self):
+        fixture = Path.home() / "watch-fixture"
+        fixture.mkdir()
+        socket = fixture / "test.ctl"
+        socket.touch()
+        cli = fixture / "picklede"
+        cli.write_text("""#!/bin/sh
+if [ -e "$XDG_RUNTIME_DIR/first" ]; then
+    echo '{"outputs":[{"x":0,"y":0}]}'
+else
+    : > "$XDG_RUNTIME_DIR/first"
+    echo '{"locked":true}'
+fi
+""")
+        cli.chmod(0o700)
+        bridge, login, displays = Mock(), Mock(), Mock()
+        # Reuse the display name after the replacement subscription delivers its state.
+        replacement = fixture / "another-session"
+        replacement.touch()
+        displays.update.side_effect = lambda _: replacement.replace(socket)
+        with open(os.devnull, "rb") as inhibitor, \
+             patch.dict(os.environ, PATH=str(fixture), XDG_RUNTIME_DIR=str(fixture), WAYLAND_DISPLAY="test"):
+            login.Inhibit.return_value.take.return_value = inhibitor.fileno()
+            power = settings.Power(bridge, login)
+            expired = []
+            def stop():
+                expired.append(True)
+                socket.unlink(missing_ok=True)
+                return False
+            timeout = settings.GLib.timeout_add(4000, stop)
+            try:
+                settings.watch(displays, power)
+            finally:
+                if not expired:
+                    settings.GLib.source_remove(timeout)
+            self.assertFalse(expired)
+            displays.update.assert_called_once_with([{"x":0,"y":0}])
+            bridge.apply.assert_called_once()
+            login.Inhibit.assert_called_once()
+            os.fstat(power.fd)
+
     @unittest.skipUnless(all(Path("/usr/bin", app).is_file() for app in ("fuzzel", "waybar")),
                          "Waybar and Fuzzel unavailable")
     def test_layer_clients(self):

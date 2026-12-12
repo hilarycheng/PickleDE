@@ -2,6 +2,7 @@
 """Session actions for shortcuts and status bar clicks."""
 import json
 import os
+import select
 import shlex
 import shutil
 from pathlib import Path
@@ -80,9 +81,27 @@ def screenshot(select):
 
 
 def status():
-    with sp.Popen(["picklede", "--ctl", "watch"], stdout=sp.PIPE, text=True) as proc:
+    def updates(stream):
+        # Wake when Waybar closes its pipe, even if the desktop is idle.
+        events = select.poll()
+        events.register(stream, select.POLLIN)
+        events.register(sys.stdout, 0)
+        pending = bytearray()
+        while True:
+            if any(fd == sys.stdout.fileno() for fd, _ in events.poll()):
+                return
+            data = stream.read1(65536)
+            if not data:
+                return
+            for part in data.splitlines(keepends=True):
+                pending.extend(part)
+                if part.endswith(b"\n"):
+                    yield pending
+                    pending = bytearray()
+
+    with sp.Popen(["picklede", "--ctl", "watch"], stdout=sp.PIPE) as proc:
         try:
-            for line in proc.stdout:
+            for line in updates(proc.stdout):
                 state = json.loads(line)
                 label = "Locked" if state.get("locked") else "  ".join(
                     f"[{w['id']}]" if w["id"] == state["active"] else str(w["id"])
@@ -92,6 +111,10 @@ def status():
                 print(json.dumps({"text": label}), flush=True)
         finally:
             proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except sp.TimeoutExpired:
+                proc.kill()
 
 
 def doctor(panel):

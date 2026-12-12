@@ -114,6 +114,26 @@ impl Read for ControlReader<'_> {
     }
 }
 
+fn watch_connected(stream: &UnixStream) -> io::Result<bool> {
+    use smithay::reexports::rustix::{
+        event::{PollFd, PollFlags, poll},
+        io::Errno,
+    };
+    let output = io::stdout();
+    // An empty mask still reports a reader going away, without polling for writability.
+    let mut fds = [
+        PollFd::new(stream, PollFlags::IN),
+        PollFd::new(&output, PollFlags::empty()),
+    ];
+    loop {
+        match poll(&mut fds, None) {
+            Err(Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
+            Ok(_) => return Ok(fds[1].revents().is_empty()),
+        }
+    }
+}
+
 pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let name = env::var("WAYLAND_DISPLAY")?;
     let request = if matches!(args.first().map(String::as_str), Some("exec")) {
@@ -180,6 +200,9 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         let buffered = !reader.buffer().is_empty();
+        if !buffered && !watch_connected(&stream)? {
+            return Ok(());
+        }
         reader.get_mut().begin_message(buffered);
         streaming = true;
     }

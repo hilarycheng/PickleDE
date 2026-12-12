@@ -202,6 +202,7 @@ On Linux, the CLI waits up to two seconds for space in the control socket's conn
 The server allows two seconds for a complete command.
 The CLI allows five seconds for the first reply line and another five for a screenshot transfer.
 An idle watch waits indefinitely. Each update must finish within five seconds of its first bytes.
+Closing the output pipe stops an idle watch or Waybar status helper without waiting for another update.
 
 ## Placement and locks
 

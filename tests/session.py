@@ -2,6 +2,7 @@
 import faulthandler
 import json
 import os
+import select
 import shlex
 import shutil
 import signal
@@ -1245,6 +1246,48 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
         self.assertIn("control connection timed out", result.stderr)
+
+    def test_idle_watch_exits_when_its_output_pipe_closes(self):
+        runtime = Path.home() / "idle-pipe"
+        runtime.mkdir(mode=0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="stub",
+                   PATH=str(ROOT / "bin"))
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(runtime / "stub.ctl"))
+            server.listen()
+            server.settimeout(3)
+            for args, expected in [(["picklede", "--ctl", "watch"], {"locked": True}),
+                                   (["picklede-tools", "status"], {"text": "Locked"})]:
+                with self.subTest(args=args):
+                    proc = sp.Popen(args, env=env, stdout=sp.PIPE)
+                    try:
+                        with server.accept()[0] as conn:
+                            conn.settimeout(3)
+                            with conn.makefile("rb") as request:
+                                self.assertEqual(request.readline(), b"watch\n")
+                            conn.sendall(b'{"locked":true}\n')
+                            self.assertTrue(select.select([proc.stdout], [], [], 3)[0])
+                            self.assertEqual(json.loads(os.read(proc.stdout.fileno(), 128)), expected)
+                            if args[0] == "picklede-tools":
+                                state = {"active": 3, "workspaces": [{"id": 3, "visible": True}],
+                                         "title": "x" * 70000}
+                                conn.sendall(json.dumps(state).encode() + b'\n{"locked":true}\n')
+                                updates = bytearray()
+                                def ready(deadline):
+                                    if select.select([proc.stdout], [], [], stream_timeout(deadline, 1))[0]:
+                                        updates.extend(os.read(proc.stdout.fileno(), 128))
+                                    return updates.count(b"\n") == 2
+                                await_ready(ready, "Missing split or coalesced status update")
+                                self.assertEqual([json.loads(line) for line in updates.splitlines()],
+                                                 [{"text": "[3]"}, {"text": "Locked"}])
+                            proc.stdout.close()
+                            self.assertEqual(proc.wait(timeout=3), 0)
+                            self.assertEqual(conn.recv(1), b"", "Watch retained a control connection")
+                    finally:
+                        proc.stdout.close()
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait(timeout=2)
 
     def test_cli_rejects_interrupted_control_replies(self):
         import zlib

@@ -358,6 +358,8 @@ Run `bash scripts/picklede-preview-1080p.sh` from a Wayland session to open a 19
 Build `target/release/picklede` first. The launcher uses a temporary HOME, runtime directory and D-Bus session.
 Install Weston Terminal, gedit, swaybg, Waybar, Fuzzel and the GTK 4 Python bindings for this preview.
 Click Settings on Waybar to try preferences. The preview discards them on exit and skips login applications.
+The launcher waits up to eight seconds for the Welcome tab before opening the focused terminal.
+The shell starts in the temporary home. This isolates preferences but does not sandbox arbitrary programs or file access.
 It exits when you press Super+Shift+Q or close the parent surface.
 
 ## Install a login session

@@ -309,6 +309,15 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(time, 1, 1);
                         keyboard.key(time + 1, 1, 0);
                     }
+                    b'j' => {
+                        // Type "touch ready" into the shell in the disposable preview home.
+                        let mut t = time;
+                        for code in [20, 24, 22, 46, 35, 57, 19, 18, 30, 32, 21, 28] {
+                            keyboard.key(t, code, 1);
+                            keyboard.key(t + 1, code, 0);
+                            t += 2;
+                        }
+                    }
                     b'f' => {
                         // Search for "picklede settings" in the private application launcher.
                         let mut t = time;
@@ -403,11 +412,12 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(time + 2, code, 0);
                         keyboard.key(time + 3, 125, 0);
                     }
-                    b's' | b'm' | b'L' => {
-                        // Super+Shift+P, Super+Shift+Escape and Super+Shift+D.
+                    b's' | b'm' | b'L' | b'Q' => {
+                        // Super+Shift+P, Super+Shift+Escape, Super+Shift+D and preview exit.
                         let code = match byte[0] {
                             b's' => 25,
                             b'm' => 1,
+                            b'Q' => 16,
                             _ => 32,
                         };
                         keyboard.key(time, 125, 1);
@@ -463,6 +473,11 @@ fn terminal_clicks_route_keys_on_a_scaled_1080p_desktop() {
 #[test]
 fn terminal_and_editor_tabs_above_wallpaper_on_a_private_seat() {
     run_case("Session.check_preview_tabs", b"0AB0");
+}
+
+#[test]
+fn preview_script_focuses_terminal_and_cleans_up_on_a_private_seat() {
+    run_case("Session.check_private_preview", b"jABjikeQ");
 }
 
 #[test]

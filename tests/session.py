@@ -746,6 +746,82 @@ fi
     def check_preview_tabs(self):
         self.terminal_focus(True)
 
+    @unittest.skipUnless(all(shutil.which(app) for app in ("weston-terminal", "gedit", "swaybg", "waybar", "fuzzel")),
+                         "Preview applications unavailable")
+    def check_private_preview(self):
+        """Run the launcher only inside the headless harness with its own staged programs."""
+        host = os.environ["PICKLEDE_TEST_HOST"]
+        self.assertRegex(host, r"^wayland-[0-7]$")
+        root = Path.home()
+        self.assertEqual(root, Path(os.environ["XDG_RUNTIME_DIR"]))
+        self.assertTrue((root / host).is_socket())
+        repo = root / "preview"
+        for name in ("scripts", "tests", "target/release", "session"):
+            (repo / name).mkdir(parents=True)
+        for name in ("scripts/picklede-preview-1080p.sh", "scripts/low-priority", "tests/session-bus.conf"):
+            shutil.copy(name, repo / name)
+        binary = ROOT / "bin/picklede"
+        (repo / "target/release/picklede").symlink_to(binary)
+        for name in ("picklede-tools", "picklede-preferences"):
+            (repo / "session" / name).symlink_to(ROOT / "bin" / name)
+        for name in ("style.css", "waybar.json", "fuzzel.ini"):
+            (repo / "session" / name).symlink_to(SHARE / name)
+        entry = "org.picklede.Preferences.desktop"
+        (repo / "session" / entry).symlink_to(SHARE / "applications" / entry)
+        # Confine the launcher's temporary directory to this test and never scan shared /tmp.
+        temp = repo / "mktemp"
+        temp.write_text('#!/bin/sh\n[ "$*" = "-d /tmp/picklede-interactive.XXXXXXXX" ] || exit 3\n'
+                        'exec /usr/bin/mktemp -d "$HOME/picklede-interactive.XXXXXXXX"\n')
+        temp.chmod(0o700)
+        env = dict(os.environ, PATH=f"{repo}:/usr/bin:/bin", WAYLAND_DISPLAY=host)
+        proc = sp.Popen([*WITH_DRIVER, "bash", repo / "scripts/picklede-preview-1080p.sh"],
+                        cwd=root, env=env, stdin=sp.DEVNULL)
+        self.addCleanup(proc.wait, timeout=5)
+        self.addCleanup(proc.terminate)
+        def ready(_):
+            self.assertIsNone(proc.poll(), "Preview exited early")
+            return any(root.glob("picklede-interactive.*/runtime/picklede-0.ctl"))
+        await_ready(ready, "Preview control socket missing", timeout=15)
+        live, = root.glob("picklede-interactive.*")
+        env.update(XDG_RUNTIME_DIR=str(live / "runtime"), WAYLAND_DISPLAY="picklede-0")
+        def query(deadline=None):
+            self.assertIsNone(proc.poll())
+            return json.loads(sp.check_output([binary, "--ctl", "query"], env=env,
+                                              timeout=stream_timeout(deadline)))
+        def mapped(end):
+            windows = query(end)["windows"]
+            return len(windows) == 2 and any(w["rect"] == [0, 58, 1920, 1022] for w in windows)
+        await_ready(mapped, "Missing preview tools or 1080p output", timeout=16)
+        state = query()
+        self.assertEqual(state["default_layout"], "tabbed")
+        self.assertFalse(state["xwayland"])
+        windows = state["windows"]
+        self.assertIn("Welcome.md", windows[0]["title"], windows)
+        self.assertIn("terminal", windows[1]["app_id"].lower(), windows)
+        self.assertEqual(state["workspaces"][0]["focus"], windows[1]["id"])
+        marker = live / "home/ready"
+        os.write(0, b"j")
+        await_ready(lambda _: marker.exists(), "Initial shell did not receive keyboard input")
+        marker.unlink()
+        for i, action in enumerate((b"A", b"B")):
+            os.write(0, action)
+            await_ready(lambda end: query(end)["workspaces"][0]["focus"] == windows[i]["id"],
+                        "Preview tab ignored a click")
+        os.write(0, b"j")
+        await_ready(lambda _: marker.exists(), "Selected terminal did not receive keyboard input")
+        os.write(0, b"i")
+        await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in query(end)["windows"]),
+                    "Preview Settings did not open", timeout=10)
+        os.write(0, b"k")
+        await_ready(lambda _: (live / "home/config/picklede/desktop.json").exists(),
+                    "Settings escaped the preview profile")
+        self.assertFalse(preferences.OPTIONS.exists())
+        os.write(0, b"e")
+        await_ready(lambda end: len(query(end)["windows"]) == 2, "Settings did not close")
+        os.write(0, b"Q")
+        self.assertEqual(proc.wait(timeout=8), 0)
+        self.assertFalse(live.exists(), "Preview directory survived session exit")
+
     def terminal_focus(self, tabbed):
         host = os.environ["PICKLEDE_TEST_HOST"]
         self.assertRegex(host, r"^wayland-[0-7]$")

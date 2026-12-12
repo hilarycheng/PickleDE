@@ -13,7 +13,7 @@ case "$parent_display" in
 esac
 [ -S "$parent_display" ] || { printf 'Parent Wayland socket unavailable\n' >&2; exit 1; }
 [ -x "$binary" ] || { printf 'Build the release binary first: cargo build --release --locked\n' >&2; exit 1; }
-for command in dbus-run-session waybar fuzzel swaybg weston-terminal gedit python3 setpriv; do
+for command in dbus-run-session waybar fuzzel swaybg weston-terminal gedit python3 setpriv timeout; do
   command -v "$command" >/dev/null || { printf 'Required command unavailable: %s\n' "$command" >&2; exit 1; }
 done
 waybar_bin=$(command -v waybar)
@@ -62,6 +62,7 @@ cp "$repo/session/waybar.json" "$config/waybar.json"
 cat > "$live/welcome-shell" <<'EOF'
 #!/bin/sh
 printf '\nPickleDE 1920x1080 preview\n'
+printf 'Click a tab to switch windows. Click Settings for layouts, themes and applets.\n'
 printf 'Use Super+D to launch an app. Press Super+Shift+Q to close the preview.\n\n'
 exec /bin/bash --noprofile --norc -i
 EOF
@@ -186,10 +187,12 @@ unset DISPLAY WAYLAND_SOCKET SWAYSOCK PICKLEDE_AUTOSTART PICKLEDE_FUZZEL_CONFIG
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$live/no-system-bus"
 export GDK_BACKEND=wayland GDK_DEBUG=no-portals GSETTINGS_BACKEND=memory
 export GIO_USE_VFS=local GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1
+export GIO_USE_VOLUME_MONITOR=unix
 export QT_QPA_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GTK_THEME=Yaru-dark
 export XCURSOR_THEME=Adwaita LANG=C.UTF-8 TZ=Asia/Hong_Kong
 export PICKLEDE_OUTPUT_SIZE=1920x1080
 export PATH="$bin:/usr/local/bin:/usr/bin:/bin"
+cd -- "$HOME"
 
 printf 'Starting PickleDE on the current Wayland display. Press Super+Shift+Q to exit.\n'
 export PICKLEDE_SESSION=0
@@ -218,6 +221,27 @@ spawn() {
 }
 spawn /usr/bin/swaybg -c '#122330'
 spawn /usr/bin/gedit --standalone "$live/home/Welcome.md"
+# GTK can finish mapping after Weston Terminal and steal its initial focus.
+# Wait for the welcome tab, but still provide a terminal if the editor fails.
+if ! bash "$repo/scripts/low-priority" timeout --kill-after=1s 8s /usr/bin/python3 -B - <<'PY'
+import json
+import subprocess
+
+with subprocess.Popen(["picklede", "--ctl", "watch"], stdout=subprocess.PIPE) as watcher:
+    try:
+        for line in watcher.stdout:
+            windows = json.loads(line)["windows"]
+            if any(window["rect"] and "Welcome.md" in window["title"] for window in windows):
+                break
+        else:
+            raise SystemExit(1)
+    finally:
+        watcher.terminate()
+PY
+then
+  printf 'Welcome tab unavailable. Continuing with the terminal.\n' >&2
+fi
+kill -0 "$session_pid" 2>/dev/null || { wait "$session_pid"; exit 1; }
 spawn /usr/bin/weston-terminal --shell="$live/welcome-shell" --font-size=14
 
 while kill -0 "$session_pid" 2>/dev/null; do

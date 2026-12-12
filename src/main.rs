@@ -25,8 +25,6 @@ mod tree;
 mod wallpaper;
 mod x11;
 
-use smithay::backend::renderer::ExportMem;
-
 use calloop::{
     EventLoop, Interest, Mode, PostAction,
     generic::Generic,
@@ -232,6 +230,23 @@ impl ServerState {
         Ok(state)
     }
 
+    fn framebuffer_bytes<'a>(
+        image: &'a mut Image<'static, 'static>,
+        (width, height): (i32, i32),
+    ) -> std::io::Result<&'a [u8]> {
+        if image.width() != width as usize
+            || image.height() != height as usize
+            || image.stride() != width as usize * 4
+        {
+            return Err(std::io::Error::other("unexpected framebuffer dimensions"));
+        }
+        // SAFETY: Our offscreen buffers are initialized, packed Pixman ARGB images.
+        // This borrow excludes drawing or resizing until the synchronous consumer returns.
+        Ok(unsafe {
+            std::slice::from_raw_parts(image.data().cast(), image.stride() * image.height())
+        })
+    }
+
     fn render_if_needed(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if !self.shell.locked {
             self.clipboard.fetch()
@@ -364,14 +379,9 @@ impl ServerState {
         self.renderer.wait(&sync)?;
         if let Some(host) = &mut self.host {
             if host.ready() {
-                let mapping = self.renderer.copy_framebuffer(
-                    &target,
-                    Rectangle::from_size(screen_size.into()),
-                    Fourcc::Argb8888,
-                )?;
                 host.present(
                     screen_size,
-                    self.renderer.map_texture(&mapping)?,
+                    Self::framebuffer_bytes(&mut self.framebuffer, screen_size)?,
                     self.shell.pending.is_some(),
                 )?;
             } else {
@@ -380,12 +390,10 @@ impl ServerState {
         }
         #[cfg(all(feature = "native-drm", target_os = "linux"))]
         if let Some(output) = self.native_output.as_mut() {
-            let mapping = self.renderer.copy_framebuffer(
-                &target,
-                Rectangle::from_size(output_size().into()),
-                Fourcc::Argb8888,
-            )?;
-            output.present(self.renderer.map_texture(&mapping)?)?;
+            output.present(Self::framebuffer_bytes(
+                &mut self.framebuffer,
+                output_size(),
+            )?)?;
         }
         self.repaint = false;
         if self.host.is_none() {
@@ -962,6 +970,13 @@ mod tests {
             .unwrap();
         let pixels = state.renderer.map_texture(&mapping).unwrap();
         assert_eq!(pixels.len(), (OUTPUT_SIZE.0 * OUTPUT_SIZE.1 * 4) as usize);
+        assert!(ServerState::framebuffer_bytes(&mut state.framebuffer, (1, 1)).is_err());
+        let presented =
+            ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap();
+        assert!(
+            pixels == presented,
+            "presented frame differs from renderer export"
+        );
         for (index, pixel) in pixels.chunks_exact(4).enumerate() {
             let x = index % OUTPUT_SIZE.0 as usize;
             let y = index / OUTPUT_SIZE.0 as usize;

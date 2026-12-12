@@ -486,3 +486,32 @@ delegate_noop!(State: ignore wl_region::WlRegion);
 delegate_noop!(State: ignore wl_surface::WlSurface);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
+
+use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner};
+delegate_noop!(State: ignore xdg_popup::XdgPopup);
+delegate_noop!(State: ignore xdg_positioner::XdgPositioner);
+
+impl XdgClient {
+    pub fn menu(
+        &self,
+        parent: &xdg_surface::XdgSurface,
+    ) -> (
+        wl_surface::WlSurface,
+        xdg_surface::XdgSurface,
+        xdg_popup::XdgPopup,
+    ) {
+        let q = &self.queue.handle();
+        let wm = self.state.shell.as_ref().unwrap();
+        let surface = self.create_surface();
+        let shell = wm.get_xdg_surface(&surface, q, ());
+        let pos = wm.create_positioner(q, ());
+        pos.set_size(150, 90);
+        pos.set_anchor_rect(32, 40, 10, 10);
+        pos.set_anchor(xdg_positioner::Anchor::BottomRight);
+        pos.set_gravity(xdg_positioner::Gravity::BottomRight);
+        let popup = shell.get_popup(Some(parent), &pos, q, ());
+        pos.destroy();
+        surface.commit();
+        (surface, shell, popup)
+    }
+}

@@ -1,4 +1,7 @@
 use crate::{ClientState, OUTPUT_SIZE, ServerState, tree::Rect};
+use smithay::wayland::shell::xdg::{
+    PopupSurface, PositionerState, SurfaceCachedState, XdgPopupSurfaceData,
+};
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     delegate_layer_shell, delegate_session_lock, delegate_viewporter,
@@ -42,6 +45,7 @@ impl View {
 }
 
 pub struct Shell {
+    pub menus: Vec<PopupSurface>,
     layers: WlrLayerShellState,
     panels: Vec<(LayerSurface, usize)>,
     manager: SessionLockManagerState,
@@ -60,6 +64,7 @@ impl Shell {
         dh.create_global::<ServerState,smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,_>(3,());
         Self {
             layers: WlrLayerShellState::new::<ServerState>(dh),
+            menus: Vec::new(),
             panels: Vec::new(),
             manager: SessionLockManagerState::new::<ServerState, _>(dh, |client| {
                 client
@@ -190,7 +195,72 @@ fn panel_rect(data: LayerSurfaceCachedState) -> Rect {
 }
 
 impl ServerState {
+    pub fn position_menu(&self, popup: &PopupSurface, position: PositionerState) {
+        let parent = popup
+            .get_parent_surface()
+            .and_then(|s| self.shell.views.iter().find(|v| v.surface == s));
+        let rect = parent.map_or_else(
+            || position.get_geometry(),
+            |parent| {
+                position.get_unconstrained_geometry(Rect::new((0, 0).into(), parent.rect.size))
+            },
+        );
+        popup.with_pending_state(|s| {
+            s.positioner = position;
+            s.geometry = rect;
+        });
+    }
+
+    fn add_menus(&self, views: &mut Vec<View>) {
+        for popup in self.xdg_shell.popup_surfaces() {
+            if !popup.alive() || !mapped(popup.wl_surface()) || !popup.ensure_configured() {
+                continue;
+            }
+            let Some(parent) = popup
+                .get_parent_surface()
+                .and_then(|s| views.iter().find(|v| v.surface == s))
+            else {
+                continue;
+            };
+            let (mut rect, offset) = with_states(popup.wl_surface(), |s| {
+                let rect = s
+                    .data_map
+                    .get::<XdgPopupSurfaceData>()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .current
+                    .geometry;
+                let offset = s
+                    .cached_state
+                    .get::<SurfaceCachedState>()
+                    .current()
+                    .geometry
+                    .map(|g| g.loc)
+                    .unwrap_or_default();
+                (rect, offset)
+            });
+            rect.loc += parent.rect.loc;
+            // Keep an application menu inside the assigned region, including during fullscreen.
+            let bounds = if self
+                .tiles
+                .iter()
+                .any(|t| t.toplevel.wl_surface() == &parent.surface)
+            {
+                parent.rect
+            } else {
+                Rect::from_size(self.desktop.size().into())
+            };
+            let mut view = View::new(popup.wl_surface(), crate::space::fit(rect, bounds), false);
+            view.origin -= offset;
+            views.push(view);
+        }
+    }
+
     pub fn isolate(&mut self) {
+        for menu in self.shell.menus.drain(..).rev() {
+            menu.send_popup_done()
+        }
         self.revoke_sharing();
         self.shell.locked = true;
         self.shell.views.clear();
@@ -308,6 +378,7 @@ impl ServerState {
             views.extend(self.x11.overlays());
             upper.sort_by_key(|(layer, _)| *layer);
             views.extend(upper.into_iter().map(|(_, v)| v));
+            self.add_menus(&mut views);
             if let Some(popup) = self
                 .clipboard
                 .popup

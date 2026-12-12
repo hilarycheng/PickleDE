@@ -157,6 +157,14 @@ impl ServerState {
         let serial = SERIAL_COUNTER.next_serial();
         let was_grabbed = pointer.is_grabbed();
         if state == ButtonState::Pressed {
+            if let Some(menu) = self.shell.menus.last()
+                && pointer.current_focus().as_ref() != Some(menu.wl_surface())
+            {
+                for menu in self.shell.menus.drain(..).rev() {
+                    menu.send_popup_done();
+                }
+                return;
+            }
             if !was_grabbed && !self.shell.locked && self.shell.exclusive().is_none() {
                 if let Some(&(id, _, _)) = self
                     .headers
@@ -167,7 +175,7 @@ impl ServerState {
                     return;
                 }
             }
-            if self.pressed_buttons.contains(&button) {
+            if self.pressed_buttons.len() >= 32 || self.pressed_buttons.contains(&button) {
                 return;
             }
             self.pressed_buttons.push(button);

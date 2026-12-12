@@ -362,6 +362,16 @@ impl CompositorHandler for ServerState {
     fn commit(&mut self, surface: &wl_surface::WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         self.configure_panel(surface);
+        if let Some(popup) = self
+            .xdg_shell
+            .popup_surfaces()
+            .iter()
+            .find(|p| p.wl_surface() == surface)
+        {
+            if !popup.is_initial_configure_sent() && popup.send_configure().is_err() {
+                popup.send_popup_done();
+            }
+        }
         self.repaint = true;
         if let Some(toplevel) = self
             .xdg_shell
@@ -391,14 +401,26 @@ impl XdgShellHandler for ServerState {
         self.repaint = true;
     }
 
-    fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
-        surface.send_popup_done();
+    fn new_popup(&mut self, surface: PopupSurface, position: PositionerState) {
+        self.position_menu(&surface, position);
     }
 
-    fn grab(&mut self, _: PopupSurface, _: wl_seat::WlSeat, _: Serial) {}
+    fn grab(&mut self, popup: PopupSurface, _: wl_seat::WlSeat, serial: Serial) {
+        if self.pointer.has_grab(serial) && !self.shell.locked {
+            self.shell.menus.push(popup);
+        } else {
+            popup.send_popup_done();
+        }
+    }
 
-    fn reposition_request(&mut self, surface: PopupSurface, _: PositionerState, _: u32) {
-        surface.send_popup_done();
+    fn popup_destroyed(&mut self, popup: PopupSurface) {
+        self.shell.menus.retain(|p| *p != popup);
+        self.repaint = true;
+    }
+
+    fn reposition_request(&mut self, surface: PopupSurface, position: PositionerState, token: u32) {
+        self.position_menu(&surface, position);
+        surface.send_repositioned(token);
     }
 
     // Unsupported state requests must not configure a toplevel before its first commit.

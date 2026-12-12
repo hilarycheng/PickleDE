@@ -160,6 +160,54 @@ class Session(unittest.TestCase):
         self.assertIsNone(media.poll())
         self.assertIsNone(server.poll())
 
+    @unittest.skipUnless(Path("/usr/bin/sway").is_file(), "Sway unavailable")
+    def test_login_with_headless_seat_and_private_display_service(self):
+        config = Path.home() / "config/picklede/config.toml"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("[plugins]\nsettings='picklede-settings'\n")
+        self.addCleanup(config.unlink)
+        activation = ROOT / "bin/dbus-update-activation-environment"
+        activation.write_text("#!/bin/sh\nexit 0\n")
+        activation.chmod(0o700)
+        host = Path.home() / "host.conf"
+        host.write_text((SHARE / "host.conf").read_text().replace("/usr/bin/picklede-session",
+                                                                 str(ROOT / "bin/picklede-session")))
+        env = dict(os.environ, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1",
+                   WLR_RENDERER="pixman", LIBGL_ALWAYS_SOFTWARE="1", WLR_LIBINPUT_NO_DEVICES="1",
+                   XDG_CURRENT_DESKTOP="PickleDE", XDG_SESSION_TYPE="wayland",
+                   PATH=str(ROOT / "bin") + ":/usr/bin:/bin")
+        bus = settings.dbus.SessionBus()
+        name = settings.MUTTER
+        self.assertFalse(bus.name_has_owner(name))
+        proc = sp.Popen(["/usr/bin/sway", "--config", host], env=env)
+        try:
+            for _ in range(150):
+                self.assertIsNone(proc.poll())
+                if bus.name_has_owner(name):
+                    break
+                time.sleep(0.05)
+            self.assertTrue(bus.name_has_owner(name))
+            display = settings.dbus.Interface(bus.get_object(name, "/org/gnome/Mutter/DisplayConfig"), name)
+            serial, heads, logical, props = display.GetCurrentState(timeout=3)
+            self.assertEqual(len(heads), 1)
+            self.assertEqual(logical[0][2], 1)
+            config = [(0,i*720,1.0,0,i==0,[(f"HEADLESS-{i+1}","1280x720@60",{})]) for i in range(2)]
+            display.ApplyMonitorsConfig(serial, 1, config, {}, timeout=3)
+            result = display.GetCurrentState(timeout=3)
+            self.assertEqual(result[2][1][1], 720)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except sp.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+            for _ in range(50):
+                if not bus.name_has_owner(name):
+                    break
+                time.sleep(0.04)
+            self.assertFalse(bus.name_has_owner(name))
+
     def test_packaged_plugins_receive_only_the_private_display(self):
         plugins = tomllib.loads((SHARE / "config.toml").read_text())["plugins"]
         fixture = ROOT / "mock-services"

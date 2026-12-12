@@ -690,3 +690,38 @@ fn desktop_protocols_enforce_lock_and_per_frame_permission() {
     assert!(!state.shell.locked);
     assert_columns(&mut state, &[(1280, 0xff123456)]);
 }
+
+#[test]
+fn desktop_protocols_show_application_menus_without_tiling_them() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff223344, 0);
+    let count = window.client.configure_serials().len();
+    let (surface, shell, popup) = window.client.menu(&window.shell);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    shell.ack_configure(window.client.configure_serials()[count]);
+    let buffer = window.client.create_solid_buffer((150, 90), 0xff448866);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(state.tiles.len(), 1);
+    assert_eq!(state.shell.views.len(), 2);
+    assert_eq!(
+        state.shell.views[1].rect,
+        Rectangle::new((42, 50).into(), (150, 90).into())
+    );
+    state.pointer_motion((44., 60.).into(), 1);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(
+        window
+            .client
+            .take_input_events()
+            .contains(&InputEvent::PointerEnter(surface.clone(), 2., 10.))
+    );
+    popup.destroy();
+    shell.destroy();
+    surface.destroy();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(state.shell.views.len(), 1);
+}

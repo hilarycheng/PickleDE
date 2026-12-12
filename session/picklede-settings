@@ -212,6 +212,8 @@ def restore_outputs():
 
 class Displays(dbus.service.Object):
     def __init__(self, bus):
+        # A rejected name or a lost bus must not terminate the GLib power watch.
+        bus.set_exit_on_disconnect(False)
         # BusName uses the library's default timeout even after a successful handshake.
         try:
             owner = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",

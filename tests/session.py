@@ -2071,6 +2071,7 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
             "No reply", name="org.freedesktop.DBus.Error.NoReply")
         with self.assertRaisesRegex(settings.dbus.DBusException, "No reply"):
             settings.Displays(bus)
+        bus.set_exit_on_disconnect.assert_called_once_with(False)
         bus.call_blocking.assert_called_once_with(
             "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
             "RequestName", "su", (settings.MUTTER, settings.dbus.bus.NAME_FLAG_DO_NOT_QUEUE), timeout=2)
@@ -2084,6 +2085,8 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         with self.assertRaises(settings.dbus.exceptions.NameExistsException):
             settings.Displays(second)
         self.assertFalse(second.get_is_connected())
+        # libdbus delivers the disconnect when the main loop next dispatches events.
+        settings.GLib.MainContext.default().iteration(False)
         owner = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
                                   "org.freedesktop.DBus", "GetNameOwner", "s",
                                   (settings.MUTTER,), timeout=2)
@@ -2371,7 +2374,8 @@ GLib.MainLoop().run()
                     ctl.assert_not_called()
 
     def test_virtual_display_ignores_delayed_monitor_events(self):
-        displays = settings.Displays(settings.dbus.SessionBus())
+        displays = settings.Displays(settings.dbus.SessionBus(private=True))
+        self.addCleanup(displays.connection.close)
         self.addCleanup(displays.remove_from_connection)
         single = [{"x": 0, "y": 0}]
         row = single + [{"x": 1280, "y": 0}]
@@ -2408,7 +2412,8 @@ GLib.MainLoop().run()
             changed.assert_called_once_with()
 
     def test_virtual_display_api(self):
-        bus = settings.dbus.SessionBus()
+        bus = settings.dbus.SessionBus(private=True)
+        self.addCleanup(bus.close)
         displays = settings.Displays(bus)
         heads = [{"x":0,"y":0},{"x":1280,"y":0}]
         def query(*args):
@@ -2435,7 +2440,8 @@ GLib.MainLoop().run()
         displays.remove_from_connection()
 
     def test_virtual_display_storage_failures_preserve_saved_layout(self):
-        displays = settings.Displays(settings.dbus.SessionBus())
+        displays = settings.Displays(settings.dbus.SessionBus(private=True))
+        self.addCleanup(displays.connection.close)
         self.addCleanup(displays.remove_from_connection)
         path = Path.home() / "saved-outputs/outputs.json"
         path.parent.mkdir()

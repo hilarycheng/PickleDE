@@ -79,12 +79,13 @@ fi
     def test_layer_clients(self):
         config = json.loads((SHARE / "waybar.json").read_text())
         # Avoid device modules, portal activation and external actions.
-        config["modules-left"] = ["custom/start"]
         config["modules-center"] = []
         config["modules-right"] = ["tray"]
         path = Path.home() / "bar.json"
         path.write_text(json.dumps(config))
         env = dict(os.environ, WAYLAND_DISPLAY="picklede-0", GDK_BACKEND="wayland",
+                   PATH=str(ROOT / "bin") + ":/usr/bin:/bin", XDG_CURRENT_DESKTOP="PickleDE",
+                   XDG_SESSION_TYPE="wayland", LANG="C.UTF-8",
                    GDK_DEBUG="no-portals", GIO_USE_VFS="local", GSK_RENDERER="cairo",
                    LIBGL_ALWAYS_SOFTWARE="1", GTK_A11Y="none", NO_AT_BRIDGE="1",
                    XDG_CACHE_HOME=str(Path.home() / "cache"))
@@ -98,8 +99,8 @@ fi
                 child.wait(timeout=2)
         server = sp.Popen([binary, "--serve"], stdout=sp.DEVNULL)
         self.addCleanup(stop, server)
-        def pixels(y):
-            return sp.check_output([binary, "--ctl", "screenshot", "0", str(y), "1280", "48"],
+        def pixels(y, x=0, width=1280):
+            return sp.check_output([binary, "--ctl", "screenshot", str(x), str(y), str(width), "48"],
                                    timeout=4, env=env)
         for _ in range(100):
             if (Path.home() / "picklede-0.ctl").exists():
@@ -119,6 +120,24 @@ fi
                     break
             else:
                 self.fail("No visible layer from " + args[0])
+            if y == 0:
+                def transition(command, x, width, previous, restore=False):
+                    sp.run([binary, "--ctl", *command.split()], env=env, timeout=4,
+                           stdout=sp.DEVNULL, check=True)
+                    for _ in range(65):
+                        self.assertIsNone(proc.poll())
+                        time.sleep(0.07)
+                        matches_previous = pixels(0, x, width) == previous
+                        if matches_previous == restore:
+                            return
+                    self.fail("Waybar did not update after " + command)
+                # The sharing label extends beyond the single workspace number.
+                plain = pixels(0, 175, 125)
+                transition("share start", 175, 125, plain)
+                transition("share stop", 175, 125, plain, restore=True)
+                first = pixels(0, 0, 175)
+                transition("workspace 2", 0, 175, first)
+                transition("workspace 1", 0, 175, first, restore=True)
             stop(proc)
 
     @unittest.skipUnless(all(Path(p).is_file() for p in ("/usr/bin/pipewire", "/usr/bin/pw-dump",

@@ -174,6 +174,8 @@ The tests do not establish physical GPU behavior, external lease provisioning, h
 The private login test uses Sway's headless backend, Pixman and the packaged settings bridge.
 It calls the display service over an isolated bus and checks a change from one to two outputs.
 Waybar and Fuzzel render on a virtual output with hardware-dependent modules excluded.
+Waybar runs the packaged workspace helper against the private IPC socket.
+The test checks panel pixels across workspace switches and sharing changes, including restoration of the original display.
 Service doubles cover radio, audio, notifications, authentication, suspend sequencing and missing services.
 Interactive authentication, actual suspend, physical power management and a login-manager installation require separate testing.
 A lock inside a nested window only protects PickleDE content.

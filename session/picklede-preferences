@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -40,6 +41,26 @@ APPLETS = {
 ERRORS = (OSError, ValueError, GLib.Error, sp.SubprocessError, configparser.Error)
 
 
+def validate_palettes(opts):
+    custom = opts.get("custom_themes", {})
+    if not isinstance(custom, dict) or len(custom) > 32:
+        raise ValueError("Keep up to 32 custom themes")
+    names = {name.casefold() for name in (*THEMES, PROFILE)}
+    for name, colors in custom.items():
+        if (not isinstance(name, str) or name != name.strip() or not 1 <= len(name) <= 40
+                or not all(c.isalnum() or c in " _-" for c in name)):
+            raise ValueError("Use 1 to 40 letters, numbers, spaces, hyphens or underscores")
+        if name.casefold() in names:
+            raise ValueError("Choose a unique theme name")
+        names.add(name.casefold())
+        if (not isinstance(colors, list) or len(colors) != 4
+                or not all(isinstance(c, str) and re.fullmatch("[0-9a-fA-F]{6}", c) for c in colors)):
+            raise ValueError("Each theme needs four six-digit RGB colors")
+    slot = opts.get("appearance_slot", 0)
+    if type(slot) is not int or slot not in (0, 1):
+        raise ValueError("Invalid generated theme slot")
+
+
 def preferences_bytes():
     try:
         fd = os.open(OPTIONS, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
@@ -67,6 +88,7 @@ def read_options():
         raise ValueError("Tab height must be between 18 and 48 pixels")
     if "theme" in opts and not isinstance(opts["theme"], str):
         raise ValueError("Invalid theme name")
+    validate_palettes(opts)
     for key in ("applets", "applications", "hidden_modules"):
         items = opts.get(key, [])
         if not isinstance(items, list) or len(items) > 64 or not all(
@@ -109,14 +131,19 @@ def generate_panel(hidden):
     atomic_write(ROOT / "generated" / name, json.dumps(panel, indent=2).encode())
 
 
-def generate_theme(name):
-    if name not in THEMES:
+def panel_css(palette):
+    # Substitute the original colors in one pass, even if a new value matches another old color.
+    replacements = dict(zip(("122330", "ffffff", "65cabe"), palette))
+    return re.sub(r"#(122330|ffffff|65cabe)\b", lambda m: "#" + replacements[m[1]],
+                  (ASSETS / "style.css").read_text())
+
+
+def generate_theme(name, custom, slot):
+    if name not in THEMES and name not in custom:
         raise ValueError("Unknown theme")
-    base, text, accent, selection = THEMES[name]
-    folder = ROOT / "generated" / name
-    style = (ASSETS / "style.css").read_text()
-    for original, color in zip(("122330", "ffffff", "65cabe"), (base, text, accent)):
-        style = style.replace("#" + original, "#" + color)
+    base, text, accent, selection = (THEMES | custom)[name]
+    folder = ROOT / "generated" / (f"appearance-{slot}" if name in custom else name)
+    style = panel_css((base, text, accent))
     launcher = configparser.ConfigParser(interpolation=None, strict=False)
     launcher.read(fuzzel_config())
     launcher["colors"] = {key: value + "ff" for key, value in {
@@ -130,11 +157,24 @@ def generate_theme(name):
 
 
 def write_options(opts):
+    validate_palettes(opts)
+    opts = opts.copy()
+    custom = opts.get("custom_themes", {})
+    if opts.get("theme") in custom:
+        # Stage changed assets away from the running bar. A rejected reload keeps its old files.
+        previous = read_options()
+        slot = previous.get("appearance_slot", 0)
+        if previous.get("theme") != opts["theme"] or previous.get("custom_themes", {}).get(
+                opts["theme"]) != custom[opts["theme"]]:
+            slot = 1 - slot
+        opts["appearance_slot"] = slot
+    else:
+        opts.pop("appearance_slot", None)
     payload = (json.dumps(opts, indent=2, sort_keys=True) + "\n").encode()
     if len(payload) > 65536 or len(opts.get("applications", [])) > 64:
         raise ValueError("Choose up to 64 applications and keep settings below 64 KiB")
     if opts.get("theme"):
-        generate_theme(opts["theme"])
+        generate_theme(opts["theme"], custom, opts.get("appearance_slot", 0))
     if opts.get("hidden_modules"):
         generate_panel(opts["hidden_modules"])
     atomic_write(OPTIONS, payload)
@@ -164,6 +204,8 @@ def apply_options(previous, updated):
                     atomic_write(OPTIONS, original)
             reason = getattr(error, "stderr", None) or str(error)
             raise ValueError(f"Settings could not be applied. {reason.strip()}") from error
+        updated.clear()
+        updated.update(json.loads(payload))
     finally:
         os.close(directory)
 
@@ -171,7 +213,8 @@ def apply_options(previous, updated):
 def select_theme():
     opts = read_options()
     current = opts.get("theme", PROFILE)
-    choices = {("✓  " if name == current else "    ") + name: name for name in (PROFILE, *THEMES)}
+    choices = {("✓  " if name == current else "    ") + name: name
+               for name in (PROFILE, *THEMES, *opts.get("custom_themes", {}))}
     path = os.getenv("PICKLEDE_FUZZEL_CONFIG") or fuzzel_config()
     result = sp.run(["fuzzel", "--config=" + str(path), "--dmenu", "--prompt=Theme > "],
                     text=True, input="\n".join(choices) + "\n", stdout=sp.PIPE)

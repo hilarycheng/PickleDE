@@ -40,6 +40,8 @@ struct DesktopOptions {
     default_layout: Option<crate::tree::Mode>,
     tab_height: Option<i32>,
     theme: Option<String>,
+    custom_themes: BTreeMap<String, [String; 4]>,
+    appearance_slot: u8,
     hidden_modules: BTreeSet<String>,
     applets: Vec<String>,
     applications: Vec<String>,
@@ -57,6 +59,30 @@ fn validate_tab_height(height: Option<i32>) -> Result<(), String> {
 impl DesktopOptions {
     fn validate(self) -> Result<Self, String> {
         validate_tab_height(self.tab_height)?;
+        if self.appearance_slot > 1 || self.custom_themes.len() > 32 {
+            return Err("invalid appearance preferences".into());
+        }
+        if !self.custom_themes.is_empty() {
+            let mut names: BTreeSet<_> = built_in_themes()?
+                .keys()
+                .map(|s| s.to_lowercase())
+                .collect();
+            names.insert("profile default".into());
+            for (name, palette) in &self.custom_themes {
+                if name.trim() != name
+                    || !(1..=40).contains(&name.chars().count())
+                    || !name
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || " _-".contains(c))
+                    || !names.insert(name.to_lowercase())
+                    || palette
+                        .iter()
+                        .any(|s| s.len() != 6 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+                {
+                    return Err("invalid custom theme".into());
+                }
+            }
+        }
         for entries in [&self.applets, &self.applications] {
             if entries.len() > 64
                 || entries
@@ -75,6 +101,10 @@ impl DesktopOptions {
         }
         Ok(self)
     }
+}
+
+fn built_in_themes() -> Result<BTreeMap<String, [String; 4]>, String> {
+    serde_json::from_str(include_str!("../session/themes.json")).map_err(|e| e.to_string())
 }
 
 #[derive(Clone, PartialEq)]
@@ -219,14 +249,15 @@ impl Config {
                 Err(e) => Err(e.to_string()),
             };
             match options.and_then(DesktopOptions::validate) {
-                Ok(opts) => {
+                Ok(mut opts) => {
                     config.apply_panel(opts.hidden_modules, &file)?;
                     config.tab_height = opts.tab_height.or(config.tab_height);
                     if let Some(mode) = opts.default_layout {
                         config.default_layout = mode;
                     }
                     if let Some(name) = opts.theme {
-                        config.apply_theme(name, &file)?;
+                        let custom = opts.custom_themes.remove(&name);
+                        config.apply_theme(name, &file, custom, opts.appearance_slot)?;
                         if reloading && config.theme.is_none() {
                             return Err(format!("{}: unknown desktop theme", file.display()));
                         }
@@ -283,15 +314,23 @@ impl Config {
         Ok(())
     }
 
-    fn apply_theme(&mut self, name: String, file: &Path) -> Result<(), String> {
-        let mut themes: BTreeMap<String, [String; 4]> =
-            serde_json::from_str(include_str!("../session/themes.json"))
-                .map_err(|e| e.to_string())?;
-        let Some([base, text, accent, _]) = themes.remove(&name) else {
+    fn apply_theme(
+        &mut self,
+        name: String,
+        file: &Path,
+        custom: Option<[String; 4]>,
+        slot: u8,
+    ) -> Result<(), String> {
+        let generated = file.with_file_name("generated");
+        let (dir, [base, text, accent, _]) = if let Some(colors) = custom {
+            // Never use a user-supplied theme name as a path.
+            (generated.join(format!("appearance-{slot}")), colors)
+        } else if let Some(colors) = built_in_themes()?.remove(&name) {
+            (generated.join(&name), colors)
+        } else {
             eprintln!("Unknown desktop theme: {name}");
             return Ok(());
         };
-        let dir = file.with_file_name("generated").join(&name);
         let rgb = |s: &str| {
             u32::from_str_radix(s, 16)
                 .map(|v| {
@@ -535,6 +574,46 @@ impl ServerState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn custom_theme_names_never_become_paths_and_invalid_colors_are_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("desktop.json");
+        let colors = ["173755", "deedaa", "ffdd00", "204466"].map(String::from);
+        let mut options = DesktopOptions {
+            custom_themes: [("海港 Blue".to_string(), colors.clone())].into(),
+            ..Default::default()
+        }
+        .validate()
+        .unwrap();
+        let mut config = Config::default();
+        config
+            .apply_theme("海港 Blue".into(), &file, Some(colors), 1)
+            .unwrap();
+        let theme = config.theme.unwrap();
+        assert_eq!(theme.base, [0x17, 0x37, 0x55]);
+        assert_eq!(theme.accent, [0xff, 0xdd, 0]);
+        assert_eq!(
+            theme.fuzzel,
+            dir.path().join("generated/appearance-1/fuzzel.ini")
+        );
+        options.custom_themes.get_mut("海港 Blue").unwrap()[0] = "0xxxxx".into();
+        assert!(options.validate().is_err());
+        for name in [
+            "Midnight",
+            "pApEr",
+            "Profile default",
+            "../hello",
+            "",
+            "name\n",
+        ] {
+            let invalid = DesktopOptions {
+                custom_themes: [(name.to_string(), ["012345"; 4].map(String::from))].into(),
+                ..Default::default()
+            };
+            assert!(invalid.validate().is_err());
+        }
+    }
+
     #[test]
     fn panel_preferences_leave_custom_waybar_profiles_untouched() {
         let root = tempfile::tempdir().unwrap();

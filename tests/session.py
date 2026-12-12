@@ -225,6 +225,41 @@ class Session(unittest.TestCase):
                 preferences.write_options({"hidden_modules": ["custom/power"]})
             self.assertEqual(preferences.read_options(), {"hidden_modules": hidden})
 
+    def test_custom_palettes_keep_active_files_until_reload_succeeds(self):
+        root = Path.home() / "custom-colors"
+        path = root / "desktop.json"
+        name = "海港 Blue"
+        colors = ["113355", "f8f9ff", "90caff", "224466"]
+        first = {"theme": name, "custom_themes": {name: colors}}
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", path):
+            with patch.object(preferences, "ctl"):
+                preferences.apply_options({}, first)
+            self.assertEqual(preferences.read_options(), first)
+            active = root / "generated" / f"appearance-{first['appearance_slot']}"
+            original = (active / "style.css").read_bytes()
+            self.assertIn(b"#113355", original)
+            self.assertIn("selection=224466ff", (active / "fuzzel.ini").read_text())
+            changed = dict(first, custom_themes={name: ["193045", *colors[1:]]})
+            with patch.object(preferences, "ctl", side_effect=sp.TimeoutExpired("reload", 4)):
+                with self.assertRaisesRegex(ValueError, "could not be applied"):
+                    preferences.apply_options(first, changed)
+            self.assertEqual(preferences.read_options(), first)
+            self.assertEqual((active / "style.css").read_bytes(), original)
+            with patch.object(preferences, "ctl"):
+                preferences.apply_options(first, changed)
+                self.assertNotEqual(first["appearance_slot"], changed["appearance_slot"])
+                preferences.apply_options(changed, {"custom_themes": changed["custom_themes"]})
+                with patch.object(sp, "run", return_value=Mock(returncode=0, stdout=f"    {name}\n")):
+                    preferences.select_theme()
+            current = preferences.read_options()
+            self.assertEqual(current["theme"], name)
+            self.assertEqual(len(list((root / "generated").iterdir())), 2)
+            for invalid in ({"../bad": colors}, {"paper": colors}, {"a": [*colors[:3], "a;bad;"]},
+                            {"a": colors[:3]}, {str(i): colors for i in range(33)}):
+                with self.assertRaises(ValueError):
+                    preferences.write_options({"custom_themes": invalid})
+            self.assertEqual(preferences.read_options(), current)
+
     def test_theme_assets_preserve_custom_launchers_and_cancel_safely(self):
         root = Path.home() / "color-test"
         root.mkdir()
@@ -246,6 +281,9 @@ class Session(unittest.TestCase):
                 self.assertIn("terminal=private-terminal -e", launcher)
                 self.assertEqual(preferences.read_options(), settings)
             self.assertEqual((root / "fuzzel.ini").read_text(), original)
+            swapped = preferences.panel_css(["ffffff", "65cabe", "122330"])
+            self.assertIn("background: #ffffff; color: #65cabe", swapped)
+            self.assertIn("background: #122330; color: #ffffff", swapped)
             self.assertEqual(options.stat().st_mode & 0o777, 0o600)
             with patch.object(sp, "run", return_value=Mock(returncode=1, stdout="")), \
                     patch.object(preferences, "ctl") as ctl:

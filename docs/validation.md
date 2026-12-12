@@ -199,6 +199,12 @@ It calls the display service over an isolated bus and checks a change from one t
 Another test saves two vertical outputs, switches temporarily to one and restarts the private desktop.
 The settings service restores both outputs from the original file with mode 0600.
 Waybar and Fuzzel render on a virtual output with hardware-dependent modules excluded.
+Another package check drove Fuzzel 1.9.2 through its four placement menus on a private headless Sway seat.
+The temporary application directory contained one entry for a wrapped `weston-simple-shm` client.
+Escape cancelled launch. A second run preserved an argument containing spaces and placed the client on workspace 3.
+The right half measured 640×720 at (640, 0).
+Selecting `notes&docs` kept the fullscreen client at (430, 75) with size 610×480.
+Unlocking expanded it to 1280×720. These checks used temporary fixtures outside the regular suite.
 Waybar runs the packaged workspace helper against the private IPC socket.
 The test checks panel pixels across workspace switches and sharing changes, including restoration of the original display.
 A private StatusNotifierItem registers a tray icon and disconnects. The tray returns to its original pixels.

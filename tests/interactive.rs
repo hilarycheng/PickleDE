@@ -1,0 +1,228 @@
+//! Real desktop tools with input confined to a fresh, software-only Sway child.
+#![cfg(target_os = "linux")]
+
+use smithay::{input::keyboard::xkb, reexports::rustix::net::sockopt::socket_peercred};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::net::UnixStream,
+    },
+    path::Path,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use wayland_client::{
+    Connection, Dispatch, QueueHandle, delegate_noop,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{wl_pointer::ButtonState, wl_registry, wl_seat::WlSeat},
+};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
+    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+};
+use wayland_protocols_wlr::virtual_pointer::v1::client::{
+    zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
+    zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
+};
+
+struct PrivateSeat;
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for PrivateSeat {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+delegate_noop!(PrivateSeat: ignore WlSeat);
+delegate_noop!(PrivateSeat: ignore ZwpVirtualKeyboardManagerV1);
+delegate_noop!(PrivateSeat: ignore ZwpVirtualKeyboardV1);
+delegate_noop!(PrivateSeat: ignore ZwlrVirtualPointerManagerV1);
+delegate_noop!(PrivateSeat: ignore ZwlrVirtualPointerV1);
+
+struct Guard(Child);
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn run_case(test: &str) {
+    if !Path::new("/usr/bin/sway").is_file() {
+        eprintln!("Skipping private seat: Sway unavailable");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let private = |program: &str| {
+        let mut cmd = Command::new(program);
+        let absent = format!("unix:path={}/absent", home.display());
+        cmd.env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("TMPDIR", home)
+            .env("XDG_RUNTIME_DIR", home)
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("DBUS_SYSTEM_BUS_ADDRESS", &absent)
+            .env("DBUS_SESSION_BUS_ADDRESS", &absent)
+            .env("LIBGL_ALWAYS_SOFTWARE", "1")
+            .env("GSETTINGS_BACKEND", "memory")
+            .stdin(Stdio::null());
+        cmd
+    };
+    let config = home.join("host.conf");
+    fs::write(
+        &config,
+        "xwayland disable\ndefault_border none\noutput HEADLESS-1 mode 1280x720\n",
+    )
+    .unwrap();
+    let log = home.join("host.log");
+    let mut host = Guard(
+        private("/usr/bin/sway")
+            .arg("--config")
+            .arg(config)
+            .env("WLR_BACKENDS", "headless")
+            .env("WLR_HEADLESS_OUTPUTS", "1")
+            .env("WLR_RENDERER", "pixman")
+            .env("WLR_LIBINPUT_NO_DEVICES", "1")
+            .stderr(fs::File::create(&log).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let start = Instant::now();
+    let (stream, name) = loop {
+        assert!(
+            host.0.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(8),
+            "Private Sway unavailable: {}",
+            fs::read_to_string(&log).unwrap()
+        );
+        if let Some(found) = (0..8).find_map(|i| {
+            let name = format!("wayland-{i}");
+            UnixStream::connect(home.join(&name))
+                .ok()
+                .map(|s| (s, name))
+        }) {
+            break found;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    // Never connect to the ambient display or accept a socket owned by another process.
+    assert_eq!(
+        socket_peercred(&stream).unwrap().pid,
+        smithay::reexports::rustix::process::Pid::from_child(&host.0)
+    );
+    let conn = Connection::from_socket(stream).unwrap();
+    let (globals, mut queue) = registry_queue_init::<PrivateSeat>(&conn).unwrap();
+    let q = queue.handle();
+    let seat: WlSeat = globals.bind(&q, 1..=1, ()).unwrap();
+    let keyboards: ZwpVirtualKeyboardManagerV1 = globals.bind(&q, 1..=1, ()).unwrap();
+    let pointers: ZwlrVirtualPointerManagerV1 = globals.bind(&q, 1..=1, ()).unwrap();
+    let keyboard = keyboards.create_virtual_keyboard(&seat, &q, ());
+    let pointer = pointers.create_virtual_pointer(Some(&seat), &q, ());
+    let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    let map = xkb::Keymap::new_from_names(
+        &ctx,
+        "evdev",
+        "pc105",
+        "us",
+        "",
+        None,
+        xkb::KEYMAP_COMPILE_NO_FLAGS,
+    )
+    .unwrap();
+    let text = map.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
+    let mut keymap = tempfile::tempfile_in(home).unwrap();
+    keymap.write_all(text.as_bytes()).unwrap();
+    keymap.write_all(&[0]).unwrap();
+    keyboard.keymap(1, keymap.as_fd(), text.len() as u32 + 1);
+    queue.roundtrip(&mut PrivateSeat).unwrap();
+
+    // The test sends a single action only after observing the corresponding surface.
+    let (mut control, child) = UnixStream::pair().unwrap();
+    control.set_nonblocking(true).unwrap();
+    let report = home.join("report");
+    let mut driver = Guard(
+        private("timeout")
+            .args([
+                "--kill-after=3s",
+                "60s",
+                "dbus-run-session",
+                "--config-file=tests/session-bus.conf",
+                "--",
+                "/usr/bin/python3",
+                "-B",
+                "tests/session.py",
+                "-v",
+                test,
+            ])
+            .env("DESTDIR", home)
+            .env("PICKLEDE_TEST_HOST", name)
+            .env("PICKLEDE_BIN", env!("CARGO_BIN_EXE_picklede"))
+            .stdin(Stdio::from(OwnedFd::from(child)))
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(&report).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let mut actions = Vec::new();
+    loop {
+        if let Some(status) = driver.0.try_wait().unwrap() {
+            let trace = fs::read_to_string(&report).unwrap();
+            assert!(
+                status.success(),
+                "actions: {actions:?}\n{trace}\n{}",
+                fs::read_to_string(&log).unwrap()
+            );
+            if !trace.contains("skipped") {
+                assert!(
+                    actions.starts_with(b"ecc"),
+                    "missing chooser actions: {actions:?}"
+                );
+            }
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(75));
+        let mut byte = [0];
+        match control.read(&mut byte) {
+            Ok(1) => {
+                actions.push(byte[0]);
+                let time = start.elapsed().as_millis() as u32;
+                match byte[0] {
+                    b'e' => {
+                        keyboard.key(time, 1, 1);
+                        keyboard.key(time + 1, 1, 0);
+                    }
+                    b'c' => {
+                        // Leave the pointer stationary for later requests, including after output removal.
+                        if actions.len() == 2 {
+                            pointer.motion_absolute(time, 960, 320, 1280, 720);
+                            pointer.frame();
+                        }
+                        pointer.button(time + 1, 0x110, ButtonState::Pressed);
+                        pointer.frame();
+                        pointer.button(time + 2, 0x110, ButtonState::Released);
+                        pointer.frame();
+                    }
+                    _ => panic!("unexpected private input request"),
+                }
+                queue.roundtrip(&mut PrivateSeat).unwrap();
+            }
+            Ok(0) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+            other => panic!("control read: {other:?}"),
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn portal_chooser_on_a_private_seat() {
+    run_case("Session.test_private_portal_stream");
+}

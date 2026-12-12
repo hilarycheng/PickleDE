@@ -230,7 +230,12 @@ impl ServerState {
                 output.done()
             }
         }
-        let p = self.pointer.current_location();
+        let p = self
+            .host
+            .as_ref()
+            .and_then(|host| host.pointer_on(size))
+            .map(Into::into)
+            .unwrap_or_else(|| self.pointer.current_location());
         self.pointer_motion(
             (p.x.min((size.0 - 1) as f64), p.y.min((size.1 - 1) as f64)).into(),
             self.started.elapsed().as_millis() as u32,

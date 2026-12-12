@@ -204,18 +204,24 @@ fi
         folder = Path.home() / "config/xdg-desktop-portal-wlr"
         folder.mkdir(parents=True, exist_ok=True)
         backgrounds = Path("/usr/bin/swaybg").is_file()
+        host = os.getenv("PICKLEDE_TEST_HOST")
+        if host and not (backgrounds and Path("/usr/bin/slurp").is_file()):
+            self.skipTest("Real chooser requires slurp and swaybg")
         output = "HEADLESS-2" if backgrounds else "HEADLESS-1"
-        chooser = folder / "chooser"
-        chooser.write_text('#!/bin/sh\ncat > "$HOME/offered"\n'
-                           'if [ -f "$HOME/selected" ]; then cat "$HOME/selected"; fi\n')
-        chooser.chmod(0o700)
-        (folder / "config").write_text(f"[screencast]\nchooser_type=dmenu\nmax_fps=5\nchooser_cmd={chooser}\n")
+        if host:
+            (folder / "config").write_text("[screencast]\nmax_fps=5\n")
+        else:
+            chooser = folder / "chooser"
+            chooser.write_text('#!/bin/sh\ncat > "$HOME/offered"\n'
+                               'if [ -f "$HOME/selected" ]; then cat "$HOME/selected"; fi\n')
+            chooser.chmod(0o700)
+            (folder / "config").write_text(f"[screencast]\nchooser_type=dmenu\nmax_fps=5\nchooser_cmd={chooser}\n")
         path = Path.home() / "stream.toml"
         path.write_text("[plugins]\nscreencast='/usr/libexec/xdg-desktop-portal-wlr'\n")
         env = dict(os.environ, PIPEWIRE_RUNTIME_DIR=str(Path.home()), PIPEWIRE_REMOTE="picklede-test",
                    XDG_CURRENT_DESKTOP="PickleDE", LIBGL_ALWAYS_SOFTWARE="1")
         def spawn(*cmd):
-            proc = sp.Popen(cmd, env=env, stdout=sp.DEVNULL)
+            proc = sp.Popen(cmd, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
             def stop():
                 proc.terminate()
                 try:
@@ -234,7 +240,14 @@ fi
         media = spawn("/usr/bin/pipewire", "-c", str(Path("tests/pipewire.conf").resolve()))
         await_ready(lambda: (Path.home() / "picklede-test").is_socket())
         binary = str(ROOT / "bin/picklede")
-        server = spawn(binary, "--serve", "--config", str(path))
+        if host:
+            self.assertEqual(Path.home(), Path(os.environ["XDG_RUNTIME_DIR"]))
+            self.assertRegex(host, r"^wayland-[0-7]$")
+            self.assertTrue((Path.home() / host).is_socket())
+            env["WAYLAND_DISPLAY"] = host
+            server = spawn(binary, "--serve", "--nested", "--config", str(path))
+        else:
+            server = spawn(binary, "--serve", "--config", str(path))
         await_ready(lambda: bus.name_has_owner(service))
         env["WAYLAND_DISPLAY"] = "picklede-0"
         if backgrounds:
@@ -246,6 +259,25 @@ fi
             spawn("/usr/bin/swaybg", "-o", "HEADLESS-1", "-c", "#ff0000",
                   "-o", "HEADLESS-2", "-c", "#0000ff")
             await_ready(lambda: len(samples() - blank) == 2)
+        if host:
+            def strips():
+                return [sp.check_output([binary, "--ctl", "screenshot", x, "48", "1280", "1"],
+                                        env=env, timeout=3) for x in ("0", "1280")]
+            original = strips()
+            def choose(token):
+                def wait_for_overlay(visible):
+                    deadline = time.monotonic() + 3
+                    while True:
+                        changed = [a != b for a, b in zip(original, strips())]
+                        if changed == [visible, visible]:
+                            return
+                        if time.monotonic() >= deadline:
+                            self.fail(f"{token}: expected chooser visible={visible}, changed outputs={changed}")
+                        time.sleep(0.025)
+                wait_for_overlay(True)
+                os.write(0, b"e" if token == "declined" else b"c")
+                wait_for_overlay(False)
+            self.drive_chooser = choose
         def share(mode):
             sp.run([binary, "--ctl", "share", mode], check=True, timeout=4, env=env)
         share("start")
@@ -263,6 +295,23 @@ fi
         session = "/org/freedesktop/portal/desktop/session/picklede/"
         def call(token, name, *args, options=None, expected=0):
             handle = dbus.ObjectPath(request + token + "_" + name)
+            if host and name == "SelectSources":
+                # Submit before sending input. Keep the test thread available for readiness checks.
+                replies = []
+                errors = []
+                cast.SelectSources(handle, dbus.ObjectPath(session + token), "org.picklede.Test",
+                                   dbus.Dictionary(options, signature="sv"), timeout=4,
+                                   reply_handler=lambda code, data: replies.append((code, data)),
+                                   error_handler=errors.append)
+                self.drive_chooser(token)
+                def received():
+                    settings.GLib.MainContext.default().iteration(False)
+                    return bool(replies or errors)
+                await_ready(received)
+                self.assertFalse(errors, f"{token}: {errors}")
+                reply, result = replies[0]
+                self.assertEqual(reply, expected, token)
+                return result
             reply, result = getattr(cast, name)(handle, dbus.ObjectPath(session + token),
                 "org.picklede.Test", *args, dbus.Dictionary(options or {}, signature="sv"), timeout=4)
             self.assertEqual(reply, expected, name)
@@ -274,10 +323,12 @@ fi
         initial = nodes()
         call("declined", "CreateSession")
         call("declined", "SelectSources", options=options, expected=1)
-        offered = (Path.home() / "offered").read_text().splitlines()
-        self.assertCountEqual(offered, ["HEADLESS-1", "HEADLESS-2"] if backgrounds else ["HEADLESS-1"])
+        if not host:
+            offered = (Path.home() / "offered").read_text().splitlines()
+            self.assertCountEqual(offered, ["HEADLESS-1", "HEADLESS-2"] if backgrounds else ["HEADLESS-1"])
         self.assertEqual(nodes(), initial)
-        (Path.home() / "selected").write_text(output + "\n")
+        if not host:
+            (Path.home() / "selected").write_text(output + "\n")
         call("allowed", "CreateSession")
         call("allowed", "SelectSources", options=options)
         streams = call("allowed", "Start", "")["streams"]
@@ -325,13 +376,19 @@ fi
         await_ready(lambda: nodes() == initial)
 
         # Keep a second session open while reapplying, rejecting and changing the layout.
+        if host:
+            # The pointer remains at three quarters of the parent surface throughout.
+            for n in ("1", "2"):
+                sp.run([binary, "--ctl", "outputs", n, "horizontal"], check=True, timeout=4, env=env)
+            await_ready(lambda: strips() == original)
         owner = bus.get_name_owner(service)
         portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
         cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
         share("start")
         call("resize", "CreateSession")
         call("resize", "SelectSources", options=options)
-        resized_node = call("resize", "Start", "")["streams"][0][0]
+        resized_node, resized_props = call("resize", "Start", "")["streams"][0]
+        self.assertEqual(tuple(resized_props["position"]), (1280 if backgrounds else 0, 0))
         count = "2" if backgrounds else "1"
         def configure(n):
             return sp.run([binary, "--ctl", "outputs", n, "horizontal"], env=env,
@@ -346,6 +403,8 @@ fi
         snapshot = json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=4))
         self.assertFalse(snapshot["sharing"])
         configure(count).check_returncode()
+        if host:
+            await_ready(lambda: strips() == original)
 
         frontend_path = Path("/usr/libexec/xdg-desktop-portal")
         descriptor = Path("/usr/share/xdg-desktop-portal/portals/wlr.portal")
@@ -384,6 +443,8 @@ fi
         def request(method, *args, **options):
             options["handle_token"] = method.lower()
             handle = getattr(portal, method)(*args, dbus.Dictionary(options, signature="sv"), timeout=5)
+            if method == "SelectSources" and hasattr(self, "drive_chooser"):
+                self.drive_chooser("public")
             def ready():
                 context.iteration(False)
                 return handle in responses

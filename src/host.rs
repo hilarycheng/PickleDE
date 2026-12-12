@@ -27,6 +27,7 @@ use wayland_protocols::{
 enum Input {
     Key(u32, KeyState, u32),
     Leave,
+    PointerLeave,
     Motion(f64, f64, u32),
     Button(u32, ButtonState, u32),
     Scroll(Axis, f64, u32),
@@ -73,6 +74,7 @@ struct Buffer {
 pub struct Host {
     queue: EventQueue<Events>,
     events: Events,
+    pointer_position: Option<(f64, f64)>,
     surface: wl_surface::WlSurface,
     viewport: wp_viewport::WpViewport,
     shm: wl_shm::WlShm,
@@ -96,6 +98,13 @@ fn buffer(
 }
 
 impl Host {
+    // Keep the host coordinates intact across changes to either side of the viewport.
+    pub fn pointer_on(&self, (dw, dh): (i32, i32)) -> Option<(f64, f64)> {
+        let (x, y) = self.pointer_position?;
+        let (w, h) = self.events.size;
+        Some((x * dw as f64 / w as f64, y * dh as f64 / h as f64))
+    }
+
     pub fn ready(&self) -> bool {
         self.events.configured && self.events.busy.contains(&false)
     }
@@ -183,6 +192,7 @@ pub fn attach(
         ),
         move |_, _, (display, state)| {
             let host = state.host.as_mut().unwrap();
+            let old_size = host.events.size;
             if let Some(guard) = host.queue.prepare_read() {
                 guard.read().map_err(io::Error::other)?;
             }
@@ -196,12 +206,21 @@ pub fn attach(
             }
             state.repaint |= host.events.resized || (host.deferred && host.ready());
             host.events.resized = false;
-            let (w, h) = host.events.size;
             let input = std::mem::take(&mut host.events.input);
+            let resized_pointer = if old_size != host.events.size
+                && !input.iter().any(|e| matches!(e, Input::PointerLeave))
+            {
+                host.pointer_on(state.desktop.size())
+            } else {
+                None
+            };
             if host.events.lock_frame == LockFrame::Done {
                 host.events.lock_frame = LockFrame::Idle;
                 state.confirm_lock();
                 state.publish();
+            }
+            if let Some(position) = resized_pointer {
+                state.pointer_motion(position.into(), state.started.elapsed().as_millis() as u32);
             }
             for event in input {
                 state.activity();
@@ -216,12 +235,12 @@ pub fn attach(
                             state.pointer_button(button, ButtonState::Released, t)
                         }
                     }
+                    Input::PointerLeave => state.host.as_mut().unwrap().pointer_position = None,
                     Input::Motion(x, y, t) => {
-                        let (dw, dh) = state.desktop.size();
-                        state.pointer_motion(
-                            (x * dw as f64 / w as f64, y * dh as f64 / h as f64).into(),
-                            t,
-                        )
+                        let host = state.host.as_mut().unwrap();
+                        host.pointer_position = Some((x, y));
+                        let position = host.pointer_on(state.desktop.size()).unwrap();
+                        state.pointer_motion(position.into(), t)
                     }
                     Input::Button(b, s, t) => state.pointer_button(b, s, t),
                     Input::Scroll(axis, value, t) => {
@@ -239,6 +258,7 @@ pub fn attach(
     Ok(Host {
         queue,
         events,
+        pointer_position: None,
         surface,
         viewport,
         shm,
@@ -365,6 +385,7 @@ impl Dispatch<wl_seat::WlSeat, ()> for Events {
             s.pointer.get_or_insert_with(|| seat.get_pointer(q, ()));
         } else if let Some(p) = s.pointer.take() {
             p.release();
+            s.push(Input::PointerLeave);
             s.push(Input::Leave)
         }
     }
@@ -426,6 +447,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Events {
                 surface_y,
                 time,
             } => s.push(Input::Motion(surface_x, surface_y, time)),
+            Event::Leave { .. } => s.push(Input::PointerLeave),
             Event::Button {
                 button,
                 state: WEnum::Value(b),

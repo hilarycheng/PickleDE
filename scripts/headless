@@ -40,6 +40,7 @@ case "${1:-suite}" in
     x11) run_headless --test wayland private_xwayland ;;
     nested) run_headless --test wayland nested_frame ;;
     session) run_headless --test session ;;
+    interactive) run_headless --test interactive ;;
     measure) report=(--show-output); run_headless headless_workload ;;
     protocols) run_headless --bin picklede desktop_protocols ;;
     all) run_headless --all-features ;;

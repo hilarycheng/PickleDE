@@ -28,6 +28,8 @@ With Mako and notify-send installed, it checks notification creation, replacemen
 Install PipeWire tools, GStreamer tools, its PipeWire plugin and xdg-desktop-portal-wlr for the stream test.
 Install swaybg to verify capture of the second virtual output with distinct background colors.
 Install xdg-desktop-portal to verify the public ScreenCast API and its PipeWire socket in the private session.
+On Linux, `bash scripts/headless interactive` runs the real chooser through the portal on a private headless Sway seat.
+This check uses slurp, swaybg and the stream dependencies. It verifies the host socket's PID before sending simulated input.
 Optional client tests skip missing tools. The private D-Bus configuration disables service activation.
 
 Set `PICKLEDE_CPU` to choose a different CPU. The command clears desktop connection variables and uses a temporary build directory by default.
@@ -297,6 +299,7 @@ They do not run Steam or verify accelerated games.
 `picklede --serve --nested` uses the parent Wayland seat and presents a fullscreen surface through the viewporter protocol.
 The parent supplies pointer coordinates, scrolling, button events and keyboard keys.
 The compositor scales its virtual desktop to the host window and holds at most two presentation buffers.
+Changing the host or virtual desktop size also updates the coordinates of a stationary pointer.
 Closing the parent window stops this instance. Nested mode excludes inherited device descriptors.
 Use a dedicated host for a login session. A nested window cannot secure or lock a general-purpose parent desktop.
 

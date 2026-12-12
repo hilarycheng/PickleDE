@@ -263,6 +263,13 @@ This manual headless check used temporary test code outside the regular suite.
 Two runs timed out during output selection before resizing. The exact cause remains unknown.
 The final fixture kept the same virtual input devices and monitored an image strip across both displays.
 It checked that the chooser disappeared after each selection. Five consecutive runs passed with the packaged executable.
+The Linux suite now includes an automated run with the real chooser under a private headless Sway host.
+It submits the backend request asynchronously and checks a strip on each output before sending input.
+The test checks that both strips return to their original pixels after the chooser closes.
+It also removes and restores the second output without moving the pointer.
+Before the fix, the pointer stayed at x=1279 and selected the first output after restoration.
+The nested host now retains the original pointer position and scales it to the current desktop.
+This wrong-output regression was reproducible. The earlier timeouts did not include enough information to attribute them to it.
 Browser prompts remain unverified.
 The SHM-only backend supplies both format identifiers for [the xdpw 0.7.1 startup check](https://github.com/emersion/xdg-desktop-portal-wlr/blob/v0.7.1/src/screencast/screencast.c#L176-L193).
 It exposes no DMA-BUF allocator. Only the configured portal process sees screencopy.

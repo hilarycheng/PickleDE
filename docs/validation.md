@@ -26,6 +26,40 @@ The local Ubuntu amd64 package was extracted into a temporary directory.
 Its release executable passed the virtual seat test separately. The host received no package installation.
 All 45 package names in its dependency fields existed in the local index.
 
+## Regression run on 2026-12-12
+
+The second run tested source commit `312d2c6` with the existing Cargo build cache.
+Each profile used a private bus and ran tests serially.
+
+```bash
+CARGO_TARGET_DIR="$PWD/target" bash scripts/headless suite
+```
+
+| Cargo features | Passed | Failed | Ignored |
+| --- | ---: | ---: | ---: |
+| Default | 42 | 0 | 0 |
+| native-drm | 45 | 0 | 0 |
+| native-input | 43 | 0 | 0 |
+| All features | 46 | 0 | 0 |
+
+The 176 passes include repeated tests across profiles.
+Regression coverage includes workspace pins, scratchpad transfers, surface output events and process groups after launcher exit.
+The tests also cover region shortcuts, the placement menu, nested popups, tab headers and fullscreen panel visibility.
+Clicking a disjoint window exits regional fullscreen while retaining the lock.
+
+A private parent compositor hid its nested child until the lock request arrived.
+The nested session withheld confirmation until the parent acknowledged its frame.
+After the test locker exited, one replacement unlocked the session through the Wayland protocol.
+A logind double checked inhibitor retention during a timeout. No host suspend occurred.
+
+The all-features release was packaged as `picklede_0.1.0_amd64.deb`.
+The extracted executable matched the stripped release. All three session helpers matched their sources.
+The extracted executable passed the virtual seat test on Linux 6.8.0-155-generic.
+The local package SHA-256 was `7c320a72b077a7763bab3b74d2cfef53ca7e2a67355909c6d4112d1d334a1640`.
+Package timestamps can change this digest on another build.
+
+Formatting and desktop entry validation passed. Clippy reported 21 warnings, including 19 collapsible conditionals.
+
 ## Workload and results
 
 The measurements below used CPU 2, nice 19, one build job and serial tests on Linux x86-64.
@@ -43,6 +77,19 @@ It verifies both events after each client round trip and checks that window grou
 The test runs the client and server in the same process over a private socket.
 It excludes physical device delays, screen refresh and application drawing.
 The idle server excludes desktop services, plugins, nested presentation and XWayland.
+
+### Repeat measurements on `312d2c6`
+
+The same workload ran three times after the regression suite. Each row includes 256 timed input pairs.
+
+| Run | Stable RSS (KiB) | File descriptors | CPU ticks in two seconds | Median (µs) | p95 (µs) | Maximum (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 15,232 | 16 | 0 | 105.8 | 1,145.1 | 1,361.2 |
+| 2 | 15,468 | 16 | 0 | 136.9 | 1,196.8 | 3,439.0 |
+| 3 | 15,468 | 16 | 0 | 110.3 | 772.4 | 2,362.2 |
+
+The p95 timings increased relative to the first sample. These runs did not control for background load.
+They cannot identify the cause of the difference.
 
 ## Capacity limits
 

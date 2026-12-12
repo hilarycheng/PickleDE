@@ -7,13 +7,13 @@ The separate virtual seat command and prerequisites are in the [README](../READM
 
 ## Latest release checks on 2026-12-12
 
-The headless suite passed at `10a5359` after the nested pointer and clipboard menu changes.
+The headless suite passed at `1c3c5d4` with idle CPU and I/O scheduling.
 All 232 Cargo test executions passed. Counts include repeated tests across configurations.
 
 ```bash
-CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless suite
-CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless package target/picklede_0.1.0_amd64.deb
-cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
+CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=900s bash scripts/headless suite
+CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=900s bash scripts/headless package target/picklede_0.1.0_amd64.deb
+bash scripts/low-priority cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
 ```
 
 | Cargo features | Passed | Failed | Ignored |
@@ -23,12 +23,18 @@ cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
 | native-input | 57 | 0 | 0 |
 | All features | 60 | 0 | 0 |
 
+A separate probe checked the scheduling policy of rustc and a Rust test thread.
+Both reported `SCHED_IDLE` and idle I/O priority. The parent shell kept its original policy and CPU affinity.
+The launcher restricted the job to CPU 2 at nice 19. One build job and one test thread ran at a time.
+Without `chrt` and `ionice`, the launcher reported both missing policies and completed the fallback check.
+Actual disk scheduling depends on the device and its scheduler.
+
 Rust 1.97.1 passed strict Clippy and formatting checks. All 21 earlier Clippy warnings were resolved.
 The session scripts passed shell syntax checks. The packaged desktop entry passed `desktop-file-validate`.
 The extracted package matched the stripped all-features release executable and its eleven accompanying files.
 The comparison checked SHA-256 and permission bits for all twelve files.
 All 45 dependency names were present in the local APT index. The host received no package installation.
-The local amd64 package SHA-256 was `4933c7b1630432a472d1f73cb56c8a0faa7473e1347af8938e3b157c0a8c35cc`.
+The local amd64 package SHA-256 was `ab9f7db941f44079ce935fbae68cfdfc59a19dc6e4073ed3d9874c6ee28e32ba`.
 
 The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
 The package command extracted the archive separately for each private session and checked its dependency metadata.
@@ -39,7 +45,7 @@ A temporary package missing `picklede-tools` failed before the session tests, as
 Each Cargo run counts the Python session harness as one test.
 Its system-only PATH lacks Mako on this host. The harness reported one skipped notification check.
 A separate archive run included a temporary copy of Mako on its private PATH.
-All 25 Python session tests passed without skips in that run.
+All 26 Python session tests passed without skips in that run.
 Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
 The private Sway test closed the nested desktop before host shutdown and verified socket and bus name cleanup.
 Tests cover incomplete pointer schemas and invalid saved output layouts, including a private login with a malformed file.
@@ -54,13 +60,17 @@ The 45-second session deadline expired before unittest printed the traceback. Th
 Three isolated login runs and a separate `native-input` session run passed.
 The harness now stops at the first Python failure and prints the private Sway log on failure.
 After 120 seconds the harness requests termination. It allows five seconds before forcing shutdown.
-Individual service timeouts remain unchanged.
+The interactive chooser now uses the selection deadline described below.
 Ten further runs passed before the shutdown changes.
 The updated test waits for the fullscreen window and checks the session script's final exit code.
 Ten consecutive runs passed with these assertions. The `native-input` session harness passed separately.
 An isolated fixture reproduced a shutdown warning when socket removal followed IPC disconnection.
 The session entry now waits up to 200 ms for socket removal after a failed exit request.
 If the socket remains, the entry reports the error. The original intermittent failure remains unattributed.
+A separate regression test observed DisplayConfig ownership while synchronous activation still blocked the settings bridge.
+The bridge now acquires the name after activation and initial sleep inhibitor setup.
+The private activation helper checks the bus name before returning. The test then queries and changes the layout.
+Precreated empty plugin records also reproduced a test failure. The harness now waits for complete lines.
 A separate regression test reproduced a delayed monitor event invalidating the current display serial.
 The settings bridge now rechecks changed geometry against the compositor and ignores obsolete events.
 

@@ -679,6 +679,23 @@ fi
                 server.kill()
                 server.wait(timeout=2)
 
+    def test_failed_screenshot_write_removes_only_the_partial_file(self):
+        home = Path.home() / "capture-failure"
+        folder = home / "Pictures/Screenshots"
+        folder.mkdir(parents=True)
+        existing = folder / "previous.png"
+        existing.write_bytes(b"previous screenshot")
+        partial = tools.tempfile.NamedTemporaryFile(suffix=".png", dir=folder, delete=False)
+        partial.write(b"partial")
+        partial.write = Mock(side_effect=OSError("disk full"))
+        with patch.dict(os.environ, HOME=str(home)), patch.object(tools, "ctl", return_value=b"\x89PNG\r\n\x1a\n"), \
+             patch.object(tools.tempfile, "NamedTemporaryFile", return_value=partial), patch.object(sp, "run") as notify:
+            with self.assertRaisesRegex(OSError, "disk full"):
+                tools.screenshot(False)
+            notify.assert_not_called()
+        self.assertEqual(list(folder.iterdir()), [existing])
+        self.assertEqual(existing.read_bytes(), b"previous screenshot")
+
     def test_launcher_and_clipboard(self):
         with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}],"regions":{"right":[640,0,640,720]}}'), \
              patch.object(sp, "run") as run:

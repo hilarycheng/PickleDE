@@ -68,9 +68,14 @@ def screenshot(select):
         raise ValueError("Missing PNG")
     folder = Path.home() / "Pictures" / "Screenshots"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(prefix=time.strftime("PickleDE-%Y%m%d-%H%M%S-"),
-                                     suffix=".png", dir=folder, delete=False) as file:
-        file.write(data)
+    file = tempfile.NamedTemporaryFile(prefix=time.strftime("PickleDE-%Y%m%d-%H%M%S-"),
+                                       suffix=".png", dir=folder, delete=False)
+    try:
+        with file:
+            file.write(data)
+    except OSError:
+        Path(file.name).unlink(missing_ok=True)
+        raise
     sp.run(["notify-send", "Screenshot saved", file.name], timeout=4)
 
 

@@ -7,31 +7,39 @@ The separate virtual seat command and prerequisites are in the [README](../READM
 
 ## Latest release checks on 2026-12-12
 
-The headless suite passed at `2ee0b65` after the detached launcher fix.
-All 212 Cargo test executions passed. Counts include repeated tests across configurations.
+The headless suite passed at `10a5359` after the nested pointer and clipboard menu changes.
+All 232 Cargo test executions passed. Counts include repeated tests across configurations.
 
 ```bash
 CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless suite
+CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless package target/picklede_0.1.0_amd64.deb
 cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
 ```
 
 | Cargo features | Passed | Failed | Ignored |
 | --- | ---: | ---: | ---: |
-| Default | 51 | 0 | 0 |
-| native-drm | 54 | 0 | 0 |
-| native-input | 52 | 0 | 0 |
-| All features | 55 | 0 | 0 |
+| Default | 56 | 0 | 0 |
+| native-drm | 59 | 0 | 0 |
+| native-input | 57 | 0 | 0 |
+| All features | 60 | 0 | 0 |
 
 Rust 1.97.1 passed strict Clippy and formatting checks. All 21 earlier Clippy warnings were resolved.
 The session scripts passed shell syntax checks. The packaged desktop entry passed `desktop-file-validate`.
 The extracted package matched the stripped all-features release executable and its eleven accompanying files.
+The comparison checked SHA-256 and permission bits for all twelve files.
 All 45 dependency names were present in the local APT index. The host received no package installation.
-The local amd64 package SHA-256 was `4502ce075624bc754c2a7803656622b054cfc5e83eb9ee6b94a9ec81d05ba3d9`.
+The local amd64 package SHA-256 was `4933c7b1630432a472d1f73cb56c8a0faa7473e1347af8938e3b157c0a8c35cc`.
 
 The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
-The same executable passed all 24 Python session tests with a temporary home and private bus.
-This separate package run included an extracted copy of Mako on its private PATH. No Python tests were skipped.
-Each Cargo run counts the session harness as one test. Its system-only PATH lacks Mako on this host.
+The package command extracted the archive separately for each private session and checked its dependency metadata.
+All five interactive tests passed with the packaged programs and configuration.
+The tests covered portal selection, detached launches, clipboard search, screenshot shortcuts and Waybar workspace switching.
+The portal test also exercised revocation and renewed permission through the packaged shortcuts.
+A temporary package missing `picklede-tools` failed before the session tests, as expected.
+Each Cargo run counts the Python session harness as one test.
+Its system-only PATH lacks Mako on this host. The harness reported one skipped notification check.
+A separate archive run included a temporary copy of Mako on its private PATH.
+All 25 Python session tests passed without skips in that run.
 Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
 The private Sway test closed the nested desktop before host shutdown and verified socket and bus name cleanup.
 Tests cover incomplete pointer schemas and invalid saved output layouts, including a private login with a malformed file.

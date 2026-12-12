@@ -577,6 +577,58 @@ fi
             server.terminate()
             server.wait(timeout=4)
 
+    def test_permanent_layout_survives_two_private_sessions(self):
+        root = Path.home() / "persistent"
+        root.mkdir()
+        # Only the staged tools can run. Keep D-Bus activation settings inside the fixture.
+        activation = root / "dbus-update-activation-environment"
+        activation.write_text("#!/bin/sh\nexit 0\n")
+        activation.chmod(0o700)
+        config = root / "config.toml"
+        config.write_text("[plugins]\nsettings='picklede-settings'\n")
+        saved = root / "picklede/outputs.json"
+        bus = settings.dbus.SessionBus()
+        env = dict(os.environ, XDG_CONFIG_HOME=str(root), XDG_RUNTIME_DIR=str(root),
+                   PICKLEDE_SESSION="1", PATH=f"{root}:{ROOT / 'bin'}")
+        vertical = [(0, 720*i, 1.0, 0, i == 0, [(f"HEADLESS-{i+1}", "1280x720@60", {})])
+                    for i in range(2)]
+        for first in (True, False):
+            self.assertFalse(bus.name_has_owner(settings.MUTTER))
+            server = sp.Popen([ROOT / "bin/picklede", "--serve", "--config", config],
+                              env=env, stdout=sp.DEVNULL)
+            try:
+                for _ in range(150):
+                    self.assertIsNone(server.poll())
+                    if bus.name_has_owner(settings.MUTTER):
+                        break
+                    time.sleep(0.04)
+                self.assertTrue(bus.name_has_owner(settings.MUTTER))
+                obj = bus.get_object(settings.MUTTER, "/org/gnome/Mutter/DisplayConfig")
+                display = settings.dbus.Interface(obj, settings.MUTTER)
+                serial, heads, positions, _ = display.GetCurrentState(timeout=4)
+                if first:
+                    self.assertEqual(len(heads), 1)
+                    display.ApplyMonitorsConfig(serial, 2, vertical, {}, timeout=4)
+                    serial, heads, positions, _ = display.GetCurrentState(timeout=4)
+                self.assertEqual([(head[0], head[1]) for head in positions], [(0, 0), (0, 720)])
+                if first:
+                    display.ApplyMonitorsConfig(serial, 1, vertical[:1], {}, timeout=4)
+                    self.assertEqual(len(display.GetCurrentState(timeout=4)[1]), 1)
+                self.assertEqual(json.loads(saved.read_text()), [2, "vertical"])
+                self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+            finally:
+                server.terminate()
+                try:
+                    server.wait(timeout=4)
+                except sp.TimeoutExpired:
+                    server.kill()
+                    server.wait(timeout=2)
+                for _ in range(50):
+                    if not bus.name_has_owner(settings.MUTTER):
+                        break
+                    time.sleep(0.04)
+            self.assertFalse(bus.name_has_owner(settings.MUTTER))
+
     def test_session_commands(self):
         data = (ROOT / "share/wayland-sessions/PickleDE.desktop").read_text()
         self.assertIn("Exec=/usr/bin/picklede-session\n", data)

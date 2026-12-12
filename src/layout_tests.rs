@@ -813,6 +813,61 @@ fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
 }
 
 #[test]
+fn region_headers_follow_their_window_and_output_for_drawing_and_clicks() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.command("outputs 2").unwrap();
+    state.command("workspace 2").unwrap();
+    state.config = toml::from_str(
+        r#"
+[regions]
+notes = [100,80,640,360]
+[[rules]]
+app_id = "*"
+region = "notes"
+lock = true
+"#,
+    )
+    .unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff223344, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff665544, 0);
+    state.command("layout tabbed").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(
+        state.headers,
+        [
+            (1, Rectangle::new((1380, 80).into(), (320, 9).into()), false),
+            (2, Rectangle::new((1700, 80).into(), (320, 9).into()), true),
+        ]
+    );
+    assert_eq!(
+        state.tiles[0].rect,
+        Rectangle::new((1380, 89).into(), (640, 351).into())
+    );
+    let click = |state: &mut ServerState, x, y| {
+        state.pointer_motion((x, y).into(), 1);
+        state.pointer_button(0x110, ButtonState::Pressed, 2);
+        state.pointer_button(0x110, ButtonState::Released, 3);
+        state.render_if_needed().unwrap();
+    };
+    click(&mut state, 1400., 4.);
+    assert_eq!(state.desktop.current().focus, Some(2));
+    click(&mut state, 1400., 84.);
+    assert_eq!(state.desktop.current().focus, Some(1));
+    state.command("layout stacked").unwrap();
+    state.command("outputs 1").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(
+        state.headers[1].1,
+        Rectangle::new((100, 89).into(), (640, 9).into())
+    );
+    click(&mut state, 110., 93.);
+    assert_eq!(state.desktop.current().focus, Some(2));
+}
+
+#[test]
 fn added_outputs_skip_hidden_workspaces_with_output_locks() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

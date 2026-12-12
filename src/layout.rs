@@ -119,7 +119,30 @@ impl ServerState {
             .map(|i| self.work_area(i))
             .collect();
         let scene = self.desktop.scene(&areas);
+        // Use the same rounded edges for window contents and clickable tab or stack headers.
+        let project =
+            |rect: crate::tree::Rect, offset: Point<i32, Logical>, bound: crate::tree::Rect| {
+                let local = rect.loc - offset;
+                let x = local.x * bound.size.w / OUTPUT_SIZE.0;
+                let y = local.y * bound.size.h / OUTPUT_SIZE.1;
+                let right = (local.x + rect.size.w) * bound.size.w / OUTPUT_SIZE.0;
+                let bottom = (local.y + rect.size.h) * bound.size.h / OUTPUT_SIZE.1;
+                Rectangle::new(
+                    (bound.loc.x + x, bound.loc.y + y).into(),
+                    ((right - x).max(1), (bottom - y).max(1)).into(),
+                )
+            };
         self.headers = scene.headers;
+        for (id, rect, _) in &mut self.headers {
+            if !rect.is_empty()
+                && let Some(mut bound) = self.placement.group(*id).and_then(|group| group.region)
+                && let Some(ws) = self.desktop.locate(*id)
+            {
+                let offset = Point::from(self.desktop.origin(self.desktop.assigned[ws]));
+                bound.loc += offset;
+                *rect = project(*rect, offset, bound);
+            }
+        }
         self.x11.views.clear();
         let tiles: Vec<_> = scene
             .windows
@@ -137,17 +160,7 @@ impl ServerState {
                     } else if space.floating(id) {
                         crate::space::fit(rect, bound)
                     } else {
-                        let local = rect.loc - offset;
-                        let (x, y) = (
-                            local.x * bound.size.w / OUTPUT_SIZE.0,
-                            local.y * bound.size.h / OUTPUT_SIZE.1,
-                        );
-                        let right = (local.x + rect.size.w) * bound.size.w / OUTPUT_SIZE.0;
-                        let bottom = (local.y + rect.size.h) * bound.size.h / OUTPUT_SIZE.1;
-                        Rectangle::new(
-                            (bound.loc.x + x, bound.loc.y + y).into(),
-                            ((right - x).max(1), (bottom - y).max(1)).into(),
-                        )
+                        project(rect, offset, bound)
                     };
                 }
                 let Some((_, toplevel)) = self.windows.iter().find(|(i, _)| *i == id) else {

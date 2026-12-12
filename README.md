@@ -201,6 +201,7 @@ The server accepts 32 simultaneous connections and commands up to 8192 bytes. A 
 Reconnect with `watch` to receive the current state.
 On Linux, the CLI waits up to two seconds for space in the control socket's connection queue.
 The server allows two seconds for a complete command.
+Each outgoing command, reply or watch update has a two-second write deadline, including partial writes.
 The CLI allows five seconds for the first reply line and another five for a screenshot transfer.
 An idle watch waits indefinitely. Each update must finish within five seconds of its first bytes.
 Closing the output pipe stops an idle watch or Waybar status helper without waiting for another update.

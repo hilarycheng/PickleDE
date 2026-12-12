@@ -118,6 +118,40 @@ impl Read for ControlReader<'_> {
     }
 }
 
+// A partial write can use the entire SO_SNDTIMEO budget and still report success.
+struct ControlWriter<'a> {
+    stream: &'a UnixStream,
+    deadline: Instant,
+}
+
+impl<'a> ControlWriter<'a> {
+    fn new(stream: &'a UnixStream) -> Self {
+        Self {
+            stream,
+            deadline: Instant::now() + Duration::from_secs(2),
+        }
+    }
+}
+
+impl Write for ControlWriter<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let expired = || io::Error::new(io::ErrorKind::TimedOut, "control write timed out");
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(expired());
+        }
+        self.stream.set_write_timeout(Some(remaining))?;
+        match self.stream.write(data) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(expired()),
+            result => result,
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 fn watch_connected(input: &impl AsFd, peer: &impl AsFd) -> io::Result<bool> {
     use smithay::reexports::rustix::{
         event::{PollFd, PollFlags, poll},
@@ -160,8 +194,8 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     if request.is_empty() || request.len() > 8192 || request.contains(['\r', '\n', '\0']) {
         return Err("invalid command".into());
     }
-    let mut stream = connect(path(&name)?, "control")?;
-    writeln!(stream, "{request}")?;
+    let stream = connect(path(&name)?, "control")?;
+    writeln!(ControlWriter::new(&stream), "{request}")?;
     let mut reader = BufReader::new(ControlReader::new(&stream, Duration::from_secs(5)));
     let mut streaming = false;
     loop {
@@ -222,13 +256,13 @@ enum Message {
     Capture(String, SyncSender<Result<crate::capture::Image, String>>),
     Clipboard(SyncSender<Result<crate::clipboard::Search, &'static str>>),
 }
-fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()> {
+fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()> {
     let timeout = Duration::from_secs(2);
-    stream.set_write_timeout(Some(timeout))?;
+    let reply = || ControlWriter::new(&stream);
     let mut msg = String::new();
     BufReader::new(ControlReader::new(&stream, timeout).take(8194)).read_line(&mut msg)?;
     if !msg.ends_with('\n') || msg.len() > 8193 || msg.contains(['\0', '\r']) {
-        return writeln!(stream, "error invalid request");
+        return writeln!(reply(), "error invalid request");
     }
     msg.pop();
     if msg == "clipboard" || msg.starts_with("clipboard search") {
@@ -238,21 +272,21 @@ fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result
             .trim_start();
         let (send, receive) = mpsc::sync_channel(1);
         if tx.try_send(Message::Clipboard(send)).is_err() {
-            return writeln!(stream, "error busy");
+            return writeln!(reply(), "error busy");
         }
         let result = receive
             .recv_timeout(Duration::from_secs(5))
             .map_err(io::Error::other)?
             .and_then(|snapshot| snapshot.run(query));
         return match result {
-            Ok(line) => writeln!(stream, "{line}"),
-            Err(e) => writeln!(stream, "error {e}"),
+            Ok(line) => writeln!(reply(), "{line}"),
+            Err(e) => writeln!(reply(), "error {e}"),
         };
     }
     if msg.split_whitespace().next() == Some("screenshot") {
         let (send, receive) = mpsc::sync_channel(1);
         if tx.try_send(Message::Capture(msg, send)).is_err() {
-            return writeln!(stream, "error busy");
+            return writeln!(reply(), "error busy");
         }
         let result = receive
             .recv_timeout(Duration::from_secs(5))
@@ -261,12 +295,13 @@ fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result
             Ok(image) => {
                 let mut bytes = Vec::new();
                 if let Err(e) = image.png(&mut bytes) {
-                    return writeln!(stream, "error {e}");
+                    return writeln!(reply(), "error {e}");
                 }
-                writeln!(stream, "png")?;
-                return stream.write_all(&bytes);
+                let mut output = reply();
+                writeln!(output, "png")?;
+                return output.write_all(&bytes);
             }
-            Err(e) => return writeln!(stream, "error {e}"),
+            Err(e) => return writeln!(reply(), "error {e}"),
         }
     }
     let (mut updates, ready) = if msg == "watch" {
@@ -283,11 +318,11 @@ fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result
         .try_send(Message::Text(msg, sender, Arc::downgrade(&live), ready))
         .is_err()
     {
-        return writeln!(stream, "error busy");
+        return writeln!(reply(), "error busy");
     }
     let result = (|| {
         while let Ok(line) = replies.recv_timeout(Duration::from_secs(5)) {
-            writeln!(stream, "{line}")?;
+            writeln!(reply(), "{line}")?;
             let Some(input) = &mut updates else { break };
             if line.starts_with("error ")
                 || !watch_connected(input, &stream)?
@@ -456,6 +491,29 @@ impl ServerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_writes_do_not_restart_the_reply_deadline() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        smithay::reexports::rustix::net::sockopt::set_socket_send_buffer_size(&stream, 4096)
+            .unwrap();
+        let mut reply = ControlWriter::new(&stream);
+        let deadline = Instant::now() + Duration::from_millis(30);
+        reply.deadline = deadline;
+        let bytes = [1; 65536];
+        let sent = reply.write(&bytes).unwrap();
+        assert!(sent > 0 && sent < bytes.len());
+        assert_eq!(reply.deadline, deadline);
+        // Even a writable socket cannot resume a message after its deadline.
+        peer.read_exact(&mut vec![0; sent]).unwrap();
+        thread::sleep(deadline.saturating_duration_since(Instant::now()));
+        let err = reply.write_all(&bytes[sent..]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        writeln!(ControlWriter::new(&stream), "ok").unwrap();
+        let mut line = [0; 3];
+        peer.read_exact(&mut line).unwrap();
+        assert_eq!(&line, b"ok\n");
+    }
 
     #[test]
     fn control_fragments_do_not_extend_the_message_deadline() {

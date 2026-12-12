@@ -157,6 +157,7 @@ Set `WAYLAND_DISPLAY` to that value in the shell running the CLI. Both processes
 The default config path is `$XDG_CONFIG_HOME/picklede/config.toml`, with `~/.config` as the base directory fallback.
 An absent default file enables built-in shortcuts. Use `--serve --config PATH` to require a specific file.
 Run `picklede --ctl reload` or press Super + Shift + R to reload. A failed reload preserves the previous config.
+The config must be a regular file of at most 64 KiB. A named pipe is rejected without waiting for a writer.
 Super + Return launches Alacritty. Super + D launches Fuzzel.
 
 ```toml

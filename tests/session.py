@@ -938,6 +938,51 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                     time.sleep(0.04)
             self.assertFalse(bus.name_has_owner(settings.MUTTER))
 
+    def test_fifo_reload_keeps_controls_responsive(self):
+        binary = ROOT / "bin/picklede"
+        runtime = Path.home() / "reload-test"
+        runtime.mkdir(mode=0o700)
+        config = runtime / "config.toml"
+        config.write_text("[regions]\nnotes = [0, 0, 640, 720]\n")
+        endpoint = runtime / "picklede-0.ctl"
+        server = sp.Popen([binary, "--serve", "--config", config],
+                          env=dict(os.environ, XDG_RUNTIME_DIR=str(runtime)), stdout=sp.DEVNULL)
+        try:
+            deadline = time.monotonic() + 5
+            while not endpoint.is_socket():
+                self.assertIsNone(server.poll())
+                self.assertLess(time.monotonic(), deadline, "Control socket unavailable")
+                time.sleep(0.025)
+            with socket.socket(socket.AF_UNIX) as watch:
+                watch.settimeout(3)
+                watch.connect(str(endpoint))
+                watch.sendall(b"watch\n")
+                with watch.makefile("rb") as events:
+                    before = json.loads(events.readline())
+                    self.assertIn("notes", before["regions"])
+                    config.unlink()
+                    os.mkfifo(config, 0o600)
+                    env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0")
+                    failed = sp.run([binary, "--ctl", "reload"], env=env, timeout=3, capture_output=True)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertIn(b"expected a regular file", failed.stderr)
+                    state = sp.check_output([binary, "--ctl", "query"], env=env, timeout=3)
+                    self.assertEqual(json.loads(state)["regions"], before["regions"])
+                    config.unlink()
+                    config.write_text("")
+                    sp.check_call([binary, "--ctl", "reload"], env=env, timeout=3, stdout=sp.DEVNULL)
+                    self.assertEqual(json.loads(events.readline())["regions"], {})
+        finally:
+            if config.is_fifo():
+                # Release an older compositor blocked inside open() on a failed regression run.
+                os.close(os.open(config, os.O_RDWR | os.O_NONBLOCK))
+            server.terminate()
+            try:
+                server.wait(timeout=3)
+            except sp.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=2)
+
     def test_session_commands(self):
         data = (ROOT / "share/wayland-sessions/PickleDE.desktop").read_text()
         self.assertIn("Exec=/usr/bin/picklede-session\n", data)

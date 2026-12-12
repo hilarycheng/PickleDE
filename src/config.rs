@@ -9,6 +9,7 @@ use std::{
     collections::BTreeMap,
     env, fs,
     io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
@@ -119,7 +120,11 @@ impl Config {
         };
         let read = || -> io::Result<String> {
             let mut text = String::new();
-            let file = fs::File::open(path)?;
+            // A FIFO can block the compositor before the descriptor type check.
+            let file = fs::File::options()
+                .read(true)
+                .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOCTTY)
+                .open(path)?;
             if !file.metadata()?.is_file() {
                 return Err(io::Error::other("expected a regular file"));
             }

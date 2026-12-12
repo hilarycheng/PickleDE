@@ -1,4 +1,4 @@
-use crate::{ClientState, OUTPUT_SIZE, ServerState, tree::Rect};
+use crate::{ClientState, ServerState, output_size, tree::Rect};
 use smithay::wayland::shell::xdg::{
     PopupSurface, PositionerState, SurfaceCachedState, XdgPopupSurfaceData,
 };
@@ -174,9 +174,8 @@ impl SessionLockHandler for ServerState {
             return;
         }
         if let Some((head, _)) = self.bound_outputs.iter().find(|(_, o)| o == &output) {
-            surface.with_pending_state(|s| {
-                s.size = Some((OUTPUT_SIZE.0 as u32, OUTPUT_SIZE.1 as u32).into())
-            });
+            let (width, height) = output_size();
+            surface.with_pending_state(|s| s.size = Some((width as u32, height as u32).into()));
             self.shell.surfaces.push((surface, *head));
         }
     }
@@ -202,8 +201,9 @@ fn axis(length: i32, desired: i32, start: bool, end: bool, before: i32, after: i
 fn panel_rect(data: LayerSurfaceCachedState) -> Rect {
     let a = data.anchor;
     let m = data.margin;
+    let (width, height) = output_size();
     let (x, w) = axis(
-        OUTPUT_SIZE.0,
+        width,
         data.size.w,
         a.contains(Anchor::LEFT),
         a.contains(Anchor::RIGHT),
@@ -211,7 +211,7 @@ fn panel_rect(data: LayerSurfaceCachedState) -> Rect {
         m.right,
     );
     let (y, h) = axis(
-        OUTPUT_SIZE.1,
+        height,
         data.size.h,
         a.contains(Anchor::TOP),
         a.contains(Anchor::BOTTOM),
@@ -389,11 +389,12 @@ impl ServerState {
 
     pub fn update_views(&mut self) -> bool {
         let mut views = Vec::new();
+        let output = output_size();
         if self.shell.locked {
             self.shell.surfaces.retain(|(s, _)| s.alive());
             for (s, i) in &self.shell.surfaces {
                 if mapped(s.wl_surface()) {
-                    let rect = Rect::new(self.desktop.origin(*i).into(), OUTPUT_SIZE.into());
+                    let rect = Rect::new(self.desktop.origin(*i).into(), output.into());
                     views.push(View::new(s.wl_surface(), rect, true));
                 }
             }
@@ -420,7 +421,7 @@ impl ServerState {
                         .placement
                         .group(id)
                         .and_then(|group| group.region)
-                        .is_none_or(|region| region.size == OUTPUT_SIZE.into())
+                        .is_none_or(|region| region.size == output.into())
                 {
                     continue;
                 }
@@ -485,7 +486,7 @@ impl ServerState {
 }
 impl ServerState {
     pub fn work_area(&self, index: usize) -> Rect {
-        let mut area = Rect::from_size(OUTPUT_SIZE.into());
+        let mut area = Rect::from_size(output_size().into());
         for (s, i) in &self.shell.panels {
             if index != *i || !s.alive() || !mapped(s.wl_surface()) {
                 continue;

@@ -1,6 +1,7 @@
 use crate::{
-    OUTPUT_SIZE, ServerState,
+    ServerState,
     desktop::{MAX_OUTPUTS, number},
+    output_size,
     tree::{Id, Rect},
 };
 use serde::Deserialize;
@@ -79,8 +80,8 @@ pub fn region([x, y, w, h]: [i32; 4]) -> Result<Rect, String> {
         || y < 0
         || w < 1
         || h < 1
-        || x.saturating_add(w) > OUTPUT_SIZE.0
-        || y.saturating_add(h) > OUTPUT_SIZE.1
+        || x.saturating_add(w) > output_size().0
+        || y.saturating_add(h) > output_size().1
     {
         return Err("region must fit inside one output".into());
     }
@@ -387,7 +388,7 @@ impl ServerState {
         let space = &mut self.desktop.spaces[ws];
         space.insert(id);
         if rule.floating || parent.is_some() {
-            space.float_window(id, Rect::from_size(OUTPUT_SIZE.into()))
+            space.float_window(id, Rect::from_size(crate::OUTPUT_SIZE.into()))
         }
         if rule.fullscreen {
             space.set_fullscreen(id, true)

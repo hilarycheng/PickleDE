@@ -1,5 +1,5 @@
 use crate::{
-    OUTPUT_SIZE, ServerState,
+    ServerState, output_size,
     space::{self, Command},
     tree::Id,
 };
@@ -113,7 +113,7 @@ impl ServerState {
         }
         self.desktop
             .current_mut()
-            .apply(action, Rectangle::from_size(OUTPUT_SIZE.into()))?;
+            .apply(action, Rectangle::from_size(output_size().into()))?;
         self.focus_window();
         Ok(())
     }

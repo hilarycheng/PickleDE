@@ -14,7 +14,7 @@ use smithay::{
     },
 };
 
-use crate::{OUTPUT_SIZE, ServerState};
+use crate::{ServerState, output_size};
 
 const EV_SYN: u16 = 0;
 const EV_KEY: u16 = 1;
@@ -243,10 +243,9 @@ impl Reader {
         }
         // shortcut: this minimal relative pointer path has no acceleration profile.
         let current = state.pointer.current_location();
-        let x = (current.x + std::mem::take(&mut self.dx) as f64)
-            .clamp(0.0, f64::from(OUTPUT_SIZE.0 - 1));
-        let y = (current.y + std::mem::take(&mut self.dy) as f64)
-            .clamp(0.0, f64::from(OUTPUT_SIZE.1 - 1));
+        let (width, height) = output_size();
+        let x = (current.x + std::mem::take(&mut self.dx) as f64).clamp(0.0, f64::from(width - 1));
+        let y = (current.y + std::mem::take(&mut self.dy) as f64).clamp(0.0, f64::from(height - 1));
         state.pointer_motion((x, y).into(), time);
     }
 }

@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# Start an isolated 1920x1080 PickleDE preview on the current Wayland session.
+set -euo pipefail
+umask 077
+
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+binary="$repo/target/release/picklede"
+parent_display=${WAYLAND_DISPLAY:?Run this script from a Wayland session}
+host_runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is required}
+case "$parent_display" in
+  /*) ;;
+  *) parent_display="$host_runtime/$parent_display" ;;
+esac
+[ -S "$parent_display" ] || { printf 'Parent Wayland socket unavailable\n' >&2; exit 1; }
+[ -x "$binary" ] || { printf 'Build the release binary first: cargo build --release --locked\n' >&2; exit 1; }
+for command in dbus-run-session waybar fuzzel swaybg weston-terminal python3; do
+  command -v "$command" >/dev/null || { printf 'Required command unavailable: %s\n' "$command" >&2; exit 1; }
+done
+waybar_bin=$(command -v waybar)
+
+live=$(mktemp -d /tmp/picklede-interactive.XXXXXXXX)
+chmod 700 "$live"
+mkdir -p "$live"/{runtime,tmp,home/config/picklede,home/.local/share,home/.cache,home/.local/state,share/bin}
+runtime="$live/runtime"
+bin="$live/share/bin"
+config="$live/home/config/picklede"
+children=()
+session_pid=
+cleanup() {
+  trap - EXIT INT TERM HUP
+  if [ -n "$session_pid" ]; then
+    kill -TERM "$session_pid" 2>/dev/null || true
+    for _ in {1..30}; do
+      kill -0 "$session_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+  fi
+  for pid in "${children[@]}"; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  for pid in "${children[@]}"; do
+    wait "$pid" 2>/dev/null || true
+  done
+  [ -z "$session_pid" ] || wait "$session_pid" 2>/dev/null || true
+  rm -rf -- "$live"
+}
+trap cleanup EXIT INT TERM HUP
+
+ln -s "$repo/target/release/picklede" "$bin/picklede"
+ln -s "$repo/session/picklede-tools" "$bin/picklede-tools"
+cp "$repo/session/style.css" "$config/style.css"
+cp "$repo/session/fuzzel.ini" "$config/fuzzel.ini"
+cp "$repo/session/waybar.json" "$config/waybar.json"
+cat > "$live/welcome-shell" <<'EOF'
+#!/bin/sh
+printf '\nPickleDE 1920x1080 preview\n'
+printf 'Use Super+D to launch an app. Press Super+Shift+Q to close the preview.\n\n'
+exec /bin/bash --noprofile --norc -i
+EOF
+cat > "$bin/picklede-terminal" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+live=${PICKLEDE_PREVIEW_DIR:?}
+shell=
+trap '[ -z "$shell" ] || rm -f -- "$shell"' EXIT
+if [[ ${1:-} == -e ]]; then
+  shift
+  (( $# > 0 )) || exit 2
+  shell=$(mktemp "$live/terminal-shell.XXXXXXXX")
+  {
+    printf '#!/usr/bin/env bash\nexec'
+    printf ' %q' "$@"
+    printf '\n'
+  } > "$shell"
+  chmod 700 "$shell"
+  /usr/bin/weston-terminal --shell="$shell"
+else
+  exec /usr/bin/weston-terminal --shell="$live/welcome-shell"
+fi
+EOF
+chmod 700 "$live/welcome-shell" "$bin/picklede-terminal"
+export PICKLEDE_PREVIEW_DIR="$live"
+sed -i "s|^terminal=.*$|terminal=$bin/picklede-terminal|" "$config/fuzzel.ini"
+mkdir -p "$live/home/.local/share/applications"
+cat > "$live/home/.local/share/applications/picklede-terminal.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Exec=/usr/bin/weston-terminal
+Icon=utilities-terminal
+Categories=System;TerminalEmulator;
+EOF
+cat > "$live/home/.local/share/applications/picklede-editor.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+Exec=/usr/bin/gedit --standalone
+Icon=accessories-text-editor
+Categories=Utility;TextEditor;
+EOF
+cat > "$live/home/Welcome.md" <<'EOF'
+PickleDE · Wayland preview
+=========================
+
+Super + D              Open the Fuzzel application launcher
+Super + Shift + D      Choose a workspace and placement before launch
+Super + Return         Open a terminal
+Super + Shift + Escape Open the preview menu
+Super + Shift + Q      Close this preview
+
+This private preview uses one virtual 1920×1080 output.
+Applications and settings are stored in a temporary HOME.
+EOF
+cat > "$live/stop-preview" <<'EOF'
+#!/bin/sh
+[ "${PICKLEDE_PREVIEW_PID:-}" ] || exit 1
+exec /bin/kill -TERM "$PICKLEDE_PREVIEW_PID"
+EOF
+chmod 700 "$live/stop-preview"
+cat > "$bin/picklede-preview-power" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+choice=$(printf 'Close this preview\nKeep running\n' |
+  fuzzel --config="$XDG_CONFIG_HOME/picklede/fuzzel.ini" --dmenu --prompt='Preview > ')
+if [[ $choice == 'Close this preview' ]]; then
+  exec "$PICKLEDE_PREVIEW_DIR/stop-preview"
+fi
+EOF
+chmod 700 "$bin/picklede-preview-power"
+
+/usr/bin/python3 -B - "$config" "$live/stop-preview" "$bin" "$waybar_bin" <<'PY'
+import json, pathlib, shlex, sys
+config, stop, bin_dir = map(pathlib.Path, sys.argv[1:4])
+waybar_bin = pathlib.Path(sys.argv[4])
+text = 'xwayland = false\n\n[regions]\nleft = [0, 0, 960, 1080]\nright = [960, 0, 960, 1080]\n\n[bindings]\n'
+bindings = {
+    "Super+Return": f"exec {bin_dir / 'picklede-terminal'}",
+    "Super+d": "exec picklede-tools launch",
+    "Super+Shift+d": "exec picklede-tools place",
+    "Super+c": "exec picklede-tools clipboard",
+    "Super+comma": "exec picklede-tools settings",
+    "Super+Shift+Escape": "exec picklede-preview-power",
+    "Super+Shift+q": f"exec {stop}",
+    "Print": "exec picklede-tools screen",
+    "Shift+Print": "exec picklede-tools region",
+}
+for key, value in bindings.items():
+    text += f'{json.dumps(key)} = {json.dumps(value)}\n'
+waybar = json.loads((config / "waybar.json").read_text())
+waybar["modules-right"] = [m for m in waybar["modules-right"] if m not in ("network", "bluetooth", "pulseaudio")]
+waybar["custom/start"]["tooltip"] = False
+waybar["custom/power"]["on-click"] = "picklede-preview-power"
+command = " ".join(map(shlex.quote, (str(waybar_bin), "-c", str(config / "waybar.json"),
+                                     "-s", str(config / "style.css"))))
+text += "\n[plugins]\nbar = " + json.dumps(command) + "\n"
+(config / "config.toml").write_text(text)
+(config / "waybar.json").write_text(json.dumps(waybar, indent=2) + "\n")
+PY
+
+export HOME="$live/home"
+export TMPDIR="$live/tmp"
+export XDG_RUNTIME_DIR="$runtime"
+export XDG_CONFIG_HOME="$live/home/config"
+export XDG_CACHE_HOME="$live/home/.cache"
+export XDG_DATA_HOME="$live/home/.local/share"
+export XDG_STATE_HOME="$live/home/.local/state"
+export XDG_DATA_DIRS="$live/share:/usr/local/share:/usr/share"
+export XDG_CURRENT_DESKTOP=PickleDE XDG_SESSION_TYPE=wayland
+export WAYLAND_DISPLAY="$parent_display"
+unset DISPLAY WAYLAND_SOCKET SWAYSOCK
+export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$live/no-system-bus"
+export GDK_BACKEND=wayland GDK_DEBUG=no-portals GSETTINGS_BACKEND=memory
+export GIO_USE_VFS=local GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1
+export QT_QPA_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GTK_THEME=Yaru-dark
+export XCURSOR_THEME=Adwaita LANG=C.UTF-8 TZ=Asia/Hong_Kong
+export PICKLEDE_OUTPUT_SIZE=1920x1080
+export PATH="$bin:/usr/local/bin:/usr/bin:/bin"
+
+printf 'Starting PickleDE on the current Wayland display. Press Super+Shift+Q to exit.\n'
+dbus-run-session --config-file="$repo/tests/session-bus.conf" -- /usr/bin/bash --noprofile --norc -c '
+  export PICKLEDE_SESSION=0 PICKLEDE_PREVIEW_PID=$$
+exec /usr/bin/env bash "$1/scripts/low-priority" "$1/target/release/picklede" --serve --nested --config "$2/config.toml"
+' picklede-preview "$repo" "$config" &
+session_pid=$!
+
+for _ in {1..120}; do
+  kill -0 "$session_pid" 2>/dev/null || { wait "$session_pid"; exit 1; }
+  if compgen -G "$runtime/picklede-*.ctl" >/dev/null; then
+    break
+  fi
+  sleep 0.1
+done
+control=$(compgen -G "$runtime/picklede-*.ctl" | head -n 1 || true)
+[ -S "$control" ] || { printf 'PickleDE control socket did not appear\n' >&2; exit 1; }
+socket_name=${control##*/}
+socket_name=${socket_name%.ctl}
+
+export WAYLAND_DISPLAY="$socket_name"
+spawn() {
+  bash "$repo/scripts/low-priority" /usr/bin/setpriv --pdeathsig TERM -- "$@" &
+  children+=("$!")
+}
+spawn /usr/bin/swaybg -c '#122330'
+spawn /usr/bin/gedit --standalone "$live/home/Welcome.md"
+spawn /usr/bin/weston-terminal --shell="$live/welcome-shell" --font-size=14
+
+while kill -0 "$session_pid" 2>/dev/null; do
+  sleep 0.5
+done
+wait "$session_pid"

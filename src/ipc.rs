@@ -1,4 +1,4 @@
-use crate::{OUTPUT_SIZE, ServerState};
+use crate::{ServerState, output_size};
 use calloop::{Interest, LoopHandle, Mode, PostAction, channel, generic::Generic};
 use serde_json::json;
 use smithay::reexports::wayland_server::Display;
@@ -426,10 +426,16 @@ impl ServerState {
             }).to_string());
         }
         let d = &self.desktop;
-        let outputs:Vec<_>=d.visible.iter().enumerate().map(|(i,ws)|{
-            let (x,y)=d.origin(i);
-            json!({"id":i+1,"x":x,"y":y,"width":OUTPUT_SIZE.0,"height":OUTPUT_SIZE.1,"workspace":ws+1})
-        }).collect();
+        let (width, height) = output_size();
+        let outputs: Vec<_> = d
+            .visible
+            .iter()
+            .enumerate()
+            .map(|(i, ws)| {
+                let (x, y) = d.origin(i);
+                json!({"id":i+1,"x":x,"y":y,"width":width,"height":height,"workspace":ws+1})
+            })
+            .collect();
         let workspaces:Vec<_>=d.spaces.iter().enumerate().map(|(i,s)|json!({
             "id":i+1,"output":d.assigned[i]+1,"visible":d.visible.contains(&i),"focus":s.focus
         })).collect();

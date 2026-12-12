@@ -1,5 +1,5 @@
 use crate::{
-    OUTPUT_SIZE, ServerState,
+    ServerState, output_size,
     space::Space,
     tree::{Id, Rect, Scene},
 };
@@ -101,21 +101,24 @@ impl Desktop {
         self.switch(self.active);
     }
     pub fn origin(&self, index: usize) -> (i32, i32) {
+        let (width, height) = output_size();
         if self.vertical {
-            (0, OUTPUT_SIZE.1 * index as i32)
+            (0, height * index as i32)
         } else {
-            (OUTPUT_SIZE.0 * index as i32, 0)
+            (width * index as i32, 0)
         }
     }
     pub fn size(&self) -> (i32, i32) {
         let (x, y) = self.origin(self.visible.len() - 1);
-        (x + OUTPUT_SIZE.0, y + OUTPUT_SIZE.1)
+        let (width, height) = output_size();
+        (x + width, y + height)
     }
     pub fn scene(&self, areas: &[Rect], placement: &crate::placement::Placement) -> Scene {
         let mut result = Scene::default();
+        let size = output_size();
         for (index, ws) in self.visible.iter().enumerate() {
             let area = if self.spaces[*ws].fullscreen.is_some() {
-                Rect::from_size(OUTPUT_SIZE.into())
+                Rect::from_size(size.into())
             } else {
                 areas[index]
             };
@@ -123,7 +126,7 @@ impl Desktop {
             let mut scene = space.scene(area);
             if let Some(owner) = space.fullscreen
                 && let Some(region) = placement.group(owner).and_then(|group| group.region)
-                && region.size != OUTPUT_SIZE.into()
+                && region.size != size.into()
             {
                 // Use the original layout so neighbors never expand into the protected region.
                 let outside = |id, rect| {
@@ -187,10 +190,11 @@ impl ServerState {
         if additions.len() != needed {
             return Err("not enough workspaces without output locks".into());
         }
+        let (width, height) = output_size();
         let size = if vertical {
-            (OUTPUT_SIZE.0, count as i32 * OUTPUT_SIZE.1)
+            (width, count as i32 * height)
         } else {
-            (count as i32 * OUTPUT_SIZE.0, OUTPUT_SIZE.1)
+            (count as i32 * width, height)
         };
         if self.desktop.size() != size {
             self.revoke_sharing();

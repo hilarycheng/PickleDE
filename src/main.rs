@@ -72,6 +72,51 @@ use smithay::{
 };
 
 const OUTPUT_SIZE: (i32, i32) = (1280, 720);
+static RUNTIME_OUTPUT_SIZE: std::sync::OnceLock<(i32, i32)> = std::sync::OnceLock::new();
+
+pub(crate) fn output_size() -> (i32, i32) {
+    *RUNTIME_OUTPUT_SIZE.get().unwrap_or(&OUTPUT_SIZE)
+}
+
+fn configure_output_size() -> std::io::Result<()> {
+    let size = match std::env::var("PICKLEDE_OUTPUT_SIZE") {
+        Ok(value) => {
+            let (width, height) = value.split_once('x').ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "PICKLEDE_OUTPUT_SIZE must be WIDTHxHEIGHT",
+                )
+            })?;
+            let width = width.parse::<i32>().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "PICKLEDE_OUTPUT_SIZE must contain positive pixel dimensions",
+                )
+            })?;
+            let height = height.parse::<i32>().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "PICKLEDE_OUTPUT_SIZE must contain positive pixel dimensions",
+                )
+            })?;
+            if !(1..=3840).contains(&width)
+                || !(1..=2160).contains(&height)
+                || i64::from(width) * i64::from(height) > 3840 * 2160
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "PICKLEDE_OUTPUT_SIZE exceeds supported dimensions",
+                ));
+            }
+            (width, height)
+        }
+        Err(std::env::VarError::NotPresent) => OUTPUT_SIZE,
+        Err(error) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error)),
+    };
+    RUNTIME_OUTPUT_SIZE
+        .set(size)
+        .map_err(|_| std::io::Error::other("output dimensions were already initialized"))
+}
 
 struct ServerState {
     compositor: CompositorState,
@@ -119,7 +164,7 @@ struct ServerState {
 impl ServerState {
     fn new(display: &DisplayHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let mut renderer = PixmanRenderer::new()?;
-        let framebuffer = renderer.create_buffer(Fourcc::Argb8888, OUTPUT_SIZE.into())?;
+        let framebuffer = renderer.create_buffer(Fourcc::Argb8888, output_size().into())?;
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(display, "headless");
         let keyboard = seat.add_keyboard(
@@ -262,7 +307,7 @@ impl ServerState {
         if let Some(output) = self.native_output.as_mut() {
             let mapping = self.renderer.copy_framebuffer(
                 &target,
-                Rectangle::from_size(OUTPUT_SIZE.into()),
+                Rectangle::from_size(output_size().into()),
                 Fourcc::Argb8888,
             )?;
             output.present(self.renderer.map_texture(&mapping)?)?;
@@ -302,7 +347,7 @@ impl ServerState {
                             }
                             let area = Rectangle::new(
                                 self.desktop.origin(*index).into(),
-                                OUTPUT_SIZE.into(),
+                                output_size().into(),
                             );
                             if visible.overlaps(area) {
                                 memberships.insert((surface.clone(), output.clone()));
@@ -510,8 +555,8 @@ impl GlobalDispatch<wl_output::WlOutput, usize> for ServerState {
         );
         output.mode(
             wl_output::Mode::Current | wl_output::Mode::Preferred,
-            OUTPUT_SIZE.0,
-            OUTPUT_SIZE.1,
+            output_size().0,
+            output_size().1,
             60_000,
         );
         if output.version() >= 4 {
@@ -625,6 +670,7 @@ fn run_server(
     config_path: Option<std::path::PathBuf>,
     nested: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    configure_output_size()?;
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP])?;
     let children = Signals::new(&[Signal::SIGCHLD])?;
     let mut state = ServerState::new(&display.handle())?;

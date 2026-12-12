@@ -148,7 +148,9 @@ The scratchpad recalls the last hidden window in this workspace.
 | Super + 1–9 or 0 | Switch to workspaces 1–10 and recall focus |
 | Super + Shift + 1–9 or 0 | Send the selected window to workspaces 1–10 |
 
-The headless backend supports one to four 1280×720 virtual outputs in a row or column.
+The headless backend defaults to one to four 1280×720 virtual outputs in a row or column.
+Set `PICKLEDE_OUTPUT_SIZE=WIDTHxHEIGHT` before startup to select another size.
+Each dimension can be at most 3840×2160, with no more than 3840×2160 pixels per output.
 New outputs skip workspaces pinned to existing outputs. Adding outputs fails if too few workspaces are available.
 Each shows one workspace. Sending a workspace to a different output exchanges the visible workspaces.
 Removing an output reassigns its workspaces to the first output. The active workspace stays visible.
@@ -339,6 +341,10 @@ Leaving the host surface cancels pointer grabs without changing keyboard focus.
 Re-entry accepts the next click even if the parent dropped the previous release.
 Closing the parent window stops this instance. Nested mode excludes inherited device descriptors.
 Use a dedicated host for a login session. A nested window cannot secure or lock a general-purpose parent desktop.
+
+Run `bash scripts/picklede-preview-1080p.sh` from a Wayland session to open a 1920×1080 preview.
+Build `target/release/picklede` first. The launcher uses a temporary HOME, runtime directory and D-Bus session.
+It exits when you press Super+Shift+Q or close the parent surface.
 
 ## Install a login session
 

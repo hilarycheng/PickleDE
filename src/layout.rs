@@ -9,7 +9,7 @@ use smithay::{
     },
 };
 
-use crate::{OUTPUT_SIZE, ServerState};
+use crate::{ServerState, output_size};
 
 pub(super) struct Tile {
     pub toplevel: ToplevelSurface,
@@ -25,11 +25,12 @@ fn mapped(toplevel: &ToplevelSurface) -> bool {
 }
 
 fn column(index: usize, count: usize) -> Rectangle<i32, Logical> {
-    let left = index as i64 * i64::from(OUTPUT_SIZE.0) / count as i64;
-    let right = (index + 1) as i64 * i64::from(OUTPUT_SIZE.0) / count as i64;
+    let (width, height) = output_size();
+    let left = index as i64 * i64::from(width) / count as i64;
+    let right = (index + 1) as i64 * i64::from(width) / count as i64;
     Rectangle::new(
         (left as i32, 0).into(),
-        ((right - left) as i32, OUTPUT_SIZE.1).into(),
+        ((right - left) as i32, height).into(),
     )
 }
 
@@ -80,7 +81,7 @@ impl ServerState {
         let mut preview = self.desktop.current().clone();
         preview.insert(self.next_id);
         let rect = preview
-            .scene(Rectangle::from_size(OUTPUT_SIZE.into()))
+            .scene(Rectangle::from_size(output_size().into()))
             .windows
             .into_iter()
             .find_map(|(id, r)| (id == self.next_id).then_some(r))
@@ -122,11 +123,12 @@ impl ServerState {
         // Use the same rounded edges for window contents and clickable tab or stack headers.
         let project =
             |rect: crate::tree::Rect, offset: Point<i32, Logical>, bound: crate::tree::Rect| {
+                let (width, height) = output_size();
                 let local = rect.loc - offset;
-                let x = local.x * bound.size.w / OUTPUT_SIZE.0;
-                let y = local.y * bound.size.h / OUTPUT_SIZE.1;
-                let right = (local.x + rect.size.w) * bound.size.w / OUTPUT_SIZE.0;
-                let bottom = (local.y + rect.size.h) * bound.size.h / OUTPUT_SIZE.1;
+                let x = local.x * bound.size.w / width;
+                let y = local.y * bound.size.h / height;
+                let right = (local.x + rect.size.w) * bound.size.w / width;
+                let bottom = (local.y + rect.size.h) * bound.size.h / height;
                 Rectangle::new(
                     (bound.loc.x + x, bound.loc.y + y).into(),
                     ((right - x).max(1), (bottom - y).max(1)).into(),

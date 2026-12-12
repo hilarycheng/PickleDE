@@ -1,5 +1,5 @@
 //! Logical output metadata for layer-shell clients using xdg-output.
-use crate::{OUTPUT_SIZE, ServerState};
+use crate::{ServerState, output_size};
 use smithay::reexports::{
     wayland_protocols::xdg::xdg_output::zv1::server::{
         zxdg_output_manager_v1::{self as manager, ZxdgOutputManagerV1 as Manager},
@@ -31,7 +31,8 @@ impl LogicalOutput {
     fn send(&self, state: &ServerState) {
         let (x, y) = state.desktop.origin(self.index);
         self.logical.logical_position(x, y);
-        self.logical.logical_size(OUTPUT_SIZE.0, OUTPUT_SIZE.1);
+        let (width, height) = output_size();
+        self.logical.logical_size(width, height);
         if self.logical.version() < 3 || self.output.version() < 2 || !self.output.is_alive() {
             self.logical.done();
         } else {

@@ -1,5 +1,5 @@
 //! Fullscreen presentation on a dedicated Wayland seat provider.
-use crate::{OUTPUT_SIZE, ServerState};
+use crate::{ServerState, output_size};
 use calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic};
 use smithay::{
     backend::input::{Axis, ButtonState, KeyState},
@@ -203,7 +203,7 @@ pub fn attach(
         configured: false,
         resized: false,
         closed: false,
-        size: OUTPUT_SIZE,
+        size: output_size(),
         busy: [false; 2],
         input: vec![],
         cursor,

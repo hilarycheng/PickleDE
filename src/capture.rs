@@ -1,4 +1,4 @@
-use crate::{ClientState, OUTPUT_SIZE, ServerState, tree::Rect};
+use crate::{ClientState, ServerState, output_size, tree::Rect};
 use smithay::{
     backend::{
         allocator::Fourcc,
@@ -198,7 +198,7 @@ impl Dispatch<Manager, ()> for ServerState {
     ) {
         let (id, output, local) = match request {
             manager::Request::CaptureOutput { frame, output, .. } => {
-                (frame, output, Rect::from_size(OUTPUT_SIZE.into()))
+                (frame, output, Rect::from_size(output_size().into()))
             }
             manager::Request::CaptureOutputRegion {
                 frame,
@@ -225,8 +225,9 @@ impl Dispatch<Manager, ()> for ServerState {
                 }
                 let x = local.loc.x.max(0);
                 let y = local.loc.y.max(0);
-                let right = local.loc.x.saturating_add(local.size.w).min(OUTPUT_SIZE.0);
-                let bottom = local.loc.y.saturating_add(local.size.h).min(OUTPUT_SIZE.1);
+                let (width, height) = output_size();
+                let right = local.loc.x.saturating_add(local.size.w).min(width);
+                let bottom = local.loc.y.saturating_add(local.size.h).min(height);
                 if right <= x || bottom <= y {
                     return None;
                 }

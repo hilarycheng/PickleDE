@@ -19,7 +19,7 @@ use smithay::reexports::{
     },
 };
 
-use crate::OUTPUT_SIZE;
+use crate::output_size;
 
 struct Card(OwnedFd);
 
@@ -85,7 +85,8 @@ impl NativeOutput {
             .find(|mode| {
                 let sync_flags =
                     ModeFlags::PHSYNC | ModeFlags::NHSYNC | ModeFlags::PVSYNC | ModeFlags::NVSYNC;
-                mode.size() == (OUTPUT_SIZE.0 as u16, OUTPUT_SIZE.1 as u16)
+                let (width, height) = output_size();
+                mode.size() == (width as u16, height as u16)
                     && mode.vrefresh() == 60
                     && mode.vscan() <= 1
                     && (mode.flags() - sync_flags).is_empty()
@@ -94,7 +95,9 @@ impl NativeOutput {
                         == u64::from(mode.hsync().2) * u64::from(mode.vsync().2) * 60
             })
             .ok_or_else(|| {
-                io::Error::other("leased connector lacks progressive 1280x720 at exactly 60 Hz")
+                io::Error::other(
+                    "leased connector lacks the configured progressive mode at exactly 60 Hz",
+                )
             })?;
 
         if !fcntl_getfl(&card)?.contains(OFlags::NONBLOCK) {
@@ -110,9 +113,10 @@ impl NativeOutput {
             buffers: Vec::with_capacity(2),
             activated: false,
         };
+        let (width, height) = output_size();
         for _ in 0..2 {
             let buffer = output.card.create_dumb_buffer(
-                (OUTPUT_SIZE.0 as u32, OUTPUT_SIZE.1 as u32),
+                (width as u32, height as u32),
                 DrmFourcc::Xrgb8888,
                 32,
             )?;
@@ -196,13 +200,8 @@ impl Scanout for DrmOutput {
         let buffer = &mut self.buffers[index].buffer;
         let pitch = buffer.pitch() as usize;
         let mut mapping = self.card.map_dumb_buffer(buffer)?;
-        copy_rows(
-            pixels,
-            OUTPUT_SIZE.0 as usize,
-            OUTPUT_SIZE.1 as usize,
-            pitch,
-            &mut mapping,
-        )
+        let (width, height) = output_size();
+        copy_rows(pixels, width as usize, height as usize, pitch, &mut mapping)
     }
 
     fn activate(&mut self, index: usize) -> io::Result<()> {

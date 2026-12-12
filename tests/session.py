@@ -59,6 +59,13 @@ def stream_timeout(deadline, limit=4):
     return min(remaining, limit)
 
 
+def has_owner(bus, name, deadline=None):
+    # dbus-python's name_has_owner() uses the default bus timeout for every probe.
+    return bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                             "org.freedesktop.DBus", "NameHasOwner", "s", (name,),
+                             timeout=stream_timeout(deadline, 2))
+
+
 def await_ready(condition, message=None, timeout=4):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -211,6 +218,18 @@ class Session(unittest.TestCase):
                 await_ready(sample)
             with self.assertRaisesRegex(AssertionError, "deadline expired"):
                 stream_timeout(4)
+
+    def test_service_owner_probes_never_outlive_the_stage(self):
+        bus = Mock()
+        name = settings.MUTTER
+        with patch.object(time, "monotonic", return_value=3.75):
+            has_owner(bus, name)
+            self.assertEqual(bus.call_blocking.call_args.kwargs["timeout"], 2)
+            has_owner(bus, name, 4)
+            self.assertEqual(bus.call_blocking.call_args.kwargs["timeout"], 0.25)
+            with self.assertRaisesRegex(AssertionError, "deadline expired"):
+                has_owner(bus, name, 3.75)
+        self.assertEqual(bus.call_blocking.call_count, 2)
 
     def test_chooser_waits_for_both_outputs_in_the_same_frame(self):
         frames = Mock(side_effect=[[True, False], [False, True], [True, True],
@@ -495,7 +514,7 @@ fi
         bus = dbus.SessionBus()
         frontend = dbus.service.BusName("org.freedesktop.portal.Desktop", bus, do_not_queue=True)
         service = "org.freedesktop.impl.portal.desktop.wlr"
-        self.assertFalse(bus.name_has_owner(service))
+        self.assertFalse(has_owner(bus, service))
         folder = Path.home() / "config/xdg-desktop-portal-wlr"
         folder.mkdir(parents=True, exist_ok=True)
         backgrounds = Path("/usr/bin/swaybg").is_file()
@@ -578,7 +597,7 @@ fi
         def share(mode):
             sp.run([binary, "--ctl", "share", mode], check=True, timeout=4, env=env)
         share("start")
-        owner = bus.get_name_owner(service)
+        owner = daemon.GetNameOwner(service, timeout=4)
         def backend_replaced(deadline):
             try:
                 return daemon.GetNameOwner(service, timeout=stream_timeout(deadline)) != owner
@@ -686,7 +705,7 @@ fi
             for n in ("1", "2"):
                 sp.run([binary, "--ctl", "outputs", n, "horizontal"], check=True, timeout=4, env=env)
             await_ready(lambda end: strips(end) == original)
-        owner = bus.get_name_owner(service)
+        owner = daemon.GetNameOwner(service, timeout=4)
         portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
         cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
         if host and Path("/usr/bin/fuzzel").is_file():
@@ -718,7 +737,7 @@ fi
                           capture_output=True, timeout=4)
         configure(count).check_returncode()
         self.assertNotEqual(configure("0").returncode, 0)
-        self.assertEqual(bus.get_name_owner(service), owner)
+        self.assertEqual(daemon.GetNameOwner(service, timeout=4), owner)
         self.assertIn(resized_node, nodes())
         configure("1" if backgrounds else "2").check_returncode()
         await_ready(lambda end: nodes(end) == initial)
@@ -735,7 +754,7 @@ fi
             # Release the test frontend and route a public request through the packaged config.
             del frontend
             name = "org.freedesktop.portal.Desktop"
-            self.assertFalse(bus.name_has_owner(name))
+            self.assertFalse(has_owner(bus, name))
             directory = ROOT / "share/xdg-desktop-portal"
             (directory / descriptor.name).symlink_to(descriptor)
             env.update(XDG_DESKTOP_PORTAL_DIR=str(directory), XDG_DATA_DIRS=str(ROOT / "share"),
@@ -810,7 +829,8 @@ fi
 import dbus, os
 from pathlib import Path
 bus = dbus.bus.BusConnection(os.environ["DBUS_SESSION_BUS_ADDRESS"])
-owned = bus.name_has_owner({settings.MUTTER!r})
+owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                          "NameHasOwner", "s", ({settings.MUTTER!r},), timeout=2)
 (Path.home() / "display-during-activation").write_text("owned" if owned else "absent")
 """)
         activation.chmod(0o700)
@@ -828,17 +848,15 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                    PATH=str(ROOT / "bin") + ":/usr/bin:/bin")
         bus = settings.dbus.SessionBus()
         name = settings.MUTTER
-        self.assertFalse(bus.name_has_owner(name))
+        self.assertFalse(has_owner(bus, name))
         log = Path.home() / "private-seat.log"
         with log.open("wb") as errors:
             proc = sp.Popen(["/usr/bin/sway", "--config", host], env=env, stderr=errors)
         try:
-            for _ in range(150):
-                self.assertIsNone(proc.poll())
-                if bus.name_has_owner(name):
-                    break
-                time.sleep(0.05)
-            self.assertTrue(bus.name_has_owner(name))
+            def display_ready(end):
+                self.assertIsNone(proc.poll(), "Private Sway exited before DisplayConfig startup")
+                return has_owner(bus, name, end)
+            await_ready(display_ready, "Private login did not publish DisplayConfig", timeout=7.5)
             # An implicit Introspect call has its own timeout before the first display query.
             obj = bus.get_object(name, "/org/gnome/Mutter/DisplayConfig", introspect=False)
             display = settings.dbus.Interface(obj, name)
@@ -859,28 +877,21 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                     return node["visible"] and node["fullscreen_mode"] != 0
                 return any(mapped(child) for child in node["nodes"] + node["floating_nodes"])
             # D-Bus name ownership alone does not establish that Sway has mapped the desktop.
-            deadline = time.monotonic() + 3
-            while (remaining := deadline - time.monotonic()) > 0:
+            def desktop_ready(end):
                 self.assertIsNone(proc.poll(), "Private host exited before mapping the desktop")
                 try:
                     tree = sp.check_output(["/usr/bin/swaymsg", "-s", str(ipc), "-r", "-t", "get_tree"],
-                                           env=env, timeout=remaining)
+                                           env=env, timeout=stream_timeout(end))
                 except sp.TimeoutExpired:
                     self.fail("Private host did not return the window tree within the mapping deadline")
-                if mapped(json.loads(tree)):
-                    break
-                time.sleep(0.05)
-            else:
-                self.fail("Missing fullscreen PickleDE session on the private host")
+                return mapped(json.loads(tree))
+            await_ready(desktop_ready, "Missing fullscreen PickleDE session on the private host", timeout=3)
             with patch.dict(os.environ, PICKLEDE_SESSION="1", SWAYSOCK=str(ipc)), \
                  patch.object(tools, "menu", return_value="exit"):
                 tools.main("power")
             self.assertEqual(proc.wait(timeout=5), 0)
-            for _ in range(60):
-                if status.exists() and status.stat().st_size:
-                    break
-                time.sleep(0.05)
-            self.assertTrue(status.is_file(), "Session entry did not finish")
+            await_ready(lambda _: status.is_file() and status.read_bytes().endswith(b"\n"),
+                        "Session entry did not finish", timeout=3)
             self.assertEqual(status.read_text().strip(), "0", log.read_text())
         finally:
             proc.terminate()
@@ -889,11 +900,8 @@ owned = bus.name_has_owner({settings.MUTTER!r})
             except sp.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=2)
-            for _ in range(50):
-                if not bus.name_has_owner(name):
-                    break
-                time.sleep(0.04)
-            self.assertFalse(bus.name_has_owner(name))
+            await_ready(lambda end: not has_owner(bus, name, end),
+                        "DisplayConfig remained active after logout", timeout=2)
         errors = log.read_text()
         self.assertIn("Invalid saved output layout", errors)
         self.assertEqual(saved.read_text(), "null")
@@ -908,7 +916,7 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         dbus = settings.dbus
         bus = dbus.SessionBus()
         service = "org.freedesktop.Notifications"
-        self.assertFalse(bus.name_has_owner(service))
+        self.assertFalse(has_owner(bus, service))
         command = tomllib.loads((SHARE / "config.toml").read_text())["plugins"]["notifications"]
         path = Path.home() / "notification.toml"
         path.write_text("[plugins]\nnotifications=" + json.dumps(command) + "\n")
@@ -948,11 +956,8 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                 server.kill()
                 server.wait(timeout=2)
         # The bus may still be processing Mako's disconnect after the server has exited.
-        for _ in range(50):
-            if not bus.name_has_owner(service):
-                break
-            time.sleep(0.04)
-        self.assertFalse(bus.name_has_owner(service))
+        await_ready(lambda end: not has_owner(bus, service, end),
+                    "Mako did not release its bus name", timeout=2)
 
     def test_packaged_plugins_receive_only_the_private_display(self):
         plugins = tomllib.loads((SHARE / "config.toml").read_text())["plugins"]
@@ -1001,16 +1006,14 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         vertical = [(0, 720*i, 1.0, 0, i == 0, [(f"HEADLESS-{i+1}", "1280x720@60", {})])
                     for i in range(2)]
         for first in (True, False):
-            self.assertFalse(bus.name_has_owner(settings.MUTTER))
+            self.assertFalse(has_owner(bus, settings.MUTTER))
             server = sp.Popen([ROOT / "bin/picklede", "--serve", "--config", config],
                               env=env, stdout=sp.DEVNULL)
             try:
-                for _ in range(150):
-                    self.assertIsNone(server.poll())
-                    if bus.name_has_owner(settings.MUTTER):
-                        break
-                    time.sleep(0.04)
-                self.assertTrue(bus.name_has_owner(settings.MUTTER))
+                def ready(end):
+                    self.assertIsNone(server.poll(), "Compositor exited before DisplayConfig startup")
+                    return has_owner(bus, settings.MUTTER, end)
+                await_ready(ready, "DisplayConfig did not start during layout restore", timeout=6)
                 obj = bus.get_object(settings.MUTTER, "/org/gnome/Mutter/DisplayConfig", introspect=False)
                 display = settings.dbus.Interface(obj, settings.MUTTER)
                 serial, heads, positions, _ = display.GetCurrentState(timeout=4)
@@ -1031,11 +1034,8 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                 except sp.TimeoutExpired:
                     server.kill()
                     server.wait(timeout=2)
-                for _ in range(50):
-                    if not bus.name_has_owner(settings.MUTTER):
-                        break
-                    time.sleep(0.04)
-            self.assertFalse(bus.name_has_owner(settings.MUTTER))
+                await_ready(lambda end: not has_owner(bus, settings.MUTTER, end),
+                            "DisplayConfig remained active between sessions", timeout=2)
 
     def test_fifo_reload_keeps_controls_responsive(self):
         binary = ROOT / "bin/picklede"
@@ -1982,7 +1982,7 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         # Run a login manager double on the private test bus. Never connect to the system bus.
         bus = settings.dbus.SessionBus()
         name = "org.freedesktop.login1"
-        self.assertFalse(bus.name_has_owner(name))
+        self.assertFalse(has_owner(bus, name))
         service = Path.home() / "private-login.py"
         service.write_text("""import dbus, dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
@@ -2010,11 +2010,10 @@ GLib.MainLoop().run()
 """)
         child = sp.Popen(["/usr/bin/python3", "-B", service])
         try:
-            deadline = time.monotonic() + 4
-            while not bus.name_has_owner(name):
+            def ready(end):
                 self.assertIsNone(child.poll())
-                self.assertLess(time.monotonic(), deadline, "Missing private login manager")
-                time.sleep(0.025)
+                return has_owner(bus, name, end)
+            await_ready(ready, "Missing private login manager")
             with patch.object(settings.dbus, "SystemBus", return_value=bus), \
                  patch.dict(os.environ, PICKLEDE_SESSION="1"), patch.object(settings, "Settings"), \
                  patch.object(settings, "Displays"), patch.object(settings, "restore_outputs"), \

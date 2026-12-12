@@ -13,6 +13,10 @@ import time
 
 
 def theme(name):
+    if name == "fuzzel.ini" and os.getenv("PICKLEDE_FUZZEL_CONFIG"):
+        override = Path(os.environ["PICKLEDE_FUZZEL_CONFIG"])
+        if override.is_file():
+            return override
     root = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config"))
     path = root / "picklede" / name
     return path if path.is_file() else Path("/usr/share/picklede") / name

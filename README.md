@@ -405,6 +405,12 @@ Click **Settings** in Waybar or press Super + Alt + Space. Right-click Settings 
 Use **Layout** to choose a default for empty workspaces. Press Apply or Ctrl + Enter to save.
 The session stores choices in `$XDG_CONFIG_HOME/picklede/desktop.json` (normally `~/.config/picklede/desktop.json`).
 These override the corresponding profile defaults. Existing TOML files remain intact.
+**Themes** shows a color sample for each of ten palettes. Select **Profile default** to restore the profile colors.
+Super + Ctrl + Shift + Space opens the quick chooser. Confirm a theme with Return or cancel with Escape.
+Changing the theme updates tab labels and restarts the packaged Waybar and Mako when their commands change.
+New Fuzzel menus use the chosen palette. The helper writes generated files under `picklede/generated/` in the config directory.
+The picker preserves your original Fuzzel configuration, GTK settings, wallpaper and application themes.
+
 **Applets** offers NetworkManager, Blueman, pasystray and udiskie. Install each desired applet separately.
 Waybar indicators work independently. An applet may duplicate a corresponding status indicator.
 **Startup apps** lists installed desktop applications. Search by name and tick up to 64 entries.
@@ -413,6 +419,8 @@ Both lists start empty. Changes take effect at the next PickleDE login and never
 | Session shortcut | Action |
 | --- | --- |
 | Super + D | Open Fuzzel |
+| Super + Alt + Space | Open PickleDE Settings |
+| Super + Ctrl + Shift + Space | Choose a theme |
 | Super + Shift + D | Choose workspace, output, region and placement lock before launching |
 | Super + C | Search and restore clipboard entries |
 | Super + comma | Open Settings |

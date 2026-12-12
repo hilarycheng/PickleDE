@@ -17,6 +17,8 @@ use std::{
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    #[serde(skip)]
+    pub theme: Option<Theme>,
     pub default_layout: crate::tree::Mode,
     pub focus_on_map: bool,
     pub xwayland: bool,
@@ -32,6 +34,16 @@ pub struct Config {
 #[serde(default)]
 struct DesktopOptions {
     default_layout: Option<crate::tree::Mode>,
+    theme: Option<String>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Theme {
+    pub name: String,
+    pub base: [u8; 3],
+    pub text: [u8; 3],
+    pub accent: [u8; 3],
+    fuzzel: PathBuf,
 }
 
 pub fn desktop_options() -> Option<PathBuf> {
@@ -171,11 +183,65 @@ impl Config {
                     if let Some(mode) = opts.default_layout {
                         config.default_layout = mode;
                     }
+                    if let Some(name) = opts.theme {
+                        config.apply_theme(name, &file)?;
+                    }
                 }
                 Err(e) => eprintln!("Ignoring {}: {e}", file.display()),
             }
         }
         Ok(config)
+    }
+
+    fn apply_theme(&mut self, name: String, file: &Path) -> Result<(), String> {
+        let mut themes: BTreeMap<String, [String; 4]> =
+            serde_json::from_str(include_str!("../session/themes.json"))
+                .map_err(|e| e.to_string())?;
+        let Some([base, text, accent, _]) = themes.remove(&name) else {
+            eprintln!("Unknown desktop theme: {name}");
+            return Ok(());
+        };
+        let dir = file.with_file_name("generated").join(&name);
+        let rgb = |s: &str| {
+            u32::from_str_radix(s, 16)
+                .map(|v| {
+                    let [_, r, g, b] = v.to_be_bytes();
+                    [r, g, b]
+                })
+                .map_err(|e| e.to_string())
+        };
+        self.theme = Some(Theme {
+            name,
+            base: rgb(&base)?,
+            text: rgb(&text)?,
+            accent: rgb(&accent)?,
+            fuzzel: dir.join("fuzzel.ini"),
+        });
+        if let Some(bar) = self.plugins.get_mut("bar") {
+            let mut args = argv(bar)?;
+            let css = dir.join("style.css");
+            if Path::new(&args[0])
+                .file_name()
+                .is_some_and(|n| n == "waybar")
+                && css.is_file()
+                && let Some(pair) = args
+                    .windows(2)
+                    .position(|v| v[0] == "-s" || v[0] == "--style")
+            {
+                args[pair + 1] = css.to_string_lossy().into_owned();
+                *bar =
+                    shlex::try_join(args.iter().map(String::as_str)).map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(notifications) = self.plugins.get_mut("notifications")
+            && notifications
+                == "mako --background-color '#122330' --text-color '#ffffff' --border-color '#65cabe'"
+        {
+            *notifications = format!(
+                "mako --background-color '#{base}' --text-color '#{text}' --border-color '#{accent}'"
+            );
+        }
+        Ok(())
     }
 
     fn parse(text: &str) -> Result<Self, String> {
@@ -249,6 +315,10 @@ impl ServerState {
             .as_ref()
             .ok_or("server socket is not ready")?;
         let mut command = Command::new(&args[0]);
+        command.env_remove("PICKLEDE_FUZZEL_CONFIG");
+        if let Some(theme) = &self.config.theme {
+            command.env("PICKLEDE_FUZZEL_CONFIG", &theme.fuzzel);
+        }
         command.env_remove("DISPLAY");
         if let Some(name) = &self.x11.display {
             command.env("DISPLAY", name);
@@ -316,6 +386,10 @@ impl ServerState {
             return Err("changing xwayland requires a session restart".into());
         }
         self.x11.enabled = Some(next.xwayland);
+        if self.config.theme != next.theme {
+            self.config.theme = next.theme.clone();
+            self.repaint = true;
+        }
         if self.config.plugins.get("screencast") != next.plugins.get("screencast") {
             self.access.stop();
         }

@@ -288,7 +288,10 @@ impl ServerState {
                 break;
             }
             let light = self.preferences.as_ref().is_some_and(|p| p.light);
-            let color = if light && *active {
+            let color = if let Some(theme) = &self.config.theme {
+                let [r, g, b] = if *active { theme.accent } else { theme.base };
+                [r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.]
+            } else if light && *active {
                 [0.06, 0.36, 0.42, 1.0]
             } else if light {
                 [0.83, 0.88, 0.90, 1.0]

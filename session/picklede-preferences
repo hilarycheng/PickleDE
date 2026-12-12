@@ -1,5 +1,7 @@
 #!/usr/bin/python3
 """PickleDE preferences and per-login startup actions."""
+import configparser
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,11 @@ from gi.repository import Gio, GLib
 
 ROOT = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "picklede"
 OPTIONS = ROOT / "desktop.json"
+ASSETS = Path(__file__).resolve().parent
+if not (ASSETS / "themes.json").is_file():
+    ASSETS = ASSETS.parent / "share/picklede"
+THEMES = json.loads((ASSETS / "themes.json").read_text())
+PROFILE = "Profile default"
 LAYOUTS = ("tabbed", "stacked", "horizontal", "vertical")
 APPLETS = {
     "network": ("NetworkManager", "Network and VPN connections", ["nm-applet", "--indicator"]),
@@ -21,7 +28,7 @@ APPLETS = {
     "volume": ("Volume", "PulseAudio mixer", ["pasystray"]),
     "storage": ("Removable drives", "Tray only, without automatic mounting", ["udiskie", "--tray", "--no-automount"]),
 }
-ERRORS = (OSError, ValueError, GLib.Error, sp.SubprocessError)
+ERRORS = (OSError, ValueError, GLib.Error, sp.SubprocessError, configparser.Error)
 
 
 def read_options():
@@ -39,6 +46,8 @@ def read_options():
     opts = json.loads(data)
     if not isinstance(opts, dict) or opts.get("default_layout", "tabbed") not in LAYOUTS:
         raise ValueError("Invalid desktop layout")
+    if "theme" in opts and not isinstance(opts["theme"], str):
+        raise ValueError("Invalid theme name")
     for key in ("applets", "applications"):
         items = opts.get(key, [])
         if not isinstance(items, list) or len(items) > 64 or not all(
@@ -47,18 +56,68 @@ def read_options():
     return opts
 
 
-def write_options(opts):
-    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-    payload = (json.dumps(opts, indent=2, sort_keys=True) + "\n").encode()
-    if len(payload) > 65536 or len(opts.get("applications", [])) > 64:
-        raise ValueError("Choose up to 64 applications and keep settings below 64 KiB")
-    with tempfile.NamedTemporaryFile(dir=ROOT, delete=False) as file:
+def atomic_write(path, payload):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
         try:
             file.write(payload)
             file.flush()
-            os.replace(file.name, OPTIONS)
+            os.replace(file.name, path)
         finally:
             Path(file.name).unlink(missing_ok=True)
+
+
+def fuzzel_config():
+    local = ROOT / "fuzzel.ini"
+    return local if local.is_file() else ASSETS / "fuzzel.ini"
+
+
+def generate_theme(name):
+    if name not in THEMES:
+        raise ValueError("Unknown theme")
+    base, text, accent, selection = THEMES[name]
+    folder = ROOT / "generated" / name
+    style = (ASSETS / "style.css").read_text()
+    for original, color in zip(("122330", "ffffff", "65cabe"), (base, text, accent)):
+        style = style.replace("#" + original, "#" + color)
+    launcher = configparser.ConfigParser(interpolation=None, strict=False)
+    launcher.read(fuzzel_config())
+    launcher["colors"] = {key: value + "ff" for key, value in {
+        "background": base, "text": text, "match": accent, "selection": selection,
+        "selection-text": text, "selection-match": accent, "border": accent,
+    }.items()}
+    output = io.StringIO()
+    launcher.write(output, space_around_delimiters=False)
+    atomic_write(folder / "style.css", style.encode())
+    atomic_write(folder / "fuzzel.ini", output.getvalue().encode())
+
+
+def write_options(opts):
+    payload = (json.dumps(opts, indent=2, sort_keys=True) + "\n").encode()
+    if len(payload) > 65536 or len(opts.get("applications", [])) > 64:
+        raise ValueError("Choose up to 64 applications and keep settings below 64 KiB")
+    if opts.get("theme"):
+        generate_theme(opts["theme"])
+    atomic_write(OPTIONS, payload)
+
+
+def select_theme():
+    opts = read_options()
+    current = opts.get("theme", PROFILE)
+    choices = {("✓  " if name == current else "    ") + name: name for name in (PROFILE, *THEMES)}
+    path = os.getenv("PICKLEDE_FUZZEL_CONFIG") or fuzzel_config()
+    result = sp.run(["fuzzel", "--config=" + str(path), "--dmenu", "--prompt=Theme > "],
+                    text=True, input="\n".join(choices) + "\n", stdout=sp.PIPE)
+    choice = choices.get(result.stdout.rstrip("\n"))
+    if result.returncode or not choice:
+        return
+    updated = read_options()
+    if choice == PROFILE:
+        updated.pop("theme", None)
+    else:
+        updated["theme"] = choice
+    write_options(updated)
+    ctl("reload")
 
 
 def ctl(*args):
@@ -108,7 +167,7 @@ def startup():
 
 def preferences():
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Gtk
+    from gi.repository import Gtk, Gdk
 
     opts = read_options()
     state = json.loads(ctl("query"))
@@ -162,6 +221,32 @@ def preferences():
                            ("Super + E", "Horizontal tiles"), ("Super + Shift + E", "Vertical tiles"),
                            ("Super + Space", "Next window")]:
             desktop.append(Gtk.Label(label=f"{key}    ·    {label}", xalign=0))
+        appearance = page("Themes", "Choose a palette for the tab strip, Waybar, Fuzzel and standard notifications.")
+        reset = Gtk.CheckButton(label=PROFILE)
+        appearance.append(reset)
+        grid = Gtk.Grid(column_spacing=14, row_spacing=10, column_homogeneous=True)
+        appearance.append(grid)
+        buttons = {}
+        css = []
+        for index, (name, (base, text, accent, selection)) in enumerate(THEMES.items()):
+            button = Gtk.CheckButton(group=reset)
+            palette = Gtk.Box(spacing=8, hexpand=True)
+            palette.add_css_class("sample" + str(index))
+            palette.append(Gtk.Label(label=name, xalign=0, hexpand=True))
+            palette.append(Gtk.Label(label=" Aa "))
+            button.set_child(palette)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            css.append(f".sample{index} {{padding: 9px 12px; border-radius: 8px; background: #{base}; color: #{text};"
+                       f"border: 1px solid #{selection};}}"
+                       f".sample{index} label:last-child {{background: #{accent}; color: #{base};"
+                       "padding: 3px; border-radius: 4px; font-weight: bold;}")
+            buttons[name] = button
+            grid.attach(button, index % 2, index // 2, 1, 1)
+        provider = Gtk.CssProvider()
+        provider.load_from_data("\n".join(css).encode())
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        buttons.get(opts.get("theme"), reset).set_active(True)
         tray = page("Applets", "Start these optional tray applets at your next PickleDE login. Waybar indicators are separate.")
         switches = {}
         for key, (title, description, args) in APPLETS.items():
@@ -208,7 +293,12 @@ def preferences():
                 new = dict(opts, default_layout=LAYOUTS[layout.get_selected()],
                            applets=[k for k, switch in switches.items() if switch.get_active()],
                            applications=[key for key, _, check in entries if check.get_active()])
+                if reset.get_active():
+                    new.pop("theme", None)
+                else:
+                    new["theme"] = next(name for name, button in buttons.items() if button.get_active())
                 write_options(new)
+                opts.clear()
                 opts.update(new)
                 ctl("reload")
                 status.set_text("Applied to this preview." if preview else "Saved. Startup changes take effect at next login.")
@@ -231,6 +321,8 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--startup"]:
             startup()
+        elif sys.argv[1:] == ["--theme"]:
+            select_theme()
         else:
             sys.exit(preferences())
     except ERRORS as error:

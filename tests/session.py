@@ -38,6 +38,7 @@ else:
 def load(name):
     path = ROOT / "bin" / name
     module = types.ModuleType(name)
+    module.__file__ = str(path)
     exec(compile(path.read_text(), str(path), "exec"), module.__dict__)
     return module
 
@@ -189,17 +190,61 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def test_theme_assets_preserve_custom_launchers_and_cancel_safely(self):
+        root = Path.home() / "color-test"
+        root.mkdir()
+        options = root / "desktop.json"
+        original = "[main]\nterminal=private-terminal -e\nwidth=64\n[colors]\nborder=ffaa00ff\n"
+        (root / "fuzzel.ini").write_text(original)
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", options):
+            self.assertGreaterEqual(len(preferences.THEMES), 10)
+            for name, (base, text, accent, selection) in preferences.THEMES.items():
+                settings = {"theme": name, "applets": ["network"], "default_layout": "tabbed"}
+                preferences.write_options(settings)
+                folder = root / "generated" / name
+                style = (folder / "style.css").read_text()
+                launcher = (folder / "fuzzel.ini").read_text()
+                for color in [base, text, accent]:
+                    self.assertIn("#" + color, style)
+                    self.assertIn(color + "ff", launcher)
+                self.assertIn("selection=" + selection + "ff", launcher)
+                self.assertIn("terminal=private-terminal -e", launcher)
+                self.assertEqual(preferences.read_options(), settings)
+            self.assertEqual((root / "fuzzel.ini").read_text(), original)
+            self.assertEqual(options.stat().st_mode & 0o777, 0o600)
+            with patch.object(sp, "run", return_value=Mock(returncode=1, stdout="")), \
+                    patch.object(preferences, "ctl") as ctl:
+                preferences.select_theme()
+                ctl.assert_not_called()
+                self.assertEqual(preferences.read_options(), settings)
+            with self.assertRaises(ValueError):
+                preferences.write_options({"theme": "../invalid"})
+            self.assertEqual(preferences.read_options(), settings)
+            with patch.dict(os.environ, PICKLEDE_PREVIEW_DIR=str(root), PICKLEDE_SESSION="1"), \
+                    patch.object(preferences, "ctl") as ctl:
+                preferences.startup()
+                ctl.assert_not_called()
+
+    @unittest.skipUnless(all(shutil.which(app) for app in ("waybar", "fuzzel")), "Desktop tools unavailable")
     def check_preferences_window(self):
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
         host = os.environ["PICKLEDE_TEST_HOST"]
         self.assertRegex(host, r"^wayland-[0-7]$")
         root = Path.home()
         env = dict(os.environ, WAYLAND_DISPLAY=host, PICKLEDE_PREVIEW_DIR=str(root),
                    PATH=f"{ROOT / 'bin'}:/usr/bin:/bin", GDK_BACKEND="wayland", GSK_RENDERER="cairo",
                    GTK_A11Y="none", GDK_DEBUG="no-portals", XDG_CURRENT_DESKTOP="PickleDE")
-        binding = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]["Super+Alt+space"]
+        bindings = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]
+        panel = root / "bar.json"
+        panel.write_text('{"layer":"top","height":30,"modules-left":["clock"]}')
+        command = f'waybar -c {panel} -s {SHARE / "style.css"}'
         cfg = root / "window.toml"
         cfg.write_text('default_layout="tabbed"\nfocus_on_map=true\n[bindings]\n'
-                       f'"Super+Alt+space"={json.dumps(binding)}\n')
+                       + "".join(f'"{key}"={json.dumps(bindings[key])}\n'
+                                 for key in ("Super+Alt+space", "Super+Ctrl+Shift+space"))
+                       + f'[plugins]\nbar={json.dumps(command)}\n')
         server = sp.Popen([*WITH_DRIVER, "picklede", "--serve", "--nested", "--config", cfg],
                           env=env, stdout=sp.DEVNULL, stdin=sp.DEVNULL)
         self.addCleanup(server.wait, timeout=3)
@@ -215,6 +260,24 @@ class Session(unittest.TestCase):
         os.write(0, b"k")
         await_ready(lambda _: preferences.OPTIONS.is_file(), "Settings did not save")
         self.assertEqual(preferences.read_options()["default_layout"], "tabbed")
+        def has_color(y, color, end):
+            data = sp.check_output(["picklede", "--ctl", "screenshot", "0", str(y), "1280", "1"],
+                                   env=env, timeout=stream_timeout(end))
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(data)
+            loader.close()
+            return bytes.fromhex(color) * 16 in loader.get_pixbuf().get_pixels()
+        await_ready(lambda end: has_color(8, "122330", end), "Missing initial bar")
+        os.write(0, b"T")
+        await_ready(lambda end: has_color(360, "122330", end), "Theme menu did not open")
+        os.write(0, b"2")
+        await_ready(lambda _: preferences.read_options().get("theme") == "Midnight", "Theme not saved")
+        await_ready(lambda end: has_color(8, "121827", end), "Bar theme did not update")
+        await_ready(lambda end: has_color(36, "95b7ff", end), "Tab highlight did not update")
+        os.write(0, b"T")
+        await_ready(lambda end: has_color(360, "121827", end), "Launcher theme did not update")
+        os.write(0, b"e")
+        await_ready(lambda end: not has_color(360, "121827", end), "Menu did not close")
         os.write(0, b"e")
         await_ready(lambda end: not windows(end), "Escape did not close Settings")
 

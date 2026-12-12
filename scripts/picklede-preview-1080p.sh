@@ -114,6 +114,7 @@ Super + D              Open the Fuzzel application launcher
 Super + Shift + D      Choose a workspace and placement before launch
 Super + Return         Open a terminal
 Super + Alt + Space    Open PickleDE Settings
+Super + Ctrl + Shift + Space    Choose a theme
 Super + Space          Switch to the next window
 Super + W / E          Use tabs / horizontal tiles
 Super + Shift + Escape Open the preview menu
@@ -132,7 +133,7 @@ cat > "$bin/picklede-preview-power" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 choice=$(printf 'Close this preview\nKeep running\n' |
-  fuzzel --config="$XDG_CONFIG_HOME/picklede/fuzzel.ini" --dmenu --prompt='Preview > ')
+  fuzzel --config="${PICKLEDE_FUZZEL_CONFIG:-$XDG_CONFIG_HOME/picklede/fuzzel.ini}" --dmenu --prompt='Preview > ')
 if [[ $choice == 'Close this preview' ]]; then
   exec "$PICKLEDE_PREVIEW_DIR/stop-preview"
 fi
@@ -151,6 +152,7 @@ bindings = {
     "Super+c": "exec picklede-tools clipboard",
     "Super+comma": "exec picklede-tools settings",
     "Super+Alt+space": "exec picklede-preferences",
+    "Super+Ctrl+Shift+space": "exec picklede-preferences --theme",
     "Super+Shift+Escape": "exec picklede-preview-power",
     "Super+Shift+q": f"exec {stop}",
     "Print": "exec picklede-tools screen",

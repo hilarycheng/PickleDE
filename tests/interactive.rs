@@ -272,6 +272,23 @@ fn run_case(test: &str, expected: &[u8]) {
                 let sent = start.elapsed();
                 let time = sent.as_millis() as u32;
                 match byte[0] {
+                    b'T' => {
+                        for (i, (code, down)) in [
+                            (125, 1),
+                            (29, 1),
+                            (42, 1),
+                            (57, 1),
+                            (57, 0),
+                            (42, 0),
+                            (29, 0),
+                            (125, 0),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            keyboard.key(time + i as u32, code, down);
+                        }
+                    }
                     b'i' => {
                         // Open PickleDE Settings with Super+Alt+Space.
                         for (i, (code, down)) in
@@ -423,7 +440,7 @@ fn run_case(test: &str, expected: &[u8]) {
 
 #[test]
 fn desktop_preferences_open_and_save_on_a_private_seat() {
-    run_case("Session.check_preferences_window", b"ike");
+    run_case("Session.check_preferences_window", b"ikT2Tee");
 }
 
 #[test]

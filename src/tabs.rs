@@ -15,7 +15,7 @@ pub type Labels = HashMap<Id, Label>;
 pub struct Label {
     title: String,
     size: (i32, i32),
-    dark_text: bool,
+    ink: [u8; 3],
     pub texture: PixmanTexture,
 }
 
@@ -23,7 +23,7 @@ fn render(
     renderer: &mut PixmanRenderer,
     title: &str,
     (w, h): (i32, i32),
-    dark_text: bool,
+    ink: [u8; 3],
 ) -> Option<PixmanTexture> {
     let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).ok()?;
     {
@@ -39,8 +39,8 @@ fn render(
         layout.set_alignment(pango::Alignment::Center);
         let y = (h - layout.pixel_size().1) / 2;
         context.move_to(8., f64::from(y));
-        let ink = if dark_text { 0.1 } else { 1.0 };
-        context.set_source_rgb(ink, ink, ink);
+        let [r, g, b] = ink.map(|c| f64::from(c) / 255.);
+        context.set_source_rgb(r, g, b);
         functions::show_layout(&context, &layout);
     }
     let pixels = image.data().ok()?;
@@ -74,19 +74,25 @@ impl ServerState {
             } else {
                 name.chars().take(256).filter(|c| !c.is_control()).collect()
             };
-            let dark_text = light && !active;
+            let ink = if let Some(theme) = &self.config.theme {
+                if active { theme.base } else { theme.text }
+            } else if light && !active {
+                [26; 3]
+            } else {
+                [255; 3]
+            };
             if let Some(label) = old.remove(&id)
-                && (label.size, label.dark_text) == (size, dark_text)
+                && (label.size, label.ink) == (size, ink)
                 && label.title == title
             {
                 self.tab_labels.insert(id, label);
-            } else if let Some(texture) = render(&mut self.renderer, &title, size, dark_text) {
+            } else if let Some(texture) = render(&mut self.renderer, &title, size, ink) {
                 self.tab_labels.insert(
                     id,
                     Label {
                         title,
                         size,
-                        dark_text,
+                        ink,
                         texture,
                     },
                 );

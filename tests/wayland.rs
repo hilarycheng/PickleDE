@@ -234,7 +234,10 @@ fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
         let mut windows = Vec::new();
         for index in 0..2 {
             let connection = server.connect(&socket);
-            assert_virtual_output(&sync(&connection));
+            let initial = sync(&connection);
+            assert_virtual_output(&initial);
+            // The XDG client owns a separate output binding and event queue.
+            initial.output.unwrap().release();
             let mut client = XdgClient::new(connection.clone());
             client.discover_globals();
             for _ in 0..3 {
@@ -256,6 +259,7 @@ fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
             surface.commit();
             client.roundtrip(|| {});
             assert_eq!(client.frames(), 1);
+            assert_eq!(client.take_output_changes(), [(true, "HEADLESS-1".into())]);
             windows.push((connection, client, surface, shell, role, buffer));
         }
         let mut first = windows.remove(0);

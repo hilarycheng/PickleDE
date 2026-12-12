@@ -101,6 +101,7 @@ struct ServerState {
     host: Option<host::Host>,
     globals: Vec<smithay::reexports::wayland_server::backend::GlobalId>,
     bound_outputs: Vec<(usize, wl_output::WlOutput)>,
+    surface_outputs: std::collections::HashSet<(wl_surface::WlSurface, wl_output::WlOutput)>,
     logical_outputs: Vec<output_info::LogicalOutput>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
     intercepted: Vec<smithay::input::keyboard::Keycode>,
@@ -161,6 +162,7 @@ impl ServerState {
             host: None,
             globals: Vec::new(),
             bound_outputs: Vec::new(),
+            surface_outputs: Default::default(),
             logical_outputs: Vec::new(),
             headers: Vec::new(),
             intercepted: Vec::new(),
@@ -266,26 +268,41 @@ impl ServerState {
         }
 
         let timestamp = self.started.elapsed().as_millis() as u32;
-        let is_mapped = |states: &SurfaceData| {
+        let view = |states: &SurfaceData| {
             states
                 .data_map
                 .get::<RendererSurfaceStateUserData>()
-                .is_some_and(|state| state.lock().unwrap().view().is_some())
+                .and_then(|state| state.lock().unwrap().view())
         };
+        self.bound_outputs.retain(|(_, output)| output.is_alive());
+        let mut memberships = std::collections::HashSet::new();
         for tile in &self.shell.views {
             with_surface_tree_downward(
                 &tile.surface,
-                (),
-                |_, states, _| {
-                    if is_mapped(states) {
-                        TraversalAction::DoChildren(())
+                tile.origin,
+                |_, states, origin| {
+                    if let Some(view) = view(states) {
+                        TraversalAction::DoChildren(*origin + view.offset)
                     } else {
                         TraversalAction::SkipChildren
                     }
                 },
-                |_, states, _| {
-                    if !is_mapped(states) {
-                        return;
+                |surface, states, origin| {
+                    let Some(view) = view(states) else { return };
+                    let bounds = Rectangle::new(*origin + view.offset, view.dst);
+                    if let Some(visible) = tile.rect.intersection(bounds) {
+                        for (index, output) in &self.bound_outputs {
+                            if !surface.id().same_client_as(&output.id()) {
+                                continue;
+                            }
+                            let area = Rectangle::new(
+                                self.desktop.origin(*index).into(),
+                                OUTPUT_SIZE.into(),
+                            );
+                            if visible.overlaps(area) {
+                                memberships.insert((surface.clone(), output.clone()));
+                            }
+                        }
                     }
                     for callback in states
                         .cached_state
@@ -300,6 +317,15 @@ impl ServerState {
                 |_, _, _| true,
             );
         }
+        for (surface, output) in self.surface_outputs.difference(&memberships) {
+            if surface.is_alive() && output.is_alive() {
+                surface.leave(output);
+            }
+        }
+        for (surface, output) in memberships.difference(&self.surface_outputs) {
+            surface.enter(output);
+        }
+        self.surface_outputs = memberships;
         self.refresh_input_focus(layout_changed);
         self.publish();
         Ok(())
@@ -452,6 +478,7 @@ impl GlobalDispatch<wl_output::WlOutput, usize> for ServerState {
         let output = data_init.init(resource, ());
         state.bound_outputs.retain(|(_, o)| o.is_alive());
         state.bound_outputs.push((*index, output.clone()));
+        state.repaint = true;
         let native = &state.native;
         let (x, y) = state.desktop.origin(*index);
         output.geometry(

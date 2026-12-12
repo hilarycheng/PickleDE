@@ -11,6 +11,8 @@ use wayland_protocols_wlr::screencopy::v1::client::{
 #[derive(Default)]
 pub(super) struct Desktop {
     output: Option<wl_output::WlOutput>,
+    output_names: Vec<(wl_output::WlOutput, String)>,
+    crossings: Vec<(bool, String)>,
     capture: Option<cm::ZwlrScreencopyManagerV1>,
     manager: Option<lm::ExtSessionLockManagerV1>,
     pub locked: bool,
@@ -29,7 +31,10 @@ impl Desktop {
         q: &QueueHandle<State>,
     ) {
         match name {
-            "wl_output" if self.output.is_none() => self.output = Some(r.bind(n, v.min(4), q, ())),
+            "wl_output" => {
+                let output = r.bind(n, v.min(4), q, ());
+                self.output.get_or_insert(output);
+            }
             "zwlr_screencopy_manager_v1" => self.capture = Some(r.bind(n, v.min(3), q, ())),
             "ext_session_lock_manager_v1" => self.manager = Some(r.bind(n, 1, q, ())),
             _ => (),
@@ -37,6 +42,9 @@ impl Desktop {
     }
 }
 impl XdgClient {
+    pub fn take_output_changes(&mut self) -> Vec<(bool, String)> {
+        std::mem::take(&mut self.state.desktop.crossings)
+    }
     pub fn privileges(&self) -> (bool, bool) {
         (
             self.state.desktop.manager.is_some(),
@@ -92,7 +100,43 @@ impl XdgClient {
         file
     }
 }
-delegate_noop!(State: ignore wl_output::WlOutput);
+impl Dispatch<wl_output::WlOutput, ()> for State {
+    fn event(
+        s: &mut Self,
+        output: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Name { name } = event {
+            s.desktop.output_names.push((output.clone(), name));
+        }
+    }
+}
+impl Dispatch<wl_surface::WlSurface, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &wl_surface::WlSurface,
+        event: wl_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let (enter, output) = match event {
+            wl_surface::Event::Enter { output } => (true, output),
+            wl_surface::Event::Leave { output } => (false, output),
+            _ => return,
+        };
+        let (_, name) = s
+            .desktop
+            .output_names
+            .iter()
+            .find(|(o, _)| *o == output)
+            .unwrap();
+        s.desktop.crossings.push((enter, name.clone()));
+    }
+}
 delegate_noop!(State: ignore cm::ZwlrScreencopyManagerV1);
 delegate_noop!(State: ignore lm::ExtSessionLockManagerV1);
 

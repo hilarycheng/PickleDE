@@ -816,3 +816,45 @@ fn group_lock_keeps_a_transferred_scratchpad_hidden_until_recalled() {
     assert!(state.command("move workspace 3").is_err());
     assert!(state.command("scratchpad show").is_err());
 }
+
+#[test]
+fn surface_output_events_follow_moves_and_visibility_without_duplicates() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(2, false).unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff446688, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff775544, 0);
+    let one = "HEADLESS-1".to_string();
+    let two = "HEADLESS-2".to_string();
+    assert_eq!(first.client.take_output_changes(), [(true, one.clone())]);
+    assert_eq!(second.client.take_output_changes(), [(true, one.clone())]);
+    state.command("move output 2").unwrap();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert_eq!(
+        second.client.take_output_changes(),
+        [(false, one.clone()), (true, two.clone())]
+    );
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert!(first.client.take_output_changes().is_empty());
+    state.command("focus output 2").unwrap();
+    state.command("outputs 2 vertical").unwrap();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert!(second.client.take_output_changes().is_empty());
+    state.command("scratchpad hide").unwrap();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert_eq!(second.client.take_output_changes(), [(false, two.clone())]);
+    state.command("scratchpad show").unwrap();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert_eq!(second.client.take_output_changes(), [(true, two.clone())]);
+    state.command("outputs 1").unwrap();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert_eq!(
+        second.client.take_output_changes(),
+        [(false, two), (true, one.clone())]
+    );
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert_eq!(first.client.take_output_changes(), [(false, one)]);
+    assert_eq!(state.surface_outputs.len(), 1);
+}

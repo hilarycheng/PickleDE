@@ -5,6 +5,38 @@ Use `bash scripts/headless` from the repository root.
 Use `bash scripts/headless measure` to print measurements from the default debug build.
 The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
 
+## Latest release checks on 2026-12-12
+
+The headless suite tested source commit `3c2d3db` using cached builds.
+All 196 Cargo test executions passed. Counts include repeated tests across configurations.
+
+```bash
+CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless suite
+cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
+```
+
+| Cargo features | Passed | Failed | Ignored |
+| --- | ---: | ---: | ---: |
+| Default | 47 | 0 | 0 |
+| native-drm | 50 | 0 | 0 |
+| native-input | 48 | 0 | 0 |
+| All features | 51 | 0 | 0 |
+
+Rust 1.97.1 passed strict Clippy and formatting checks. All 21 earlier Clippy warnings were resolved.
+The session scripts passed shell syntax checks. The packaged desktop entry passed `desktop-file-validate`.
+The extracted package matched the stripped all-features release executable and its eleven accompanying files.
+The local amd64 package SHA-256 was `68796688ed319eab857c0b20d9dd7b6f477bd3f5a850f699be70d798bcccd37c`.
+
+The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
+The same executable also passed all 14 Python session tests in a fresh temporary home and private bus.
+No Python tests were skipped. Each Cargo session harness counts these checks as a single test.
+The release run logged PyGObject deprecations, private portal errors and a closed socket during headless Sway shutdown.
+The compositor tests verified the session bus name disappeared after shutdown.
+
+Regression checks include delayed duplicate clipboard reads, large text previews and cancellation during lock.
+They cover PNG revocation during encoding and settings bridge reconnection without losing the sleep inhibitor.
+The bridge stops retrying if a new session replaces the original control socket.
+
 ## Clean build on 2026-12-12
 
 The following command used a fresh temporary target directory and the local dependency cache.

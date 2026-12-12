@@ -51,6 +51,13 @@ def exercise():
         paper = next(c for c in colors if any(label.get_text() == "Paper" for label in widgets(c, Gtk.Label)))
         default = next(c for c in colors if c.get_label() == "Profile default")
         assert paper.get_active() == restore and default.get_active() != restore
+        before = app["preferences_bytes"]()
+        for name, (_, expected_ink, _, _) in app["THEMES"].items():
+            swatch = next(c for c in colors if any(label.get_text() == name for label in widgets(c, Gtk.Label)))
+            swatch.set_active(True)
+            ink = win.get_style_context().get_color()
+            assert bytes(round(v * 255) for v in (ink.red, ink.green, ink.blue)).hex() == expected_ink, name
+        assert app["preferences_bytes"]() == before, "Previewing a color changed the saved desktop"
         (default if restore else paper).set_active(True)
         clock, = widgets(page("Panel"), Gtk.Switch)
         assert clock.get_active() != restore

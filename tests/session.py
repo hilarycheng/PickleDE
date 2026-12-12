@@ -306,13 +306,17 @@ class Session(unittest.TestCase):
         def windows(end):
             data = sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=stream_timeout(end))
             return json.loads(data)["windows"]
-        def has_color(y, color, end):
+        def has_color(y, color, end, border=None):
             data = sp.check_output(["picklede", "--ctl", "screenshot", "0", str(y), "1280", "1"],
                                    env=env, timeout=stream_timeout(end))
             loader = GdkPixbuf.PixbufLoader.new_with_type("png")
             loader.write(data)
             loader.close()
-            return bytes.fromhex(color) * 16 in loader.get_pixbuf().get_pixels()
+            pixels = loader.get_pixbuf().get_pixels()
+            # The Settings background can match Fuzzel. Check both sides of its border too.
+            if border and any(bytes.fromhex(border) not in half for half in (pixels[:1920], pixels[1920:])):
+                return False
+            return bytes.fromhex(color) * 16 in pixels
         def clock_matches(visible, end):
             data = sp.check_output(["picklede", "--ctl", "screenshot", "540", "1", "200", "26"],
                                    env=env, timeout=stream_timeout(end))
@@ -331,25 +335,25 @@ class Session(unittest.TestCase):
         await_ready(lambda _: preferences.OPTIONS.is_file(), "Settings did not save")
         self.assertEqual(preferences.read_options()["default_layout"], "tabbed")
         os.write(0, b"T")
-        await_ready(lambda end: has_color(360, "122330", end), "Theme menu did not open")
+        await_ready(lambda end: has_color(360, "122330", end, "65cabe"), "Theme menu did not open")
         os.write(0, b"2")
         await_ready(lambda _: preferences.read_options().get("theme") == "Midnight", "Theme not saved")
         await_ready(lambda end: has_color(8, "121827", end), "Bar theme did not update")
         await_ready(lambda end: has_color(36, "95b7ff", end), "Tab highlight did not update")
         os.write(0, b"T")
-        await_ready(lambda end: has_color(360, "121827", end), "Launcher theme did not update")
+        await_ready(lambda end: has_color(360, "121827", end, "95b7ff"), "Launcher theme did not update")
         os.write(0, b"e")
-        await_ready(lambda end: not has_color(360, "121827", end), "Menu did not close")
+        await_ready(lambda end: not has_color(360, "121827", end, "95b7ff"), "Menu did not close")
         os.write(0, b"e")
         await_ready(lambda end: not windows(end), "Escape did not close Settings")
         # Search for the session's Settings entry rather than relying on menu order.
         os.write(0, b"l")
-        await_ready(lambda end: has_color(360, "121827", end), "Missing application launcher")
+        await_ready(lambda end: has_color(360, "121827", end, "95b7ff"), "Missing application launcher")
         os.write(0, b"f")
         await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
                     "Settings did not open from Fuzzel", timeout=12)
         os.write(0, b"T")
-        await_ready(lambda end: has_color(360, "121827", end), "Missing quick theme chooser")
+        await_ready(lambda end: has_color(360, "121827", end, "95b7ff"), "Missing quick theme chooser")
         os.write(0, b"0")
         await_ready(lambda _: "theme" not in preferences.read_options(), "Profile colors not restored")
         await_ready(lambda end: has_color(8, "122330", end), "Original bar color not restored")

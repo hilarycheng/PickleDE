@@ -328,7 +328,8 @@ def preferences():
             shortcut.append(Gtk.Label(label=label, xalign=0, hexpand=True, wrap=True))
             shortcut.append(Gtk.ShortcutLabel(accelerator="<Super>" + key))
             desktop.append(shortcut)
-        appearance = page("Themes", "Desktop colors", "Apply a palette to tabs, Waybar, Fuzzel and standard notifications.")
+        appearance = page("Themes", "Desktop colors",
+                          "Preview colors here. Apply to tabs, Waybar, Fuzzel and standard notifications.")
         reset = Gtk.CheckButton(label=PROFILE)
         appearance.append(reset)
         grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=12, row_spacing=4,
@@ -354,6 +355,46 @@ def preferences():
         provider.load_from_data("\n".join(css).encode())
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # Only this window previews a palette. Applying changes does not modify system GTK settings.
+        palette_css = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), palette_css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        def preview_theme(button, name):
+            if not button.get_active():
+                return
+            if name == PROFILE:
+                palette_css.load_from_data(b"")
+                return
+            base, ink, accent, surface = ("#" + value for value in THEMES[name])
+            palette_css.load_from_data(f"""
+                window, headerbar, popover > contents {{
+                    background: {base}; color: {ink}; border-color: {surface};
+                }}
+                headerbar {{ box-shadow: inset 0 -1px {surface}; }}
+                .pref-row, button, entry, spinbutton, .keycap, popover listview {{
+                    background: {surface}; color: {ink}; border-color: {surface};
+                    text-shadow: none; box-shadow: none;
+                }}
+                .pref-row button, .pref-row spinbutton {{ background: {base}; }}
+                switch, check, radio {{
+                    background: {base}; border-color: alpha({ink}, 0.55); box-shadow: none;
+                }}
+                switch slider {{ background: {ink}; border-color: transparent; box-shadow: none; }}
+                switch:checked slider {{ background: {base}; }}
+                switch:disabled {{ opacity: 0.4; }}
+                button:hover, entry:focus-within, spinbutton:focus-within {{
+                    box-shadow: inset 0 0 0 1px {accent};
+                }}
+                button:checked, button.suggested-action, switch:checked, check:checked, radio:checked,
+                popover listview row:selected {{
+                    background: {accent}; color: {base}; border-color: {accent};
+                }}
+                .dim-label {{ opacity: 0.8; }}
+            """.encode())
+
+        for name, button in [(PROFILE, reset), *buttons.items()]:
+            button.connect("toggled", preview_theme, name)
         buttons.get(opts.get("theme"), reset).set_active(True)
         indicators = {}
         if state.get("hidden_modules") is not None:

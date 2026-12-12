@@ -426,10 +426,11 @@ When reload rejects an edit, Settings restores the previous preferences file.
 Reopen a stale Settings window after changing preferences elsewhere, including the quick theme chooser.
 Malformed preferences leave the running configuration intact. A fresh login can still start with the profile defaults.
 **Themes** shows a color sample for each of ten palettes. Select **Profile default** to restore the profile colors.
+Selecting a sample previews it in Settings. Apply updates the desktop. Close discards any unsaved preview.
 Super + Ctrl + Shift + Space opens the quick chooser. Confirm a theme with Return or cancel with Escape.
 Changing the theme updates tab labels and restarts the packaged Waybar and Mako when their commands change.
 New Fuzzel menus use the chosen palette. The helper writes generated files under `picklede/generated/` in the config directory.
-The picker preserves your original Fuzzel configuration, GTK settings, wallpaper and application themes.
+The picker preserves your original Fuzzel configuration, system GTK settings, wallpaper and other application themes.
 
 **Panel** shows switches for the clock, tray, network, Bluetooth and audio indicators in the supplied Waybar profile.
 The preview omits hardware controls. Profiles with custom panel commands or configuration paths keep their own controls.

@@ -1,9 +1,30 @@
 # Headless validation
 
-All automated checks run without the operator's desktop, display manager, system bus, physical inputs or GPU output.
+The suite runs without the operator's desktop, display manager, system bus, physical inputs or GPU output.
 Use `bash scripts/headless` from the repository root.
 Use `bash scripts/headless measure` to print measurements from the default debug build.
 The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
+
+## Clean build on 2026-12-12
+
+The following command used a fresh temporary target directory and the local dependency cache.
+The first build took 6 minutes and 48 seconds alongside a low-priority release build.
+
+```bash
+env -u CARGO_TARGET_DIR CARGO_PROFILE_TEST_DEBUG=0 PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless suite
+```
+
+| Cargo features | Passed | Failed | Ignored |
+| --- | ---: | ---: | ---: |
+| Default | 32 | 0 | 0 |
+| native-drm | 35 | 0 | 0 |
+| native-input | 33 | 0 | 0 |
+| All features | 36 | 0 | 0 |
+
+These counts include repeated tests across configurations. Each session harness counts as one Cargo test.
+The local Ubuntu amd64 package was extracted into a temporary directory.
+Its release executable passed the virtual seat test separately. The host received no package installation.
+All 45 package names in its dependency fields existed in the local index.
 
 ## Workload and results
 

@@ -17,7 +17,7 @@ The environment must permit CPU 2 affinity and local Unix socket creation.
 If a sandbox blocks socket binding, use a permitted local shell.
 
 ```bash
-bash scripts/headless
+PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless
 ```
 
 Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python, dpkg-deb, binutils and Xwayland.

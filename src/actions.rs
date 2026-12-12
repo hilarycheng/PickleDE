@@ -53,6 +53,9 @@ impl ServerState {
         if command == "lock-session" {
             return self.start_locker();
         }
+        if let Some(json) = command.strip_prefix("settings ") {
+            return self.preferences(json);
+        }
         let words: Vec<_> = command.split_whitespace().collect();
         if let ["clipboard", "restore", id] = words.as_slice() {
             return self.restore(id.parse().map_err(|_| "invalid item number")?);
@@ -62,7 +65,7 @@ impl ServerState {
             return Ok(());
         }
         if command == "share stop" {
-            self.access.stop();
+            self.revoke_sharing();
             return Ok(());
         }
         if self.placement_command(&words, command)? {
@@ -117,6 +120,13 @@ impl ServerState {
 
     pub fn shortcut(&self, mods: &ModifiersState, key: KeysymHandle<'_>) -> Option<String> {
         let name = xkb::keysym_get_name(key.raw_latin_sym_or_raw_current_sym()?);
+        if let Some(command) = self
+            .preferences
+            .as_ref()
+            .and_then(|p| p.shortcuts.get(&crate::config::binding(mods, &name)))
+        {
+            return Some(command.clone());
+        }
         if let Some(cmd) = self
             .config
             .bindings

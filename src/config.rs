@@ -33,7 +33,7 @@ pub fn path() -> Option<PathBuf> {
         .map(|p| p.join("picklede/config.toml"))
 }
 
-fn chord(mut parts: Vec<&str>) -> Result<String, String> {
+pub(crate) fn chord(mut parts: Vec<&str>) -> Result<String, String> {
     let sym = parts.pop().ok_or("missing key")?;
     let key = xkb::keysym_from_name(sym, xkb::KEYSYM_CASE_INSENSITIVE);
     if key.raw() == 0 {
@@ -174,6 +174,23 @@ impl Drop for Plugin {
 }
 
 impl ServerState {
+    pub fn revoke_sharing(&mut self) {
+        let was_enabled = self.access.enabled;
+        self.access.stop();
+        if was_enabled && let Some(previous) = self.plugins.remove("screencast") {
+            // Closing the backend also removes its PipeWire nodes. Restart unprivileged.
+            let command = previous.command.clone();
+            drop(previous);
+            match argv(&command).and_then(|args| self.launch(&args)) {
+                Ok(child) => {
+                    self.plugins
+                        .insert("screencast".into(), Plugin { command, child });
+                }
+                Err(error) => eprintln!("screencast: {error}"),
+            }
+        }
+    }
+
     pub fn launch(&self, args: &[String]) -> Result<Child, String> {
         use nix::sys::signal::{SigSet, Signal};
         use std::os::unix::process::CommandExt;
@@ -225,6 +242,7 @@ impl ServerState {
             .launches
             .retain(|pid, _| self.children.iter().any(|c| c.id() == *pid));
         self.placement.prune();
+        let sharing = self.plugins.contains_key("screencast");
         self.plugins.retain(|name, p| match p.child.try_wait() {
             Ok(None) => true,
             Ok(Some(status)) => {
@@ -236,6 +254,9 @@ impl ServerState {
                 false
             }
         });
+        if sharing && !self.plugins.contains_key("screencast") {
+            self.access.stop();
+        }
     }
 
     pub fn reload(&mut self, required: bool) -> Result<(), String> {
@@ -248,6 +269,9 @@ impl ServerState {
             return Err("changing xwayland requires a session restart".into());
         }
         self.x11.enabled = Some(next.xwayland);
+        if self.config.plugins.get("screencast") != next.plugins.get("screencast") {
+            self.access.stop();
+        }
         self.plugins
             .retain(|name, p| next.plugins.get(name) == Some(&p.command));
         for (name, cmd) in &next.plugins {
@@ -273,6 +297,26 @@ impl ServerState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn packaged_config_contains_valid_shortcuts_and_services() {
+        let config = super::Config::parse(include_str!("../session/config.toml")).unwrap();
+        assert!(config.xwayland);
+        for name in [
+            "notifications",
+            "bar",
+            "authentication",
+            "settings",
+            "screencast",
+        ] {
+            assert!(config.plugins.contains_key(name));
+        }
+        assert!(
+            super::argv(&config.plugins["notifications"])
+                .unwrap()
+                .contains(&"#65cabe".to_string())
+        );
+    }
+
     use super::*;
     use smithay::{
         backend::input::KeyState, input::keyboard::Keycode, reexports::wayland_server::Display,

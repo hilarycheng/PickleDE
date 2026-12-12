@@ -1,0 +1,337 @@
+#!/usr/bin/python3
+"""Apply desktop preferences to the PickleDE session and its private seat provider."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import Gio, GLib
+
+MUTTER = "org.gnome.Mutter.DisplayConfig"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+MEDIA = "org.gnome.settings-daemon.plugins.media-keys"
+SCHEMAS = ("desktop.input-sources", "desktop.peripherals.keyboard",
+           "desktop.peripherals.mouse", "desktop.peripherals.touchpad",
+           "desktop.interface", "desktop.session", "desktop.screensaver",
+           "settings-daemon.plugins.media-keys")
+ERRORS = (OSError, sp.SubprocessError, dbus.DBusException, GLib.Error, ValueError, KeyError)
+
+
+def warn(error):
+    print(f"picklede-settings: {error}", file=sys.stderr, flush=True)
+
+
+def ctl(*args):
+    return sp.check_output(["picklede", "--ctl", *args], text=True, timeout=2)
+
+
+def host(command):
+    if os.getenv("PICKLEDE_SESSION") == "1" and os.getenv("SWAYSOCK"):
+        sp.run(["swaymsg", "-q", command], check=True, timeout=2)
+
+
+def pointer_commands(mouse, pad):
+    def flag(enabled):
+        return "enabled" if enabled else "disabled"
+
+    for kind, prefs in [("pointer", mouse), ("touchpad", pad)]:
+        if not prefs:
+            continue
+        prefix = f"input type:{kind} "
+        yield prefix + f"pointer_accel {prefs['speed']:.3f}"
+        yield prefix + "natural_scroll " + flag(prefs["natural-scroll"])
+        left = prefs["left-handed"]
+        if kind == "touchpad":
+            left = mouse.get("left-handed", False) if left == "mouse" else left == "left"
+            yield prefix + "tap " + flag(prefs["tap-to-click"])
+            events = {"enabled": "enabled", "disabled": "disabled",
+                      "disabled-on-external-mouse": "disabled_on_external_mouse"}
+            yield prefix + "events " + events[prefs["send-events"]]
+        yield prefix + "left_handed " + flag(left)
+
+
+def preferences(settings, custom):
+    inputs = settings.get("input-sources", {})
+    sources = inputs.get("sources", [])
+    index = inputs.get("current", 0)
+    names = [name for kind, name in sources[index:] + sources[:index] if kind == "xkb"]
+    layout, _, variant = (names or ["us"])[0].partition("+")
+    keys = settings.get("keyboard", {})
+    interval = max(4, keys.get("repeat-interval", 40))
+    rate = max(1, round(1000 / interval)) if keys.get("repeat", True) else 0
+    idle = settings.get("session", {}).get("idle-delay", 300)
+    saver = settings.get("screensaver", {})
+    lock = idle + saver.get("lock-delay", 0) if idle and saver.get("lock-enabled", True) else 0
+    shortcuts = {}
+    for item in custom:
+        key = item["binding"]
+        for name, replacement in {"Super": "Super", "Primary": "Ctrl", "Control": "Ctrl",
+                                  "Shift": "Shift", "Alt": "Alt"}.items():
+            key = key.replace(f"<{name}>", replacement + "+")
+        if re.fullmatch(r"(?:Super\+|Shift\+|Ctrl\+|Alt\+)*[a-zA-Z0-9_]+", key) and item["command"]:
+            shortcuts[key] = item["command"]
+    return dict(layout=layout, variant=variant, options=",".join(inputs.get("xkb-options", [])),
+                delay=min(10000, keys.get("delay", 200)), rate=rate, shortcuts=shortcuts,
+                light=settings.get("interface", {}).get("color-scheme", "") != "prefer-dark",
+                idle_lock=lock, idle_blank=lock + 30 if lock else 0)
+
+
+class Settings:
+    def __init__(self):
+        self.items = {}
+        self.custom = {}
+        self.pending = False
+        self.applied = None
+        self.inputs = None
+        source = Gio.SettingsSchemaSource.get_default()
+        for suffix in SCHEMAS:
+            schema = source.lookup("org.gnome." + suffix, True) if source else None
+            if schema:
+                item = Gio.Settings.new_full(schema, None, None)
+                item.connect("changed", self.changed)
+                self.items[suffix.rsplit(".", 1)[1]] = item
+            else:
+                warn("Missing settings schema " + suffix)
+        self.custom_schema = source.lookup(MEDIA + ".custom-keybinding", True) if source else None
+
+    def changed(self, *_):
+        if not self.pending:
+            self.pending = True
+            GLib.timeout_add(120, self.apply)
+
+    def apply(self):
+        self.pending = False
+        media = self.items.get("media-keys")
+        paths = list(media["custom-keybindings"])[:64] if media and self.custom_schema else []
+        for path in list(self.custom):
+            if path not in paths:
+                del self.custom[path]
+        for path in paths:
+            if path not in self.custom and re.fullmatch(r"/(?:[a-zA-Z0-9_-]+/)+", path):
+                item = Gio.Settings.new_full(self.custom_schema, None, path)
+                item.connect("changed", self.changed)
+                self.custom[path] = item
+        values = {name: {k: item[k] for k in item.props.settings_schema.list_keys()}
+                  for name, item in self.items.items()}
+        prefs = preferences(values, self.custom.values())
+        try:
+            if prefs != self.applied:
+                ctl("settings", json.dumps(prefs, separators=(",", ":")))
+                self.applied = prefs
+        except ERRORS as error:
+            warn(error)
+        commands = list(pointer_commands(values.get("mouse", {}), values.get("touchpad", {})))
+        if commands and commands != self.inputs:
+            try:
+                host("; ".join(commands))
+                self.inputs = commands
+            except ERRORS as error:
+                warn(error)
+        return False
+
+
+def arrangement(logical):
+    if not 1 <= len(logical) <= 4:
+        raise ValueError("Expected one to four outputs")
+    positions = {}
+    for x, y, scale, transform, primary, monitors in logical:
+        if len(monitors) != 1 or scale != 1 or transform != 0:
+            raise ValueError("Mirroring, scaling and rotation are unavailable")
+        connector, mode, options = monitors[0]
+        if mode != "1280x720@60" or options:
+            raise ValueError("Unsupported mode or properties")
+        positions[str(connector)] = (x, y, bool(primary))
+    for direction, dx, dy in [("horizontal", 1280, 0), ("vertical", 0, 720)]:
+        expected = {f"HEADLESS-{i+1}": (i*dx, i*dy, i == 0) for i in range(len(logical))}
+        if positions == expected:
+            return len(logical), direction
+    raise ValueError("Outputs require a contiguous row or column in connector order")
+
+
+def display_file():
+    return Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "picklede" / "outputs.json"
+
+
+def restore_outputs():
+    path = display_file()
+    if path.is_file():
+        count, direction = json.loads(path.read_text())
+        if count in (1, 2, 3, 4) and direction in ("horizontal", "vertical"):
+            ctl("outputs", str(count), direction)
+
+
+class Displays(dbus.service.Object):
+    def __init__(self, bus):
+        name = dbus.service.BusName(MUTTER, bus, do_not_queue=True)
+        super().__init__(name, "/org/gnome/Mutter/DisplayConfig")
+        self.serial = 0
+        self.heads = []
+
+    @dbus.service.signal(MUTTER)
+    def MonitorsChanged(self):
+        pass
+
+    def update(self, heads):
+        geometry = [(o["x"], o["y"]) for o in heads]
+        if self.heads != geometry:
+            self.heads = geometry
+            self.serial += 1
+            self.MonitorsChanged()
+
+    @dbus.service.method(MUTTER, in_signature="",
+                         out_signature="ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv}")
+    def GetCurrentState(self):
+        self.update(json.loads(ctl("query"))["outputs"])
+        monitors, logical = [], []
+        for i, (x, y) in enumerate(self.heads):
+            spec = (f"HEADLESS-{i+1}", "PickleDE", "Virtual", str(i+1))
+            mode = ("1280x720@60", 1280, 720, 60.0, 1.0, [1.0],
+                    {"is-current": True, "is-preferred": True})
+            monitors.append((spec, [mode], {"display-name": f"Virtual output {i+1}"}))
+            logical.append((x, y, 1.0, 0, i == 0, [spec], {}))
+        return self.serial, monitors, logical, {"layout-mode": dbus.UInt32(1),
+                                               "supports-mirroring": False}
+
+    @dbus.service.method(MUTTER, in_signature="uua(iiduba(ssa{sv}))a{sv}", out_signature="")
+    def ApplyMonitorsConfig(self, serial, method, logical, properties):
+        self.update(json.loads(ctl("query"))["outputs"])
+        if serial != self.serial or method not in (0, 1, 2) or properties.get("layout-mode", 1) != 1:
+            raise dbus.DBusException("Unsupported or stale monitor configuration")
+        count, direction = arrangement(logical)
+        if method == 0:
+            return
+        ctl("outputs", str(count), direction)
+        if method == 2:
+            path = display_file()
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+                json.dump([count, direction], tmp)
+            os.replace(tmp.name, path)
+        self.update(json.loads(ctl("query"))["outputs"])
+
+    @dbus.service.method(PROPERTIES, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, interface):
+        return {"ApplyMonitorsConfigAllowed": True, "NightLightSupported": False} if interface == MUTTER else {}
+
+    @dbus.service.method(PROPERTIES, in_signature="ss", out_signature="v")
+    def Get(self, interface, prop):
+        return self.GetAll(interface)[prop]
+
+class Power:
+    def __init__(self, settings, login):
+        self.settings = settings
+        self.login = login
+        self.fd = None
+        self.blank = False
+        self.locked = False
+        if login:
+            login.connect_to_signal("PrepareForSleep", self.sleep)
+            self.inhibit()
+
+    def inhibit(self):
+        if self.login and self.fd is None:
+            try:
+                self.fd = self.login.Inhibit("sleep", "PickleDE", "Lock before sleep",
+                                             "delay", timeout=2).take()
+            except ERRORS as error:
+                warn(error)
+
+    def update(self, snapshot):
+        blank = snapshot.get("blank", False)
+        if self.blank != blank:
+            try:
+                host("output * power " + ("off" if blank else "on"))
+                self.blank = blank
+            except ERRORS as error:
+                warn(error)
+        locked = snapshot.get("locked", False)
+        if self.locked and not locked:
+            self.settings.apply()
+        self.locked = locked
+
+    def sleep(self, preparing):
+        if not preparing:
+            self.inhibit()
+            self.update({"locked": self.locked})
+            self.settings.inputs = None
+            self.settings.applied = None
+            if not self.locked:
+                self.settings.apply()
+            return
+        try:
+            if not json.loads(ctl("query")).get("locked"):
+                ctl("lock-session")
+                until = time.monotonic() + 3
+                while not json.loads(ctl("query")).get("locked"):
+                    if time.monotonic() > until:
+                        raise ValueError("No lock confirmation before the sleep deadline")
+                    time.sleep(0.05)
+        except ERRORS as error:
+            warn(error)
+            # Keep the delay inhibitor until logind's own deadline on failure.
+            return
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+def watch(displays, power):
+    launcher = Gio.Subprocess.new(["picklede", "--ctl", "watch"], Gio.SubprocessFlags.STDOUT_PIPE)
+    reader = Gio.DataInputStream.new(launcher.get_stdout_pipe())
+
+    def receive(stream, result):
+        try:
+            line, _ = stream.read_line_finish_utf8(result)
+            if not line:
+                loop.quit()
+                return
+            snapshot = json.loads(line)
+            power.update(snapshot)
+            if displays and "outputs" in snapshot:
+                displays.update(snapshot["outputs"])
+        except ERRORS as error:
+            warn(error)
+        reader.read_line_async(GLib.PRIORITY_DEFAULT, None, receive)
+
+    reader.read_line_async(GLib.PRIORITY_DEFAULT, None, receive)
+    loop = GLib.MainLoop()
+    loop.run()
+    launcher.force_exit()
+
+
+def main():
+    DBusGMainLoop(set_as_default=True)
+    settings = Settings()
+    settings.apply()
+    displays = login = None
+    if os.getenv("PICKLEDE_SESSION") == "1":
+        try:
+            restore_outputs()
+        except ERRORS as error:
+            warn(error)
+        try:
+            displays = Displays(dbus.SessionBus())
+        except (dbus.exceptions.NameExistsException, *ERRORS) as error:
+            warn(error)
+        try:
+            obj = dbus.SystemBus().get_object("org.freedesktop.login1", "/org/freedesktop/login1")
+            login = dbus.Interface(obj, "org.freedesktop.login1.Manager")
+        except ERRORS as error:
+            warn(error)
+        try:
+            sp.run(["dbus-update-activation-environment", "--systemd", "WAYLAND_DISPLAY",
+                    "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"], check=True, timeout=4)
+        except ERRORS as error:
+            warn(error)
+    watch(displays, Power(settings, login))
+
+
+if __name__ == "__main__":
+    main()

@@ -191,7 +191,7 @@ fn panel_rect(data: LayerSurfaceCachedState) -> Rect {
 
 impl ServerState {
     pub fn isolate(&mut self) {
-        self.access.stop();
+        self.revoke_sharing();
         self.shell.locked = true;
         self.shell.views.clear();
         self.keyboard.clone().unset_grab(self);
@@ -221,9 +221,14 @@ impl ServerState {
 
     pub fn idle(&mut self) {
         let elapsed = self.shell.last_input.elapsed().as_secs();
+        let (lock, blank) = self
+            .preferences
+            .as_ref()
+            .map(|p| (p.idle_lock, p.idle_blank))
+            .unwrap_or((self.config.idle_lock, self.config.idle_blank));
         if !self.shell.locked
-            && self.config.idle_lock > 0
-            && elapsed >= self.config.idle_lock
+            && lock > 0
+            && elapsed >= lock
             && self.shell.locker.is_none()
             && self
                 .shell
@@ -235,11 +240,7 @@ impl ServerState {
                 eprintln!("idle lock: {e}")
             }
         }
-        if self.shell.locked
-            && self.config.idle_blank > 0
-            && elapsed >= self.config.idle_blank
-            && !self.shell.blank
-        {
+        if self.shell.locked && blank > 0 && elapsed >= blank && !self.shell.blank {
             self.shell.blank = true;
             self.repaint = true;
         }

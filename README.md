@@ -1,6 +1,6 @@
 # PickleDE
 
-A Rust Wayland compositor foundation.
+A tiling Wayland desktop with a Rust compositor.
 See [DESIGN.md](DESIGN.md) for goals and [TASKS.md](TASKS.md) for progress.
 
 ## Headless tests
@@ -19,6 +19,11 @@ If a sandbox blocks socket binding, use a permitted local shell.
 ```bash
 bash scripts/headless
 ```
+
+Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python and Xwayland.
+With Waybar and Fuzzel installed, the suite checks pixels on a private virtual desktop.
+Install PipeWire tools, GStreamer tools, its PipeWire plugin and xdg-desktop-portal-wlr for the stream test.
+Optional client tests skip missing tools. The private D-Bus configuration disables service activation.
 
 Set `PICKLEDE_CPU` to choose a different CPU. The command clears desktop connection variables and uses a temporary build directory by default.
 Set `CARGO_TARGET_DIR` to an isolated absolute directory to reuse builds; that directory is retained after testing.
@@ -67,7 +72,7 @@ The optional `screencast` plugin can run the wlr portal backend in the session.
 Only that process can bind the screencopy protocol. The compositor initially denies frame requests.
 Use `picklede --ctl share start` to allow the backend to copy shared-memory frames.
 Run `picklede --ctl share stop` to revoke access. Locking or changing the desktop dimensions also revokes access.
-The portal, PipeWire and its permission chooser need separate session integration testing.
+The headless suite checks a private portal backend and PipeWire graph. Interactive chooser validation remains separate.
 
 ## Clipboard and input methods
 
@@ -189,7 +194,7 @@ The virtual seat provides keyboard and pointer capabilities.
 Pointer hit-testing follows mapped surface input regions within each tile.
 A pointer press sets keyboard focus; unmapping or destroying the focused window clears it.
 An implicit pointer grab keeps motion and release on the pressed window until release.
-Without the native-input feature and explicit FD options, only tests supply simulated raw input through internal methods.
+The standalone headless server receives no device events without explicit native input descriptors.
 There is no public input injection interface.
 
 ## Headless lifecycle
@@ -266,3 +271,52 @@ The parent supplies pointer coordinates, scrolling, button events and keyboard k
 The compositor scales its virtual desktop to the host window and holds at most two presentation buffers.
 Closing the parent window stops this instance. Nested mode excludes inherited device descriptors.
 Use a dedicated host for a login session. A nested window cannot secure or lock a general-purpose parent desktop.
+
+## Install a login session
+
+The session uses PickleDE for desktop composition and a dedicated Sway instance for hardware access.
+The default server remains headless. The login entry starts a separate fullscreen session.
+Use a disposable test login until hardware, session locking and service behavior have been validated.
+
+Build with a stable Rust toolchain supporting edition 2024, pkg-config, Pixman, libxkbcommon and XKB data.
+Install Sway, swaylock with ext-session-lock support, Xwayland, Alacritty, Fuzzel, Waybar, Slurp, Mako and notify-send.
+Install Python 3.11 or newer with PyGObject and dbus-python under `/usr/bin/python3`.
+Install GNOME Control Center, GNOME settings schemas, gsd-rfkill and a polkit prompt agent.
+The defaults use Ubuntu paths for polkit-gnome and xdg-desktop-portal-wlr.
+Provide NetworkManager, BlueZ, logind, PipeWire, pipewire-pulse, WirePlumber, xdg-desktop-portal and its GTK and wlr backends.
+
+Build and stage the package in an empty directory.
+
+```bash
+cargo build --release --locked
+DESTDIR="$PWD/target/session" scripts/install-session
+```
+
+The installer accepts `PICKLEDE_BIN` for a different binary path.
+Package the staged `usr` tree for the target system.
+Running `sudo scripts/install-session` without DESTDIR installs directly under `/usr`.
+Select PickleDE from a fresh display manager login. The entry refuses an existing display.
+No host installation is needed for headless tests.
+
+The login default is [session/config.toml](session/config.toml).
+Copy it to `~/.config/picklede/config.toml` before login for user overrides.
+Change the plugin paths for other distributions. The login session reloads its selected file.
+Copy [fuzzel.ini](session/fuzzel.ini) to the same user directory to customize the launcher.
+The [settings guide](docs/settings.md) lists supported GNOME controls and known gaps.
+
+| Session shortcut | Action |
+| --- | --- |
+| Super + D | Open Fuzzel |
+| Super + Shift + D | Choose workspace, output, region and placement lock before launching |
+| Super + C | Search and restore clipboard entries |
+| Super + comma | Open Settings |
+| Print or Shift + Print | Save a desktop or region screenshot under ~/Pictures/Screenshots |
+| Super + Shift + Escape | Lock, enable sharing, stop sharing or log out |
+| Super + Shift + P | Revoke sharing and disconnect active streams |
+| Audio keys | Adjust the default PipeWire sink |
+
+The bar provides workspace selection, a status notifier tray, network, Bluetooth and audio actions.
+Right-click the launcher for placement options. Right-click networking for Wi-Fi or audio for mute.
+Enabling sharing permits the configured backend to request frames until revoked.
+The panel indicates this permission. Approve the desired output in the portal chooser.
+The compositor restarts the backend on revocation to disconnect its PipeWire streams.

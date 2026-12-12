@@ -150,7 +150,7 @@ impl ServerState {
             (count as i32 * OUTPUT_SIZE.0, OUTPUT_SIZE.1)
         };
         if self.desktop.size() != size {
-            self.access.stop();
+            self.revoke_sharing();
             self.framebuffer = self
                 .renderer
                 .create_buffer(Fourcc::Argb8888, size.into())
@@ -158,6 +158,7 @@ impl ServerState {
         }
         self.desktop.count(count);
         self.desktop.vertical = vertical;
+        self.output_info();
         while self.globals.len() < count {
             self.globals.push(
                 self.handle

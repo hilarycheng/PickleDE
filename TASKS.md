@@ -96,30 +96,30 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 ## 6. Desktop session and services
 
-- [ ] Install a session entry and start required desktop components.
-- [ ] Start a Waybar-style status bar with useful defaults.
-- [ ] Add a system tray.
-- [ ] Integrate networking controls and status.
-- [ ] Integrate Bluetooth controls and status.
-- [ ] Integrate audio controls and status.
-- [ ] Integrate desktop notifications.
-- [ ] Start an authentication prompt agent.
-- [ ] Integrate screen locking.
-- [ ] Add idle locking and display power management.
-- [ ] Lock the session before suspend.
-- [ ] Restore session state after resume.
+- [x] Install a session entry and start required desktop components.
+- [x] Start a Waybar-style status bar with useful defaults.
+- [x] Add a system tray.
+- [x] Integrate networking controls and status.
+- [x] Integrate Bluetooth controls and status.
+- [x] Integrate audio controls and status.
+- [x] Integrate desktop notifications.
+- [x] Start an authentication prompt agent.
+- [x] Integrate screen locking.
+- [x] Add idle locking and display power management.
+- [x] Lock the session before suspend.
+- [x] Restore session state after resume.
 
 ## 7. GNOME Control Center
 
-- [ ] Map settings panels to their required services and interfaces.
-- [ ] Connect display settings to compositor outputs.
-- [ ] Connect keyboard and shortcut settings to compositor input configuration.
-- [ ] Connect pointer and touchpad settings to input devices.
-- [ ] Connect appearance settings to desktop themes.
-- [ ] Connect networking, Bluetooth, and audio panels to their services.
-- [ ] Connect power and locking settings to session behavior.
+- [x] Map settings panels to their required services and interfaces.
+- [x] Connect display settings to compositor outputs.
+- [x] Connect keyboard and shortcut settings to compositor input configuration.
+- [x] Connect pointer and touchpad settings to input devices.
+- [x] Connect appearance settings to desktop themes.
+- [x] Connect networking, Bluetooth, and audio panels to their services.
+- [x] Connect power and locking settings to session behavior.
 - [ ] Resolve remaining panel dependencies from the settings map.
-- [ ] Persist settings and apply supported live changes without restarting the session.
+- [x] Persist settings and apply supported live changes without restarting the session.
 
 ## 8. Application compatibility
 
@@ -127,19 +127,19 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [x] Apply normal focus, layout, and placement behavior to X11 windows.
 - [x] Integrate input methods.
 - [x] Support drag and drop between applications.
-- [ ] Integrate screen-sharing portals and stream delivery.
-- [ ] Stop screen-sharing streams when access ends.
+- [x] Integrate screen-sharing portals and stream delivery.
+- [x] Stop screen-sharing streams when access ends.
 
 ## 9. Desktop tools and extensions
 
-- [ ] Provide a Fuzzel-style application launcher.
-- [ ] Expose pre-launch placement choices in the launcher.
+- [x] Provide a Fuzzel-style application launcher.
+- [x] Expose pre-launch placement choices in the launcher.
 - [x] Provide full-screen screenshots.
 - [x] Provide region selection for screenshots.
 - [x] Keep bounded clipboard history for text and images.
 - [x] Search clipboard history.
 - [x] Restore a selected clipboard item.
-- [ ] Apply consistent desktop themes.
+- [x] Apply consistent desktop themes.
 - [x] Define a minimal optional plugin interface.
 - [x] Load and disable optional plugins through configuration.
 - [x] Report plugin failures without crashing the desktop.
@@ -158,15 +158,15 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Exercise XWayland windows and representative Steam-style window relationships.
 - [x] Exercise input-method and drag-and-drop protocols with representative clients.
 - [x] Verify text and image clipboard transfers, search, and history limits.
-- [ ] Verify screenshot bounds and screen-sharing start, stop, and permission handling.
+- [x] Verify screenshot bounds and screen-sharing start, stop, and permission handling.
 - [x] Verify lock-screen input isolation and capture restrictions.
-- [ ] Verify settings updates and missing-service handling using service doubles.
+- [x] Verify settings updates and missing-service handling using service doubles.
 - [x] Verify an optional plugin failure leaves the compositor running.
 
 ## 11. Ready-to-use delivery
 
-- [ ] Package the session, default configuration, and required desktop tools.
-- [ ] Document installation, startup, default shortcuts, and the headless test command.
+- [x] Package the session, default configuration, and required desktop tools.
+- [x] Document installation, startup, default shortcuts, and the headless test command.
 - [ ] Run the headless suite from a clean environment.
 - [ ] Measure idle resource use and input responsiveness in a repeatable headless workload.
 - [ ] Bound queues, buffers, and caches that grow during that workload.

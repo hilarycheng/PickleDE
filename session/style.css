@@ -1,0 +1,6 @@
+* { min-height: 0; font: 13px sans-serif; }
+window#waybar { background: #122330; color: #ffffff; }
+#custom-start, #custom-workspace, #clock, #tray, #network, #bluetooth,
+#pulseaudio, #custom-settings, #custom-power { padding: 0 10px; }
+#custom-start, #custom-power { background: #65cabe; color: #122330; font-weight: bold; }
+#custom-workspace, #clock { color: #65cabe; }

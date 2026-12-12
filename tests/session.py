@@ -1,0 +1,333 @@
+"""Headless session tests. The Rust harness supplies an empty home and a private bus."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import time
+import tomllib
+import types
+import unittest
+from unittest.mock import Mock, patch
+
+if os.environ.get("GSETTINGS_BACKEND") != "memory" or os.getenv("HOME") != os.environ["DESTDIR"]:
+    raise RuntimeError("Run through the isolated Rust harness")
+
+ROOT = Path(os.environ["DESTDIR"]) / "usr"
+SHARE = ROOT / "share/picklede"
+sp.run(["sh", "scripts/install-session"], check=True, timeout=8)
+
+
+def load(name):
+    path = ROOT / "bin" / name
+    module = types.ModuleType(name)
+    exec(compile(path.read_text(), str(path), "exec"), module.__dict__)
+    return module
+
+
+settings = load("picklede-settings")
+settings.DBusGMainLoop(set_as_default=True)
+tools = load("picklede-tools")
+
+
+class Session(unittest.TestCase):
+    @unittest.skipUnless(all(Path("/usr/bin", app).is_file() for app in ("fuzzel", "waybar")),
+                         "Waybar and Fuzzel unavailable")
+    def test_layer_clients(self):
+        config = json.loads((SHARE / "waybar.json").read_text())
+        # Avoid device modules, portal activation and external actions.
+        config["modules-left"] = ["custom/start"]
+        config["modules-center"] = []
+        config["modules-right"] = ["tray"]
+        path = Path.home() / "bar.json"
+        path.write_text(json.dumps(config))
+        env = dict(os.environ, WAYLAND_DISPLAY="picklede-0", GDK_BACKEND="wayland",
+                   GDK_DEBUG="no-portals", GIO_USE_VFS="local", GSK_RENDERER="cairo",
+                   LIBGL_ALWAYS_SOFTWARE="1", GTK_A11Y="none", NO_AT_BRIDGE="1",
+                   XDG_CACHE_HOME=str(Path.home() / "cache"))
+        binary = str(ROOT / "bin/picklede")
+        def stop(child):
+            child.terminate()
+            try:
+                child.wait(timeout=2)
+            except sp.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=2)
+        server = sp.Popen([binary, "--serve"], stdout=sp.DEVNULL)
+        self.addCleanup(stop, server)
+        def pixels(y):
+            return sp.check_output([binary, "--ctl", "screenshot", "0", str(y), "1280", "48"],
+                                   timeout=4, env=env)
+        for _ in range(100):
+            if (Path.home() / "picklede-0.ctl").exists():
+                break
+            time.sleep(0.025)
+        for y, args in [(0, ["/usr/bin/waybar", "-c", str(path), "-s", str(SHARE / "style.css")]),
+                        (330, ["/usr/bin/fuzzel", "--config=" + str(SHARE / "fuzzel.ini"), "--dmenu"])]:
+            initial = pixels(y)
+            proc = sp.Popen(args, env=env, stdin=sp.PIPE)
+            self.addCleanup(stop, proc)
+            proc.stdin.write(b"Headless test\n")
+            proc.stdin.close()
+            for _ in range(65):
+                self.assertIsNone(proc.poll(), args[0])
+                time.sleep(0.07)
+                if pixels(y) != initial:
+                    break
+            else:
+                self.fail("No visible layer from " + args[0])
+            stop(proc)
+
+    @unittest.skipUnless(all(Path(p).is_file() for p in ("/usr/bin/pipewire", "/usr/bin/pw-dump",
+                         "/usr/libexec/xdg-desktop-portal-wlr")), "PipeWire and portal backend unavailable")
+    def test_private_portal_stream(self):
+        dbus = settings.dbus
+        bus = dbus.SessionBus()
+        frontend = dbus.service.BusName("org.freedesktop.portal.Desktop", bus, do_not_queue=True)
+        service = "org.freedesktop.impl.portal.desktop.wlr"
+        self.assertFalse(bus.name_has_owner(service))
+        folder = Path.home() / "config/xdg-desktop-portal-wlr"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "config").write_text("[screencast]\nchooser_type=none\nmax_fps=5\noutput_name=HEADLESS-1\n")
+        path = Path.home() / "stream.toml"
+        path.write_text("[plugins]\nscreencast='/usr/libexec/xdg-desktop-portal-wlr'\n")
+        env = dict(os.environ, PIPEWIRE_RUNTIME_DIR=str(Path.home()), PIPEWIRE_REMOTE="picklede-test",
+                   XDG_CURRENT_DESKTOP="PickleDE", LIBGL_ALWAYS_SOFTWARE="1")
+        def spawn(*cmd):
+            proc = sp.Popen(cmd, env=env, stdout=sp.DEVNULL)
+            def stop():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+            self.addCleanup(stop)
+            return proc
+        def await_ready(condition):
+            for _ in range(100):
+                if condition():
+                    return
+                time.sleep(0.04)
+            self.fail("Private stream did not converge")
+        media = spawn("/usr/bin/pipewire", "-c", str(Path("tests/pipewire.conf").resolve()))
+        await_ready(lambda: (Path.home() / "picklede-test").is_socket())
+        binary = str(ROOT / "bin/picklede")
+        server = spawn(binary, "--serve", "--config", str(path))
+        await_ready(lambda: bus.name_has_owner(service))
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        def share(mode):
+            sp.run([binary, "--ctl", "share", mode], check=True, timeout=4, env=env)
+        share("start")
+        portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
+        cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
+        request = "/org/freedesktop/portal/desktop/request/picklede/"
+        session = "/org/freedesktop/portal/desktop/session/picklede/test"
+        def call(name, *args, options=None):
+            reply, result = getattr(cast, name)(dbus.ObjectPath(request+name), dbus.ObjectPath(session),
+                "org.picklede.Test", *args, dbus.Dictionary(options or {}, signature="sv"), timeout=4)
+            self.assertEqual(reply, 0, name)
+            return result
+        call("CreateSession")
+        call("SelectSources", options={"types":dbus.UInt32(1), "cursor_mode":dbus.UInt32(1)})
+        node = call("Start", "")["streams"][0][0]
+        def nodes():
+            objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=3))
+            return {o["id"] for o in objects if o["type"] == "PipeWire:Interface:Node"}
+        self.assertIn(node, nodes())
+        # Load only PipeWire and basic stream elements. No device providers or session manager.
+        plugins = list(Path("/usr/lib").glob("*/gstreamer-1.0/libgstpipewire.so"))
+        if plugins and Path("/usr/bin/gst-launch-1.0").is_file():
+            directory = Path.home() / "gst"
+            directory.mkdir()
+            for lib in ("libgstpipewire.so", "libgstcoreelements.so"):
+                (directory / lib).symlink_to(plugins[0].parent / lib)
+            env.update(GST_PLUGIN_SYSTEM_PATH_1_0=str(directory), GST_REGISTRY_1_0=str(directory / "registry"))
+            raw = Path.home() / "frame"
+            consumer = spawn("gst-launch-1.0", "-q", "pipewiresrc", f"path={node}", "num-buffers=1",
+                             "!", "filesink", f"location={raw}")
+            def ports():
+                objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=3))
+                return {o["info"]["direction"]:o["id"] for o in objects
+                        if o["type"] == "PipeWire:Interface:Port"}
+            await_ready(lambda: len(ports()) == 2)
+            ids = ports()
+            sp.run(["pw-link", str(ids["output"]), str(ids["input"])], env=env, check=True, timeout=3)
+            self.assertEqual(consumer.wait(timeout=5), 0)
+            self.assertEqual(raw.stat().st_size, 1280*720*4)
+            self.assertEqual(raw.read_bytes()[:3], b"\0\0\0")
+        share("stop")
+        await_ready(lambda: node not in nodes())
+        self.assertIsNone(media.poll())
+        self.assertIsNone(server.poll())
+
+    def test_packaged_plugins_receive_only_the_private_display(self):
+        plugins = tomllib.loads((SHARE / "config.toml").read_text())["plugins"]
+        fixture = ROOT / "mock-services"
+        fixture.mkdir()
+        config = ["[plugins]"]
+        for name, command in plugins.items():
+            program, _, options = command.partition(" ")
+            script = fixture / Path(program).name
+            script.write_text('#!/bin/sh\necho "$WAYLAND_DISPLAY $*" > "$0.started"\n')
+            script.chmod(0o700)
+            config.append(f'{name}="{script} {options}"')
+        path = Path.home() / "services.toml"
+        path.write_text("\n".join(config))
+        server = sp.Popen([ROOT / "bin/picklede", "--serve", "--config", path])
+        try:
+            for _ in range(100):
+                if len(list(fixture.glob("*.started"))) == len(plugins):
+                    break
+                time.sleep(0.025)
+            logs = {p.name:p.read_text() for p in fixture.glob("*.started")}
+            self.assertEqual(len(logs), len(plugins))
+            self.assertIn("--border-color #65cabe", logs["mako.started"])
+            self.assertIn("polkit-gnome-authentication-agent-1.started", logs)
+            self.assertTrue(all(line.startswith("picklede-0 ") for line in logs.values()))
+            self.assertIsNone(server.poll())
+        finally:
+            server.terminate()
+            server.wait(timeout=4)
+
+    def test_session_commands(self):
+        data = (ROOT / "share/wayland-sessions/PickleDE.desktop").read_text()
+        self.assertIn("Exec=/usr/bin/picklede-session\n", data)
+        self.assertIn("picklede-session --desktop", (SHARE / "host.conf").read_text())
+        self.assertTrue(os.access(ROOT / "bin/picklede", os.X_OK))
+        self.assertTrue((ROOT / "share/xdg-desktop-portal/picklede-portals.conf").is_file())
+        panel = json.loads((SHARE / "waybar.json").read_text())
+        for module, name in [("network", "network"), ("bluetooth", "bluetooth"), ("pulseaudio", "sound")]:
+            self.assertIn(module, panel["modules-right"])
+            self.assertEqual(panel[module]["on-click"], "picklede-tools settings " + name)
+            with patch.object(sp, "run") as run:
+                tools.main("settings", name)
+                self.assertEqual(run.call_args.args[0], ["gnome-control-center", name])
+                self.assertEqual(run.call_args.kwargs["env"]["GDK_BACKEND"], "wayland")
+        self.assertIn("tray", panel["modules-right"])
+        self.assertIn("picklede-tools status", panel["custom/workspace"]["exec"])
+        for name in ["fuzzel.ini", "style.css", "config.toml"]:
+            self.assertIn("65cabe", (SHARE / name).read_text())
+        # The session entry can only see these three stand-ins.
+        fake = ROOT / "fake"
+        fake.mkdir()
+        for cmd in ["sway", "picklede", "swaymsg"]:
+            path = fake / cmd
+            path.write_text('#!/bin/sh\necho "$0 $*" >> "$HOME/log"\n')
+            path.chmod(0o700)
+        env = dict(os.environ, PATH=str(fake))
+        entry = str(ROOT / "bin/picklede-session")
+        sp.run([entry], env=env, timeout=3, check=True)
+        sp.run([entry, "--desktop"], env=dict(env, SWAYSOCK="mock"), timeout=3, check=True)
+        log = (Path.home() / "log").read_text()
+        self.assertIn("sway --config /usr/share/picklede/host.conf", log)
+        self.assertIn("picklede --serve --nested --config /usr/share/picklede/config.toml", log)
+        self.assertIn("swaymsg exit", log)
+
+    def test_launcher_and_clipboard(self):
+        with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}]}'), \
+             patch.object(sp, "run") as run:
+            run.side_effect = [Mock(returncode=0, stdout=x) for x in
+                               ["3", "Output 1", "Right half", "Keep together", ""]]
+            tools.main("place")
+            self.assertEqual(run.call_args.args[0][-1],
+                             "--launch-prefix=picklede --ctl launch workspace=3 output=1 region=right lock --")
+        with patch.object(tools, "ctl", return_value='[{"id":7,"preview":"word\\nother"}]') as ctl, \
+             patch.object(sp, "run", return_value=Mock(returncode=0, stdout="7  word other\n")):
+            tools.main("clipboard")
+            ctl.assert_called_with("clipboard", "restore", "7")
+        with patch.object(tools, "ctl") as ctl, \
+             patch.object(sp, "run", return_value=Mock(returncode=1)):
+            tools.main("region")
+            ctl.assert_not_called()
+
+    def test_gsettings_changes_and_missing_helpers(self):
+        with patch.object(tools,"theme",return_value=SHARE / "panels.json"), patch("builtins.print") as output:
+            tools.main("doctor","network")
+            self.assertIn("org.freedesktop.NetworkManager", json.loads(output.call_args.args[0])["missing"])
+        prefs = settings.Settings()
+        with patch.object(settings, "ctl") as ctl, patch.object(settings, "host") as host:
+            prefs.apply()
+            prefs.items["keyboard"]["repeat"] = False
+            prefs.items["session"]["idle-delay"] = 200
+            prefs.items["screensaver"]["lock-enabled"] = True
+            prefs.items["screensaver"]["lock-delay"] = 5
+            prefs.items["mouse"]["speed"] = 0.75
+            prefs.items["touchpad"]["tap-to-click"] = True
+            prefs.items["interface"]["color-scheme"] = "prefer-dark"
+            self.assertTrue(prefs.pending)
+            prefs.apply()
+            message = json.loads(ctl.call_args.args[1])
+            self.assertEqual(message["rate"], 0)
+            self.assertEqual(message["idle_lock"], 205)
+            self.assertFalse(message["light"])
+            self.assertIn("input type:pointer pointer_accel 0.750", host.call_args.args[0])
+            self.assertIn("input type:touchpad tap enabled", host.call_args.args[0])
+            previous = prefs.applied
+            ctl.side_effect = FileNotFoundError("missing compositor")
+            host.side_effect = FileNotFoundError("missing seat")
+            prefs.items["keyboard"]["repeat"] = True
+            prefs.items["mouse"]["speed"] = 0.15
+            prefs.apply()
+            self.assertEqual(prefs.applied, previous)
+        with patch.object(settings.Gio.SettingsSchemaSource, "get_default", return_value=None):
+            self.assertEqual(settings.Settings().items, {})
+        values = settings.preferences({"input-sources":{"sources":[("xkb","us+intl")]}},
+                                      [{"command":"alacritty","binding":"<Control><Alt>t"}])
+        self.assertEqual(values["shortcuts"], {"Ctrl+Alt+t":"alacritty"})
+        self.assertEqual(values["variant"], "intl")
+
+    def test_power_order_and_resume(self):
+        events = []
+        login = Mock()
+        fd = os.open(os.devnull, os.O_RDONLY)
+        login.Inhibit.return_value.take.return_value = fd
+        bridge = Mock()
+        power = settings.Power(bridge, login)
+        def request(*args):
+            events.append(args)
+            return '{"locked":true}' if len(events) >= 3 else '{}'
+        with patch.object(settings, "ctl", side_effect=request), patch.object(settings, "host") as host:
+            power.sleep(True)
+            self.assertEqual(events, [("query",), ("lock-session",), ("query",)])
+            self.assertIsNone(power.fd)
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+            power.update({"locked":True,"blank":True})
+            host.assert_called_with("output * power off")
+            login.Inhibit.side_effect = FileNotFoundError("logind unavailable")
+            power.sleep(False)
+            host.assert_called_with("output * power on")
+            power.update({})
+            bridge.apply.assert_called_once()
+            self.assertEqual(login.Inhibit.call_count, 2)
+
+    def test_virtual_display_api(self):
+        bus = settings.dbus.SessionBus()
+        displays = settings.Displays(bus)
+        heads = [{"x":0,"y":0},{"x":1280,"y":0}]
+        def query(*args):
+            if args[0] == "outputs":
+                heads[1] = {"x":0,"y":720}
+            return json.dumps({"outputs":heads})
+        with patch.object(settings, "ctl", side_effect=query) as ctl:
+            serial, monitors, logical, _ = displays.GetCurrentState()
+            self.assertEqual(len(monitors), 2)
+            self.assertEqual(logical[1][0], 1280)
+            message = settings.dbus.lowlevel.MethodCallMessage(None, "/test", None, "Test")
+            message.append(*displays.GetCurrentState(), signature=displays.GetCurrentState._dbus_out_signature)
+            config = [(0,i*720,1.0,0,i==0,[(f"HEADLESS-{i+1}","1280x720@60",{})]) for i in range(2)]
+            displays.ApplyMonitorsConfig(serial, 0, config, {})
+            self.assertFalse(settings.display_file().exists())
+            displays.ApplyMonitorsConfig(serial, 2, config, {})
+            ctl.assert_any_call("outputs", "2", "vertical")
+            settings.restore_outputs()
+            ctl.assert_called_with("outputs", "2", "vertical")
+            with self.assertRaises(settings.dbus.DBusException):
+                displays.ApplyMonitorsConfig(serial, 1, config, {})
+            with self.assertRaises(ValueError):
+                settings.arrangement(config[::-1][:1])
+        displays.remove_from_connection()
+
+
+if __name__ == "__main__":
+    unittest.main()

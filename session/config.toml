@@ -1,0 +1,31 @@
+# Defaults for a login session.
+xwayland = true
+idle_lock = 300
+idle_blank = 600
+
+[regions]
+left = [0, 0, 640, 720]
+right = [640, 0, 640, 720]
+
+[bindings]
+"Super+Return" = "exec alacritty"
+"Super+d" = "exec picklede-tools launch"
+"Super+Shift+d" = "exec picklede-tools place"
+"Super+c" = "exec picklede-tools clipboard"
+"Super+Shift+Escape" = "exec picklede-tools power"
+"Super+comma" = "exec picklede-tools settings"
+"Print" = "exec picklede-tools screen"
+"Shift+Print" = "exec picklede-tools region"
+"Super+Shift+p" = "share stop"
+"XF86AudioRaiseVolume" = "exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"
+"XF86AudioLowerVolume" = "exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+"XF86AudioMute" = "exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+
+[plugins]
+bar = "waybar -c /usr/share/picklede/waybar.json -s /usr/share/picklede/style.css"
+notifications = "mako --background-color '#122330' --text-color '#ffffff' --border-color '#65cabe'"
+authentication = "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1"
+settings = "picklede-settings"
+rfkill = "/usr/libexec/gsd-rfkill"
+screencast = "/usr/libexec/xdg-desktop-portal-wlr"
+# input-method = "fcitx5 -D"

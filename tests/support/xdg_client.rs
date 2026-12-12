@@ -13,6 +13,8 @@ use wayland_client::{
     },
 };
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+#[path = "desktop.rs"]
+mod desktop;
 #[path = "transfers.rs"]
 mod transfers;
 
@@ -36,6 +38,7 @@ pub enum InputEvent {
 
 #[derive(Default)]
 struct State {
+    desktop: desktop::Desktop,
     transfer: transfers::Transfer,
     done: bool,
     compositor: Option<wl_compositor::WlCompositor>,
@@ -249,6 +252,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
             version,
         } = event
         {
+            state
+                .desktop
+                .global(registry, name, &interface, version, queue);
             state
                 .transfer
                 .global(registry, name, &interface, version, queue);

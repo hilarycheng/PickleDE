@@ -248,6 +248,13 @@ impl Dispatch<Manager, ()> for ServerState {
             rect.size.w as u32 * 4,
         );
         if frame.version() >= 3 {
+            // xdpw 0.7.1 checks both format IDs even on SHM-only displays.
+            // Without a linux-dmabuf global the backend still allocates SHM.
+            frame.linux_dmabuf(
+                Fourcc::Xrgb8888 as u32,
+                rect.size.w as u32,
+                rect.size.h as u32,
+            );
             frame.buffer_done()
         }
     }

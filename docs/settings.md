@@ -1,0 +1,38 @@
+# GNOME Control Center integration
+
+Open Settings with Super + comma. Run `picklede-tools settings sound` to open an individual panel.
+Only the control center process receives the GNOME desktop identifier.
+The session keeps the PickleDE identifier for portal selection.
+
+[The panel inventory](../session/panels.json) lists 26 panel entry points and their dependencies.
+Use `picklede-tools doctor` to list missing commands, settings schemas and D-Bus names without starting services.
+Use `picklede-tools doctor system users` to check one entry.
+An activatable bus name counts as available. This check cannot verify credentials, hardware or service health.
+
+| Panel | Implementation | Limits |
+| --- | --- | --- |
+| Displays | The settings helper owns org.gnome.Mutter.DisplayConfig on the dedicated session bus. | One to four fixed 1280×720 outputs in connector order. |
+| Keyboard | GSettings input sources, key repeat and custom media-key bindings feed the XKB seat. | The selected XKB source takes priority. Configure an IME plugin for other methods. |
+| Mouse and touchpad | The session sends speed, natural scrolling, handedness, tapping and event settings to Sway. | Requires the dedicated seat provider. |
+| Appearance | GTK apps read desktop preferences. Color scheme changes update compositor tab and stack colors. | The bar, launcher and notifications use the packaged palette. |
+| Networking and Wi-Fi | NetworkManager exposes connection state and settings. The GNOME rfkill helper supports radio controls. | Mobile data also requires ModemManager. |
+| Bluetooth | BlueZ supplies adapters, pairing and device status. | Radio controls depend on the rfkill helper. |
+| Sound | The panel and bar use PulseAudio compatibility. Media keys use wpctl. | Requires PipeWire, pipewire-pulse and WirePlumber. |
+| Power and locking | Session idle delay and screensaver lock delay control swaylock. The seat powers down 30 seconds later. | Requires lock confirmation. Zero idle delay disables automatic locking. |
+| Suspend | A logind delay inhibitor lets the helper request a lock and poll for confirmation. | logind controls the final deadline. A missing or failing locker cannot guarantee protection. |
+| Resume | The bridge reacquires its inhibitor and restores output power and preferences. | Workspaces remain in the existing compositor process. Restart recovery is unavailable. |
+
+GSettings persists preferences in the user session. Supported changes apply after a short debounce.
+Custom shortcuts override TOML bindings and launch an argument vector without shell expansion.
+The bridge retries deferred preferences after unlocking.
+Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
+Permanent changes use `$XDG_CONFIG_HOME/picklede/outputs.json` or the matching path under `~/.config`.
+Create additional virtual outputs with `picklede --ctl outputs 2 horizontal` before arranging them.
+
+System panels depend on AccountsService, polkit, hostnamed, localed and timedated.
+Other panels use installed services such as CUPS, colord, GOA, AT-SPI and desktop portals.
+The inventory records their individual interfaces and restrictions.
+GNOME Shell extensions, desktop search providers, workspace settings, tablet mapping and color transforms remain incomplete.
+Mako handles notifications independently of GNOME per-application filters.
+The test suite checks service doubles, private D-Bus serialization and in-memory settings changes.
+It does not run an interactive GNOME session or make changes to real devices.

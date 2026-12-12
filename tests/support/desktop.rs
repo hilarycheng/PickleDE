@@ -1,0 +1,149 @@
+use super::*;
+use wayland_client::protocol::wl_output;
+use wayland_protocols::ext::session_lock::v1::client::{
+    ext_session_lock_manager_v1 as lm, ext_session_lock_surface_v1 as ls,
+    ext_session_lock_v1 as lock,
+};
+use wayland_protocols_wlr::screencopy::v1::client::{
+    zwlr_screencopy_frame_v1 as frame, zwlr_screencopy_manager_v1 as cm,
+};
+
+#[derive(Default)]
+pub(super) struct Desktop {
+    output: Option<wl_output::WlOutput>,
+    capture: Option<cm::ZwlrScreencopyManagerV1>,
+    manager: Option<lm::ExtSessionLockManagerV1>,
+    pub locked: bool,
+    pub size: Option<(u32, u32)>,
+    pub status: Option<bool>,
+    pub frame_size: Option<(u32, u32)>,
+}
+
+impl Desktop {
+    pub(super) fn global(
+        &mut self,
+        r: &wl_registry::WlRegistry,
+        n: u32,
+        name: &str,
+        v: u32,
+        q: &QueueHandle<State>,
+    ) {
+        match name {
+            "wl_output" if self.output.is_none() => self.output = Some(r.bind(n, v.min(4), q, ())),
+            "zwlr_screencopy_manager_v1" => self.capture = Some(r.bind(n, v.min(3), q, ())),
+            "ext_session_lock_manager_v1" => self.manager = Some(r.bind(n, 1, q, ())),
+            _ => (),
+        }
+    }
+}
+impl XdgClient {
+    pub fn privileges(&self) -> (bool, bool) {
+        (
+            self.state.desktop.manager.is_some(),
+            self.state.desktop.capture.is_some(),
+        )
+    }
+    pub fn lock_desktop(
+        &self,
+        surface: &wl_surface::WlSurface,
+    ) -> (lock::ExtSessionLockV1, ls::ExtSessionLockSurfaceV1) {
+        let d = &self.state.desktop;
+        let q = self.queue.handle();
+        let lock = d.manager.as_ref().unwrap().lock(&q, ());
+        let role = lock.get_lock_surface(surface, d.output.as_ref().unwrap(), &q, ());
+        (lock, role)
+    }
+    pub fn lock_status(&self) -> (bool, Option<(u32, u32)>) {
+        let d = &self.state.desktop;
+        (d.locked, d.size)
+    }
+    pub fn frame(&mut self) -> frame::ZwlrScreencopyFrameV1 {
+        let d = &mut self.state.desktop;
+        d.status = None;
+        d.frame_size = None;
+        d.capture.as_ref().unwrap().capture_output_region(
+            0,
+            d.output.as_ref().unwrap(),
+            1277,
+            719,
+            6,
+            3,
+            &self.queue.handle(),
+            (),
+        )
+    }
+    pub fn frame_status(&self) -> (Option<bool>, Option<(u32, u32)>) {
+        let d = &self.state.desktop;
+        (d.status, d.frame_size)
+    }
+    pub fn copy_frame(&self, f: &frame::ZwlrScreencopyFrameV1) -> std::fs::File {
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(12).unwrap();
+        let q = &self.queue.handle();
+        let pool = self
+            .state
+            .shm
+            .as_ref()
+            .unwrap()
+            .create_pool(file.as_fd(), 12, q, ());
+        let buf = pool.create_buffer(0, 3, 1, 12, wl_shm::Format::Xrgb8888, q, ());
+        pool.destroy();
+        f.copy_with_damage(&buf);
+        file
+    }
+}
+delegate_noop!(State: ignore wl_output::WlOutput);
+delegate_noop!(State: ignore cm::ZwlrScreencopyManagerV1);
+delegate_noop!(State: ignore lm::ExtSessionLockManagerV1);
+
+impl Dispatch<lock::ExtSessionLockV1, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &lock::ExtSessionLockV1,
+        e: lock::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        s.desktop.locked = matches!(e, lock::Event::Locked);
+    }
+}
+impl Dispatch<ls::ExtSessionLockSurfaceV1, ()> for State {
+    fn event(
+        s: &mut Self,
+        surface: &ls::ExtSessionLockSurfaceV1,
+        e: ls::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ls::Event::Configure {
+            serial,
+            width,
+            height,
+        } = e
+        {
+            s.desktop.size = Some((width, height));
+            surface.ack_configure(serial);
+        }
+    }
+}
+impl Dispatch<frame::ZwlrScreencopyFrameV1, ()> for State {
+    fn event(
+        s: &mut Self,
+        _: &frame::ZwlrScreencopyFrameV1,
+        e: frame::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match e {
+            frame::Event::Buffer { width, height, .. } => {
+                s.desktop.frame_size = Some((width, height))
+            }
+            frame::Event::Ready { .. } => s.desktop.status = Some(true),
+            frame::Event::Failed => s.desktop.status = Some(false),
+            _ => (),
+        }
+    }
+}

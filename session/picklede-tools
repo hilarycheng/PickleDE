@@ -1,0 +1,146 @@
+#!/usr/bin/python3
+"""Session actions for shortcuts and status bar clicks."""
+import json
+import os
+import shutil
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+
+def theme(name):
+    root = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config"))
+    path = root / "picklede" / name
+    return path if path.is_file() else Path("/usr/share/picklede") / name
+
+
+def ctl(*args):
+    return sp.check_output(["picklede", "--ctl", *args], timeout=8)
+
+
+def menu(title, choices):
+    result = sp.run(["fuzzel", "--config=" + str(theme("fuzzel.ini")),
+                     "--dmenu", "--prompt=" + title + " > "],
+                    input="\n".join(choices) + "\n", stdout=sp.PIPE, text=True)
+    key = result.stdout.rstrip("\n")
+    if result.returncode != 0 or key not in choices:
+        raise SystemExit(0)
+    return choices[key]
+
+
+def launch(place):
+    prefix = "picklede --ctl exec"
+    if place:
+        state = json.loads(ctl("query"))
+        workspace = menu("Workspace", {str(i): i for i in range(1, 11)})
+        outputs = {"Keep assignment": ""}
+        outputs.update({f"Output {o['id']}": f"output={o['id']}" for o in state["outputs"]})
+        output = menu("Output", outputs)
+        region = menu("Placement", {"Workspace": "", "Left half": "region=left",
+                                    "Right half": "region=right", "Floating": "floating",
+                                    "Fullscreen": "fullscreen"})
+        lock = menu("Group", {"Keep together": "lock", "Allow moves": ""})
+        opts = " ".join(filter(None, [f"workspace={workspace}", output, region, lock]))
+        prefix = "picklede --ctl launch " + opts + " --"
+    sp.run(["fuzzel", "--config=" + str(theme("fuzzel.ini")), "--launch-prefix=" + prefix], check=False)
+
+
+def screenshot(select):
+    bounds = []
+    if select:
+        result = sp.run(["slurp", "-f", "%x %y %w %h"], text=True, stdout=sp.PIPE)
+        if result.returncode:
+            return
+        bounds = result.stdout.split()
+        if len(bounds) != 4 or not all(n.isdecimal() for n in bounds):
+            raise ValueError("Invalid region")
+    data = ctl("screenshot", *bounds)
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("Missing PNG")
+    folder = Path.home() / "Pictures" / "Screenshots"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(prefix=time.strftime("PickleDE-%Y%m%d-%H%M%S-"),
+                                     suffix=".png", dir=folder, delete=False) as file:
+        file.write(data)
+    sp.run(["notify-send", "Screenshot saved", file.name], timeout=4)
+
+
+def status():
+    with sp.Popen(["picklede", "--ctl", "watch"], stdout=sp.PIPE, text=True) as proc:
+        try:
+            for line in proc.stdout:
+                state = json.loads(line)
+                label = "Locked" if state.get("locked") else "  ".join(
+                    f"[{w['id']}]" if w["id"] == state["active"] else str(w["id"])
+                    for w in state["workspaces"] if w["visible"] or w["focus"] is not None)
+                if state.get("sharing"):
+                    label += "  • Sharing enabled"
+                print(json.dumps({"text": label}), flush=True)
+        finally:
+            proc.terminate()
+
+
+def doctor(panel):
+    import dbus
+    from gi.repository import Gio
+    inventory = {}
+    for kind, connect in [("session", dbus.SessionBus), ("system", dbus.SystemBus)]:
+        try:
+            bus = connect()
+            inventory[kind] = set(bus.list_names()) | set(bus.list_activatable_names())
+        except dbus.DBusException:
+            inventory[kind] = set()
+    schemas = Gio.SettingsSchemaSource.get_default()
+    panels = json.loads(theme("panels.json").read_text())
+    if panel and panel not in panels:
+        raise ValueError("Unknown settings panel")
+    for name, deps in panels.items():
+        if panel and panel != name:
+            continue
+        missing = [n for kind, names in inventory.items()
+                   for n in deps.get(kind, []) if n not in names]
+        missing += [n for n in deps.get("commands", []) if not shutil.which(n)]
+        missing += ["org.gnome." + n for n in deps.get("schemas", [])
+                    if not schemas or not schemas.lookup("org.gnome." + n, True)]
+        print(json.dumps({"panel": name, "missing": missing, "scope": deps.get("scope", "")}))
+
+
+def main(action, *args):
+    if action == "status":
+        status()
+    elif action == "workspace":
+        ctl("workspace", menu("Workspace", {str(i): str(i) for i in range(1, 11)}))
+    elif action in ("launch", "place"):
+        launch(action == "place")
+    elif action == "clipboard":
+        choices = {f"{e['id']}  {' '.join(e['preview'].split())}": str(e["id"])
+                   for e in json.loads(ctl("clipboard"))}
+        if choices:
+            ctl("clipboard", "restore", menu("Clipboard", choices))
+    elif action in ("screen", "region"):
+        screenshot(action == "region")
+    elif action == "doctor":
+        doctor(" ".join(args))
+    elif action == "settings":
+        env = dict(os.environ, XDG_CURRENT_DESKTOP="GNOME", GDK_BACKEND="wayland")
+        sp.run(["gnome-control-center", *args], env=env, check=True)
+    elif action == "power":
+        choice = menu("Session", {"Lock": "lock-session", "Allow sharing": "share start",
+                                  "Stop sharing": "share stop", "Log out": "exit"})
+        if choice == "exit":
+            if os.environ.get("PICKLEDE_SESSION") == "1":
+                sp.run(["swaymsg", "exit"], check=True, timeout=5)
+        else:
+            ctl(*choice.split())
+    else:
+        raise ValueError("Unknown action")
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:])
+    except (OSError, ValueError, KeyError, sp.SubprocessError) as error:
+        print(f"picklede-tools: {error}", file=sys.stderr)
+        sys.exit(1)

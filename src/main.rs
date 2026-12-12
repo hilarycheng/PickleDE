@@ -14,7 +14,9 @@ mod layout;
 mod native;
 #[cfg(all(feature = "native-input", target_os = "linux"))]
 mod native_input;
+mod output_info;
 mod placement;
+mod settings;
 mod shell;
 mod space;
 mod tree;
@@ -86,6 +88,7 @@ struct ServerState {
     next_id: tree::Id,
     desktop: desktop::Desktop,
     config: config::Config,
+    preferences: Option<settings::Preferences>,
     placement: placement::Placement,
     config_path: Option<std::path::PathBuf>,
     socket_name: Option<String>,
@@ -98,6 +101,7 @@ struct ServerState {
     host: Option<host::Host>,
     globals: Vec<smithay::reexports::wayland_server::backend::GlobalId>,
     bound_outputs: Vec<(usize, wl_output::WlOutput)>,
+    logical_outputs: Vec<output_info::LogicalOutput>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
     intercepted: Vec<smithay::input::keyboard::Keycode>,
     shm: ShmState,
@@ -127,6 +131,7 @@ impl ServerState {
             25,
         )?;
         let pointer = seat.add_pointer();
+        output_info::publish(display);
         let mut state = Self {
             compositor: CompositorState::new::<Self>(display),
             shell: shell::Shell::new(display),
@@ -143,6 +148,7 @@ impl ServerState {
             next_id: 1,
             desktop: desktop::Desktop::default(),
             config: config::Config::default(),
+            preferences: None,
             placement: placement::Placement::default(),
             config_path: None,
             socket_name: None,
@@ -155,6 +161,7 @@ impl ServerState {
             host: None,
             globals: Vec::new(),
             bound_outputs: Vec::new(),
+            logical_outputs: Vec::new(),
             headers: Vec::new(),
             intercepted: Vec::new(),
             shm: ShmState::new::<Self>(display, []),
@@ -210,7 +217,12 @@ impl ServerState {
             if self.shell.locked {
                 break;
             }
-            let color = if *active {
+            let light = self.preferences.as_ref().is_some_and(|p| p.light);
+            let color = if light && *active {
+                [0.06, 0.36, 0.42, 1.0]
+            } else if light {
+                [0.83, 0.88, 0.90, 1.0]
+            } else if *active {
                 [0.12, 0.48, 0.59, 1.0]
             } else {
                 [0.14, 0.17, 0.20, 1.0]

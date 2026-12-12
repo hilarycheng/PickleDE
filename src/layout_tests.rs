@@ -611,3 +611,82 @@ fn clipboard_drag_and_input_method_use_wayland_clients() {
     rx.read_to_string(&mut received).unwrap();
     assert_eq!(received, "drag");
 }
+
+#[test]
+fn desktop_protocols_enforce_lock_and_per_frame_permission() {
+    use std::{os::unix::fs::FileExt, sync::atomic::Ordering};
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(1, false).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff123456, 0);
+    assert_eq!(window.client.privileges(), (false, false));
+    let mut connect = |locker: bool| {
+        let (server, client) = UnixStream::pair().unwrap();
+        let data = Arc::new(ClientState::default());
+        data.locker.store(locker, Ordering::Release);
+        data.portal.store(!locker, Ordering::Release);
+        display.handle().insert_client(server, data).unwrap();
+        let mut client = XdgClient::new(Connection::from_socket(client).unwrap());
+        client.discover_globals();
+        for _ in 0..2 {
+            roundtrip(&mut client, &mut display, &mut state)
+        }
+        client
+    };
+    let mut portal = connect(false);
+    let mut locker = connect(true);
+    assert_eq!(portal.privileges(), (false, true));
+    assert_eq!(locker.privileges(), (true, false));
+    let denied = portal.frame();
+    roundtrip(&mut portal, &mut display, &mut state);
+    assert_eq!(portal.frame_status(), (Some(false), None));
+    denied.destroy();
+    state.command("share start").unwrap();
+    for _ in 0..3 {
+        let frame = portal.frame();
+        roundtrip(&mut portal, &mut display, &mut state);
+        assert_eq!(portal.frame_status(), (None, Some((3, 1))));
+        let file = portal.copy_frame(&frame);
+        roundtrip(&mut portal, &mut display, &mut state);
+        assert_eq!(portal.frame_status().0, Some(true));
+        let mut data = [0; 12];
+        file.read_exact_at(&mut data, 0).unwrap();
+        assert_eq!(data.to_vec(), 0xff123456u32.to_ne_bytes().repeat(3));
+        frame.destroy();
+    }
+    let stale = portal.frame();
+    roundtrip(&mut portal, &mut display, &mut state);
+    state.command("share stop").unwrap();
+    state.command("share start").unwrap();
+    let file = portal.copy_frame(&stale);
+    roundtrip(&mut portal, &mut display, &mut state);
+    assert_eq!(portal.frame_status().0, Some(false));
+    let mut data = [1; 12];
+    file.read_exact_at(&mut data, 0).unwrap();
+    assert_eq!(data, [0; 12]);
+    stale.destroy();
+    let surface = locker.create_surface();
+    let (lock, role) = locker.lock_desktop(&surface);
+    for _ in 0..2 {
+        roundtrip(&mut locker, &mut display, &mut state)
+    }
+    assert!(state.shell.locked);
+    assert_eq!(locker.lock_status(), (true, Some((1280, 720))));
+    assert_columns(&mut state, &[(1280, 0xff000000)]);
+    let pixels = locker.create_solid_buffer(OUTPUT_SIZE, 0xff122330);
+    surface.attach(Some(&pixels), 0, 0);
+    surface.commit();
+    roundtrip(&mut locker, &mut display, &mut state);
+    assert_columns(&mut state, &[(1280, 0xff122330)]);
+    let blocked = portal.frame();
+    roundtrip(&mut portal, &mut display, &mut state);
+    assert_eq!(portal.frame_status().0, Some(false));
+    blocked.destroy();
+    lock.unlock_and_destroy();
+    role.destroy();
+    surface.destroy();
+    roundtrip(&mut locker, &mut display, &mut state);
+    assert!(!state.shell.locked);
+    assert_columns(&mut state, &[(1280, 0xff123456)]);
+}

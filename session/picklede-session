@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+export XDG_CURRENT_DESKTOP=PickleDE XDG_SESSION_DESKTOP=PickleDE XDG_SESSION_TYPE=wayland
+if [ "${1:-}" = --desktop ]; then
+    : "${SWAYSOCK:?Start from the PickleDE session entry}"
+    export PICKLEDE_SESSION=1
+    config="${XDG_CONFIG_HOME:-$HOME/.config}/picklede/config.toml"
+    if [ ! -f "$config" ]; then config=/usr/share/picklede/config.toml; fi
+    trap 'swaymsg exit >/dev/null || true' EXIT
+    picklede --serve --nested --config "$config"
+    exit
+fi
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${SWAYSOCK:-}" ]; then
+    echo "Use the PickleDE login entry from a new session." >&2
+    exit 1
+fi
+set -- sway --config /usr/share/picklede/host.conf
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    exec dbus-run-session -- "$@"
+fi
+exec "$@"

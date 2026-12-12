@@ -1068,6 +1068,54 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertIn("Recommends: accountsservice", fields)
         self.assertIn("Suggests: gnome-shell", fields)
 
+    def test_cli_rejects_interrupted_control_replies(self):
+        import zlib
+        def chunk(tag, payload):
+            return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", zlib.crc32(tag + payload))
+        header = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+        png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+               + chunk(b"IDAT", zlib.compress(bytes(4))) + chunk(b"IEND", b""))
+        runtime = Path.home() / "interrupted"
+        runtime.mkdir(mode=0o700)
+        notify = runtime / "notify-send"
+        notify.write_text('#!/bin/sh\n: > "$HOME/notified"\n')
+        notify.chmod(0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="stub",
+                   HOME=str(runtime), PATH=f"{runtime}:{ROOT / 'bin'}")
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(str(runtime / "stub.ctl"))
+            server.settimeout(3)
+            server.listen()
+            def reply(command, data, helper=False):
+                args = ["picklede-tools", "screen"] if helper else ["picklede", "--ctl", command]
+                proc = sp.Popen(args, env=env, stdout=sp.PIPE, stderr=sp.PIPE)
+                try:
+                    with server.accept()[0] as conn:
+                        conn.settimeout(3)
+                        with conn.makefile("rb") as request:
+                            self.assertEqual(request.readline(), command.encode() + b"\n")
+                        conn.sendall(data)
+                    stdout, stderr = proc.communicate(timeout=4)
+                    return sp.CompletedProcess(args, proc.returncode, stdout, stderr)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.communicate(timeout=2)
+            complete = reply("screenshot", b"png\n" + png)
+            complete.check_returncode()
+            self.assertEqual(complete.stdout, png)
+            for command, data in [("screenshot", b"png\n" + png[:-12]),
+                                  ("screenshot", b"png\n" + png[:-1]),
+                                  ("query", b'{"active":'), ("watch", b'{"locked":')]:
+                with self.subTest(command=command, length=len(data)):
+                    result = reply(command, data)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, b"")
+            result = reply("screenshot", b"png\n" + png[:-12], helper=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((runtime / "Pictures").exists())
+            self.assertFalse((runtime / "notified").exists())
+
     def test_screenshot_tools_on_two_private_outputs(self):
         fixture = Path.home() / "capture-tools"
         fixture.mkdir()

@@ -78,6 +78,8 @@ The compositor clips drawing to the assigned rectangle. It does not negotiate cl
 This foundation has no GPU rendering.
 Run `picklede --ctl screenshot > screen.png` to capture the desktop.
 Supply four integer arguments for x, y, width and height to capture a region. Out-of-bounds requests fail.
+The CLI checks the PNG header and final chunk before writing to stdout.
+It rejects interrupted transfers and screenshots above 16 MiB.
 
 ## Layers, locking and capture
 

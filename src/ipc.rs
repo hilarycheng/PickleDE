@@ -76,11 +76,27 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             }
             return Err("lost compositor connection".into());
         }
+        if !line.ends_with('\n') {
+            return Err("incomplete compositor reply".into());
+        }
         if let Some(message) = line.strip_prefix("error ") {
             return Err(message.trim_end().to_owned().into());
         }
         if line == "png\n" {
-            io::copy(&mut reader, &mut io::stdout())?;
+            // A socket write timeout also produces EOF. Keep partial images off stdout.
+            // Four RGB outputs need less than 11 MiB before PNG overhead.
+            const LIMIT: u64 = 16 * 1024 * 1024;
+            let mut data = Vec::new();
+            reader.take(LIMIT + 1).read_to_end(&mut data)?;
+            if data.len() as u64 > LIMIT {
+                return Err("screenshot exceeds 16 MiB".into());
+            }
+            if !data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+                || !data.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+            {
+                return Err("incomplete screenshot".into());
+            }
+            io::stdout().write_all(&data)?;
             return Ok(());
         }
         io::stdout().write_all(line.as_bytes())?;

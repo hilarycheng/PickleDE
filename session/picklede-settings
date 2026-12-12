@@ -354,13 +354,15 @@ def watch(displays, power):
         GLib.timeout_add(delay, subscribe)
         delay = min(delay * 2, 4000)
 
-    def subscribe():
-        # A display name can be reused by a different session.
+    def same_session():
+        # A display name can be reused while the old watch still has buffered events.
         try:
-            if not os.path.samestat(original, path.stat()):
-                loop.quit()
-                return False
+            return os.path.samestat(original, path.stat())
         except OSError:
+            return False
+
+    def subscribe():
+        if not same_session():
             loop.quit()
             return False
         try:
@@ -379,6 +381,10 @@ def watch(displays, power):
         except GLib.Error as error:
             warn(error)
             line = None
+        if not same_session():
+            launcher.force_exit()
+            loop.quit()
+            return
         if line is None:
             launcher.force_exit()
             retry()

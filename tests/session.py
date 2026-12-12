@@ -158,6 +158,7 @@ class Session(unittest.TestCase):
         cli.write_text("""#!/bin/sh
 if [ -e "$XDG_RUNTIME_DIR/first" ]; then
     echo '{"outputs":[{"x":0,"y":0}]}'
+    echo '{"locked":true,"outputs":[{"x":1280,"y":0}]}'
 else
     : > "$XDG_RUNTIME_DIR/first"
     echo '{"locked":true}'
@@ -168,24 +169,33 @@ fi
         # Reuse the display name after the replacement subscription delivers its state.
         replacement = fixture / "another-session"
         replacement.touch()
-        displays.update.side_effect = lambda _: replacement.replace(socket)
+        def replace_socket(_):
+            if replacement.exists():
+                replacement.replace(socket)
+        displays.update.side_effect = replace_socket
         with open(os.devnull, "rb") as inhibitor, \
              patch.dict(os.environ, PATH=str(fixture), XDG_RUNTIME_DIR=str(fixture), WAYLAND_DISPLAY="test"):
             login.Inhibit.return_value.take.return_value = inhibitor.fileno()
             power = settings.Power(bridge, login)
+            loop = settings.GLib.MainLoop()
             expired = []
             def stop():
                 expired.append(True)
-                socket.unlink(missing_ok=True)
+                loop.quit()
                 return False
             timeout = settings.GLib.timeout_add(4000, stop)
             try:
-                settings.watch(displays, power)
+                glib = Mock(wraps=settings.GLib, Error=settings.GLib.Error,
+                            PRIORITY_DEFAULT=settings.GLib.PRIORITY_DEFAULT)
+                glib.MainLoop.return_value = loop
+                with patch.object(settings, "GLib", glib):
+                    settings.watch(displays, power)
             finally:
                 if not expired:
                     settings.GLib.source_remove(timeout)
-            self.assertFalse(expired)
+            self.assertFalse(expired, "Settings watch did not stop within four seconds")
             displays.update.assert_called_once_with([{"x":0,"y":0}])
+            self.assertFalse(power.locked, "Received a stale lock event after session replacement")
             bridge.apply.assert_called_once()
             login.Inhibit.assert_called_once()
             os.fstat(power.fd)

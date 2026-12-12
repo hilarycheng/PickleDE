@@ -1459,6 +1459,61 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         self.assertEqual(values["shortcuts"], {"Ctrl+Alt+t":"alacritty"})
         self.assertEqual(values["variant"], "intl")
 
+    def test_inhibitor_does_not_wait_for_implicit_introspection(self):
+        # Run a login manager double on the private test bus. Never connect to the system bus.
+        bus = settings.dbus.SessionBus()
+        name = "org.freedesktop.login1"
+        self.assertFalse(bus.name_has_owner(name))
+        service = Path.home() / "private-login.py"
+        service.write_text("""import dbus, dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+from pathlib import Path
+DBusGMainLoop(set_as_default=True)
+
+class Manager(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.DBus.Introspectable", in_signature="", out_signature="s",
+                         path_keyword="object_path", connection_keyword="connection")
+    def Introspect(self, object_path, connection):
+        (Path.home() / "login-introspected").touch()
+        return super().Introspect(object_path, connection)
+
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="ssss", out_signature="h")
+    def Inhibit(self, what, who, why, mode):
+        assert (what, who, mode) == ("sleep", "PickleDE", "delay")
+        with open(__file__, "rb") as file:
+            return dbus.types.UnixFd(file.fileno())
+
+bus = dbus.SessionBus()
+manager = Manager(bus, "/org/freedesktop/login1")
+name = dbus.service.BusName("org.freedesktop.login1", bus, do_not_queue=True)
+GLib.MainLoop().run()
+""")
+        child = sp.Popen(["/usr/bin/python3", "-B", service])
+        try:
+            deadline = time.monotonic() + 4
+            while not bus.name_has_owner(name):
+                self.assertIsNone(child.poll())
+                self.assertLess(time.monotonic(), deadline, "Missing private login manager")
+                time.sleep(0.025)
+            with patch.object(settings.dbus, "SystemBus", return_value=bus), \
+                 patch.dict(os.environ, PICKLEDE_SESSION="1"), patch.object(settings, "Settings"), \
+                 patch.object(settings, "Displays"), patch.object(settings, "restore_outputs"), \
+                 patch.object(settings, "watch") as watch, patch.object(sp, "run"):
+                settings.main()
+            power = watch.call_args.args[1]
+            self.assertIsNotNone(power.fd)
+            with os.fdopen(power.fd, "rb") as inhibitor:
+                self.assertEqual(inhibitor.read(), service.read_bytes())
+            self.assertFalse((Path.home() / "login-introspected").exists())
+        finally:
+            child.terminate()
+            try:
+                child.wait(timeout=3)
+            except sp.TimeoutExpired:
+                child.kill()
+                child.wait(timeout=2)
+
     def test_power_order_and_resume(self):
         events = []
         login = Mock()

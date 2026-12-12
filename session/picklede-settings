@@ -408,7 +408,9 @@ def main():
         except ERRORS as error:
             warn(error)
         try:
-            obj = dbus.SystemBus().get_object("org.freedesktop.login1", "/org/freedesktop/login1")
+            # Implicit introspection can block before the two-second Inhibit timeout starts.
+            obj = dbus.SystemBus().get_object("org.freedesktop.login1", "/org/freedesktop/login1",
+                                              introspect=False)
             login = dbus.Interface(obj, "org.freedesktop.login1.Manager")
         except ERRORS as error:
             warn(error)

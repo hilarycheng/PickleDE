@@ -26,6 +26,7 @@ An activatable bus name counts as available. This check cannot verify credential
 
 GSettings persists preferences in the user session. Supported changes apply after a short debounce.
 The bridge requests the DisplayConfig bus name after activation setup and the initial sleep inhibitor request finish.
+It skips automatic logind introspection before the two-second Inhibit request.
 This keeps synchronous startup work ahead of the first display query.
 Custom shortcuts override TOML bindings and launch an argument vector without shell expansion.
 The bridge retries deferred preferences after unlocking.

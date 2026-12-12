@@ -264,6 +264,16 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(time + 2, code, 0);
                         keyboard.key(time + 3, 125, 0);
                     }
+                    b's' | b'm' => {
+                        // Super+Shift+P revokes sharing. Super+Shift+Escape opens the session menu.
+                        let code = if byte[0] == b's' { 25 } else { 1 };
+                        keyboard.key(time, 125, 1);
+                        keyboard.key(time + 1, 42, 1);
+                        keyboard.key(time + 2, code, 1);
+                        keyboard.key(time + 3, code, 0);
+                        keyboard.key(time + 4, 42, 0);
+                        keyboard.key(time + 5, 125, 0);
+                    }
                     b'c' => {
                         // Leave the pointer stationary for later requests, including after output removal.
                         if actions.len() == 2 {
@@ -289,7 +299,12 @@ fn run_case(test: &str, expected: &[u8]) {
 
 #[test]
 fn portal_chooser_on_a_private_seat() {
-    run_case("Session.test_private_portal_stream", b"ecc");
+    let expected: &[u8] = if Path::new("/usr/bin/fuzzel").is_file() {
+        b"ecsmem1c"
+    } else {
+        b"ecsc"
+    };
+    run_case("Session.test_private_portal_stream", expected);
 }
 
 #[test]

@@ -288,6 +288,16 @@ fi
             self.assertEqual(Path.home(), Path(os.environ["XDG_RUNTIME_DIR"]))
             self.assertRegex(host, r"^wayland-[0-7]$")
             self.assertTrue((Path.home() / host).is_socket())
+            # Import only the session menu and revoke shortcuts into the private compositor.
+            bindings = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]
+            with path.open("a") as config:
+                config.write("[bindings]\n")
+                for key in ("Super+Shift+Escape", "Super+Shift+p"):
+                    config.write(f'"{key}"={json.dumps(bindings[key])}\n')
+            theme = Path.home() / "config/picklede"
+            theme.mkdir(parents=True)
+            (theme / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
+            env["PATH"] = f"{ROOT / 'bin'}:/usr/bin:/bin"
             env["WAYLAND_DISPLAY"] = host
             server = spawn(binary, "--serve", "--nested", "--config", str(path))
         else:
@@ -411,7 +421,14 @@ fi
                 self.assertTrue(frame[index::4] == bytes([value]) * (1280 * 720),
                                 f"Incorrect channel {index} from {output}")
             self.assertIsNone(consumer.poll())
-        share("stop")
+        if host:
+            def sharing():
+                return json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=4))["sharing"]
+            self.assertTrue(sharing())
+            os.write(0, b"s")
+            await_ready(lambda: not sharing())
+        else:
+            share("stop")
         await_ready(lambda: node not in nodes())
         await_ready(backend_replaced)
         if consumer:
@@ -428,7 +445,24 @@ fi
         owner = bus.get_name_owner(service)
         portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
         cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
-        share("start")
+        if host and Path("/usr/bin/fuzzel").is_file():
+            # Cancel once, then opt in. The pointer must stay still through both menus.
+            def middle():
+                return sp.check_output([binary, "--ctl", "screenshot", "0", "350", "2560", "8"],
+                                       env=env, timeout=4)
+            baseline = middle()
+            for answer in (b"e", b"1"):
+                self.assertFalse(sharing())
+                os.write(0, b"m")
+                await_ready(lambda: middle() != baseline)
+                os.write(0, answer)
+                await_ready(lambda: middle() == baseline)
+                if answer == b"e":
+                    self.assertFalse(sharing())
+                    self.assertEqual(nodes(), initial)
+            await_ready(sharing)
+        else:
+            share("start")
         call("resize", "CreateSession")
         call("resize", "SelectSources", options=options)
         resized_node, resized_props = call("resize", "Start", "")["streams"][0]

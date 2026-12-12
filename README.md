@@ -30,9 +30,12 @@ Install swaybg to verify capture of the second virtual output with distinct back
 Install xdg-desktop-portal to verify the public ScreenCast API and its PipeWire socket in the private session.
 On Linux, `bash scripts/headless interactive` runs the real chooser through the portal on a private headless Sway seat.
 This check uses slurp, swaybg and the stream dependencies. It verifies the host socket's PID before sending simulated input.
+It checks that Super + Shift + P disconnects the active stream.
+With Fuzzel installed, it also cancels the session menu and enables sharing through a new menu.
 With Fuzzel and weston-simple-shm installed, it also tests pre-launch placement after the launcher exits.
 The same command exercises clipboard search and the packaged screenshot shortcuts using synthetic input.
 With Waybar installed, it opens the workspace menu and verifies workspace switches on the private display.
+Use `bash scripts/headless interactive portal_chooser` to repeat just the sharing workflow.
 Optional client tests skip missing tools. The private D-Bus configuration disables service activation.
 
 Set `PICKLEDE_CPU` to choose a different CPU. The command clears desktop connection variables and uses a temporary build directory by default.

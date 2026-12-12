@@ -275,6 +275,10 @@ Two runs timed out during output selection before resizing. The exact cause rema
 The final fixture kept the same virtual input devices and monitored an image strip across both displays.
 It checked that the chooser disappeared after each selection. Five consecutive runs passed with the packaged executable.
 The Linux suite now includes an automated run with the real chooser under a private headless Sway host.
+It uses the packaged Super+Shift+P binding during active capture.
+The test waits for the permission flag to clear, the stream node to disappear and the backend to restart.
+It cancels the session menu once and verifies that sharing stays disabled.
+It opens the menu again and selects Allow sharing before the next request.
 It submits the backend request asynchronously and checks a strip on each output before sending input.
 The test checks that both strips return to their original pixels after the chooser closes.
 It also removes and restores the second output without moving the pointer.

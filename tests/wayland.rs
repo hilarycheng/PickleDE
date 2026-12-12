@@ -800,6 +800,31 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
     x.destroy_window(dialog).unwrap();
     x.flush().unwrap();
     wait_for(|s| s["windows"].as_array().unwrap().len() == 1);
+    let run = |args: &[&str]| {
+        let out = ctl(path, args).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run(&["layout", "tabbed"]);
+    let label = || {
+        let out = ctl(path, &["screenshot", "0", "0", "1280", "18"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out.stdout
+    };
+    let before = label();
+    x.change_property8(
+        PropMode::REPLACE,
+        wid,
+        AtomEnum::WM_NAME,
+        AtomEnum::STRING,
+        b"Private game library",
+    )
+    .unwrap();
+    x.flush().unwrap();
+    wait_for(|s| s["windows"][0]["title"] == "Private game library");
+    assert_ne!(before, label());
+    run(&["layout", "horizontal"]);
     let mut c = xdg_client::XdgClient::new(connection);
     c.discover_globals();
     c.roundtrip(|| {});
@@ -815,10 +840,6 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
     c.roundtrip(|| {});
     let both = wait_for(|s| s["windows"][1]["rect"][2] == 640);
     assert_eq!(both["windows"][0]["group"], both["windows"][1]["group"]);
-    let run = |args: &[&str]| {
-        let out = ctl(path, args).output().unwrap();
-        assert!(out.status.success(), "{out:?}");
-    };
     run(&["focus", "left"]);
     wait_for(|s| s["workspaces"][0]["focus"] == s["windows"][1]["id"]);
     run(&["move", "workspace", "3"]);

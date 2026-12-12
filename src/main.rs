@@ -283,7 +283,7 @@ impl ServerState {
             .render(&mut target, screen_size.into(), Transform::Normal)?;
         frame.clear(Color32F::BLACK, &damage)?;
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &underneath, &damage)?;
-        for (id, rect, active) in &self.headers {
+        for (index, (id, rect, active)) in self.headers.iter().enumerate() {
             if self.shell.locked || self.shell.blank {
                 break;
             }
@@ -305,7 +305,7 @@ impl ServerState {
             bar.size.h -= 1;
             if bar.size.w > 0 && bar.size.h > 0 {
                 frame.clear(color.into(), &[bar])?;
-                if let Some(label) = self.tab_labels.get(id) {
+                if let Some(label) = self.tab_labels.get(&(index, *id)) {
                     frame.render_texture_at(
                         &label.texture,
                         bar.loc,
@@ -508,12 +508,15 @@ impl XdgShellHandler for ServerState {
 
     fn new_toplevel(&mut self, _: ToplevelSurface) {}
 
-    fn title_changed(&mut self, _: ToplevelSurface) {
+    fn title_changed(&mut self, toplevel: ToplevelSurface) {
+        if let Some((id, _)) = self.windows.iter().find(|(_, top)| *top == toplevel) {
+            self.tab_labels.retain(|(_, owner), _| owner != id);
+        }
         self.repaint = true;
     }
 
-    fn app_id_changed(&mut self, _: ToplevelSurface) {
-        self.repaint = true;
+    fn app_id_changed(&mut self, toplevel: ToplevelSurface) {
+        self.title_changed(toplevel);
     }
 
     fn toplevel_destroyed(&mut self, _: ToplevelSurface) {

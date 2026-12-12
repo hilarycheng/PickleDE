@@ -1001,6 +1001,42 @@ fn tabbed_session_maps_clicks_and_restores_focus_without_repacking_on_reload() {
 }
 
 #[test]
+fn nested_tab_and_stack_labels_keep_their_own_widths() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.focus_on_map = true;
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xffff0000, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.role.set_title("Terminal".into());
+    second.paint(&mut display, &mut state, 0xff0000ff, 0);
+    for command in ["layout tabbed", "split vertical", "layout stacked"] {
+        state.command(command).unwrap();
+    }
+    state.render_if_needed().unwrap();
+    assert_eq!(state.headers.len(), 3);
+    assert_eq!(state.headers[1].0, state.headers[2].0);
+    assert_ne!(state.headers[1].1.size.w, state.headers[2].1.size.w);
+    assert_eq!(state.tab_labels.len(), 3);
+    let labels = |state: &mut ServerState| {
+        let mut bytes = Vec::new();
+        state
+            .screenshot("screenshot 0 0 1280 36")
+            .unwrap()
+            .png(&mut bytes)
+            .unwrap();
+        bytes
+    };
+    let original = labels(&mut state);
+    second.role.set_title("Changed".into());
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert_ne!(labels(&mut state), original);
+    state.command("focus left").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tab_labels.len(), 2);
+}
+
+#[test]
 fn region_headers_follow_their_window_and_output_for_drawing_and_clicks() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

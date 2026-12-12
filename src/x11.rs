@@ -201,8 +201,11 @@ impl XwmHandler for ServerState {
             .expect("XWM is initialized before dispatch")
     }
     fn new_window(&mut self, _: XwmId, _: X11Surface) {}
-    fn property_notify(&mut self, _: XwmId, _: X11Surface, property: WmWindowProperty) {
+    fn property_notify(&mut self, _: XwmId, window: X11Surface, property: WmWindowProperty) {
         if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class) {
+            if let Some((id, _)) = self.x11.windows.iter().find(|(_, w)| *w == window) {
+                self.tab_labels.retain(|(_, owner), _| owner != id);
+            }
             self.repaint = true;
         }
     }

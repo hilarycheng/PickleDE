@@ -10,10 +10,10 @@ use smithay::backend::{
 };
 use std::collections::HashMap;
 
-pub type Labels = HashMap<Id, Label>;
+// A nested container can display the same window in several differently sized headers.
+pub type Labels = HashMap<(usize, Id), Label>;
 
 pub struct Label {
-    title: String,
     size: (i32, i32),
     ink: [u8; 3],
     pub texture: PixmanTexture,
@@ -51,16 +51,35 @@ fn render(
 
 impl ServerState {
     pub(super) fn prepare_tab_labels(&mut self) {
-        let mut old = std::mem::take(&mut self.tab_labels);
         if self.shell.locked || self.shell.blank {
+            self.tab_labels.clear();
             return;
         }
+        self.tab_labels
+            .retain(|&(index, id), _| self.headers.get(index).is_some_and(|header| header.0 == id));
         let light = self.preferences.as_ref().is_some_and(|p| p.light);
-        for &(id, rect, active) in &self.headers {
+        for (index, &(id, rect, active)) in self.headers.iter().enumerate() {
+            let key = (index, id);
             let size = (rect.size.w - 1, rect.size.h - 1);
             if size.0 < 32 || size.1 < 14 {
+                self.tab_labels.remove(&key);
                 continue;
             }
+            let ink = if let Some(theme) = &self.config.theme {
+                if active { theme.base } else { theme.text }
+            } else if light && !active {
+                [26; 3]
+            } else {
+                [255; 3]
+            };
+            if self
+                .tab_labels
+                .get(&key)
+                .is_some_and(|label| (label.size, label.ink) == (size, ink))
+            {
+                continue;
+            }
+            self.tab_labels.remove(&key);
             let (app, title) = if let Some((_, top)) = self.windows.iter().find(|(i, _)| *i == id) {
                 crate::placement::metadata(top)
             } else if let Some(window) = self.x11.window(id) {
@@ -74,28 +93,8 @@ impl ServerState {
             } else {
                 name.chars().take(256).filter(|c| !c.is_control()).collect()
             };
-            let ink = if let Some(theme) = &self.config.theme {
-                if active { theme.base } else { theme.text }
-            } else if light && !active {
-                [26; 3]
-            } else {
-                [255; 3]
-            };
-            if let Some(label) = old.remove(&id)
-                && (label.size, label.ink) == (size, ink)
-                && label.title == title
-            {
-                self.tab_labels.insert(id, label);
-            } else if let Some(texture) = render(&mut self.renderer, &title, size, ink) {
-                self.tab_labels.insert(
-                    id,
-                    Label {
-                        title,
-                        size,
-                        ink,
-                        texture,
-                    },
-                );
+            if let Some(texture) = render(&mut self.renderer, &title, size, ink) {
+                self.tab_labels.insert(key, Label { size, ink, texture });
             }
         }
     }

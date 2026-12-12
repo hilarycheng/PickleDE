@@ -10,7 +10,9 @@ vm=$(mktemp -d /tmp/picklede-vkms.XXXXXX)
 trap 'rm -rf -- "$vm"' EXIT
 root="$vm/root"
 mkdir -p "$root"/{lib,lib64,proc,sys,dev,tmp,usr/share/X11,run}
-run() { bash scripts/low-priority "$@"; }
+# The initramfs pipeline runs from the temporary guest root.
+priority_launcher="$PWD/scripts/low-priority"
+run() { bash "$priority_launcher" "$@"; }
 xml=/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
 run wayland-scanner client-header "$xml" "$vm/xdg-shell.h"
 run wayland-scanner private-code "$xml" "$vm/xdg-shell.c"

@@ -6,7 +6,9 @@ use std::{
 
 use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_client::{
-    Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle,
+    backend::{ReadEventsGuard, WaylandError},
+    delegate_noop,
     protocol::{
         wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_region, wl_registry,
         wl_seat, wl_shm, wl_shm_pool, wl_surface,
@@ -24,6 +26,15 @@ pub const WINDOW_PIXELS: [u32; 6] = [
 ];
 
 struct FrameCallback;
+
+pub fn read_events(read: ReadEventsGuard) {
+    // Readiness can mean only part of a message arrived. Keep the original poll deadline.
+    match read.read() {
+        Ok(_) => (),
+        Err(WaylandError::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+        Err(error) => panic!("Wayland client read failed: {error}"),
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub enum InputEvent {
@@ -232,7 +243,7 @@ impl XdgClient {
                 poll(&mut fds, Some(&timeout)).unwrap() > 0,
                 "Wayland roundtrip timed out"
             );
-            read.read().unwrap();
+            read_events(read);
         }
     }
 }

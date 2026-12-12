@@ -197,9 +197,33 @@ fn sync(connection: &Connection) -> SyncState {
             poll(&mut fds, Some(&timeout)).unwrap() > 0,
             "sync or output announcement timed out"
         );
-        read.read().unwrap();
+        xdg_client::read_events(read);
     }
     state
+}
+
+#[test]
+fn fragmented_callback_waits_for_the_rest_of_the_event() {
+    use std::{io::Write, os::unix::net::UnixStream};
+
+    let (client, mut peer) = UnixStream::pair().unwrap();
+    let connection = Connection::from_socket(client).unwrap();
+    let mut queue = connection.new_event_queue::<SyncState>();
+    let mut state = SyncState::default();
+    let callback = connection.display().sync(&queue.handle(), ());
+    connection.flush().unwrap();
+
+    // The object ID arrives before the remaining wl_callback.done header and serial.
+    peer.write_all(&callback.id().protocol_id().to_ne_bytes())
+        .unwrap();
+    xdg_client::read_events(queue.prepare_read().unwrap());
+    assert_eq!(queue.dispatch_pending(&mut state).unwrap(), 0);
+    assert!(!state.done);
+    peer.write_all(&(12u32 << 16).to_ne_bytes()).unwrap();
+    peer.write_all(&1u32.to_ne_bytes()).unwrap();
+    xdg_client::read_events(queue.prepare_read().unwrap());
+    queue.dispatch_pending(&mut state).unwrap();
+    assert!(state.done);
 }
 
 fn assert_virtual_output(state: &SyncState) {

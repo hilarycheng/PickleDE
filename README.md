@@ -186,8 +186,9 @@ Options also include `floating` and `fullscreen`. Use `launch inherit -- PROGRAM
 Related windows follow their group's placement. A launch choice takes priority over an application rule.
 New unrelated windows use the first matching rule or the active workspace.
 Groups follow xdg parents, shared Wayland connections and the process ancestry of tracked launches.
+On Linux, placement survives launcher exit while a descendant remains in the original process group.
 An unambiguous Steam group also accepts Wayland clients named `steam_app_*` and `steamwebhelper`.
-Detached launchers, reused external services and X11 games may require separate handling.
+Programs that start new sessions, reused external services and X11 games may require separate handling.
 
 Use `lock workspace`, `lock output` or `lock region NAME` on the focused group.
 Super + Shift + L locks the workspace. Super + Shift + U or `unlock` removes the group lock and region.

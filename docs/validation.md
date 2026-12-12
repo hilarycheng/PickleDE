@@ -53,7 +53,7 @@ The idle server excludes desktop services, plugins, nested presentation and XWay
 - IPC accepts 32 concurrent connections, 32 queued messages and four pending replies per connection.
 - A command occupies at most 8,192 bytes. A slow subscriber can reconnect for a fresh snapshot.
 - Clipboard history retains at most 32 entries, 4 MiB each and 16 MiB overall.
-- Configuration limits plugins to 16. Tracked application children are limited to 256.
+- Configuration limits plugins to 16. The compositor tracks at most 256 direct application children and 256 launch groups.
 - Output count is bounded at four. These limits do not cap memory allocated by client applications.
 
 ## What the tests establish

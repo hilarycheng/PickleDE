@@ -326,6 +326,8 @@ impl ServerState {
     }
 
     pub fn idle(&mut self) {
+        // Descendants outside the child list do not send us SIGCHLD.
+        self.prune_launches();
         if let LockerRecovery::Delay(since) = self.shell.recovery
             && since.elapsed() >= Duration::from_millis(250)
         {

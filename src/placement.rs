@@ -184,6 +184,20 @@ fn process_chain(mut pid: u32) -> Vec<u32> {
 }
 
 impl ServerState {
+    pub fn prune_launches(&mut self) {
+        use smithay::reexports::rustix::process::{Pid, test_kill_process_group};
+        let before = self.placement.launches.len();
+        self.placement.launches.retain(|&leader, _| {
+            // Each launch creates a private process group. Signal zero only checks existence.
+            self.children.iter().any(|child| child.id() == leader)
+                || Pid::from_raw(leader as i32)
+                    .is_some_and(|pgid| test_kill_process_group(pgid).is_ok())
+        });
+        if self.placement.launches.len() != before {
+            self.placement.prune();
+        }
+    }
+
     fn make_group(&mut self, rule: &Rule, app: String, launch: bool) -> Id {
         let mut ws = rule.workspace.map_or(self.desktop.active, |w| w - 1);
         if let Some(index) = rule
@@ -308,7 +322,7 @@ impl ServerState {
                     .ok_or("expected launch OPTIONS -- PROGRAM")?;
                 let args = crate::config::argv(exe)?;
                 self.reap();
-                if self.children.len() >= 256 {
+                if self.children.len() >= 256 || self.placement.launches.len() >= 256 {
                     return Err("too many running programs".into());
                 }
                 let options: Vec<_> = params.split_whitespace().skip(1).collect();
@@ -373,5 +387,52 @@ impl ServerState {
             self.placement.groups.get_mut(key).unwrap().workspace = ws;
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use smithay::reexports::wayland_server::Display;
+    use std::{
+        os::unix::process::CommandExt,
+        process::{Command, Stdio},
+    };
+
+    #[test]
+    fn launch_group_outlives_its_leader_until_the_last_process_exits() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        // Keep both processes as test children so the fixture can reap them itself.
+        let member = |pgid| {
+            Command::new("/bin/cat")
+                .process_group(pgid)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let leader = member(0);
+        let pgid = leader.id();
+        let mut game = member(pgid as i32);
+        let choice = Rule::launch(&["workspace=6", "lock", "floating"]).unwrap();
+        let group = state.make_group(&choice, String::new(), true);
+        state.placement.launches.insert(pgid, group);
+        state.children.push(leader);
+        state.children[0].wait().unwrap();
+        state.reap();
+        assert!(state.children.is_empty());
+        state.idle();
+        state.place_app(7, "test-game".into(), None, None, Some(game.id()));
+        game.wait().unwrap();
+        assert_eq!(state.desktop.locate(7), Some(5));
+        assert!(state.desktop.spaces[5].floating(7));
+        assert!(state.placement.group(7).unwrap().locked);
+        state.idle();
+        assert!(state.placement.launches.is_empty());
+        assert_eq!(state.placement.members[&7], group);
+        state.placement.members.remove(&7);
+        state.placement.prune();
+        assert!(state.placement.groups.is_empty());
     }
 }

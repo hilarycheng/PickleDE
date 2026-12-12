@@ -238,10 +238,7 @@ impl ServerState {
         }
         self.children
             .retain_mut(|c| matches!(c.try_wait(), Ok(None)));
-        self.placement
-            .launches
-            .retain(|pid, _| self.children.iter().any(|c| c.id() == *pid));
-        self.placement.prune();
+        self.prune_launches();
         let sharing = self.plugins.contains_key("screencast");
         self.plugins.retain(|name, p| match p.child.try_wait() {
             Ok(None) => true,

@@ -46,6 +46,7 @@ settings.DBusGMainLoop(set_as_default=True)
 tools = load("picklede-tools")
 
 SELECTION_TIMEOUT = 4
+APPLY_MONITORS = "uua(iiduba(ssa{sv}))a{sv}"
 
 
 def drive_selection(token, started, changed_outputs, reply, send):
@@ -649,14 +650,16 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                     break
                 time.sleep(0.05)
             self.assertTrue(bus.name_has_owner(name))
-            display = settings.dbus.Interface(bus.get_object(name, "/org/gnome/Mutter/DisplayConfig"), name)
+            # An implicit Introspect call has its own timeout before the first display query.
+            obj = bus.get_object(name, "/org/gnome/Mutter/DisplayConfig", introspect=False)
+            display = settings.dbus.Interface(obj, name)
             serial, heads, logical, props = display.GetCurrentState(timeout=3)
             self.assertEqual((Path.home() / "display-during-activation").read_text(), "absent",
                              "DisplayConfig advertised before activation finished")
             self.assertEqual(len(heads), 1)
             self.assertEqual(logical[0][2], 1)
             config = [(0,i*720,1.0,0,i==0,[(f"HEADLESS-{i+1}","1280x720@60",{})]) for i in range(2)]
-            display.ApplyMonitorsConfig(serial, 1, config, {}, timeout=3)
+            display.ApplyMonitorsConfig(serial, 1, config, {}, signature=APPLY_MONITORS, timeout=3)
             result = display.GetCurrentState(timeout=3)
             self.assertEqual(result[2][1][1], 720)
             # Only address the private headless host started by this test.
@@ -667,9 +670,14 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                     return node["visible"] and node["fullscreen_mode"] != 0
                 return any(mapped(child) for child in node["nodes"] + node["floating_nodes"])
             # D-Bus name ownership alone does not establish that Sway has mapped the desktop.
-            for _ in range(60):
-                tree = sp.check_output(["/usr/bin/swaymsg", "-s", str(ipc), "-r", "-t", "get_tree"],
-                                       env=env, timeout=3)
+            deadline = time.monotonic() + 3
+            while (remaining := deadline - time.monotonic()) > 0:
+                self.assertIsNone(proc.poll(), "Private host exited before mapping the desktop")
+                try:
+                    tree = sp.check_output(["/usr/bin/swaymsg", "-s", str(ipc), "-r", "-t", "get_tree"],
+                                           env=env, timeout=remaining)
+                except sp.TimeoutExpired:
+                    self.fail("Private host did not return the window tree within the mapping deadline")
                 if mapped(json.loads(tree)):
                     break
                 time.sleep(0.05)
@@ -812,16 +820,16 @@ owned = bus.name_has_owner({settings.MUTTER!r})
                         break
                     time.sleep(0.04)
                 self.assertTrue(bus.name_has_owner(settings.MUTTER))
-                obj = bus.get_object(settings.MUTTER, "/org/gnome/Mutter/DisplayConfig")
+                obj = bus.get_object(settings.MUTTER, "/org/gnome/Mutter/DisplayConfig", introspect=False)
                 display = settings.dbus.Interface(obj, settings.MUTTER)
                 serial, heads, positions, _ = display.GetCurrentState(timeout=4)
                 if first:
                     self.assertEqual(len(heads), 1)
-                    display.ApplyMonitorsConfig(serial, 2, vertical, {}, timeout=4)
+                    display.ApplyMonitorsConfig(serial, 2, vertical, {}, signature=APPLY_MONITORS, timeout=4)
                     serial, heads, positions, _ = display.GetCurrentState(timeout=4)
                 self.assertEqual([(head[0], head[1]) for head in positions], [(0, 0), (0, 720)])
                 if first:
-                    display.ApplyMonitorsConfig(serial, 1, vertical[:1], {}, timeout=4)
+                    display.ApplyMonitorsConfig(serial, 1, vertical[:1], {}, signature=APPLY_MONITORS, timeout=4)
                     self.assertEqual(len(display.GetCurrentState(timeout=4)[1]), 1)
                 self.assertEqual(json.loads(saved.read_text()), [2, "vertical"])
                 self.assertEqual(saved.stat().st_mode & 0o777, 0o600)

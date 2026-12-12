@@ -75,6 +75,10 @@ If the socket remains, the entry reports the error. The original intermittent fa
 A separate regression test observed DisplayConfig ownership while synchronous activation still blocked the settings bridge.
 The bridge now acquires the name after activation and initial sleep inhibitor setup.
 The private activation helper checks the bus name before returning. The test then queries and changes the layout.
+An injected 3.25-second introspection delay preceded the three-second display query timeout.
+The first query took 3.258 seconds with automatic introspection and 0.004 seconds without it.
+Both private display clients now specify the configuration signature directly.
+All fullscreen tree queries during login share one three-second mapping deadline.
 Precreated empty plugin records also reproduced a test failure. The harness now waits for complete lines.
 A separate regression test reproduced a delayed monitor event invalidating the current display serial.
 The settings bridge now rechecks changed geometry against the compositor and ignores obsolete events.

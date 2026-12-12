@@ -21,6 +21,7 @@ PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless
 ```
 
 Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python, dpkg-deb, binutils and Xwayland.
+Install wl-clipboard for the private copy, search, restore and paste test.
 With Waybar and Fuzzel installed, the suite checks pixels on a private virtual desktop.
 With Mako and notify-send installed, it checks notification creation, replacement and dismissal on the same private desktop.
 Install PipeWire tools, GStreamer tools, its PipeWire plugin and xdg-desktop-portal-wlr for the stream test.

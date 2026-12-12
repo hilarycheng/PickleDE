@@ -760,6 +760,76 @@ fi
         self.assertEqual(list(folder.iterdir()), [existing])
         self.assertEqual(existing.read_bytes(), b"previous screenshot")
 
+    @unittest.skipUnless(shutil.which("wl-copy") and shutil.which("wl-paste"), "wl-clipboard unavailable")
+    def test_wayland_clipboard_tools(self):
+        binary = ROOT / "bin/picklede"
+        runtime = Path.home() / "clipboard"
+        runtime.mkdir(mode=0o700)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0")
+        server = sp.Popen([binary, "--serve"], env=env, stdout=sp.DEVNULL)
+        def stop(proc):
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except sp.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+        self.addCleanup(stop, server)
+        for _ in range(120):
+            self.assertIsNone(server.poll())
+            if (runtime / "picklede-0.ctl").is_socket():
+                break
+            time.sleep(0.025)
+        self.assertTrue((runtime / "picklede-0").is_socket())
+        def ctl(*args):
+            return sp.check_output([binary, "--ctl", *args], env=env, timeout=4)
+        def focus_helper(proc):
+            # wl-clipboard uses a temporary toplevel when the seat requires focus.
+            for _ in range(75):
+                if proc.poll() is not None:
+                    return
+                windows = json.loads(ctl("query"))["windows"]
+                if windows:
+                    self.assertEqual(len(windows), 1)
+                    ctl("workspace", "1")
+                    return
+                time.sleep(0.04)
+            self.fail("Clipboard helper did not map its surface")
+        def copy(mime, data):
+            process = sp.Popen(["wl-copy", "--foreground", "--type", mime], env=env, stdin=sp.PIPE)
+            self.addCleanup(stop, process)
+            process.stdin.write(data)
+            process.stdin.close()
+            focus_helper(process)
+            for _ in range(75):
+                items = json.loads(ctl("clipboard"))
+                if items and items[0]["type"] == mime:
+                    return items[0]["id"]
+                self.assertIsNone(process.poll())
+                time.sleep(0.04)
+            self.fail(f"Missing history entry for {mime}")
+        def paste(mime):
+            proc = sp.Popen(["wl-paste", "--no-newline", "--type", mime], env=env, stdout=sp.PIPE)
+            self.addCleanup(stop, proc)
+            focus_helper(proc)
+            data, _ = proc.communicate(timeout=5)
+            self.assertEqual(proc.returncode, 0)
+            return data
+        text = ("Ω" * 130 + "\nneedle\n").encode()
+        mime = "text/plain;charset=utf-8"
+        entry = copy(mime, text)
+        self.assertEqual(paste(mime), text)
+        data = ctl("screenshot", "0", "0", "12", "8")
+        image = copy("image/png", data)
+        self.assertEqual(paste("image/png"), data)
+        found = json.loads(ctl("clipboard", "search", "needle"))
+        self.assertEqual([item["id"] for item in found], [entry])
+        self.assertNotIn("needle", found[0]["preview"])
+        ctl("clipboard", "restore", str(entry))
+        self.assertEqual(paste(mime), text)
+        ctl("clipboard", "restore", str(image))
+        self.assertEqual(paste("image/png"), data)
+
     def test_launcher_and_clipboard(self):
         with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}],"regions":{"right":[640,0,640,720]}}'), \
              patch.object(sp, "run") as run:

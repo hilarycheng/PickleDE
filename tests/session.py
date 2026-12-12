@@ -1339,6 +1339,9 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
 
     @unittest.skipUnless(shutil.which("mako") and shutil.which("notify-send"), "Mako or notify-send unavailable")
     def test_notification_lifecycle(self):
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
         dbus = settings.dbus
         bus = dbus.SessionBus()
         service = "org.freedesktop.Notifications"
@@ -1347,8 +1350,12 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
         path = Path.home() / "notification.toml"
         path.write_text("[plugins]\nnotifications=" + json.dumps(command) + "\n")
         binary = ROOT / "bin/picklede"
-        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", path], stdout=sp.DEVNULL)
-        env = dict(os.environ, WAYLAND_DISPLAY="picklede-0")
+        config = Path.home() / "notification-profile"
+        options = config / "picklede/desktop.json"
+        options.parent.mkdir(parents=True)
+        env = dict(os.environ, XDG_CONFIG_HOME=str(config), PICKLEDE_SESSION="1")
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", path], env=env, stdout=sp.DEVNULL)
+        env["WAYLAND_DISPLAY"] = "picklede-0"
         def wait_for(condition, message):
             def ready(deadline):
                 self.assertIsNone(server.poll(), "Notification compositor exited")
@@ -1374,6 +1381,22 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
             wait_for(lambda end: pixels(end) != first, "Notification did not update")
             daemon.CloseNotification(dbus.UInt32(notification), timeout=3)
             wait_for(lambda end: pixels(end) == initial, "Notification did not disappear")
+            for theme, colors in (("Midnight", ("121827", "95b7ff")), (None, ("122330", "65cabe"))):
+                previous = daemon_bus.GetNameOwner(service, timeout=2)
+                options.write_text(json.dumps({"theme": theme} if theme else {}))
+                sp.check_output([binary, "--ctl", "reload"], env=env, timeout=4)
+                def replaced(end):
+                    return (has_owner(bus, service, end) and
+                            daemon_bus.GetNameOwner(service, timeout=stream_timeout(end)) != previous)
+                wait_for(replaced, "Mako did not restart with the selected colors")
+                notify("Theme preview")
+                def themed(end):
+                    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+                    loader.write(pixels(end))
+                    loader.close()
+                    data = loader.get_pixbuf().get_pixels()
+                    return all(bytes.fromhex(color) * 12 in data for color in colors)
+                wait_for(themed, f"Missing notification colors for {theme}")
         finally:
             server.terminate()
             try:

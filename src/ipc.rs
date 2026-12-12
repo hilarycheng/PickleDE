@@ -15,7 +15,7 @@ use std::{
         mpsc::{self, SyncSender},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub type Sink = SyncSender<Arc<String>>;
@@ -64,6 +64,56 @@ pub(crate) fn connect(path: PathBuf, endpoint: &str) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
+// SO_RCVTIMEO covers one read. Fragments must share the same deadline.
+struct ControlReader<'a> {
+    stream: &'a UnixStream,
+    timeout: Duration,
+    deadline: Option<Instant>,
+}
+
+impl<'a> ControlReader<'a> {
+    fn new(stream: &'a UnixStream, timeout: Duration) -> Self {
+        Self {
+            stream,
+            timeout,
+            deadline: Some(Instant::now() + timeout),
+        }
+    }
+
+    fn begin_message(&mut self, started: bool) {
+        // A watch can wait indefinitely until the next update starts.
+        self.deadline = started.then(|| Instant::now() + self.timeout);
+    }
+}
+
+impl Read for ControlReader<'_> {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        if data.is_empty() {
+            return Ok(0);
+        }
+        let expired = || io::Error::new(io::ErrorKind::TimedOut, "control message timed out");
+        let remaining = self
+            .deadline
+            .map(|end| end.saturating_duration_since(Instant::now()));
+        if remaining == Some(Duration::ZERO) {
+            return Err(expired());
+        }
+        self.stream.set_read_timeout(remaining)?;
+        let count = match self.stream.read(data) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err(expired()),
+            result => result?,
+        };
+        let now = Instant::now();
+        if self.deadline.is_some_and(|end| now >= end) {
+            return Err(expired());
+        }
+        if count > 0 && self.deadline.is_none() {
+            self.deadline = Some(now + self.timeout);
+        }
+        Ok(count)
+    }
+}
+
 pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let name = env::var("WAYLAND_DISPLAY")?;
     let request = if matches!(args.first().map(String::as_str), Some("exec")) {
@@ -89,8 +139,7 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut stream = connect(path(&name)?, "control")?;
     writeln!(stream, "{request}")?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(ControlReader::new(&stream, Duration::from_secs(5)));
     let mut streaming = false;
     loop {
         let mut line = String::new();
@@ -111,6 +160,8 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             // Four RGB outputs need less than 11 MiB before PNG overhead.
             const LIMIT: u64 = 16 * 1024 * 1024;
             let mut data = Vec::new();
+            // The transfer has its own budget after the compositor encodes the image.
+            reader.get_mut().begin_message(true);
             reader.take(LIMIT + 1).read_to_end(&mut data)?;
             if data.len() as u64 > LIMIT {
                 return Err("screenshot exceeds 16 MiB".into());
@@ -128,7 +179,8 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         if request != "watch" {
             return Ok(());
         }
-        reader.get_ref().set_read_timeout(None)?;
+        let buffered = !reader.buffer().is_empty();
+        reader.get_mut().begin_message(buffered);
         streaming = true;
     }
 }
@@ -139,11 +191,10 @@ enum Message {
     Clipboard(SyncSender<Result<crate::clipboard::Search, &'static str>>),
 }
 fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()> {
-    let timeout = Some(Duration::from_secs(2));
-    stream.set_read_timeout(timeout)?;
-    stream.set_write_timeout(timeout)?;
+    let timeout = Duration::from_secs(2);
+    stream.set_write_timeout(Some(timeout))?;
     let mut msg = String::new();
-    BufReader::new((&stream).take(8194)).read_line(&mut msg)?;
+    BufReader::new(ControlReader::new(&stream, timeout).take(8194)).read_line(&mut msg)?;
     if !msg.ends_with('\n') || msg.len() > 8193 || msg.contains(['\0', '\r']) {
         return writeln!(stream, "error invalid request");
     }
@@ -349,5 +400,42 @@ impl ServerState {
             });
             self.last_snapshot = Some(snapshot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_fragments_do_not_extend_the_message_deadline() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let mut reader = ControlReader::new(&stream, Duration::from_secs(5));
+        let deadline = reader.deadline.unwrap();
+        peer.write_all(b"qu").unwrap();
+        let mut data = [0];
+        reader.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"q");
+        assert_eq!(reader.deadline, Some(deadline));
+        reader.deadline = Some(Instant::now());
+        let error = reader.read(&mut data).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn only_an_idle_watch_waits_without_a_deadline() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let mut reader = ControlReader::new(&stream, Duration::from_secs(5));
+        reader.begin_message(false);
+        assert!(reader.deadline.is_none());
+        peer.write_all(b"{").unwrap();
+        reader.read_exact(&mut [0]).unwrap();
+        assert!(reader.deadline.is_some());
+        reader.begin_message(false);
+        reader.begin_message(true);
+        assert!(reader.deadline.is_some());
+        let mut stalled = ControlReader::new(&stream, Duration::from_millis(10));
+        let error = stalled.read(&mut [0]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 }

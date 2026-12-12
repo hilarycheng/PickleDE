@@ -199,6 +199,9 @@ Send one UTF-8 command per connection, ending in a newline. Replies use `ok`, `e
 The server accepts 32 simultaneous connections and commands up to 8192 bytes. A stalled subscriber can miss updates and disconnect.
 Reconnect with `watch` to receive the current state.
 On Linux, the CLI waits up to two seconds for space in the control socket's connection queue.
+The server allows two seconds for a complete command.
+The CLI allows five seconds for the first reply line and another five for a screenshot transfer.
+An idle watch waits indefinitely. Each update must finish within five seconds of its first bytes.
 
 ## Placement and locks
 

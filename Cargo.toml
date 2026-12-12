@@ -24,6 +24,9 @@ smithay = { version = "=0.7.0", default-features = false, features = ["wayland_f
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { version = "=0.2.191", optional = true }
 
+[build-dependencies]
+resvg = { version = "0.48.1", default-features = false }
+
 [dev-dependencies]
 wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }

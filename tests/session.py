@@ -3238,6 +3238,11 @@ GLib.MainLoop().run()
         prefs.items["background"].set_string("picture-uri", picture.as_uri())
         with patch.dict(os.environ, PICKLEDE_SESSION="1"), patch.object(settings, "ctl"), \
              patch.object(settings, "host"), patch.object(sp, "Popen") as spawn:
+            with patch.dict(os.environ, PICKLEDE_WALLPAPER="nightfall"):
+                initial = settings.Settings()
+                initial.apply()
+                self.assertEqual(initial.desktop_wallpaper, "nightfall")
+                spawn.assert_not_called()
             prefs.apply()
             spawn.assert_called_once_with(["swaybg", "-i", str(picture), "-m", "fill"])
             prefs.items["background"].set_string("picture-uri", "https://example.invalid/wallpaper.png")
@@ -3259,12 +3264,12 @@ GLib.MainLoop().run()
             power = settings.Power(prefs, None)
             power.update({"wallpaper": "nightfall"})
             prefs.apply()
-            spawn.assert_called_with(["swaybg", "-i", str(SHARE / "nightfall.svg"), "-m", "fill"])
+            self.assertIsNone(prefs.wallpaper)
+            self.assertEqual(spawn.call_count, 2)
             power.update({"wallpaper": None})
             prefs.apply()
             spawn.assert_called_with(["swaybg", "-i", str(picture), "-m", "fill"])
 
-    @unittest.skipUnless(shutil.which("swaybg"), "Wallpaper provider unavailable")
     def test_bundled_wallpapers_switch_on_a_private_output(self):
         import gi
         gi.require_version("GdkPixbuf", "2.0")
@@ -3298,12 +3303,26 @@ GLib.MainLoop().run()
                             ({"theme": "Paper", "wallpaper": "nightfall"}, "nightfall")]:
             (profile / "desktop.json").write_text(json.dumps(prefs))
             ctl("reload")
-            self.assertEqual(json.loads(ctl("query"))["wallpaper"], name)
+            snapshot = json.loads(ctl("query"))
+            self.assertEqual(snapshot["wallpaper"], name)
+            self.assertNotIn("wallpaper", snapshot["plugins"])
             await_ready(lambda end: painted(name, end), f"Missing {name} wallpaper", timeout=8)
+        for orientation, x, y in (("horizontal", 480, 0), ("vertical", 0, 270)):
+            ctl("outputs", "2", orientation)
+            def copies_match(end):
+                def line(dx, dy):
+                    return ctl("screenshot", str(dx), str(dy + 48), "480", "1", end=end)
+                return line(0, 0) == line(x, y) and painted("nightfall", end)
+            await_ready(copies_match, f"Wallpaper moved after {orientation} output change")
+        ctl("outputs", "1")
+        for name in ["daybreak", "nightfall"] * 4 + ["daybreak"]:
+            (profile / "desktop.json").write_text(json.dumps({"wallpaper": name}))
+            ctl("reload")
+        await_ready(lambda end: painted("daybreak", end), "Stale wallpaper after rapid switching", timeout=8)
         (profile / "desktop.json").write_text('{"wallpaper":"../bad"}')
         with self.assertRaises(sp.CalledProcessError):
             ctl("reload")
-        self.assertEqual(json.loads(ctl("query"))["wallpaper"], "nightfall")
+        self.assertEqual(json.loads(ctl("query"))["wallpaper"], "daybreak")
 
     def test_invalid_output_layout_never_reaches_the_compositor(self):
         path = Path.home() / "bad-outputs.json"

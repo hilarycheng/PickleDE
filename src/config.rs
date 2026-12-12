@@ -357,15 +357,16 @@ impl Config {
                 Err(e) => eprintln!("Ignoring {}: {e}", file.display()),
             }
         }
-        if let Some(cmd) = config.plugins.get_mut("wallpaper")
-            && cmd == "picklede-preferences --wallpaper"
+        if config
+            .plugins
+            .get("wallpaper")
+            .is_some_and(|cmd| cmd == "picklede-preferences --wallpaper")
         {
             let name = config
                 .wallpaper
                 .unwrap_or_else(|| Wallpaper::Follow.name(config.theme.as_ref()));
             config.wallpaper = Some(name);
-            cmd.push(' ');
-            cmd.push_str(name);
+            config.plugins.remove("wallpaper");
         }
         Ok(config)
     }
@@ -603,6 +604,13 @@ impl ServerState {
         let mut command = Command::new(&args[0]);
         // Clients can start nested compositors without repeating login actions.
         command.env_remove("PICKLEDE_AUTOSTART");
+        command.env_remove("PICKLEDE_WALLPAPER");
+        if args[0] == "picklede-settings"
+            && let Some(name) = self.config.wallpaper
+        {
+            // The bridge applies GNOME settings before its first IPC snapshot arrives.
+            command.env("PICKLEDE_WALLPAPER", name);
+        }
         command.env_remove("PICKLEDE_FUZZEL_CONFIG");
         if let Some(theme) = &self.config.theme {
             command.env("PICKLEDE_FUZZEL_CONFIG", &theme.fuzzel);
@@ -685,6 +693,9 @@ impl ServerState {
         if self.config.plugins.get("screencast") != next.plugins.get("screencast") {
             self.access.stop();
         }
+        self.repaint |= self.config.wallpaper != next.wallpaper;
+        self.config.wallpaper = next.wallpaper;
+        self.background.request(next.wallpaper);
         self.plugins
             .retain(|name, p| next.plugins.get(name) == Some(&p.command));
         for (name, cmd) in &next.plugins {

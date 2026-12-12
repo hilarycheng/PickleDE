@@ -22,6 +22,7 @@ mod shell;
 mod space;
 mod tabs;
 mod tree;
+mod wallpaper;
 mod x11;
 
 use smithay::backend::renderer::ExportMem;
@@ -43,7 +44,7 @@ use smithay::{
         renderer::{
             Bind, Color32F, Frame, Offscreen, Renderer,
             element::{
-                Kind,
+                Element, Kind,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
                 utils::CropRenderElement,
             },
@@ -153,6 +154,7 @@ struct ServerState {
     logical_outputs: Vec<output_info::LogicalOutput>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
     tab_labels: tabs::Labels,
+    background: wallpaper::Background,
     intercepted: Vec<smithay::input::keyboard::Keycode>,
     shm: ShmState,
     renderer: PixmanRenderer,
@@ -216,6 +218,7 @@ impl ServerState {
             logical_outputs: Vec::new(),
             headers: Vec::new(),
             tab_labels: Default::default(),
+            background: Default::default(),
             intercepted: Vec::new(),
             shm: ShmState::new::<Self>(display, []),
             renderer,
@@ -282,6 +285,28 @@ impl ServerState {
             .renderer
             .render(&mut target, screen_size.into(), Transform::Normal)?;
         frame.clear(Color32F::BLACK, &damage)?;
+        if self.background.ready() && !self.shell.locked && !self.shell.blank {
+            // Opaque tiles usually cover most of the wallpaper. Bound the clipping work for complex windows.
+            let covered: Vec<_> = elements
+                .iter()
+                .chain(&underneath)
+                .flat_map(|element| {
+                    let origin = element.geometry(1.0.into()).loc;
+                    element
+                        .opaque_regions(1.0.into())
+                        .into_iter()
+                        .map(move |mut region| {
+                            region.loc += origin;
+                            region
+                        })
+                })
+                .take(16)
+                .collect();
+            for index in 0..self.desktop.visible.len() {
+                let area = Rectangle::new(self.desktop.origin(index).into(), output_size().into());
+                self.background.draw(&mut frame, area, &covered)?;
+            }
+        }
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &underneath, &damage)?;
         for (index, (id, rect, active)) in self.headers.iter().enumerate() {
             if self.shell.locked || self.shell.blank {
@@ -785,6 +810,7 @@ fn run_server(
     let socket_name = socket.socket_name().unwrap().to_owned();
     let name = socket_name.to_string_lossy().into_owned();
     let _control = ipc::attach(&handle, &name)?;
+    wallpaper::attach(&handle, &mut state)?;
     state.socket_name = Some(name);
     let required = config_path.is_some();
     state.config_path = config_path.or_else(config::path);

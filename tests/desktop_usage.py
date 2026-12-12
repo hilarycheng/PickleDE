@@ -107,7 +107,8 @@ try:
     ready = time.monotonic()
     wait(lambda: pixel(352, 8) == bytes.fromhex("1c1a19") and any(pixel(100, 130)), "bar and wallpaper")
     painted = time.monotonic()
-    if not {"bar", "settings", "wallpaper"} <= set(state()["plugins"]):
+    desktop = state()
+    if not {"bar", "settings"} <= set(desktop["plugins"]) or desktop.get("wallpaper") != "nightfall":
         raise RuntimeError("Missing desktop plugin")
     time.sleep(1.0)
     before = report("desktop", server, dict(socket_ms=round(1000 * (ready - started)),

@@ -24,9 +24,6 @@ SCHEMAS = ("desktop.input-sources", "desktop.peripherals.keyboard",
            "desktop.interface", "desktop.background", "desktop.session", "desktop.screensaver",
            "settings-daemon.plugins.media-keys")
 ERRORS = (OSError, sp.SubprocessError, dbus.DBusException, GLib.Error, ValueError, KeyError)
-ASSETS = Path(__file__).resolve().parent
-if not (ASSETS / "nightfall.svg").is_file():
-    ASSETS = ASSETS.parent / "share/picklede"
 
 
 def warn(error):
@@ -102,7 +99,7 @@ class Settings:
         self.applied = None
         self.inputs = None
         self.wallpaper = None
-        self.desktop_wallpaper = None
+        self.desktop_wallpaper = os.environ.pop("PICKLEDE_WALLPAPER", None)
         self.picture = None
         source = Gio.SettingsSchemaSource.get_default()
         for suffix in SCHEMAS:
@@ -151,9 +148,9 @@ class Settings:
                 warn(error)
         mode = {"none": None, "zoom": "fill", "scaled": "fit", "centered": "center",
                 "stretched": "stretch", "wallpaper": "tile"}.get(background.get("picture-options"), "fill")
-        if self.desktop_wallpaper in ("nightfall", "daybreak"):
-            image = str(ASSETS / (self.desktop_wallpaper + ".svg"))
-            mode = "fill"
+        if self.desktop_wallpaper:
+            # The compositor draws the built-in scene on all outputs.
+            image = mode = None
         if os.getenv("PICKLEDE_SESSION") == "1" and self.picture != (image, mode):
             try:
                 if self.wallpaper:

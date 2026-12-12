@@ -502,6 +502,21 @@ fi
             deprecated = {str(w.message) for w in seen if issubclass(w.category, DeprecationWarning)}
             self.assertFalse(deprecated, deprecated)
 
+    def test_partial_pointer_schemas_keep_supported_settings(self):
+        mouse = {"left-handed": True}
+        pad = {"tap-to-click": True, "left-handed": "mouse", "send-events": "unknown"}
+        self.assertEqual(list(settings.pointer_commands(mouse, pad)), [
+            "input type:pointer left_handed enabled",
+            "input type:touchpad tap enabled",
+            "input type:touchpad left_handed enabled",
+        ])
+        self.assertEqual(list(settings.pointer_commands({}, {"send-events": "disabled-on-external-mouse"})),
+                         ["input type:touchpad events disabled_on_external_mouse"])
+        self.assertEqual(list(settings.pointer_commands({"natural-scroll": False}, {})),
+                         ["input type:pointer natural_scroll disabled"])
+        self.assertEqual(list(settings.pointer_commands(None, {"left-handed": "mouse"})),
+                         ["input type:touchpad left_handed disabled"])
+
     def test_gsettings_changes_and_missing_helpers(self):
         with patch.object(tools,"theme",return_value=SHARE / "panels.json"), patch("builtins.print") as output:
             tools.main("doctor","network")

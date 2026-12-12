@@ -45,16 +45,22 @@ def pointer_commands(mouse, pad):
         if not prefs:
             continue
         prefix = f"input type:{kind} "
-        yield prefix + f"pointer_accel {prefs['speed']:.3f}"
-        yield prefix + "natural_scroll " + flag(prefs["natural-scroll"])
-        left = prefs["left-handed"]
+        if "speed" in prefs:
+            yield prefix + f"pointer_accel {prefs['speed']:.3f}"
+        if "natural-scroll" in prefs:
+            yield prefix + "natural_scroll " + flag(prefs["natural-scroll"])
+        left = prefs.get("left-handed")
         if kind == "touchpad":
-            left = mouse.get("left-handed", False) if left == "mouse" else left == "left"
-            yield prefix + "tap " + flag(prefs["tap-to-click"])
+            left = {"mouse": (mouse or {}).get("left-handed", False), "left": True, "right": False}.get(left)
+            if "tap-to-click" in prefs:
+                yield prefix + "tap " + flag(prefs["tap-to-click"])
             events = {"enabled": "enabled", "disabled": "disabled",
                       "disabled-on-external-mouse": "disabled_on_external_mouse"}
-            yield prefix + "events " + events[prefs["send-events"]]
-        yield prefix + "left_handed " + flag(left)
+            event_mode = events.get(prefs.get("send-events"))
+            if event_mode:
+                yield prefix + "events " + event_mode
+        if left is not None:
+            yield prefix + "left_handed " + flag(left)
 
 
 def preferences(settings, custom):

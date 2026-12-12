@@ -39,10 +39,32 @@ fn path(name: &str) -> io::Result<PathBuf> {
     Ok(runtime.join(format!("{name}.ctl")))
 }
 
-pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn connect(path: PathBuf, endpoint: &str) -> io::Result<UnixStream> {
     use smithay::reexports::rustix::net::{
         self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType,
     };
+    // A full Unix socket backlog can stall connect before the first write.
+    let address = SocketAddrUnix::new(path)?;
+    let stream = UnixStream::from(net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC,
+        None,
+    )?);
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    if let Err(error) = net::connect(&stream, &address) {
+        if error.kind() == io::ErrorKind::WouldBlock {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("{endpoint} connection timed out"),
+            ));
+        }
+        return Err(error.into());
+    }
+    Ok(stream)
+}
+
+pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let name = env::var("WAYLAND_DISPLAY")?;
     let request = if matches!(args.first().map(String::as_str), Some("exec")) {
         format!(
@@ -65,21 +87,7 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     if request.is_empty() || request.len() > 8192 || request.contains(['\r', '\n', '\0']) {
         return Err("invalid command".into());
     }
-    // A full Unix socket backlog can stall connect before the first write.
-    let address = SocketAddrUnix::new(path(&name)?)?;
-    let mut stream = UnixStream::from(net::socket_with(
-        AddressFamily::UNIX,
-        SocketType::STREAM,
-        SocketFlags::CLOEXEC,
-        None,
-    )?);
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    if let Err(error) = net::connect(&stream, &address) {
-        if error.kind() == io::ErrorKind::WouldBlock {
-            return Err("control connection timed out".into());
-        }
-        return Err(error.into());
-    }
+    let mut stream = connect(path(&name)?, "control")?;
     writeln!(stream, "{request}")?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut reader = BufReader::new(stream);

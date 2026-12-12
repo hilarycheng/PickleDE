@@ -320,6 +320,8 @@ They do not run Steam or verify accelerated games.
 ## Nested presentation
 
 `picklede --serve --nested` uses the parent Wayland seat and presents a fullscreen surface through the viewporter protocol.
+On Linux, startup waits up to two seconds for space in the parent socket queue.
+An inherited `WAYLAND_SOCKET` still takes precedence over the display path.
 Startup stops with an error if the parent accepts the connection but leaves its registry request unanswered for eight seconds.
 The parent supplies pointer coordinates, scrolling, button events and keyboard keys.
 The compositor scales its virtual desktop to the host window and holds at most two presentation buffers.

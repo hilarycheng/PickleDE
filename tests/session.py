@@ -1123,6 +1123,23 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertIn("Suggests: gnome-shell", fields)
 
     @unittest.skipUnless(os.uname().sysname == "Linux", "Linux Unix socket backlog semantics")
+    def test_nested_startup_bounds_the_wait_before_registry_discovery(self):
+        runtime = Path.home() / "busy-parent"
+        runtime.mkdir(mode=0o700)
+        path = runtime / "wayland-busy"
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY=path.name)
+        with socket.socket(socket.AF_UNIX) as server, socket.socket(socket.AF_UNIX) as first:
+            server.bind(str(path))
+            server.listen(0)
+            first.settimeout(2)
+            first.connect(str(path))
+            result = sp.run([ROOT / "bin/picklede", "--serve", "--nested"], env=env,
+                            capture_output=True, text=True, timeout=4)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("parent connection timed out", result.stderr)
+        self.assertFalse(list(runtime.glob("picklede-*")))
+
+    @unittest.skipUnless(os.uname().sysname == "Linux", "Linux Unix socket backlog semantics")
     def test_cli_bounds_the_wait_for_a_busy_control_socket(self):
         runtime = Path.home() / "busy-control"
         runtime.mkdir(mode=0o700)

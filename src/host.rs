@@ -139,7 +139,26 @@ pub fn attach(
     handle: &LoopHandle<'static, (Display<ServerState>, ServerState)>,
     stop: LoopSignal,
 ) -> Result<Host, Box<dyn std::error::Error>> {
-    let connection = Connection::connect_to_env()?;
+    let connection = if std::env::var("WAYLAND_SOCKET").is_ok() {
+        // Let the Wayland library consume the already connected descriptor.
+        Connection::connect_to_env()?
+    } else {
+        let display = std::env::var_os("WAYLAND_DISPLAY")
+            .map(std::path::PathBuf::from)
+            .ok_or(wayland_client::ConnectError::NoCompositor)?;
+        let path = if display.is_absolute() {
+            display
+        } else {
+            std::env::var_os("XDG_RUNTIME_DIR")
+                .map(std::path::PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .ok_or(wayland_client::ConnectError::NoCompositor)?
+                .join(display)
+        };
+        let stream = crate::ipc::connect(path, "Wayland parent")?;
+        stream.set_write_timeout(None)?;
+        Connection::from_socket(stream)?
+    };
     let (globals, queue) = crate::seat_timeout::request(
         &connection,
         "parent registry",

@@ -217,6 +217,7 @@ lock = true
 Use `picklede --ctl launch workspace=3 output=1 region=left lock -- PROGRAM ARG...` to choose placement before launch.
 Options also include `floating` and `fullscreen`. Use `launch inherit -- PROGRAM` to join the focused group.
 Related windows follow their group's placement. A launch choice takes priority over an application rule.
+An active launch retains its output lock between closing its last window and opening the next.
 New unrelated windows use the first matching rule or the active workspace.
 Groups follow xdg parents, shared Wayland connections and the process ancestry of tracked launches.
 On Linux, placement survives launcher exit while a descendant remains in the original process group.

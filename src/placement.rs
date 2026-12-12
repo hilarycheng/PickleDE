@@ -348,9 +348,8 @@ impl ServerState {
             .find(|r| r.matches(&app))
             .cloned()
             .unwrap_or_default();
-        let group = inherited
-            .or_else(|| self.placement.related(&app, related, &process))
-            .unwrap_or_else(|| self.make_group(&rule, app.clone(), false));
+        let existing = inherited.or_else(|| self.placement.related(&app, related, &process));
+        let group = existing.unwrap_or_else(|| self.make_group(&rule, app.clone(), false));
         let g = self.placement.groups.get_mut(&group).unwrap();
         if g.app.is_empty() {
             g.app = app
@@ -359,7 +358,10 @@ impl ServerState {
             rule.floating |= choice.floating;
             rule.fullscreen |= choice.fullscreen;
             rule.output = choice.output;
-        } else if self.placement.members.values().any(|i| *i == group) {
+        } else if existing.is_some()
+            && (g.output_lock || self.placement.members.values().any(|i| *i == group))
+        {
+            // A running launch can keep its output lock between mapped windows.
             rule.output = None;
         }
         let ws = g.workspace;
@@ -499,6 +501,48 @@ mod tests {
         os::unix::process::CommandExt,
         process::{Command, Stdio},
     };
+
+    #[test]
+    fn output_lock_survives_a_launch_without_mapped_windows() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        state.outputs(2, false).unwrap();
+        let rule = Rule::launch(&["workspace=2", "output=2", "lock"]).unwrap();
+        let group = state.make_group(&rule, String::new(), true);
+        state.placement.launches.insert(42, group);
+        state.place_app(1, "launcher".into(), None, None, None, Some(group));
+        state.desktop.spaces[1].remove(1);
+        state.placement.members.remove(&1);
+        state.placement.prune();
+        assert_eq!(state.desktop.assigned[1], 1);
+
+        state.config.rules.push(Rule {
+            app_id: "game".into(),
+            output: Some(1),
+            fullscreen: true,
+            ..Default::default()
+        });
+        state.place_app(2, "game".into(), None, None, None, Some(group));
+        assert_eq!(state.desktop.assigned[1], 1);
+        assert_eq!(state.desktop.spaces[1].fullscreen, Some(2));
+        state.desktop.select(2);
+        assert!(state.command("workspace output 1").is_err());
+        state.command("unlock").unwrap();
+        state.command("workspace output 1").unwrap();
+        assert_eq!(state.desktop.assigned[1], 0);
+
+        // A new unrelated group still applies its initial output rule.
+        state.config.rules.push(Rule {
+            app_id: "other".into(),
+            workspace: Some(3),
+            output: Some(2),
+            lock: true,
+            ..Default::default()
+        });
+        state.place_app(3, "other".into(), None, None, None, None);
+        assert_eq!(state.desktop.assigned[2], 1);
+        assert!(state.placement.group(3).unwrap().output_lock);
+    }
 
     #[test]
     fn detached_client_matches_only_its_launch_and_follows_unlock() {

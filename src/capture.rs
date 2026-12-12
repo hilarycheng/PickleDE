@@ -46,7 +46,13 @@ impl Image {
         if !self.permission.load(Ordering::Acquire) {
             return Err("capture revoked".into());
         }
-        png.write_image_data(&rgb).map_err(|e| e.to_string())
+        png.write_image_data(&rgb).map_err(|e| e.to_string())?;
+        png.finish().map_err(|e| e.to_string())?;
+        // The IPC worker holds the entire PNG until this final permission check succeeds.
+        if !self.permission.load(Ordering::Acquire) {
+            return Err("capture revoked".into());
+        }
+        Ok(())
     }
 
     fn copy(&self, buffer: &WlBuffer) -> bool {
@@ -296,5 +302,51 @@ impl Dispatch<Frame, Request> for ServerState {
             now.as_secs() as u32,
             now.subsec_nanos(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revocation_during_png_encoding_discards_the_pending_reply() {
+        struct StagingBuffer {
+            bytes: Vec<u8>,
+            access: Access,
+        }
+        impl Write for StagingBuffer {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.bytes.extend_from_slice(data);
+                if self.access.enabled && self.bytes.windows(4).any(|part| part == b"IDAT") {
+                    self.access.stop();
+                }
+                Ok(data.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut staging = StagingBuffer {
+            bytes: Vec::new(),
+            access: Access {
+                enabled: true,
+                ..Default::default()
+            },
+        };
+        let mut image = Image {
+            size: (1, 1),
+            bytes: vec![0x55, 0x66, 0x77, 0xff],
+            permission: staging.access.epoch.clone(),
+        };
+        let result = image.png(&mut staging);
+        assert!(!staging.access.enabled);
+        assert_eq!(result, Err("capture revoked".into()));
+        staging.access.enabled = true;
+        assert!(image.png(Vec::new()).is_err());
+        image.permission = staging.access.epoch.clone();
+        image.png(Vec::new()).unwrap();
     }
 }

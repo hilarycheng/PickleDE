@@ -213,3 +213,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Match keyboard focus accents and solid lock backgrounds to the selected palette.
 - [x] Bound clipboard search memory and support text-only history, lower limits and clearing without interrupting paste.
 - [x] Add on-demand clipboard usage, storage limits and confirmed clearing to GTK Settings.
+- [x] Keep distant repaints separate and compare overlapping translucent tab updates with a full redraw.

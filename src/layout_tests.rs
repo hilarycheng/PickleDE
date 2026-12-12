@@ -437,12 +437,22 @@ fn small_overlay_updates_preserve_tab_titles_and_selection_marks() {
     let before = bytes(&mut state);
     let (_, rect, _) = state.headers.iter().find(|(_, _, active)| *active).unwrap();
     let x = rect.loc.x + rect.size.w / 2 - 3;
+    let (_, other, _) = state
+        .headers
+        .iter()
+        .find(|(_, _, active)| !*active)
+        .unwrap();
+    let other_x = other.loc.x + other.size.w / 2 - 3;
     for row in 4..18 {
         pixels[(row * size.0 + x) as usize..(row * size.0 + x + 6) as usize].fill(0x804c6651);
+        let start = (row * size.0 + other_x) as usize;
+        pixels[start..start + 6].fill(0x80434213);
     }
     let update = second.client.create_pixels_buffer(size, &pixels);
     surface.attach(Some(&update), 0, 0);
     surface.damage_buffer(x, 4, 6, 14);
+    surface.damage_buffer(other_x, 4, 6, 14);
+    surface.damage_buffer(other_x + 2, 7, 4, 6);
     surface.commit();
     roundtrip(&mut second.client, &mut display, &mut state);
     let partial = bytes(&mut state);
@@ -453,6 +463,7 @@ fn small_overlay_updates_preserve_tab_titles_and_selection_marks() {
     assert!(bytes(&mut state) == partial);
     surface.attach(Some(&base), 0, 0);
     surface.damage_buffer(x, 4, 6, 14);
+    surface.damage_buffer(other_x, 4, 6, 14);
     surface.commit();
     roundtrip(&mut second.client, &mut display, &mut state);
     assert!(bytes(&mut state) == before);

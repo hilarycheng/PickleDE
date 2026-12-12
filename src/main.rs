@@ -4,6 +4,7 @@ mod actions;
 mod capture;
 mod clipboard;
 mod config;
+mod damage;
 mod desktop;
 mod host;
 mod input;
@@ -305,7 +306,7 @@ impl ServerState {
         // lock, blank or any failed render. Neither side of a lock may reuse the other.
         let mut tracker = self.frame_damage.take();
         let whole = Rectangle::from_size(screen_size.into());
-        let mut damage = Some(whole);
+        let mut regions = damage::Damage::default();
         if show_background {
             let age = usize::from(tracker.is_some());
             let history = tracker.get_or_insert_with(|| {
@@ -315,7 +316,7 @@ impl ServerState {
             let (changed, _) = history.damage_output(age, &surfaces)?;
             // Preserve the strip on client-only updates, including terminal cursor blinks.
             // Include both sets of positions when tabs move or change appearance.
-            damage = changed
+            for region in changed
                 .into_iter()
                 .flatten()
                 .copied()
@@ -327,11 +328,14 @@ impl ServerState {
                         .map(|(_, r, _)| r.to_physical(1)),
                 )
                 .filter_map(|region| region.intersection(whole))
-                .reduce(|a, b| a.merge(b));
+            {
+                regions.add(region);
+            }
         } else {
             tracker = None;
+            regions.add(whole);
         }
-        let damage = damage.as_slice();
+        let damage = regions.as_slice();
         let mut target = self.renderer.bind(&mut self.framebuffer)?;
         let mut frame = self
             .renderer
@@ -364,8 +368,9 @@ impl ServerState {
                 .collect();
             for index in 0..self.desktop.visible.len() {
                 let area = Rectangle::new(self.desktop.origin(index).into(), output_size().into());
-                self.background
-                    .draw(&mut frame, area, damage[0], &covered)?;
+                for &dirty in damage {
+                    self.background.draw(&mut frame, area, dirty, &covered)?;
+                }
             }
         }
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &underneath, damage)?;
@@ -379,50 +384,50 @@ impl ServerState {
             if bar.size.w <= 0 || bar.size.h <= 0 {
                 continue;
             }
-            let Some(dirty) = bar.intersection(damage[0]) else {
-                continue;
-            };
-            let light = self.preferences.as_ref().is_some_and(|p| p.light);
-            let (base, accent) = if let Some(theme) = &self.config.theme {
-                (theme.base, theme.accent)
-            } else if light {
-                ([246, 242, 233], [145, 67, 43])
-            } else {
-                ([28, 26, 25], [230, 183, 134])
-            };
-            let rgb = |[r, g, b]: [u8; 3]| [r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.];
-            let mut color = rgb(base);
-            if *active {
-                for (channel, highlight) in color[..3].iter_mut().zip(rgb(accent)) {
-                    *channel = *channel * 0.86 + highlight * 0.14;
-                }
-            }
-            // Clip every pass so a small translucent overlay cannot erase the rest of the strip.
-            frame.clear(color.into(), &[dirty])?;
-            if *active && bar.size.h >= 12 {
-                let mut mark = bar;
-                mark.loc.y += mark.size.h - 2;
-                mark.size.h = 2;
-                if let Some(mark) = mark.intersection(dirty) {
-                    frame.clear(rgb(accent).into(), &[mark])?;
-                }
-            }
-            if let Some(label) = self.tab_labels.get(&(index, *id)) {
-                let mut glyphs = label.bounds;
-                glyphs.loc += bar.loc;
-                let Some(area) = dirty.intersection(glyphs) else {
-                    continue;
+            for dirty in damage.iter().filter_map(|&area| bar.intersection(area)) {
+                let light = self.preferences.as_ref().is_some_and(|p| p.light);
+                let (base, accent) = if let Some(theme) = &self.config.theme {
+                    (theme.base, theme.accent)
+                } else if light {
+                    ([246, 242, 233], [145, 67, 43])
+                } else {
+                    ([28, 26, 25], [230, 183, 134])
                 };
-                frame.render_texture_at(
-                    &label.texture,
-                    glyphs.loc,
-                    1,
-                    1.0,
-                    Transform::Normal,
-                    &[Rectangle::new(area.loc - glyphs.loc, area.size)],
-                    &[],
-                    1.0,
-                )?;
+                let rgb =
+                    |[r, g, b]: [u8; 3]| [r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.];
+                let mut color = rgb(base);
+                if *active {
+                    for (channel, highlight) in color[..3].iter_mut().zip(rgb(accent)) {
+                        *channel = *channel * 0.86 + highlight * 0.14;
+                    }
+                }
+                // Clip every pass so a small translucent overlay cannot erase the rest of the strip.
+                frame.clear(color.into(), &[dirty])?;
+                if *active && bar.size.h >= 12 {
+                    let mut mark = bar;
+                    mark.loc.y += mark.size.h - 2;
+                    mark.size.h = 2;
+                    if let Some(mark) = mark.intersection(dirty) {
+                        frame.clear(rgb(accent).into(), &[mark])?;
+                    }
+                }
+                if let Some(label) = self.tab_labels.get(&(index, *id)) {
+                    let mut glyphs = label.bounds;
+                    glyphs.loc += bar.loc;
+                    let Some(area) = dirty.intersection(glyphs) else {
+                        continue;
+                    };
+                    frame.render_texture_at(
+                        &label.texture,
+                        glyphs.loc,
+                        1,
+                        1.0,
+                        Transform::Normal,
+                        &[Rectangle::new(area.loc - glyphs.loc, area.size)],
+                        &[],
+                        1.0,
+                    )?;
+                }
             }
         }
         draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, damage)?;
@@ -436,7 +441,7 @@ impl ServerState {
                     screen_size,
                     Self::framebuffer_bytes(&mut self.framebuffer, screen_size)?,
                     self.shell.pending.is_some(),
-                    damage.first().copied().unwrap_or(whole),
+                    regions.bounds().unwrap_or(whole),
                 )?;
             } else {
                 host.deferred = true;
@@ -444,11 +449,11 @@ impl ServerState {
         }
         #[cfg(all(feature = "native-drm", target_os = "linux"))]
         if let Some(output) = self.native_output.as_mut()
-            && let Some(changed) = damage.first()
+            && let Some(changed) = regions.bounds()
         {
             output.present(
                 Self::framebuffer_bytes(&mut self.framebuffer, output_size())?,
-                *changed,
+                changed,
             )?;
         }
         self.frame_damage = tracker;

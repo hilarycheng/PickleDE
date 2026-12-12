@@ -90,6 +90,17 @@ Each run warms up eight updates and measures 64 more. The client and server shar
 | Repaint the tab strip on every commit (`949f958`) | 691.5, 780.8, 689.7 µs |
 | Keep unchanged headers (`aca7616`) | 39.5, 38.1, 38.2 µs |
 
+The distant damage test changes two 8×18 patches near opposite corners of a 1280×720 Wayland surface.
+It warms up nine updates, times 64 more, checks all frame callbacks and compares every final pixel.
+The client and compositor share the measured thread. These numbers exclude copying to a parent or display.
+
+| Release test | Median thread CPU per update in three runs |
+| --- | --- |
+| One bounding rectangle (`2a5f748`) | 515.5, 517.2, 525.6 µs |
+| Keep up to eight separate regions | 34.3, 33.4, 36.6 µs |
+
+Overlapping regions merge so translucent content blends once. Heavily fragmented updates fall back to a bounding rectangle.
+
 The debug subscription test at `edbf750` ran 1,024 unchanged checks without windows.
 A full subscriber used 98.0 ms of thread CPU. A desktop subscriber used 0.55 ms.
 The desktop stream skips unchanged state before JSON encoding. A full subscriber still receives window changes.

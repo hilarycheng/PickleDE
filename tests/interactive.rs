@@ -371,10 +371,12 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(t, 28, 1);
                         keyboard.key(t + 1, 28, 0);
                     }
-                    b'a' | b'b' | b'A' | b'B' | b'[' | b']' => {
+                    b'a' | b'b' | b'A' | b'B' | b'[' | b']' | b'X' => {
                         let (x, y) = match byte[0] {
                             b'a' => (320, 360),
                             b'b' => (960, 360),
+                            // Open Session on the preview's Waybar without a Super shortcut.
+                            b'X' => (1266, 10),
                             // Hit the lower part of a 28-pixel tab on the scaled 1080p output.
                             b'A' => (320, 36),
                             b'B' => (960, 36),
@@ -486,7 +488,7 @@ fn preview_script_focuses_terminal_and_cleans_up_on_a_private_seat() {
 
 #[test]
 fn preview_script_can_still_request_fullscreen() {
-    run_case("Session.check_private_fullscreen_preview", b"jABjikeQ");
+    run_case("Session.check_private_fullscreen_preview", b"jABjikeX1jX0");
 }
 
 #[test]

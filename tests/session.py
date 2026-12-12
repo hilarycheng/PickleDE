@@ -935,7 +935,31 @@ fi
         self.assertFalse(preferences.OPTIONS.exists())
         os.write(0, b"e")
         await_ready(lambda end: len(query(end)["windows"]) == 2, "Settings did not close")
-        os.write(0, b"Q")
+        if fullscreen:
+            # A parent desktop can reserve Super shortcuts. Exercise the Waybar exit path too.
+            import gi
+            gi.require_version("GdkPixbuf", "2.0")
+            from gi.repository import GdkPixbuf
+            def menu_visible(end):
+                data = sp.check_output([binary, "--ctl", "screenshot", "660", "540", "600", "1"],
+                                       env=env, timeout=stream_timeout(end))
+                loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+                loader.write(data)
+                loader.close()
+                return session_menu_visible([loader.get_pixbuf().get_pixels()])
+            await_ready(lambda end: not menu_visible(end), "Terminal still covered by a menu")
+            os.write(0, b"X")
+            await_ready(menu_visible, "Session did not open the preview menu")
+            os.write(0, b"1")
+            await_ready(lambda end: not menu_visible(end), "Keep running did not dismiss the menu")
+            marker.unlink()
+            os.write(0, b"j")
+            await_ready(lambda _: marker.exists(), "Keep running did not restore terminal input")
+            os.write(0, b"X")
+            await_ready(menu_visible, "Session did not reopen the preview menu")
+            os.write(0, b"0")
+        else:
+            os.write(0, b"Q")
         self.assertEqual(proc.wait(timeout=8), 0)
         self.assertFalse(live.exists(), "Preview directory survived session exit")
 

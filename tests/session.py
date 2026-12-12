@@ -190,6 +190,23 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def test_preferences_reject_concurrent_edits_and_recover_failed_first_save(self):
+        root = Path.home() / "simultaneous-edits"
+        path = root / "desktop.json"
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", path):
+            with patch.object(preferences, "ctl", side_effect=sp.TimeoutExpired("reload", 4)):
+                with self.assertRaisesRegex(ValueError, "could not be applied"):
+                    preferences.apply_options({}, {"default_layout": "vertical"})
+            self.assertFalse(path.exists())
+            def overlapping(*_):
+                with self.assertRaisesRegex(ValueError, "in progress"):
+                    preferences.apply_options({"theme": "Forest"}, {"theme": "Glacier"})
+            with patch.object(preferences, "ctl", side_effect=overlapping):
+                preferences.apply_options({}, {"theme": "Forest"})
+            with self.assertRaisesRegex(ValueError, "changed elsewhere"):
+                preferences.apply_options({}, {"default_layout": "stacked"})
+            self.assertEqual(preferences.read_options(), {"theme": "Forest"})
+
     def test_panel_switches_preserve_launcher_and_session_controls(self):
         root = Path.home() / "panel-test"
         root.mkdir()
@@ -414,6 +431,22 @@ class Session(unittest.TestCase):
         self.assertEqual((runtime / "example.log").read_text(), "picklede-0 hello\n")
         self.assertFalse((runtime / "blueman-applet.log").exists())
         self.assertEqual(cfg.read_text(), 'default_layout="tabbed"\n')
+        original = opts.read_bytes()
+        for malformed in ("{", '{"theme":"../invalid"}', '{"hidden_modules":["unknown"]}',
+                          '{"default_layout":"wrong"}', '{"applications":["bad/file"]}', 'x' * 65537):
+            opts.write_text(malformed)
+            rejected = sp.run([binary, "--ctl", "reload"], env=env, timeout=3, capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn(b"desktop.json", rejected.stderr)
+            self.assertEqual(json.loads(ctl("query"))["default_layout"], "vertical")
+        opts.write_bytes(original)
+        cfg.write_text("invalid = true\n")
+        with patch.dict(os.environ, env), patch.object(preferences, "ROOT", config), \
+                patch.object(preferences, "OPTIONS", opts):
+            with self.assertRaisesRegex(ValueError, "could not be applied"):
+                preferences.apply_options(preferences.read_options(), {"default_layout": "horizontal"})
+        self.assertEqual(opts.read_bytes(), original)
+        self.assertEqual(json.loads(ctl("query"))["default_layout"], "vertical")
 
     def test_pipewire_disconnect_batches_do_not_hide_the_graph(self):
         core = {"id": 0, "type": "PipeWire:Interface:Core"}

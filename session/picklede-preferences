@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """PickleDE preferences and per-login startup actions."""
 import configparser
+import fcntl
 import io
 import json
 import os
@@ -39,11 +40,11 @@ APPLETS = {
 ERRORS = (OSError, ValueError, GLib.Error, sp.SubprocessError, configparser.Error)
 
 
-def read_options():
+def preferences_bytes():
     try:
         fd = os.open(OPTIONS, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
     except FileNotFoundError:
-        return {}
+        return None
     with os.fdopen(fd, "rb") as file:
         import stat
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -51,6 +52,13 @@ def read_options():
         data = file.read(65537)
     if len(data) > 65536:
         raise ValueError("Preferences exceed 64 KiB")
+    return data
+
+
+def read_options():
+    data = preferences_bytes()
+    if data is None:
+        return {}
     opts = json.loads(data)
     if not isinstance(opts, dict) or opts.get("default_layout", "tabbed") not in LAYOUTS:
         raise ValueError("Invalid desktop layout")
@@ -127,6 +135,34 @@ def write_options(opts):
     if opts.get("hidden_modules"):
         generate_panel(opts["hidden_modules"])
     atomic_write(OPTIONS, payload)
+    return payload
+
+
+def apply_options(previous, updated):
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory = os.open(ROOT, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        # Keep the comparison, atomic replacement and reload together across both UIs.
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Another change is in progress. Try again.") from None
+        original = preferences_bytes()
+        if (json.loads(original) if original is not None else {}) != previous:
+            raise ValueError("Settings changed elsewhere. Reopen this window.")
+        payload = write_options(updated)
+        try:
+            ctl("reload")
+        except ERRORS as error:
+            if preferences_bytes() == payload:
+                if original is None:
+                    OPTIONS.unlink()
+                else:
+                    atomic_write(OPTIONS, original)
+            reason = getattr(error, "stderr", None) or str(error)
+            raise ValueError(f"Settings could not be applied. {reason.strip()}") from error
+    finally:
+        os.close(directory)
 
 
 def select_theme():
@@ -139,13 +175,13 @@ def select_theme():
     choice = choices.get(result.stdout.rstrip("\n"))
     if result.returncode or not choice:
         return
-    updated = read_options()
+    previous = read_options()
+    updated = previous.copy()
     if choice == PROFILE:
         updated.pop("theme", None)
     else:
         updated["theme"] = choice
-    write_options(updated)
-    ctl("reload")
+    apply_options(previous, updated)
 
 
 def ctl(*args):
@@ -359,8 +395,6 @@ def preferences():
 
         def save(_):
             try:
-                if read_options() != opts:
-                    raise ValueError("Settings changed elsewhere. Reopen this window.")
                 new = dict(opts, default_layout=LAYOUTS[layout.get_selected()],
                            applets=[k for k, switch in switches.items() if switch.get_active()],
                            applications=[key for key, _, check in entries if check.get_active()])
@@ -374,10 +408,9 @@ def preferences():
                     new.pop("theme", None)
                 else:
                     new["theme"] = next(name for name, button in buttons.items() if button.get_active())
-                write_options(new)
+                apply_options(opts, new)
                 opts.clear()
                 opts.update(new)
-                ctl("reload")
                 status.set_text("Applied to this preview." if preview else "Saved. Startup changes take effect at next login.")
             except ERRORS as error:
                 status.set_text(str(error))

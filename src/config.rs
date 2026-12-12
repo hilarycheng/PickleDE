@@ -38,6 +38,32 @@ struct DesktopOptions {
     default_layout: Option<crate::tree::Mode>,
     theme: Option<String>,
     hidden_modules: BTreeSet<String>,
+    applets: Vec<String>,
+    applications: Vec<String>,
+}
+
+const PANEL_MODULES: [&str; 5] = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
+
+impl DesktopOptions {
+    fn validate(self) -> Result<Self, String> {
+        for entries in [&self.applets, &self.applications] {
+            if entries.len() > 64
+                || entries
+                    .iter()
+                    .any(|s| s.is_empty() || s.contains(['/', '\0']))
+            {
+                return Err("invalid startup list".into());
+            }
+        }
+        if self
+            .hidden_modules
+            .iter()
+            .any(|s| !PANEL_MODULES.contains(&s.as_str()))
+        {
+            return Err("unknown panel module".into());
+        }
+        Ok(self)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -147,7 +173,7 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
 }
 
 impl Config {
-    pub fn load(path: Option<&Path>, required: bool) -> Result<Self, String> {
+    fn load(path: Option<&Path>, required: bool, reloading: bool) -> Result<Self, String> {
         let Some(path) = path else {
             return Ok(Self::default());
         };
@@ -181,7 +207,7 @@ impl Config {
                 Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(DesktopOptions::default()),
                 Err(e) => Err(e.to_string()),
             };
-            match options {
+            match options.and_then(DesktopOptions::validate) {
                 Ok(opts) => {
                     config.apply_panel(opts.hidden_modules, &file)?;
                     if let Some(mode) = opts.default_layout {
@@ -189,8 +215,12 @@ impl Config {
                     }
                     if let Some(name) = opts.theme {
                         config.apply_theme(name, &file)?;
+                        if reloading && config.theme.is_none() {
+                            return Err(format!("{}: unknown desktop theme", file.display()));
+                        }
                     }
                 }
+                Err(e) if reloading => return Err(format!("{}: {e}", file.display())),
                 Err(e) => eprintln!("Ignoring {}: {e}", file.display()),
             }
         }
@@ -222,8 +252,7 @@ impl Config {
         }
         // Only the supplied Waybar profile can be replaced by a generated copy.
         self.hidden_modules = Some(BTreeSet::new());
-        let allowed = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
-        if hidden.is_empty() || hidden.iter().any(|s| !allowed.contains(&s.as_str())) {
+        if hidden.is_empty() {
             return Ok(());
         }
         let suffix = hidden
@@ -428,7 +457,11 @@ impl ServerState {
     }
 
     pub fn reload(&mut self, required: bool) -> Result<(), String> {
-        let next = Config::load(self.config_path.as_deref(), required)?;
+        let next = Config::load(
+            self.config_path.as_deref(),
+            required,
+            self.x11.enabled.is_some(),
+        )?;
         if self
             .x11
             .enabled

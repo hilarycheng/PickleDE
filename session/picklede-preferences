@@ -23,6 +23,7 @@ if not (ASSETS / "themes.json").is_file():
     ASSETS = ASSETS.parent / "share/picklede"
 THEMES = json.loads((ASSETS / "themes.json").read_text())
 PROFILE = "Profile default"
+WALLPAPERS = ("nightfall", "daybreak")
 LAYOUTS = ("tabbed", "stacked", "horizontal", "vertical")
 MODULES = {
     "clock": ("Clock", "Date and time"),
@@ -57,6 +58,8 @@ INTERFACE_KEYS = ("color-scheme", "accent-color", "gtk-theme", "icon-theme", "cu
 
 
 def validate_palettes(opts):
+    if opts.get("wallpaper", "follow") not in ("follow", *WALLPAPERS):
+        raise ValueError("Unknown desktop wallpaper")
     if type(opts.get("gtk_follow", False)) is not bool:
         raise ValueError("Invalid GNOME color preference")
     custom = opts.get("custom_themes", {})
@@ -983,6 +986,53 @@ def preferences():
         delete.connect("clicked", delete_theme)
         use.connect("clicked", use_theme)
         cancel.connect("clicked", lambda _: editing(False))
+        background = page("Wallpaper", "Desktop wallpaper",
+                          "Follow desktop pairs dark palettes with Nightfall and light palettes with Daybreak.")
+        follow = Gtk.CheckButton(label="Follow desktop")
+        wallpapers = {"follow": follow}
+        if not preview:
+            system = Gtk.CheckButton(label="Use GNOME wallpaper", group=follow)
+            wallpapers[None] = system
+            background.append(system)
+        background.append(follow)
+        posters = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, column_spacing=12,
+                              min_children_per_line=1, max_children_per_line=2)
+        background.append(posters)
+        thumbnails = {}
+        for key in WALLPAPERS:
+            button = Gtk.CheckButton(group=follow)
+            button.set_name(key)
+            button.add_css_class("swatch")
+            button.update_property([Gtk.AccessibleProperty.LABEL], [key.title()])
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            picture = Gtk.Picture(width_request=180, height_request=132, can_shrink=True)
+            thumbnails[key] = picture
+            box.append(picture)
+            box.append(Gtk.Label(label=key.title(), margin_bottom=7))
+            button.set_child(box)
+            posters.append(button)
+            wallpapers[key] = button
+        wallpaper_default = "follow" if preview else None
+        wallpapers[opts.get("wallpaper", wallpaper_default)].set_active(True)
+
+        def show_wallpapers(obj, _):
+            if obj.get_visible_child_name() != "Wallpaper" or not thumbnails:
+                return
+            from gi.repository import GdkPixbuf
+            for name, picture in thumbnails.items():
+                try:
+                    # The private application list can omit the shared MIME database.
+                    loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+                    loader.set_size(480, 270)
+                    loader.write((ASSETS / (name + ".svg")).read_bytes())
+                    loader.close()
+                    picture.set_paintable(Gdk.Texture.new_for_pixbuf(loader.get_pixbuf()))
+                except (OSError, GLib.Error):
+                    picture.set_visible(False)
+                    wallpapers[name].set_sensitive(False)
+                    status.set_text("Wallpaper unavailable. Check the installed SVG loader and PickleDE files.")
+            thumbnails.clear()
+        stack.connect("notify::visible-child-name", show_wallpapers)
         hint = ("These settings stay inside the preview." if preview
                 else "Apply changes the GNOME settings shared by this account. Some apps need a restart.")
         gtk = page("GTK & GNOME", "Application appearance", hint)
@@ -1039,6 +1089,7 @@ def preferences():
         search.connect("search-changed", filter_apps)
 
         icons = {"Layout": "view-grid-symbolic", "Themes": "applications-graphics-symbolic",
+                 "Wallpaper": "preferences-desktop-wallpaper-symbolic",
                  "GTK & GNOME": "preferences-desktop-font-symbolic", "Panel": "view-list-symbolic",
                  "Applets": "application-x-addon-symbolic", "Startup apps": "system-run-symbolic"}
         nav = {}
@@ -1118,6 +1169,11 @@ def preferences():
                     new["custom_themes"] = custom.copy()
                 else:
                     new.pop("custom_themes", None)
+                wallpaper = next(key for key, button in wallpapers.items() if button.get_active())
+                if wallpaper == wallpaper_default:
+                    new.pop("wallpaper", None)
+                else:
+                    new["wallpaper"] = wallpaper
                 if reset.get_active():
                     new.pop("theme", None)
                 else:
@@ -1149,6 +1205,8 @@ if __name__ == "__main__":
             startup()
         elif sys.argv[1:] == ["--theme"]:
             select_theme()
+        elif len(sys.argv) == 3 and sys.argv[1] == "--wallpaper" and sys.argv[2] in WALLPAPERS:
+            os.execlp("swaybg", "swaybg", "-i", str(ASSETS / (sys.argv[2] + ".svg")), "-m", "fill")
         else:
             sys.exit(preferences())
     except ERRORS as error:

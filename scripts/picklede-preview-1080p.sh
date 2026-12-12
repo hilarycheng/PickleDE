@@ -176,6 +176,7 @@ waybar["custom/power"]["on-click"] = "picklede-preview-power"
 command = " ".join(map(shlex.quote, (str(waybar_bin), "-c", str(config / "waybar.json"),
                                      "-s", str(config / "style.css"))))
 text += "\n[plugins]\nbar = " + json.dumps(command) + "\n"
+text += 'wallpaper = "picklede-preferences --wallpaper"\n'
 (config / "config.toml").write_text(text)
 (config / "waybar.json").write_text(json.dumps(waybar, indent=2) + "\n")
 PY
@@ -228,7 +229,6 @@ spawn() {
   bash "$repo/scripts/low-priority" /usr/bin/setpriv --pdeathsig TERM -- "$@" &
   children+=("$!")
 }
-spawn /usr/bin/swaybg -c '#122330'
 spawn /usr/bin/gedit --standalone "$live/home/Welcome.md"
 # GTK can finish mapping after Weston Terminal and steal its initial focus.
 # Wait for the welcome tab, but still provide a terminal if the editor fails.

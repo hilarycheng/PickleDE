@@ -23,6 +23,8 @@ pub struct Config {
     pub hidden_modules: Option<BTreeSet<String>>,
     #[serde(skip)]
     pub panel: Option<PanelOptions>,
+    #[serde(skip)]
+    pub wallpaper: Option<&'static str>,
     pub default_layout: crate::tree::Mode,
     pub tab_height: Option<i32>,
     pub focus_on_map: bool,
@@ -42,6 +44,7 @@ struct DesktopOptions {
     default_layout: Option<crate::tree::Mode>,
     tab_height: Option<i32>,
     theme: Option<String>,
+    wallpaper: Option<Wallpaper>,
     custom_themes: BTreeMap<String, [String; 4]>,
     appearance_slot: u8,
     #[serde(rename = "gtk_follow")]
@@ -53,6 +56,31 @@ struct DesktopOptions {
 }
 
 const PANEL_MODULES: [&str; 5] = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Wallpaper {
+    Follow,
+    Daybreak,
+    Nightfall,
+}
+
+impl Wallpaper {
+    fn name(&self, theme: Option<&Theme>) -> &'static str {
+        match self {
+            Self::Daybreak => "daybreak",
+            Self::Nightfall => "nightfall",
+            Self::Follow => {
+                let [r, g, b] = theme.map_or([0; 3], |t| t.base).map(u32::from);
+                if 299 * r + 587 * g + 114 * b < 128000 {
+                    "nightfall"
+                } else {
+                    "daybreak"
+                }
+            }
+        }
+    }
+}
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -323,10 +351,21 @@ impl Config {
                             return Err(format!("{}: unknown desktop theme", file.display()));
                         }
                     }
+                    config.wallpaper = opts.wallpaper.map(|w| w.name(config.theme.as_ref()));
                 }
                 Err(e) if reloading => return Err(format!("{}: {e}", file.display())),
                 Err(e) => eprintln!("Ignoring {}: {e}", file.display()),
             }
+        }
+        if let Some(cmd) = config.plugins.get_mut("wallpaper")
+            && cmd == "picklede-preferences --wallpaper"
+        {
+            let name = config
+                .wallpaper
+                .unwrap_or_else(|| Wallpaper::Follow.name(config.theme.as_ref()));
+            config.wallpaper = Some(name);
+            cmd.push(' ');
+            cmd.push_str(name);
         }
         Ok(config)
     }

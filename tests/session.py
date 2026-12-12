@@ -3233,6 +3233,54 @@ GLib.MainLoop().run()
             prefs.apply()
             self.assertEqual(spawn.call_count, 2)
             spawn.assert_called_with(["swaybg", "-i", str(picture), "-m", "fill"])
+            power = settings.Power(prefs, None)
+            power.update({"wallpaper": "nightfall"})
+            prefs.apply()
+            spawn.assert_called_with(["swaybg", "-i", str(SHARE / "nightfall.svg"), "-m", "fill"])
+            power.update({"wallpaper": None})
+            prefs.apply()
+            spawn.assert_called_with(["swaybg", "-i", str(picture), "-m", "fill"])
+
+    @unittest.skipUnless(shutil.which("swaybg"), "Wallpaper provider unavailable")
+    def test_bundled_wallpapers_switch_on_a_private_output(self):
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        root = Path.home() / "wallpapers"
+        root.mkdir(mode=0o700)
+        profile = root / "picklede"
+        profile.mkdir()
+        cfg = profile / "config.toml"
+        cfg.write_text('[plugins]\nwallpaper="picklede-preferences --wallpaper"\n')
+        env = dict(os.environ, PATH=f"{ROOT / 'bin'}:/usr/bin:/bin", XDG_CONFIG_HOME=str(root),
+                   XDG_RUNTIME_DIR=str(root), PICKLEDE_PREVIEW_DIR=str(root), PICKLEDE_OUTPUT_SIZE="480x270")
+        binary = ROOT / "bin/picklede"
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", cfg], env=env, stdout=sp.DEVNULL)
+        self.addCleanup(server.wait, timeout=3)
+        self.addCleanup(server.terminate)
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing wallpaper test seat")
+        def ctl(*args, end=None):
+            return sp.check_output([binary, "--ctl", *args], env=env, timeout=stream_timeout(end))
+        def painted(name, end):
+            row = ctl("screenshot", "4", "18", "1", "1", end=end)
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(row)
+            loader.close()
+            r, g, b = loader.get_pixbuf().get_pixels()[:3]
+            if name == "nightfall":
+                return 8 < r < 100 and b < 100
+            return r > 190 and g > 140 and b < r
+        for prefs, name in [({}, "nightfall"), ({"theme": "Paper"}, "daybreak"),
+                            ({"theme": "Paper", "wallpaper": "nightfall"}, "nightfall")]:
+            (profile / "desktop.json").write_text(json.dumps(prefs))
+            ctl("reload")
+            self.assertEqual(json.loads(ctl("query"))["wallpaper"], name)
+            await_ready(lambda end: painted(name, end), f"Missing {name} wallpaper", timeout=8)
+        (profile / "desktop.json").write_text('{"wallpaper":"../bad"}')
+        with self.assertRaises(sp.CalledProcessError):
+            ctl("reload")
+        self.assertEqual(json.loads(ctl("query"))["wallpaper"], "nightfall")
 
     def test_invalid_output_layout_never_reaches_the_compositor(self):
         path = Path.home() / "bad-outputs.json"

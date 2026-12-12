@@ -47,6 +47,12 @@ def exercise():
             next(b for b in widgets(win, Gtk.Button) if b.get_label() == label).emit("clicked")
 
         if action == "gtk":
+            wallpaper = page("Wallpaper")
+            follow = next(c for c in widgets(wallpaper, Gtk.CheckButton) if c.get_label() == "Follow desktop")
+            assert follow.get_active()
+            posters = list(widgets(wallpaper, Gtk.Picture))
+            assert len(posters) == 2 and all(p.get_paintable() for p in posters)
+            next(c for c in widgets(wallpaper, Gtk.CheckButton) if c.get_name() == "daybreak").set_active(True)
             gtk = page("GTK & GNOME")
             interface = app["interface_settings"]()
             fields = {w.get_name(): w for w in widgets(gtk, Gtk.Widget) if w.get_name() in app["INTERFACE_KEYS"]}
@@ -90,6 +96,7 @@ def exercise():
             assert all(interface.get_value(k).unpack() == v for k, v in original.items())
             click("Apply")
             assert app["read_options"]()["gtk_follow"]
+            assert app["read_options"]()["wallpaper"] == "daybreak"
             assert interface.get_string("color-scheme") == "prefer-dark"
             assert interface.get_string("gtk-theme") == "Adwaita-dark"
             assert interface.get_int("cursor-size") == 36
@@ -106,6 +113,7 @@ def exercise():
             assert "gtk_follow" not in app["read_options"]()
             assert interface.get_string("color-scheme") == "prefer-dark"
             click("Restore defaults")
+            follow.set_active(True)
             assert interface.get_int("cursor-size") == 36
             next(c for c in widgets(page("Themes"), Gtk.CheckButton) if c.get_label() == app["PROFILE"]).set_active(True)
             click("Apply")

@@ -33,6 +33,7 @@ bash scripts/headless desktop
 bash scripts/headless desktop-nested
 bash scripts/headless desktop-x11
 bash scripts/headless desktop-settings
+bash scripts/headless desktop-launcher
 bash scripts/headless desktop-capture
 CARGO_TARGET_DIR="$PWD/target" bash scripts/headless measure
 ```
@@ -69,6 +70,20 @@ At `856bf31`, two rapid Settings launches produced one window.
 Reopening it from another workspace took 223 and 171 ms across two runs.
 An explicit second window increased desktop PSS by 43.1 and 43.2 MiB respectively.
 The test also closed both windows and opened a fresh one.
+
+## Opening applications
+
+Three private sessions alternated launcher paths. Each method opened Fuzzel nine times in total.
+The timer includes starting the CLI, launching the application menu and detecting its border and background.
+The test samples pixels at intervals of at least 20 ms. It verifies that each menu exits before the next trial.
+
+| 1080p application menu | Median time until detected | Median desktop PSS above idle while open |
+| --- | ---: | ---: |
+| `exec picklede-tools launch` | 199.1 ms | 13,567 KiB |
+| `launcher` | 104.6 ms | 5,764 KiB |
+
+The direct path skips the waiting Python process. Both paths retain the application launch prefix.
+The placement menu still uses the helper to collect the user's choices.
 
 ## Reopening Settings
 

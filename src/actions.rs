@@ -98,14 +98,18 @@ impl ServerState {
         }
         match words.as_slice() {
             ["reload"] => return self.reload(true),
-            ["exec", ..] => {
-                let args = crate::config::argv(
-                    command
-                        .trim_start()
-                        .strip_prefix("exec")
-                        .unwrap()
-                        .trim_start(),
-                )?;
+            ["launcher"] | ["exec", ..] => {
+                let args = if words[0] == "launcher" {
+                    self.config.launcher()
+                } else {
+                    crate::config::argv(
+                        command
+                            .trim_start()
+                            .strip_prefix("exec")
+                            .unwrap()
+                            .trim_start(),
+                    )?
+                };
                 self.reap();
                 if self.children.len() >= 256 {
                     return Err("too many running programs".into());

@@ -20,7 +20,7 @@
   ],
   "custom/start": {
     "format": "PickleDE",
-    "on-click": "picklede-tools launch",
+    "on-click": "picklede --ctl launcher || picklede-tools launch",
     "on-click-right": "picklede-tools place"
   },
   "custom/workspace": {

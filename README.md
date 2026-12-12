@@ -255,6 +255,7 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 | `watch desktop` | Stream workspace, output, sharing and wallpaper changes for desktop services |
 | `waybar` | Stream Waybar JSON when visible workspaces, sharing or lock status change |
 | `exec PROGRAM ARGS...` | Launch a program on this display |
+| `launcher` | Open Fuzzel using the current desktop theme and application launch prefix |
 | `workspace N` or `move workspace N` | Select a workspace or send a window to it |
 | `outputs N horizontal` or `outputs N vertical` | Set the virtual output count and arrangement |
 | `focus output N`, `move output N`, `workspace output N` | Focus an output, send a window, or move the active workspace |
@@ -476,6 +477,8 @@ The login default is [session/config.toml](session/config.toml).
 Copy it to `~/.config/picklede/config.toml` before login for user overrides.
 Change the plugin paths for other distributions. The login session reloads its selected file.
 Copy [fuzzel.ini](session/fuzzel.ini) to the same user directory to customize the launcher.
+Super + D and the application buttons use the compositor's `launcher` command.
+Super + Shift + D still opens the placement menus. The `picklede-tools launch` command remains available.
 The [settings guide](docs/settings.md) lists supported GNOME controls and known gaps.
 The settings helper uses swaybg for local wallpaper files and switches images with the desktop color scheme.
 
@@ -592,6 +595,7 @@ CLI latency includes process startup and scheduling. It excludes physical input 
 Use `bash scripts/headless desktop-capture` to measure three full-size PNG captures.
 Each record lists the compositor's resident high-water mark before the series and after that capture.
 Use `bash scripts/headless desktop-settings` to test rapid launches and measure Settings window reuse.
+Use `bash scripts/headless desktop-launcher` to compare opening Fuzzel directly and through the compatibility script.
 It reports PSS after returning to the original window and after opening a second copy explicitly.
 Scheduler contention affects elapsed times. Compare several runs under similar load.
 Linux reports thread CPU time alongside elapsed time for the same 256 input pairs.

@@ -3228,8 +3228,8 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         bindings = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]
         with path.open("a") as shortcuts:
             shortcuts.write("[bindings]\n")
-            for key, action in (("Super+d", "launch"), ("Super+Shift+d", "place")):
-                self.assertEqual(bindings[key], "exec picklede-tools " + action)
+            for key, command in (("Super+d", "launcher"), ("Super+Shift+d", "exec picklede-tools place")):
+                self.assertEqual(bindings[key], command)
                 shortcuts.write(f'"{key}"={json.dumps(bindings[key])}\n')
         binary = ROOT / "bin/picklede"
 
@@ -3388,6 +3388,48 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
                  patch.object(sp, "run", side_effect=[Mock(returncode=0, stdout="Search full text\n"), result]):
                 tools.main("clipboard")
                 ctl.assert_called_once_with("clipboard")
+
+    def test_native_launcher_keeps_config_and_launch_prefix_as_separate_arguments(self):
+        root = Path.home() / "launcher-options"
+        profile = root / "My 桌面 & apps" / "picklede"
+        profile.mkdir(parents=True)
+        config = profile / "config.toml"
+        config.write_text('[bindings]\n"Super+d"="launcher"\n')
+        ini = profile / "fuzzel.ini"
+        ini.write_text("[main]\nterminal=private-terminal -e\n")
+        log = root / "arguments"
+        client = root / "fuzzel"
+        client.write_text("""#!/usr/bin/python3
+import json, os, sys
+from pathlib import Path
+with (Path(os.environ["XDG_RUNTIME_DIR"]) / "arguments").open("a") as output:
+    print(json.dumps([os.environ["WAYLAND_DISPLAY"], *sys.argv[1:]]), file=output)
+""")
+        client.chmod(0o700)
+        binary = ROOT / "bin/picklede"
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(root), XDG_CONFIG_HOME=str(profile.parent),
+                   PATH=str(root), PICKLEDE_PREVIEW_DIR=str(root))
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", config], env=env,
+                          stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+        self.addCleanup(server.wait, timeout=3)
+        self.addCleanup(server.terminate)
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "No launcher endpoint")
+        def check(count, expected):
+            sp.run([binary, "--ctl", "launcher"], env=env, check=True, timeout=3)
+            await_ready(lambda _: log.exists() and len(log.read_text().splitlines()) >= count,
+                        "Missing Fuzzel invocation")
+            self.assertEqual(json.loads(log.read_text().splitlines()[count - 1]),
+                             ["picklede-0", f"--config={expected}", "--launch-prefix=picklede --ctl exec"])
+        check(1, ini)
+        with patch.object(preferences, "ROOT", profile), patch.object(preferences, "OPTIONS", profile / "desktop.json"):
+            preferences.write_options({"theme": "Paper"})
+        sp.run([binary, "--ctl", "reload"], env=env, check=True, timeout=3)
+        generated = profile / "generated/Paper/fuzzel.ini"
+        self.assertIn("terminal=private-terminal -e", generated.read_text())
+        check(2, generated)
+        generated.unlink()
+        check(3, ini)
 
     def test_launcher_uses_current_named_regions(self):
         preview = {"outputs": [{"id": 1, "width": 1920, "height": 1080}],

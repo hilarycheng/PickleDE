@@ -343,7 +343,7 @@ def panel_palette(opts):
 def desktop_shortcuts(tuning, colors):
     preview = bool(os.getenv("PICKLEDE_PREVIEW_DIR"))
     entries = [
-        ("apps", "Applications", "view-app-grid", "picklede-tools launch"),
+        ("apps", "Applications", "view-app-grid", "picklede --ctl launcher || picklede-tools launch"),
         ("terminal", "Terminal", "utilities-terminal", "picklede-terminal" if preview else "alacritty"),
         (("editor", "Text Editor", "accessories-text-editor", "gedit --standalone") if preview
          else ("files", "Files", "folder", 'gio open "$HOME"')),

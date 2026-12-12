@@ -162,7 +162,7 @@ text = 'default_layout = "tabbed"\ntab_height = 28\nfocus_on_map = true\nxwaylan
 text += '\n[[rules]]\napp_id = "org.picklede.Preferences"\nfloating = true\nfloating_size = [980, 680]\n\n[bindings]\n'
 bindings = {
     "Super+Return": f"exec {bin_dir / 'picklede-terminal'}",
-    "Super+d": "exec picklede-tools launch",
+    "Super+d": "launcher",
     "Super+Tab": "exec picklede-tools windows",
     "Super+Shift+d": "exec picklede-tools place",
     "Super+c": "exec picklede-tools clipboard",

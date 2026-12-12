@@ -178,13 +178,18 @@ try:
 
         if menu_visible():
             raise RuntimeError("The desktop already matches the launcher")
-        for n in range(3):
+        for n, method in enumerate(("script", "direct", "direct", "script", "script", "direct")):
             start = time.monotonic()
-            ctl("exec", "picklede-tools", "launch")
+            if method == "direct":
+                ctl("launcher")
+            else:
+                ctl("exec", "picklede-tools", "launch")
             wait(menu_visible, "Fuzzel background and border")
             elapsed = round(1000 * (time.monotonic() - start), 1)
-            processes = report("launcher", server, dict(run=n + 1, visible_ms=elapsed))
+            processes = report("launcher", server, dict(run=n + 1, method=method, visible_ms=elapsed))
             client, = (pid for pid, info in processes.items() if info["name"] == "fuzzel")
+            if any(info["name"] == "picklede-tools" for info in processes.values()) != (method == "script"):
+                raise RuntimeError("Unexpected application launcher helper count")
             # Pin the identity before checking that this is our private child.
             fd = os.pidfd_open(client)
             try:
@@ -196,6 +201,11 @@ try:
             finally:
                 os.close(fd)
             wait(lambda: not menu_visible(), "launcher dismissal")
+            def launcher_exited():
+                remaining = {}
+                sample(server.pid, remaining)
+                return not any(p["name"] in ("fuzzel", "picklede-tools") for p in remaining.values())
+            wait(launcher_exited, "launcher exit")
         sys.exit(0)
     for n in range(2):
         start = time.monotonic()

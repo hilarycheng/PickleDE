@@ -375,7 +375,8 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
             }
             argv(exe)?;
         }
-        ["reload" | "disabled" | "lock-session" | "preferences"] | ["clipboard", "clear"] => {}
+        ["reload" | "disabled" | "lock-session" | "preferences" | "launcher"]
+        | ["clipboard", "clear"] => {}
         ["workspace", n] | ["move", "workspace", n] => {
             number(n, 10)?;
         }
@@ -399,6 +400,29 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
 }
 
 impl Config {
+    pub fn launcher(&self) -> Vec<String> {
+        // Follow the same precedence as picklede-tools, including a customized terminal.
+        let ini = self
+            .theme
+            .as_ref()
+            .map(|theme| theme.fuzzel.clone())
+            .filter(|file| file.is_file())
+            .or_else(|| {
+                path()
+                    .map(|p| p.with_file_name("fuzzel.ini"))
+                    .filter(|file| file.is_file())
+            })
+            .unwrap_or_else(|| PathBuf::from("/usr/share/picklede/fuzzel.ini"));
+        let Some(path) = ini.to_str() else {
+            return vec!["picklede-tools".into(), "launch".into()];
+        };
+        vec![
+            "fuzzel".into(),
+            format!("--config={path}"),
+            "--launch-prefix=picklede --ctl exec".into(),
+        ]
+    }
+
     fn explicit_extent(&self) -> [i32; 2] {
         self.regions
             .values()

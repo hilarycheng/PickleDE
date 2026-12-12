@@ -250,6 +250,13 @@ fi
             sp.run([binary, "--ctl", "share", mode], check=True, timeout=4, env=env)
         share("start")
         owner = bus.get_name_owner(service)
+        def backend_replaced():
+            try:
+                return bus.get_name_owner(service) != owner
+            except dbus.DBusException as error:
+                if error.get_dbus_name() == "org.freedesktop.DBus.Error.NameHasNoOwner":
+                    return False
+                raise
         portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
         cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
         request = "/org/freedesktop/portal/desktop/request/picklede/"
@@ -311,7 +318,7 @@ fi
             self.assertIsNone(consumer.poll())
         share("stop")
         await_ready(lambda: node not in nodes())
-        await_ready(lambda: bus.name_has_owner(service) and bus.get_name_owner(service) != owner)
+        await_ready(backend_replaced)
         if consumer:
             consumer.terminate()
             consumer.wait(timeout=3)
@@ -335,7 +342,7 @@ fi
         self.assertIn(resized_node, nodes())
         configure("1" if backgrounds else "2").check_returncode()
         await_ready(lambda: nodes() == initial)
-        await_ready(lambda: bus.name_has_owner(service) and bus.get_name_owner(service) != owner)
+        await_ready(backend_replaced)
         snapshot = json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=4))
         self.assertFalse(snapshot["sharing"])
         configure(count).check_returncode()
@@ -534,6 +541,11 @@ fi
             except sp.TimeoutExpired:
                 server.kill()
                 server.wait(timeout=2)
+        # The bus may still be processing Mako's disconnect after the server has exited.
+        for _ in range(50):
+            if not bus.name_has_owner(service):
+                break
+            time.sleep(0.04)
         self.assertFalse(bus.name_has_owner(service))
 
     def test_packaged_plugins_receive_only_the_private_display(self):

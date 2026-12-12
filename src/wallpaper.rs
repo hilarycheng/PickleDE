@@ -191,6 +191,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn headless_workload_wallpaper() {
+        use crate::{Bind, Color32F, Fourcc, Offscreen, PixmanRenderer, Renderer};
+        use smithay::reexports::rustix::time::{ClockId, clock_gettime};
+        use std::hash::{DefaultHasher, Hasher};
+
+        let cpu = || std::time::Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).unwrap();
+        let mut renderer = PixmanRenderer::new().unwrap();
+        for name in ["daybreak", "nightfall"] {
+            let start = cpu();
+            let pixels = decode(name).unwrap();
+            let decode_us = (cpu() - start).as_micros();
+            let bytes = pixels.len();
+            let background = Background {
+                current: Some((name, texture(pixels).unwrap())),
+                ..Default::default()
+            };
+            for size in [SIZE, (1280, 720), (900, 1080)] {
+                let mut image = renderer
+                    .create_buffer(Fourcc::Argb8888, size.into())
+                    .unwrap();
+                let area = Rectangle::from_size(size.into());
+                let draw =
+                    |renderer: &mut PixmanRenderer, image: &mut Image<'static, 'static>, clear| {
+                        let mut target = renderer.bind(image).unwrap();
+                        let mut frame = renderer
+                            .render(&mut target, size.into(), Transform::Normal)
+                            .unwrap();
+                        frame.clear(clear, &[area]).unwrap();
+                        background.draw(&mut frame, area, area, &[]).unwrap();
+                        let sync = frame.finish().unwrap();
+                        renderer.wait(&sync).unwrap();
+                    };
+                let checksum = |image: &mut Image<'static, 'static>| {
+                    let mut hash = DefaultHasher::new();
+                    hash.write(ServerState::framebuffer_bytes(image, size).unwrap());
+                    hash.finish()
+                };
+                draw(&mut renderer, &mut image, Color32F::BLACK);
+                let expected = checksum(&mut image);
+                let frames = if cfg!(debug_assertions) { 1 } else { 12 };
+                let start = cpu();
+                for _ in 0..frames {
+                    draw(&mut renderer, &mut image, Color32F::new(1., 0., 0., 1.));
+                }
+                let frame_us = (cpu() - start).as_micros() / frames;
+                assert_eq!(
+                    checksum(&mut image),
+                    expected,
+                    "wallpaper left stale pixels"
+                );
+                println!(
+                    "headless wallpaper {name} {size:?} bytes={bytes} decode_us={decode_us} frame_us={frame_us} hash={expected:016x}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn wallpaper_does_not_show_through_blank_or_locked_frames() {
         let display = Display::<ServerState>::new().unwrap();
         let mut state = ServerState::new(&display.handle()).unwrap();

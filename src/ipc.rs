@@ -96,6 +96,7 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
 enum Message {
     Text(String, Sink, std::sync::Weak<()>),
     Capture(String, SyncSender<Result<crate::capture::Image, String>>),
+    Clipboard(SyncSender<Result<crate::clipboard::Search, &'static str>>),
 }
 fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()> {
     let timeout = Some(Duration::from_secs(2));
@@ -107,6 +108,24 @@ fn serve(mut stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result
         return writeln!(stream, "error invalid request");
     }
     msg.pop();
+    if msg == "clipboard" || msg.starts_with("clipboard search") {
+        let query = msg
+            .strip_prefix("clipboard search")
+            .unwrap_or("")
+            .trim_start();
+        let (send, receive) = mpsc::sync_channel(1);
+        if tx.try_send(Message::Clipboard(send)).is_err() {
+            return writeln!(stream, "error busy");
+        }
+        let result = receive
+            .recv_timeout(Duration::from_secs(5))
+            .map_err(io::Error::other)?
+            .and_then(|snapshot| snapshot.run(query));
+        return match result {
+            Ok(line) => writeln!(stream, "{line}"),
+            Err(e) => writeln!(stream, "error {e}"),
+        };
+    }
     if msg.split_whitespace().next() == Some("screenshot") {
         let (send, receive) = mpsc::sync_channel(1);
         if tx.try_send(Message::Capture(msg, send)).is_err() {
@@ -190,24 +209,17 @@ pub fn attach(
     handle.insert_source(rx, |event, _, (display, state)| {
         if let channel::Event::Msg(Message::Capture(cmd, send)) = event {
             let _ = send.try_send(state.screenshot(&cmd));
+        } else if let channel::Event::Msg(Message::Clipboard(send)) = event {
+            let _ = send.try_send(if state.shell.locked {
+                Err("session locked")
+            } else {
+                state.clipboard.search_snapshot()
+            });
         } else if let channel::Event::Msg(Message::Text(msg, sink, live)) = event {
             if live.strong_count() == 0 {
                 return;
             }
             let result = match msg.as_str() {
-                cmd if cmd == "clipboard" || cmd.starts_with("clipboard search") => {
-                    if state.shell.locked {
-                        Err("session locked".into())
-                    } else {
-                        Ok(Arc::new(
-                            state.clipboard.search(
-                                cmd.strip_prefix("clipboard search")
-                                    .unwrap_or("")
-                                    .trim_start(),
-                            ),
-                        ))
-                    }
-                }
                 "query" | "watch" => {
                     let snapshot = state.snapshot();
                     if msg == "watch" {

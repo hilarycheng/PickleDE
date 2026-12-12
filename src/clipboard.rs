@@ -52,6 +52,7 @@ pub struct Clipboard {
     sender: SyncSender<Item>,
     receiver: Receiver<Item>,
     jobs: Arc<()>,
+    searches: Arc<()>,
     session: Arc<()>,
     pub popup: Option<PopupSurface>,
 }
@@ -73,6 +74,7 @@ impl Clipboard {
             sender,
             receiver,
             jobs: Arc::new(()),
+            searches: Arc::new(()),
             session: Arc::new(()),
             popup: None,
         }
@@ -168,12 +170,38 @@ impl Clipboard {
             });
     }
 
-    pub fn search(&mut self, query: &str) -> String {
+    pub fn search_snapshot(&mut self) -> Result<Search, &'static str> {
+        if Arc::strong_count(&self.searches) > 4 {
+            return Err("clipboard busy");
+        }
         self.drain();
+        Ok(Search {
+            history: self.history.clone(),
+            session: Arc::downgrade(&self.session),
+            _slot: self.searches.clone(),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn search(&mut self, query: &str) -> String {
+        self.search_snapshot().unwrap().run(query).unwrap()
+    }
+}
+
+// IPC workers share immutable item bytes. Only the compositor changes the history.
+pub struct Search {
+    history: VecDeque<Item>,
+    session: std::sync::Weak<()>,
+    _slot: Arc<()>,
+}
+
+impl Search {
+    pub fn run(self, query: &str) -> Result<String, &'static str> {
         let query = query.to_lowercase();
         let found: Vec<_> = self
             .history
             .iter()
+            .take_while(|_| self.session.strong_count() != 0)
             .filter_map(|item| {
                 let text = if item.mime.starts_with("text/") || item.mime == "UTF8_STRING" {
                     // A preview needs at most four UTF-8 bytes per character.
@@ -194,7 +222,11 @@ impl Clipboard {
                 })
             })
             .collect();
-        serde_json::Value::Array(found).to_string()
+        let reply = serde_json::Value::Array(found).to_string();
+        if self.session.strong_count() == 0 {
+            return Err("session locked");
+        }
+        Ok(reply)
     }
 }
 
@@ -320,6 +352,38 @@ delegate_text_input_manager!(ServerState);
 mod tests {
     use super::*;
     use smithay::reexports::wayland_server::Display;
+
+    #[test]
+    fn clipboard_search_shares_bytes_and_revokes_pending_results_on_lock() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let bytes = Arc::new(b"Private sample".to_vec());
+        state.clipboard.insert(Item {
+            id: 1,
+            mime: "text/plain".into(),
+            bytes: bytes.clone(),
+        });
+        let mut jobs: Vec<_> = (0..4)
+            .map(|_| state.clipboard.search_snapshot().unwrap())
+            .collect();
+        assert_eq!(Arc::strong_count(&bytes), 6);
+        assert!(matches!(
+            state.clipboard.search_snapshot(),
+            Err("clipboard busy")
+        ));
+        let search = jobs.pop().unwrap();
+        let result = thread::spawn(move || search.run("SAMPLE"))
+            .join()
+            .unwrap()
+            .unwrap();
+        assert!(result.contains("Private sample"));
+        jobs.push(state.clipboard.search_snapshot().unwrap());
+        state.isolate();
+        for search in jobs {
+            assert_eq!(search.run("sample"), Err("session locked"));
+        }
+        assert_eq!(Arc::strong_count(&bytes), 2);
+    }
 
     #[test]
     fn locking_cancels_blocked_clipboard_transfers_but_keeps_completed_history() {

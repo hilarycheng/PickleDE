@@ -531,6 +531,8 @@ fn control_cli_reports_changes_to_subscribers_and_handles_bad_commands() {
         String::from_utf8(out.stdout).unwrap()
     };
     assert_eq!(run(&["outputs", "2"]), "ok\n");
+    assert_eq!(run(&["clipboard"]), "[]\n");
+    assert_eq!(run(&["clipboard", "search", "example"]), "[]\n");
     assert_eq!(next()["outputs"].as_array().unwrap().len(), 2);
     assert_eq!(sync(&connection).output_count, 2);
     assert_eq!(run(&["workspace", "2"]), "ok\n");
@@ -875,6 +877,12 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     control("picklede-0", &["workspace", "2"]);
     control("picklede-1", &["lock-session"]);
     wait_for_lock(false);
+    let denied = ctl(runtime, &["clipboard", "search", "example"])
+        .env("WAYLAND_DISPLAY", "picklede-1")
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("session locked"));
     control("picklede-0", &["workspace", "1"]);
     wait_for_lock(true);
     let until = Instant::now() + TIMEOUT;
@@ -903,6 +911,7 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     let unlocked: serde_json::Value =
         serde_json::from_slice(&control("picklede-1", &["query"])).unwrap();
     assert_eq!(unlocked["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(control("picklede-1", &["clipboard"]), b"[]\n");
     assert!(ctl(runtime, &["close"]).output().unwrap().status.success());
     assert!(child.wait().success());
     assert!(!runtime.join("picklede-1").exists());

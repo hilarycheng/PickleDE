@@ -46,12 +46,15 @@ Losing that bus does not terminate the display service.
 This keeps synchronous startup work ahead of the first display query.
 Custom shortcuts override TOML bindings and launch an argument vector without shell expansion.
 The bridge retries deferred preferences after unlocking.
+It subscribes to `watch desktop` directly through a nonblocking local socket.
+The initial reply and each incomplete event have five seconds to finish. Desktop events are limited to 64 KiB.
+Complete idle subscriptions have no read timer. Older compositors can still use the CLI compatibility path.
 If a watch stream closes, the bridge keeps its sleep inhibitor and resubscribes to the same compositor.
 Retries back off from 250 ms to four seconds.
 The bridge checks the control socket before each subscription and before applying each event.
 It monitors the socket path even while the subscription is idle.
 If file monitoring fails, it checks the path once per second.
-If the socket disappears or changes, the bridge discards pending events and stops its watch process.
+If the socket disappears or changes, the bridge discards pending events and closes the subscription.
 Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
 DisplayConfig reports the output dimensions from the compositor, including a custom `PICKLEDE_OUTPUT_SIZE`.
 Saved rows and columns use the new dimensions after a restart. The saved file contains only the count and direction.

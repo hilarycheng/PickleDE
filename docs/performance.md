@@ -64,6 +64,22 @@ Reopening it from another workspace took 223 and 171 ms across two runs.
 An explicit second window increased desktop PSS by 43.1 and 43.2 MiB respectively.
 The test also closed both windows and opened a fresh one.
 
+## Settings bridge subscription
+
+Three paired 1080p runs used the release binary at `441eb6d` with the previous and updated session scripts.
+The order was previous/current, current/previous and previous/current.
+The new bridge reads the desktop stream directly. This removed one long-running CLI process.
+
+| Median idle PSS | Previous | Direct subscription |
+| --- | ---: | ---: |
+| Bridge including its helper | 17,857 KiB | 16,011 KiB |
+| Measured desktop | 60.1 MiB | 59.0 MiB |
+| Process count | 5 | 4 |
+
+Waybar's share of mapped libraries varied by about 3 MiB between samples.
+The desktop total includes changes in shared pages across all four remaining processes.
+No process gained a full CPU tick during these three-second idle samples.
+
 ## Built-in wallpaper storage
 
 Both bundled images cover the full canvas. The build verifies every pixel is opaque before dropping the alpha channel.

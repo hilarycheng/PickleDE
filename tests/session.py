@@ -1011,11 +1011,78 @@ watch(None, SimpleNamespace(update=lambda state: Path("ready").touch()))
                         else:
                             path.unlink()
                         self.assertEqual(proc.wait(timeout=3), 0)
-                        self.assertEqual(connection.recv(1), b"", "Old CLI still subscribed")
+                        self.assertEqual(connection.recv(1), b"", "Old bridge still subscribed")
                 finally:
                     if proc.poll() is None:
                         proc.kill()
                         proc.wait(timeout=2)
+
+    def test_bridge_direct_watch_bounds_and_compatibility(self):
+        script = """import runpy, sys
+from pathlib import Path
+from types import SimpleNamespace
+watch = runpy.run_path(sys.argv[1])["watch"]
+watch.__globals__["WATCH_REPLY_MS"] = 400
+def record(state):
+    with open("events", "a") as log:
+        print(state["active"], file=log)
+    if state["active"] == 3:
+        Path("stub.ctl").unlink()
+watch(None, SimpleNamespace(update=record))
+"""
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), socket.socket(socket.AF_UNIX) as server:
+                runtime = Path.home() / ("watch-stream-" + str(legacy))
+                runtime.mkdir(mode=0o700)
+                server.bind(str(runtime / "stub.ctl"))
+                server.listen()
+                server.settimeout(5)
+                env = dict(os.environ, PATH=str(ROOT / "bin"), XDG_RUNTIME_DIR=str(runtime),
+                           WAYLAND_DISPLAY="stub")
+                proc = sp.Popen(["/usr/bin/python3", "-B", "-c", script, ROOT / "bin/picklede-settings"],
+                                cwd=runtime, env=env, stderr=sp.PIPE)
+                def subscribe(direct=True, request=b"watch desktop\n"):
+                    connection = server.accept()[0]
+                    self.addCleanup(connection.close)
+                    connection.settimeout(3)
+                    peer = struct.unpack("3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                    self.assertEqual(peer[0] == proc.pid, direct)
+                    with connection.makefile("rb") as stream:
+                        self.assertEqual(stream.readline(), request)
+                    return connection
+                try:
+                    if legacy:
+                        for direct in (True, False):
+                            with subscribe(direct) as old:
+                                old.sendall(b"error session locked\n")
+                        live = subscribe(False, b"watch\n")
+                    else:
+                        with subscribe() as silent:
+                            self.assertEqual(silent.recv(1), b"", "Initial snapshot wait did not expire")
+                        with subscribe() as large:
+                            large.sendall(b"x" * 65537)
+                            self.assertEqual(large.recv(1), b"", "Oversized snapshot retained")
+                        with subscribe() as partial:
+                            partial.sendall(b'{"active":1}\n{"active":')
+                            self.assertEqual(partial.recv(1), b"", "Incomplete event retained")
+                        live = subscribe()
+                    with live:
+                        live.sendall(b'{"ac')
+                        live.sendall(b'tive":2}\n')
+                        events = runtime / "events"
+                        await_ready(lambda _: events.exists() and "2" in events.read_text(), "Missing split event")
+                        self.assertFalse(select.select([live], [], [], 0.55)[0], "Healthy idle watch closed")
+                        live.sendall(b'{"active":3}\n{"active":4}\n')
+                        self.assertEqual(proc.wait(timeout=3), 0)
+                        self.assertEqual(events.read_text().splitlines(), ["2", "3"] if legacy else ["1", "2", "3"])
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=2)
+                    errors = proc.stderr.read().decode()
+                    proc.stderr.close()
+                    self.assertNotIn("Traceback", errors)
+                    self.assertNotIn("CRITICAL", errors)
 
     def test_bridge_resubscribes_without_losing_the_sleep_inhibitor(self):
         fixture = Path.home() / "watch-fixture"

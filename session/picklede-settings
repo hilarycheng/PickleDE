@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -19,6 +20,8 @@ from gi.repository import Gio, GLib
 MUTTER = "org.gnome.Mutter.DisplayConfig"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 MEDIA = "org.gnome.settings-daemon.plugins.media-keys"
+WATCH_REPLY_MS = 5000
+WATCH_REPLY_BYTES = 64 * 1024
 SCHEMAS = ("desktop.input-sources", "desktop.peripherals.keyboard",
            "desktop.peripherals.mouse", "desktop.peripherals.touchpad",
            "desktop.interface", "desktop.background", "desktop.session", "desktop.screensaver",
@@ -425,7 +428,11 @@ class Power:
 
 
 def watch(displays, power):
-    path = Path(os.environ["XDG_RUNTIME_DIR"]) / (os.environ["WAYLAND_DISPLAY"] + ".ctl")
+    runtime, name = Path(os.environ["XDG_RUNTIME_DIR"]), os.environ["WAYLAND_DISPLAY"]
+    if not runtime.is_absolute() or not name or "/" in name:
+        warn("Invalid compositor endpoint")
+        return
+    path = runtime / (name + ".ctl")
     try:
         original = path.stat()
     except OSError as error:
@@ -434,6 +441,9 @@ def watch(displays, power):
     loop = GLib.MainLoop()
     delay = 250
     current = None
+    direct = stat.S_ISSOCK(original.st_mode)
+    channel = readable = deadline = None
+    data = bytearray()
 
     def retry():
         nonlocal delay, pending
@@ -447,18 +457,92 @@ def watch(displays, power):
         except OSError:
             return False
 
+    def close_channel():
+        nonlocal channel, readable, deadline
+        if readable:
+            GLib.source_remove(readable)
+        if deadline:
+            GLib.source_remove(deadline)
+        if channel:
+            channel.close()
+        channel = readable = deadline = None
+        data.clear()
+
+    def expired():
+        nonlocal deadline
+        deadline = None
+        close_channel()
+        retry()
+        return False
+
+    def read_desktop(fd, _condition):
+        nonlocal direct, deadline
+        try:
+            chunk = os.read(fd, 8192)
+        except BlockingIOError:
+            return True
+        except OSError:
+            chunk = b""
+        if not chunk:
+            close_channel()
+            retry()
+            return False
+        data.extend(chunk)
+        while b"\n" in data:
+            if not same_session():
+                loop.quit()
+                return True
+            end = data.index(b"\n")
+            line = bytes(data[:end])
+            del data[:end + 1]
+            if deadline:
+                GLib.source_remove(deadline)
+                deadline = None
+            if line.startswith(b"error ") or len(line) > WATCH_REPLY_BYTES:
+                # Let the CLI negotiate the full stream with older compositors.
+                if line in (b"error unknown window command or wrong argument count", b"error session locked"):
+                    direct = False
+                close_channel()
+                retry()
+                return False
+            if not update(line):
+                close_channel()
+                retry()
+                return False
+        if len(data) > WATCH_REPLY_BYTES:
+            close_channel()
+            retry()
+            return False
+        # Idle subscriptions have no timer. Fragments share a single deadline.
+        if data and not deadline:
+            deadline = GLib.timeout_add(WATCH_REPLY_MS, expired)
+        return True
+
     def subscribe():
-        nonlocal current, pending
+        nonlocal current, pending, channel, readable, deadline
         pending = None
         if not same_session():
             loop.quit()
             return False
         try:
+            if direct:
+                channel = Gio.Socket.new(Gio.SocketFamily.UNIX, Gio.SocketType.STREAM, Gio.SocketProtocol.DEFAULT)
+                channel.set_blocking(False)
+                channel.connect(Gio.UnixSocketAddress.new(str(path)), None)
+                fd = channel.get_fd()
+                request = b"watch desktop\n"
+                if os.write(fd, request) != len(request):
+                    raise OSError("Incomplete desktop subscription")
+                readable = GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT,
+                                             GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, read_desktop)
+                deadline = GLib.timeout_add(WATCH_REPLY_MS, expired)
+                return False
             current = Gio.Subprocess.new(["picklede", "--ctl", "watch", "desktop"], Gio.SubprocessFlags.STDOUT_PIPE)
             reader = Gio.DataInputStream.new(current.get_stdout_pipe())
             reader.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, current)
-        except GLib.Error as error:
+        except (GLib.Error, OSError) as error:
             warn(error)
+            close_channel()
             if current:
                 current.force_exit()
                 current = None
@@ -466,7 +550,7 @@ def watch(displays, power):
         return False
 
     def receive(stream, result, launcher):
-        nonlocal delay, current
+        nonlocal current
         try:
             line, _ = stream.read_line_finish_utf8(result)
         except GLib.Error as error:
@@ -482,15 +566,23 @@ def watch(displays, power):
             current = None
             retry()
             return
+        update(line)
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, launcher)
+
+    def update(line):
+        nonlocal delay
         try:
             snapshot = json.loads(line)
+            if not isinstance(snapshot, dict):
+                raise ValueError("Invalid desktop snapshot")
             delay = 250
             power.update(snapshot)
             if displays and "outputs" in snapshot:
                 displays.update(snapshot["outputs"])
-        except ERRORS as error:
+            return True
+        except ERRORS + (RecursionError, TypeError) as error:
             warn(error)
-        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, launcher)
+            return False
 
     def check_socket(*_):
         if not same_session():
@@ -516,6 +608,7 @@ def watch(displays, power):
             GLib.source_remove(fallback)
         if pending:
             GLib.source_remove(pending)
+        close_channel()
         if current:
             current.force_exit()
             current = None

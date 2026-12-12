@@ -207,7 +207,10 @@ The temporary application directory contained one entry for a wrapped `weston-si
 Escape cancelled launch. A second run preserved an argument containing spaces and placed the client on workspace 3.
 The right half measured 640×720 at (640, 0).
 Selecting `notes&docs` kept the fullscreen client at (430, 75) with size 610×480.
-Unlocking expanded it to 1280×720. These checks used temporary fixtures outside the regular suite.
+Unlocking expanded it to 1280×720. The right-half check used a temporary fixture.
+The Linux interactive suite now repeats the custom-region check after the original launcher exits.
+It waits for the launcher to be reaped before opening the Wayland connection.
+Only the isolated test process adopts the detached client. No external desktop applications appear in its menu.
 Waybar runs the packaged workspace helper against the private IPC socket.
 The test checks panel pixels across workspace switches and sharing changes, including restoration of the original display.
 A private StatusNotifierItem registers a tray icon and disconnects. The tray returns to its original pixels.

@@ -54,7 +54,7 @@ impl Drop for Guard {
     }
 }
 
-fn run_case(test: &str) {
+fn run_case(test: &str, expected: &[u8]) {
     if !Path::new("/usr/bin/sway").is_file() {
         eprintln!("Skipping private seat: Sway unavailable");
         return;
@@ -180,10 +180,10 @@ fn run_case(test: &str) {
                 "actions: {actions:?}\n{trace}\n{}",
                 fs::read_to_string(&log).unwrap()
             );
-            if !trace.contains("skipped") {
+            if !trace.contains("OK (skipped=1)") {
                 assert!(
-                    actions.starts_with(b"ecc"),
-                    "missing chooser actions: {actions:?}"
+                    actions.starts_with(expected),
+                    "missing input actions: {actions:?}"
                 );
             }
             break;
@@ -198,6 +198,17 @@ fn run_case(test: &str) {
                     b'e' => {
                         keyboard.key(time, 1, 1);
                         keyboard.key(time + 1, 1, 0);
+                    }
+                    // Select a menu row using Down followed by Return.
+                    row @ b'0'..=b'9' => {
+                        let mut t = time;
+                        for _ in 0..row - b'0' {
+                            keyboard.key(t, 108, 1);
+                            keyboard.key(t + 1, 108, 0);
+                            t += 2;
+                        }
+                        keyboard.key(t, 28, 1);
+                        keyboard.key(t + 1, 28, 0);
                     }
                     b'c' => {
                         // Leave the pointer stationary for later requests, including after output removal.
@@ -224,5 +235,10 @@ fn run_case(test: &str) {
 
 #[test]
 fn portal_chooser_on_a_private_seat() {
-    run_case("Session.test_private_portal_stream");
+    run_case("Session.test_private_portal_stream", b"ecc");
+}
+
+#[test]
+fn fuzzel_tracks_a_detached_wayland_application() {
+    run_case("Session.check_detached_launcher", b"e21200");
 }

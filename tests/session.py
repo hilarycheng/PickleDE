@@ -893,6 +893,116 @@ fi
         ctl("clipboard", "restore", str(image))
         self.assertEqual(paste("image/png"), data)
 
+    @unittest.skipUnless(all(Path("/usr/bin", app).is_file() for app in ("fuzzel", "weston-simple-shm")),
+                         "Fuzzel or weston-simple-shm unavailable")
+    def check_detached_launcher(self):
+        """Only the private input harness invokes this case."""
+        import ctypes
+        root = Path.home()
+        host = os.environ["PICKLEDE_TEST_HOST"]
+        self.assertRegex(host, r"^wayland-[0-7]$")
+        self.assertEqual(root, Path(os.environ["XDG_RUNTIME_DIR"]))
+        self.assertTrue((root / host).is_socket())
+        # Reap the detached client in this dedicated test process after the launcher exits.
+        pr_set_child_subreaper = 36
+        self.assertEqual(ctypes.CDLL(None).prctl(pr_set_child_subreaper, 1, 0, 0, 0), 0)
+        env = dict(os.environ, XDG_CURRENT_DESKTOP="PickleDE", LANG="C.UTF-8",
+                   WAYLAND_DISPLAY=host, PATH=f"{ROOT / 'bin'}:/usr/bin:/bin",
+                   XDG_DATA_HOME=str(root / "xdg"), XDG_DATA_DIRS=str(root / "empty"),
+                   XDG_CACHE_HOME=str(root / "cache"))
+        data = root / "xdg/applications"
+        data.mkdir(parents=True)
+        (root / "cache").mkdir()
+        (root / "empty").mkdir()
+        script = root / "isolated-app"
+        script.write_text("""#!/usr/bin/python3
+import json, os, sys, time
+from pathlib import Path
+assert os.environ["WAYLAND_DISPLAY"] == "picklede-0"
+home = Path.home()
+parent = os.getpid()
+if os.fork():
+    os._exit(0)
+os.setsid()
+(home / "child").write_text(json.dumps([os.getpid(), *sys.argv[1:]]))
+for _ in range(200):
+    if not Path(f"/proc/{parent}").exists():
+        break
+    time.sleep(0.02)
+else:
+    raise RuntimeError("Launcher was not reaped")
+os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simple-shm")
+""")
+        script.chmod(0o700)
+        (data / "isolated.desktop").write_text(
+            f'[Desktop Entry]\nName=Test App\nType=Application\nExec="{script}" "one two" three\n')
+        config = root / "config/picklede"
+        config.mkdir(parents=True)
+        (config / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
+        path = config / "config.toml"
+        path.write_text("[regions]\nleft=[0,0,640,720]\n'notes&docs'=[430,75,610,480]\n")
+        binary = ROOT / "bin/picklede"
+
+        def spawn(*args):
+            proc = sp.Popen(args, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+            def stop():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
+            self.addCleanup(stop)
+            return proc
+
+        def wait_for(condition, description, seconds=5):
+            deadline = time.monotonic() + seconds
+            while not condition():
+                self.assertLess(time.monotonic(), deadline, description)
+                time.sleep(0.03)
+
+        def reap():
+            child = root / "child"
+            if child.exists():
+                pid = json.loads(child.read_text())[0]
+                wait_for(lambda: os.waitpid(pid, os.WNOHANG)[0], "Detached client still alive", 15)
+        self.addCleanup(reap)
+        spawn(binary, "--serve", "--nested", "--config", path)
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        wait_for(lambda: (root / "picklede-0.ctl").is_socket(), "No private compositor")
+
+        def ctl(*args):
+            return sp.check_output([binary, "--ctl", *args], env=env, timeout=4)
+        def windows():
+            return json.loads(ctl("query"))["windows"]
+        def image():
+            return ctl("screenshot", "330", "260", "620", "180")
+        blank = image()
+        # Cancel once, then choose workspace 3, output 1, the custom region, a lock and the sole app.
+        for actions in (b"e", b"21200"):
+            launcher = spawn(ROOT / "bin/picklede-tools", "place")
+            last = blank
+            for index, action in enumerate(actions):
+                wait_for(lambda: image() not in (blank, last), f"Missing Fuzzel menu {index}")
+                last = image()
+                os.write(0, bytes([action]))
+            self.assertEqual(launcher.wait(timeout=6), 0)
+            if actions == b"e":
+                self.assertFalse((root / "child").exists())
+                wait_for(lambda: image() == blank, "Fuzzel stayed open after Escape")
+        wait_for(windows, "No detached client")
+        self.assertEqual(json.loads((root / "child").read_text())[1:], ["one two", "three"])
+        window, = windows()
+        self.assertEqual(window["workspace"], 3)
+        self.assertTrue(window["locked"])
+        ctl("workspace", "3")
+        ctl("fullscreen")
+        self.assertEqual(windows()[0]["rect"], [430, 75, 610, 480])
+        ctl("unlock")
+        window, = windows()
+        self.assertFalse(window["locked"])
+        self.assertEqual(window["rect"], [0, 0, 1280, 720])
+
     def test_launcher_and_clipboard(self):
         with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}],"regions":{"right":[640,0,640,720]}}'), \
              patch.object(sp, "run") as run:

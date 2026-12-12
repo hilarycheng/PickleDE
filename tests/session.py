@@ -102,6 +102,15 @@ fi
         # Avoid device modules, portal activation and external actions.
         config["modules-center"] = []
         config["modules-right"] = ["tray"]
+        host = os.getenv("PICKLEDE_TEST_HOST")
+        if host:
+            self.assertEqual(Path.home(), Path(os.environ["XDG_RUNTIME_DIR"]))
+            self.assertRegex(host, r"^wayland-[0-7]$")
+            self.assertTrue((Path.home() / host).is_socket())
+            config["modules-left"] = ["custom/workspace"]
+            theme = Path.home() / "config/picklede"
+            theme.mkdir(parents=True)
+            (theme / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
         # Exercise selection by the identifier Waybar derives from the XDG description.
         config["output"] = "PickleDE output 1"
         path = Path.home() / "bar.json"
@@ -120,7 +129,11 @@ fi
             except sp.TimeoutExpired:
                 child.kill()
                 child.wait(timeout=2)
-        server = sp.Popen([binary, "--serve"], stdout=sp.DEVNULL)
+        if host:
+            server = sp.Popen([binary, "--serve", "--nested"], env=dict(env, WAYLAND_DISPLAY=host),
+                              stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+        else:
+            server = sp.Popen([binary, "--serve"], stdout=sp.DEVNULL)
         self.addCleanup(stop, server)
         def pixels(y, x=0, width=1280):
             return sp.check_output([binary, "--ctl", "screenshot", str(x), str(y), str(width), "48"],
@@ -144,6 +157,30 @@ fi
             else:
                 self.fail("No visible layer from " + args[0])
             if y == 0:
+                if host:
+                    def active():
+                        return json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=4))["active"]
+                    def wait_for(check, message):
+                        for _ in range(100):
+                            self.assertIsNone(proc.poll(), "Waybar exited")
+                            if check():
+                                return
+                            time.sleep(0.04)
+                        self.fail(message)
+                    self.assertEqual(active(), 1)
+                    self.check_tray(lambda: pixels(0, 1180, 100))
+                    label = pixels(0, 0, 64)
+                    blank = pixels(330)
+                    os.write(0, b"w")
+                    wait_for(lambda: pixels(330) != blank, "Waybar did not open the workspace menu")
+                    os.write(0, b"2")
+                    wait_for(lambda: active() == 3 and pixels(330) == blank, "Workspace selection failed")
+                    wait_for(lambda: pixels(0, 0, 64) != label, "Workspace label did not change")
+                    os.write(0, b"t")
+                    wait_for(lambda: active() == 10, "Super+0 did not select workspace 10")
+                    os.write(0, b"h")
+                    wait_for(lambda: active() == 1 and pixels(0, 0, 64) == label, "Super+1 did not restore the label")
+                    return
                 def transition(command, x, width, previous, restore=False):
                     sp.run([binary, "--ctl", *command.split()], env=env, timeout=4,
                            stdout=sp.DEVNULL, check=True)

@@ -214,6 +214,8 @@ Only the isolated test process adopts the detached client. No external desktop a
 Waybar runs the packaged workspace helper against the private IPC socket.
 The test checks panel pixels across workspace switches and sharing changes, including restoration of the original display.
 A private StatusNotifierItem registers a tray icon and disconnects. The tray returns to its original pixels.
+The virtual pointer clicks Waybar's workspace label. Fuzzel selects workspace 3 using the private keyboard.
+Super+0 selects workspace 10. Super+1 restores the initial label pixels and active workspace.
 Service doubles cover radio, audio, authentication, suspend sequencing and missing services.
 The notification test ran with Ubuntu's Mako 1.8.0 extracted under a temporary directory.
 It checked the shipped plugin command, replacement by notification ID and removal from the virtual display.

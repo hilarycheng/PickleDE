@@ -32,6 +32,7 @@ On Linux, `bash scripts/headless interactive` runs the real chooser through the 
 This check uses slurp, swaybg and the stream dependencies. It verifies the host socket's PID before sending simulated input.
 With Fuzzel and weston-simple-shm installed, it also tests pre-launch placement after the launcher exits.
 The same command exercises clipboard search and the packaged screenshot shortcuts using synthetic input.
+With Waybar installed, it opens the workspace menu and verifies workspace switches on the private display.
 Optional client tests skip missing tools. The private D-Bus configuration disables service activation.
 
 Set `PICKLEDE_CPU` to choose a different CPU. The command clears desktop connection variables and uses a temporary build directory by default.

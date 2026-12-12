@@ -241,6 +241,23 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(t, 28, 1);
                         keyboard.key(t + 1, 28, 0);
                     }
+                    b'w' => {
+                        // The workspace label is the only left-hand module on the test bar.
+                        pointer.motion_absolute(time, 14, 14, 1280, 720);
+                        pointer.frame();
+                        pointer.button(time + 1, 0x110, ButtonState::Pressed);
+                        pointer.frame();
+                        pointer.button(time + 2, 0x110, ButtonState::Released);
+                        pointer.frame();
+                    }
+                    b't' | b'h' => {
+                        // Super+0 selects workspace ten and Super+1 returns to the first.
+                        let code = if byte[0] == b't' { 11 } else { 2 };
+                        keyboard.key(time, 125, 1);
+                        keyboard.key(time + 1, code, 1);
+                        keyboard.key(time + 2, code, 0);
+                        keyboard.key(time + 3, 125, 0);
+                    }
                     b'c' => {
                         // Leave the pointer stationary for later requests, including after output removal.
                         if actions.len() == 2 {
@@ -282,4 +299,9 @@ fn fuzzel_searches_text_beyond_the_clipboard_preview() {
 #[test]
 fn print_shortcuts_capture_only_the_selected_pixels() {
     run_case("Session.check_screenshot_shortcuts", b"rerdp");
+}
+
+#[test]
+fn waybar_switches_workspaces_with_the_private_keyboard_and_pointer() {
+    run_case("Session.test_layer_clients", b"w2th");
 }

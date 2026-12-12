@@ -1122,6 +1122,52 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertIn("Recommends: accountsservice", fields)
         self.assertIn("Suggests: gnome-shell", fields)
 
+    def test_nested_accepts_absolute_parent_path_and_inherited_socket(self):
+        binary = ROOT / "bin/picklede"
+
+        controls = []
+
+        def start(name, display=None, fds=()):
+            runtime = Path.home() / name
+            runtime.mkdir(mode=0o700)
+            env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
+            args = [binary, "--serve"]
+            if display:
+                env["WAYLAND_DISPLAY"] = display
+                args.append("--nested")
+            if fds:
+                env["WAYLAND_SOCKET"] = str(fds[0])
+            child = sp.Popen(args, env=env, pass_fds=fds, stdout=sp.DEVNULL)
+
+            def stop():
+                child.terminate()
+                try:
+                    child.wait(timeout=3)
+                except sp.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=2)
+            self.addCleanup(stop)
+
+            def ready(_):
+                self.assertIsNone(child.poll(), name)
+                return (runtime / "picklede-0.ctl").is_socket()
+            await_ready(ready, f"No control socket for {name}")
+            ctl = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0")
+            controls.append(ctl)
+            return str(runtime / "picklede-0")
+
+        parent = start("nested-parent")
+        start("nested-absolute", parent)
+        with socket.socket(socket.AF_UNIX) as inherited:
+            inherited.settimeout(2)
+            inherited.connect(parent)
+            inherited.setblocking(True)
+            start("nested-inherited", "unused", (inherited.fileno(),))
+        # Both clients must survive the configure and buffer events from sharing a parent.
+        for ctl in controls:
+            reply = sp.check_output([binary, "--ctl", "query"], env=ctl, timeout=3)
+            self.assertEqual(json.loads(reply)["active"], 1)
+
     @unittest.skipUnless(os.uname().sysname == "Linux", "Linux Unix socket backlog semantics")
     def test_nested_startup_bounds_the_wait_before_registry_discovery(self):
         runtime = Path.home() / "busy-parent"

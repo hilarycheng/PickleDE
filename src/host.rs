@@ -12,7 +12,9 @@ use std::{
     os::{fd::AsFd, unix::fs::FileExt},
 };
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
+    backend::WaylandError,
+    delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat,
@@ -218,7 +220,12 @@ pub fn attach(
             let host = state.host.as_mut().unwrap();
             let old_size = host.events.size;
             if let Some(guard) = host.queue.prepare_read() {
-                guard.read().map_err(io::Error::other)?;
+                // A lone wl_display.delete_id is consumed without a queued event.
+                match guard.read() {
+                    Ok(_) => (),
+                    Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => (),
+                    Err(error) => return Err(io::Error::other(error)),
+                }
             }
             host.queue
                 .dispatch_pending(&mut host.events)

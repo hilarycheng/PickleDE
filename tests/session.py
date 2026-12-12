@@ -387,6 +387,82 @@ class Session(unittest.TestCase):
         os.write(0, b"e")
         await_ready(lambda end: not windows(end), "Waybar-launched Settings did not close")
 
+    @unittest.skipUnless(shutil.which("waybar") and shutil.which("dbus-send"), "Tray tools unavailable")
+    def test_login_applet_registers_after_delayed_waybar(self):
+        """A login applet that registers just once needs a live tray watcher."""
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        root = Path.home() / "applet-login"
+        root.mkdir(mode=0o700)
+        profile = root / "picklede"
+        profile.mkdir()
+        (profile / "desktop.json").write_text('{"applets":["network"]}')
+        (root / "panel.json").write_text('{"layer":"top","height":30,"modules-right":["tray"]}')
+        panel = root / "delayed-bar"
+        panel.write_text(f'#!/bin/sh\nsleep 0.6\nexec waybar -c "{root}/panel.json" -s "{SHARE}/style.css"\n')
+        panel.chmod(0o700)
+        cfg = profile / "config.toml"
+        cfg.write_text(f'[plugins]\nbar="{panel}"\n')
+        binary = ROOT / "bin/picklede"
+        mock = root / "nm-applet"
+        mock.write_text('''#!/bin/sh
+[ "$*" = --indicator ] || exit 1
+dbus-send --session --print-reply --reply-timeout=2000 --dest=org.kde.StatusNotifierWatcher \\
+    /StatusNotifierWatcher org.kde.StatusNotifierWatcher.RegisterStatusNotifierItem string:org.picklede.TrayFixture
+echo "$?" >> "$XDG_RUNTIME_DIR/registered"
+''')
+        mock.chmod(0o700)
+        env = dict(os.environ, PATH=f"{root}:{ROOT / 'bin'}:/usr/bin:/bin", XDG_CONFIG_HOME=str(root),
+                   XDG_RUNTIME_DIR=str(root), GDK_BACKEND="wayland", GDK_DEBUG="no-portals", GTK_A11Y="none",
+                   NO_AT_BRIDGE="1", PICKLEDE_SESSION="1", PICKLEDE_AUTOSTART="1")
+        bus = settings.dbus.SessionBus(private=True)
+        bus.set_exit_on_disconnect(False)
+        self.addCleanup(bus.close)
+        await_ready(lambda end: not has_owner(bus, "org.kde.StatusNotifierWatcher", end),
+                    "Previous panel still owns the private tray")
+        bus.request_name("org.picklede.TrayFixture", settings.dbus.bus.NAME_FLAG_DO_NOT_QUEUE)
+        item = TrayItem(bus)
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", cfg], env=env, stdout=sp.DEVNULL)
+        self.addCleanup(server.wait, timeout=4)
+        self.addCleanup(server.terminate)
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        log = root / "registered"
+        await_ready(lambda _: log.is_file() and log.stat().st_size, "Applet did not start", timeout=9)
+        self.assertEqual(log.read_text(), "0\n")
+        context = settings.GLib.MainContext.default()
+        def visible(deadline):
+            context.iteration(False)
+            data = sp.check_output([binary, "--ctl", "screenshot", "1160", "0", "120", "30"],
+                                   env=env, timeout=stream_timeout(deadline))
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(data)
+            loader.close()
+            return b"\xff\x00\x00" * 6 in loader.get_pixbuf().get_pixels()
+        await_ready(visible, "The selected login applet did not reach the tray")
+        sp.check_output([binary, "--ctl", "reload"], env=env, timeout=4)
+        self.assertEqual(log.read_text(), "0\n")
+
+    def test_login_applet_timeout_and_hidden_tray_do_not_block_startup(self):
+        bus = settings.dbus.SessionBus()
+        await_ready(lambda end: not has_owner(bus, "org.kde.StatusNotifierWatcher", end),
+                    "Private tray still running")
+        for hidden in ([], ["tray"]):
+            state = {"plugins": ["bar"], "hidden_modules": hidden}
+            calls = []
+            def ctl(*args):
+                calls.append(args)
+                return json.dumps(state)
+            with patch.dict(os.environ, PICKLEDE_SESSION="1"), patch.object(preferences, "ctl", ctl), \
+                    patch.object(preferences, "read_options", return_value={"applets": ["network"]}):
+                start = time.monotonic()
+                preferences.startup()
+                elapsed = time.monotonic() - start
+            if not hidden:
+                self.assertGreaterEqual(elapsed, 2.95)
+            self.assertLess(elapsed, 1 if hidden else 5)
+            self.assertEqual(calls[-1], ("exec", "nm-applet", "--indicator"))
+
     def test_desktop_startup_runs_selected_entries_once_per_login(self):
         runtime = Path.home() / "startup"
         runtime.mkdir(mode=0o700)
@@ -397,9 +473,9 @@ class Session(unittest.TestCase):
         cfg = config / "config.toml"
         cfg.write_text('default_layout="tabbed"\n')
         opts = config / "desktop.json"
-        opts.write_text(json.dumps({"default_layout": "stacked", "applets": ["network", "network"],
+        opts.write_text(json.dumps({"default_layout": "stacked", "applets": ["network", "network", "volume", "storage"],
                                     "applications": ["example.desktop", "example.desktop"]}))
-        for script in ("nm-applet", "blueman-applet", "example"):
+        for script in ("nm-applet", "blueman-applet", "pasystray", "udiskie", "example"):
             path = runtime / script
             path.write_text('#!/bin/sh\n[ -z "$PICKLEDE_AUTOSTART" ] || exit 1\necho "$WAYLAND_DISPLAY $*" >> "$0.log"\n')
             path.chmod(0o700)
@@ -422,12 +498,14 @@ class Session(unittest.TestCase):
         self.assertEqual(json.loads(ctl("query"))["default_layout"], "stacked")
         def started(_):
             return all((runtime / name).exists() and (runtime / name).stat().st_size
-                       for name in ["nm-applet.log", "example.log"])
+                       for name in ["nm-applet.log", "pasystray.log", "udiskie.log", "example.log"])
         await_ready(started, "Missing applet or startup app", timeout=8)
         opts.write_text('{"default_layout":"vertical","applets":["bluetooth"]}')
         ctl("reload")
         self.assertEqual(json.loads(ctl("query"))["default_layout"], "vertical")
         self.assertEqual((runtime / "nm-applet.log").read_text(), "picklede-0 --indicator\n")
+        self.assertEqual((runtime / "pasystray.log").read_text(), "picklede-0 \n")
+        self.assertEqual((runtime / "udiskie.log").read_text(), "picklede-0 --tray --no-automount\n")
         self.assertEqual((runtime / "example.log").read_text(), "picklede-0 hello\n")
         self.assertFalse((runtime / "blueman-applet.log").exists())
         self.assertEqual(cfg.read_text(), 'default_layout="tabbed"\n')

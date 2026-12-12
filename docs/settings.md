@@ -90,4 +90,6 @@ Use **Applets** to select optional programs for the next login.
 Missing programs appear unavailable. A previously selected missing applet can still be disabled.
 **Startup apps** lists desktop entries visible to PickleDE. Search by application name or desktop file ID.
 The two lists start empty. Disabling an entry prevents its next launch and leaves running processes alone.
+When Waybar starts, the login helper waits up to three seconds for the tray watcher before launching selected applets.
+Hiding the tray skips that wait. The desktop remains usable while the helper waits.
 The 1080p preview uses a temporary home and skips both lists. Its Waybar excludes the three hardware indicators.

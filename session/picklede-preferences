@@ -198,6 +198,21 @@ def applications():
             and Path(app.get_executable() or "").name not in excluded}
 
 
+def wait_for_tray():
+    # Some applets try StatusNotifierItem registration only once at launch.
+    loop = GLib.MainLoop()
+    watch = Gio.bus_watch_name(Gio.BusType.SESSION, "org.kde.StatusNotifierWatcher",
+                               Gio.BusNameWatcherFlags.NONE, lambda *_: loop.quit(), None)
+    deadline = GLib.timeout_source_new(3000)
+    deadline.set_callback(lambda *_: loop.quit())
+    deadline.attach(loop.get_context())
+    try:
+        loop.run()
+    finally:
+        deadline.destroy()
+        Gio.bus_unwatch_name(watch)
+
+
 def startup():
     if os.getenv("PICKLEDE_SESSION") != "1" or os.getenv("PICKLEDE_PREVIEW_DIR"):
         return
@@ -216,6 +231,11 @@ def startup():
         if not state.get("xwayland") or time.monotonic() >= deadline:
             break
         time.sleep(0.1)
+    if (opts.get("applets") and "bar" in state.get("plugins", [])
+            and "tray" not in (state.get("hidden_modules") or [])):
+        wait_for_tray()
+        if json.loads(ctl("query")).get("locked"):
+            return
     for key, (_, _, args) in APPLETS.items():
         if key in opts.get("applets", []):
             try:

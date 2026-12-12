@@ -1,0 +1,112 @@
+# Desktop speed and memory
+
+The measurements below use private Linux displays. They cover specific workloads, not a whole-machine memory budget.
+All samples used CPU 2, nice 19, idle CPU and I/O scheduling, one build job and one test thread.
+The release samples used all Cargo features. Measurements within a section share the same workload unless stated otherwise.
+
+## Settings that affect memory
+
+| Control | Effect |
+| --- | --- |
+| Wallpaper → Solid theme color | Releases the built-in wallpaper texture. Lock and blank frames still hide desktop content. |
+| Startup apps → X11 compatibility | Turning this off skips XWayland at the next login. Keep it on for legacy clients. |
+| Applets and Startup apps | Empty lists skip the login helper. Each selected application can add a resident process. |
+| Panel → Usage | CPU, RAM and Disk run inside Waybar. They start disabled and report system usage. |
+| Panel → Desktop shortcuts | The optional lower row runs in the existing Waybar process. |
+| Settings | Reopening Settings brings back the existing window. Use `--new-window` only when you need another copy. |
+
+## Reproduce the samples
+
+Build once, then run these commands separately from the repository root.
+The runners use temporary profiles and independent buses. They leave running sessions alone.
+
+```bash
+bash scripts/low-priority cargo build --locked --offline --release --all-features
+bash scripts/headless desktop
+bash scripts/headless desktop-nested
+bash scripts/headless desktop-x11
+bash scripts/headless desktop-settings
+bash scripts/headless desktop-capture
+CARGO_TARGET_DIR="$PWD/target" bash scripts/headless measure
+```
+
+`desktop` samples a 1920×1080 compositor, Waybar, tray, workspace monitor, wallpaper and settings bridge.
+It reads proportional set size (PSS) from each process's Linux `smaps_rollup` and sums the values.
+PSS divides shared pages among processes. Other running programs can therefore change the results.
+The parent compositor, test bus, measurement driver, login applications, device services, authentication and notifications are outside this total.
+`desktop-nested` adds a private software Sway parent and reports its memory separately.
+`desktop-x11` includes an idle software XWayland server without X11 applications.
+Resource counters exclude display refresh latency and physical hardware.
+
+## Startup and memory on 2026-12-13
+
+These individual samples show the changes during development.
+Visibility means the test observed both a wallpaper pixel and a Waybar pixel.
+The clock starts before launching the compositor. It includes process startup and scheduler delays.
+
+| 1080p desktop sample | Processes | Idle PSS | Visible |
+| --- | ---: | ---: | ---: |
+| Original workspace helper and swaybg (`94ae6a0`) | 8 | 96.4 MiB | 913 ms |
+| Native workspace helper (`df4430b`) | 6 | 88.7 MiB | 750 ms |
+| Compositor wallpaper (`26b4d25`) | 5 | 61.9 MiB | 368 ms |
+| Releasable built-in texture (`aea14bc`) | 5 | 63.3 MiB | 335 ms |
+
+The last sample recorded 56.2 MiB with solid color on both the first and third wallpaper cycles.
+Each of these idle intervals lasted three seconds. No process gained a full CPU tick during those intervals.
+The clock resolution was 100 ticks per second. Short samples can miss periodic activity.
+
+Two nested runs at `097ef4b` measured 70.7 MiB with XWayland and 65.1 MiB without it.
+XWayland accounted for about 5.5 MiB of PSS on its own. Applications, drivers and shared libraries affect this difference.
+
+At `856bf31`, two rapid Settings launches produced one window.
+Reopening it from another workspace took 223 and 171 ms across two runs.
+An explicit second window increased desktop PSS by 43.1 and 43.2 MiB respectively.
+The test also closed both windows and opened a fresh one.
+
+## Workspace switches and small updates
+
+The nested sample alternates between two empty workspaces 48 times.
+It measures compositor main-thread CPU time using Linux `schedstat`, including asynchronous Waybar updates.
+The CLI column measures elapsed command round trips. It includes creating a separate process for each command.
+The private parent test compares three panel captures against the compositor after buffer reuse.
+
+| Implementation | Runs | CPU for 48 switches | Median CLI time |
+| --- | ---: | ---: | ---: |
+| Full frames (`17ee783`) | 3 | 823.7 ms | 21.06 ms |
+| Direct framebuffer access (`24fde8a`) | 3 | 699.5 ms | 16.07 ms |
+| Surface damage (`c570b1f`) | 2 | 87.5–92.2 ms | 12.06–12.13 ms |
+| Track rows in both parent buffers (`5c8615b`) | 1 | 32.7 ms | 11.35 ms |
+
+Three-run rows use the median of the individual runs. The two-run row shows the range.
+This workload exercises a small panel change. Switching between full-screen videos can still require complete repaints.
+
+The cursor test uses two Wayland tabs and an 8×18 update near the bottom of a 1280×720 output.
+It alternates shared buffers, checks every release and frame callback, and compares the final framebuffer with a full redraw.
+Each run warms up eight updates and measures 64 more. The client and server share the measured thread.
+
+| Release test | Median thread CPU per update in three runs |
+| --- | --- |
+| Repaint the tab strip on every commit (`949f958`) | 691.5, 780.8, 689.7 µs |
+| Keep unchanged headers (`aca7616`) | 39.5, 38.1, 38.2 µs |
+
+The debug subscription test at `edbf750` ran 1,024 unchanged checks without windows.
+A full subscriber used 98.0 ms of thread CPU. A desktop subscriber used 0.55 ms.
+The desktop stream skips unchanged state before JSON encoding. A full subscriber still receives window changes.
+
+The stacked title test used 12 mixed-language titles, including a long title and right-to-left text.
+Texture storage fell from 1,657,584 bytes at `5109bf4` to 133,776 at `0616716`.
+Both frame hashes matched on the same host. Fonts affect both texture dimensions and pixel values.
+
+## Screenshot peaks
+
+Each release run captured three complete 1920×1080 PNGs after closing Settings.
+The peak column is the increase in the compositor's resident high-water mark (`VmHWM`).
+The PSS column compares the compositor just before the series with its sample after the third capture.
+
+| Capture path | Peak increase | PSS change | Elapsed time |
+| --- | ---: | ---: | --- |
+| Full intermediate images (`a6c8919`) | 15,312 KiB | +7,072 KiB | 88, 78, 77 ms |
+| Streamed rows (`d193e2c`) | 896 KiB | +136 KiB | 75, 74, 73 ms |
+
+A high-water mark can already include earlier peaks. The difference does not measure every temporary allocation.
+PNG size and timing vary with image content. The measurements exclude the CLI process.

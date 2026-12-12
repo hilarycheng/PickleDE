@@ -544,6 +544,7 @@ The test uses no host input events. It does not establish physical driver compat
 
 ## Measurements and coverage
 
+See [desktop speed and memory](docs/performance.md) for measured costs, scope and reproducible commands.
 Use `bash scripts/headless measure` for an isolated idle sample, Wayland input and small tabbed window updates.
 The cursor sample alternates two shared buffers and updates an 8×18 rectangle near the bottom of a 1280×720 output.
 Linux reports thread CPU time for 64 updates after eight warmups. Each update includes the client and compositor.

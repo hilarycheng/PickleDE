@@ -204,3 +204,10 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Measure private 1080p startup, idle PSS, workspace switches and screenshot peaks.
 - [x] Reuse unchanged pixels in the compositor and track stale rows in both nested buffers.
 - [x] Stream screenshot scanlines and copy authorized screencast regions directly into shared memory.
+- [x] Preserve clean tab headers during small client updates and clip overlapping translucent layers.
+- [x] Reduce title textures to their ink bounds and compare mixed-language stacked titles.
+- [x] Skip unchanged desktop subscriptions and retain the full IPC stream for other clients.
+- [x] Focus windows by ID and reuse Settings across workspaces and the scratchpad.
+- [x] Verify accumulated native damage by reading both scanout buffers in a virtual KMS guest.
+- [x] Offer optional CPU, memory and disk indicators without starting additional services.
+- [x] Match keyboard focus accents and solid lock backgrounds to the selected palette.

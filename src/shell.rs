@@ -5,6 +5,7 @@ use smithay::wayland::shell::xdg::{
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     delegate_layer_shell, delegate_session_lock, delegate_viewporter,
+    desktop::{PopupKind, find_popup_root_surface},
     reexports::wayland_server::{
         DisplayHandle,
         protocol::{wl_output::WlOutput, wl_surface::WlSurface},
@@ -268,15 +269,14 @@ impl ServerState {
             });
             rect.loc += parent.rect.loc;
             // Keep an application menu inside the assigned region, including during fullscreen.
-            let bounds = if self
+            let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
+                continue;
+            };
+            let bounds = self
                 .tiles
                 .iter()
-                .any(|t| t.toplevel.wl_surface() == &parent.surface)
-            {
-                parent.rect
-            } else {
-                Rect::from_size(self.desktop.size().into())
-            };
+                .find(|t| t.toplevel.wl_surface() == &root)
+                .map_or_else(|| Rect::from_size(self.desktop.size().into()), |t| t.rect);
             let mut view = View::new(popup.wl_surface(), crate::space::fit(rect, bounds), false);
             view.origin -= offset;
             views.push(view);

@@ -749,6 +749,46 @@ fn desktop_protocols_show_application_menus_without_tiling_them() {
 }
 
 #[test]
+fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff223344, 0);
+    state
+        .config
+        .regions
+        .insert("notes".into(), [520, 225, 200, 160]);
+    state.command("lock region notes").unwrap();
+    state.command("fullscreen").unwrap();
+    window.paint(&mut display, &mut state, 0xff223344, 0);
+    let mut parent = window.shell.clone();
+    for color in [0xff448866, 0xff663311] {
+        let count = window.client.configure_serials().len();
+        let (surface, shell, _popup) = window.client.menu(&parent);
+        roundtrip(&mut window.client, &mut display, &mut state);
+        shell.ack_configure(window.client.configure_serials()[count]);
+        let buffer = window.client.create_solid_buffer((150, 90), color);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        roundtrip(&mut window.client, &mut display, &mut state);
+        parent = shell;
+    }
+    assert_eq!(state.shell.views.len(), 3);
+    assert_eq!(state.shell.views[1].rect.loc, (562, 275).into());
+    assert_eq!(
+        state.shell.views[2].rect,
+        Rectangle::new((570, 295).into(), (150, 90).into())
+    );
+    state.pointer_motion((719., 384.).into(), 1);
+    assert_eq!(
+        state.pointer.current_focus().unwrap(),
+        state.shell.views[2].surface
+    );
+    state.pointer_motion((725., 350.).into(), 2);
+    assert!(state.pointer.current_focus().is_none());
+}
+
+#[test]
 fn added_outputs_skip_hidden_workspaces_with_output_locks() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

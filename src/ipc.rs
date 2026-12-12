@@ -672,6 +672,65 @@ mod tests {
 
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn headless_workload_slow_screenshot_reader() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        state.command("outputs 2").unwrap();
+        state.render_if_needed().unwrap();
+        let small = "screenshot 0 0 1 1";
+        let held: Vec<_> = (0..3).map(|_| state.screenshot(small).unwrap()).collect();
+        let (mut client, server) = UnixStream::pair().unwrap();
+        smithay::reexports::rustix::net::sockopt::set_socket_send_buffer_size(&server, 1024)
+            .unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let (tx, rx) = channel::sync_channel(1);
+        let worker = thread::spawn(move || serve(server, tx));
+        writeln!(client, "screenshot").unwrap();
+        let Message::Capture(command, send) = rx.recv().unwrap() else {
+            panic!("expected a screenshot job");
+        };
+        let rss = || {
+            std::fs::read_to_string("/proc/self/smaps_rollup")
+                .ok()?
+                .lines()
+                .find(|line| line.starts_with("Rss:"))?
+                .split_whitespace()
+                .nth(1)?
+                .parse::<u64>()
+                .ok()
+        };
+        let before = rss();
+        assert!(send.send(state.screenshot(&command)).is_ok());
+        let mut header = [0; 4];
+        client.read_exact(&mut header).unwrap();
+        assert_eq!(&header, b"png\n");
+        // The reply exceeds the tiny socket buffer. Keep its slot until the last byte is sent.
+        assert!(!worker.is_finished());
+        assert!(matches!(state.screenshot(small), Err(e) if e == "capture busy"));
+        let blocked = rss();
+        let mut encoded = Vec::new();
+        client.read_to_end(&mut encoded).unwrap();
+        worker.join().unwrap().unwrap();
+        let image = png::Decoder::new(std::io::Cursor::new(&encoded))
+            .read_info()
+            .unwrap();
+        assert_eq!((image.info().width, image.info().height), (2560, 720));
+        assert!(encoded.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82"));
+        assert!(state.screenshot(small).is_ok());
+        drop(held);
+        if let (Some(before), Some(blocked)) = (before, blocked) {
+            println!(
+                "headless slow PNG reader: {} bytes, blocked RSS increase {} KiB",
+                encoded.len(),
+                blocked.saturating_sub(before)
+            );
+        }
+    }
+
     fn listen(
         state: &mut ServerState,
         desktop_only: bool,

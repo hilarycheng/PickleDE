@@ -82,6 +82,7 @@ pub struct Host {
     shm: wl_shm::WlShm,
     buffers: [Option<Buffer>; 2],
     pub deferred: bool,
+    pub configure_timed_out: bool,
 }
 
 fn buffer(
@@ -210,6 +211,20 @@ pub fn attach(
         pointer: None,
         keyboard: None,
     };
+    // A parent can answer the registry round trip but never configure the window.
+    // Keep dispatching input, close requests and signals during this initial wait.
+    let startup = stop.clone();
+    handle.insert_source(
+        calloop::timer::Timer::from_duration(std::time::Duration::from_secs(8)),
+        move |_, _, (_, state)| {
+            let host = state.host.as_mut().unwrap();
+            if !host.events.configured && !host.events.closed {
+                host.configure_timed_out = true;
+                startup.stop();
+            }
+            calloop::timer::TimeoutAction::Drop
+        },
+    )?;
     handle.insert_source(
         Generic::new(
             queue.as_fd().try_clone_to_owned()?,
@@ -299,6 +314,7 @@ pub fn attach(
         shm,
         buffers: [None, None],
         deferred: true,
+        configure_timed_out: false,
     })
 }
 

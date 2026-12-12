@@ -1269,6 +1269,41 @@ sys.exit(1)
             reply = sp.check_output([binary, "--ctl", "query"], env=ctl, timeout=3)
             self.assertEqual(json.loads(reply)["active"], 1)
 
+    def test_nested_parent_must_send_the_first_configure(self):
+        runtime = Path.home() / "unconfigured-parent"
+        runtime.mkdir(mode=0o700)
+        parent, child = socket.socketpair()
+        with parent, child:
+            parent.settimeout(3)
+            env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_SOCKET=str(child.fileno()))
+            proc = sp.Popen([*WITH_DRIVER, ROOT / "bin/picklede", "--serve", "--nested"],
+                            pass_fds=(child.fileno(),), env=env, stdout=sp.PIPE, stderr=sp.PIPE)
+            child.close()
+            try:
+                # Announce the required globals and finish wl_display.sync, then stop replying.
+                with parent.makefile("rb") as requests:
+                    display, header, registry = struct.unpack("=III", requests.read(12))
+                    self.assertEqual((display, header), (1, (12 << 16) | 1))
+                    display, header, callback = struct.unpack("=III", requests.read(12))
+                    self.assertEqual((display, header), (1, 12 << 16))
+                globals_ = [(b"wl_compositor", 4), (b"wl_shm", 1), (b"xdg_wm_base", 3),
+                            (b"wl_seat", 5), (b"wp_viewporter", 1)]
+                for index, (name, version) in enumerate(globals_, 1):
+                    length = len(name) + 1
+                    padded = (length + 3) & ~3
+                    parent.sendall(struct.pack(f"=IIII{padded}sI", registry, (20 + padded) << 16,
+                                               index, length, name, version))
+                parent.sendall(struct.pack("=IIIIII", callback, 12 << 16, 1, 1, (12 << 16) | 1, callback))
+                output, error = proc.communicate(timeout=12)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn(b"WAYLAND_DISPLAY=picklede-0", output)
+                self.assertIn(b"parent initial configure timed out", error)
+                self.assertFalse(list(runtime.iterdir()))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate(timeout=2)
+
     @unittest.skipUnless(os.uname().sysname == "Linux", "Linux Unix socket backlog semantics")
     def test_nested_startup_bounds_the_wait_before_registry_discovery(self):
         runtime = Path.home() / "busy-parent"

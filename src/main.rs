@@ -775,7 +775,11 @@ fn run_server(
 
     println!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
     std::io::stdout().flush()?;
-    event_loop.run(None, &mut (display, state), |_| {})?;
+    let mut runtime = (display, state);
+    event_loop.run(None, &mut runtime, |_| {})?;
+    if runtime.1.host.is_some_and(|host| host.configure_timed_out) {
+        return Err("Wayland parent initial configure timed out after 8s".into());
+    }
     Ok(())
 }
 

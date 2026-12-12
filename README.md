@@ -330,6 +330,8 @@ They do not run Steam or verify accelerated games.
 On Linux, startup waits up to two seconds for space in the parent socket queue.
 An inherited `WAYLAND_SOCKET` still takes precedence over the display path.
 Startup stops with an error if the parent accepts the connection but leaves its registry request unanswered for eight seconds.
+After the first surface commit, the parent has eight seconds to send the initial xdg-shell configure.
+The startup timer never applies to later frame callbacks or hidden windows.
 The parent supplies pointer coordinates, scrolling, button events and keyboard keys.
 The compositor scales its virtual desktop to the host window and holds at most two presentation buffers.
 Changing the host or virtual desktop size also updates the coordinates of a stationary pointer.

@@ -58,7 +58,7 @@ def stream_timeout(deadline, limit=4):
     return min(remaining, limit)
 
 
-def await_ready(condition):
+def await_ready(condition, message=None):
     deadline = time.monotonic() + 4
     while time.monotonic() < deadline:
         ready = condition(deadline)
@@ -68,8 +68,8 @@ def await_ready(condition):
         if ready:
             return
         time.sleep(min(0.04, remaining))
-    raise AssertionError(f"Private stream did not converge at {condition.__name__} "
-                         f"(session.py line {condition.__code__.co_firstlineno})")
+    reason = message or f"Private stream did not converge at {condition.__name__}"
+    raise AssertionError(f"{reason} (session.py line {condition.__code__.co_firstlineno})")
 
 
 def output_strips(png):
@@ -296,9 +296,9 @@ fi
         else:
             server = sp.Popen([binary, "--serve"], stdout=sp.DEVNULL)
         self.addCleanup(stop, server)
-        def pixels(y, x=0, width=1280):
+        def pixels(y, x=0, width=1280, deadline=None):
             return sp.check_output([binary, "--ctl", "screenshot", str(x), str(y), str(width), "48"],
-                                   timeout=4, env=env)
+                                   timeout=stream_timeout(deadline), env=env)
         for _ in range(100):
             if (Path.home() / "picklede-0.ctl").exists():
                 break
@@ -329,7 +329,7 @@ fi
                             time.sleep(0.04)
                         self.fail(message)
                     self.assertEqual(active(), 1)
-                    self.check_tray(lambda: pixels(0, 1180, 100))
+                    self.check_tray(lambda end: pixels(0, 1180, 100, end))
                     label = pixels(0, 0, 64)
                     blank = pixels(330)
                     os.write(0, b"w")
@@ -363,21 +363,35 @@ fi
                 first = pixels(0, 85, 90)
                 transition("workspace 2", 85, 90, first)
                 transition("workspace 1", 85, 90, first, restore=True)
-                self.check_tray(lambda: pixels(0, 1180, 100))
+                self.check_tray(lambda end: pixels(0, 1180, 100, end))
             stop(proc)
+
+    def test_busy_tray_context_cannot_starve_pixel_checks(self):
+        context = Mock()
+        context.pending.return_value = True
+        samples = Mock(side_effect=[b"empty", b"icon", b"empty"])
+        def dispatch(_):
+            if context.iteration.call_count > 8:
+                self.fail("Pending callbacks prevented the next tray sample")
+            return True
+        context.iteration.side_effect = dispatch
+        with patch.object(settings, "GLib") as glib, patch.object(settings.dbus, "SessionBus"), \
+             patch(__name__ + ".TrayItem"):
+            glib.MainContext.default.return_value = context
+            self.check_tray(samples)
+        self.assertEqual(samples.call_count, 3)
+        self.assertGreaterEqual(context.iteration.call_count, 2)
 
     def check_tray(self, pixels):
         dbus = settings.dbus
         context = settings.GLib.MainContext.default()
-        empty = pixels()
+        empty = pixels(None)
         def wait_for_icon(visible):
-            for _ in range(80):
-                while context.pending():
-                    context.iteration(False)
-                if (pixels() != empty) == visible:
-                    return
-                time.sleep(0.04)
-            self.fail(f"Tray failed to reach visibility {visible}")
+            def ready(deadline):
+                # A continuously ready GLib source must not starve the screenshot or deadline.
+                context.iteration(False)
+                return (pixels(deadline) != empty) == visible
+            await_ready(ready, f"Tray failed to reach visibility {visible}")
         bus = dbus.SessionBus(private=True)
         bus.set_exit_on_disconnect(False)
         try:

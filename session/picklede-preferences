@@ -311,6 +311,7 @@ def preferences():
             control.update_property([Gtk.AccessibleProperty.LABEL], [title])
             box.append(control)
             parent.append(box)
+            return box
 
         desktop = page("Layout", "Window layout", "Choose how new windows share an empty workspace.")
         layout = Gtk.DropDown.new_from_strings([name.title() for name in LAYOUTS])
@@ -407,12 +408,20 @@ def preferences():
                     row(panel, title, detail, control)
                     indicators[key] = control
         tray = page("Applets", "Tray applets", "Choose which applets to start at your next PickleDE login.")
+        if "tray" in indicators:
+            tray_switch = indicators["tray"]
+            show = Gtk.Button(label="Show tray")
+            warning = row(tray, "System tray hidden", "Enable the tray to see applet icons in Waybar.", show)
+            warning.set_visible(not tray_switch.get_active())
+            tray_switch.connect("notify::active", lambda s, _: warning.set_visible(not s.get_active()))
+            show.connect("clicked", lambda _: tray_switch.set_active(True))
         switches = {}
         for key, (title, description, args) in APPLETS.items():
             switch = Gtk.Switch(active=key in opts.get("applets", []))
             available = bool(shutil.which(args[0]))
             if not available:
-                description = f"Not installed · {args[0]}"
+                package = {"network": "network-manager-gnome", "bluetooth": "blueman"}.get(key, args[0])
+                description = f"Not installed · Ubuntu package {package}"
                 switch.set_sensitive(switch.get_active())
             switches[key] = switch
             row(tray, title, description, switch)

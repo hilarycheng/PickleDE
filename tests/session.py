@@ -289,7 +289,8 @@ class Session(unittest.TestCase):
         panel = preferences.ROOT / "waybar.json"
         settings_button = json.loads((SHARE / "waybar.json").read_text())["custom/settings"]
         original = {"layer": "top", "height": 30, "modules-center": ["clock"],
-                    "modules-left": ["custom/settings"], "custom/settings": settings_button}
+                    "modules-left": ["custom/settings"], "custom/settings": settings_button,
+                    "modules-right": ["tray"]}
         panel.write_text(json.dumps(original))
         command = f'waybar -c {panel} -s {SHARE / "style.css"}'
         cfg = root / "window.toml"

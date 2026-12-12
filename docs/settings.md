@@ -89,7 +89,8 @@ Use **Applets** to select optional programs for the next login.
 | Volume | `pasystray` | `pasystray` |
 | Removable drives | `udiskie` | `udiskie --tray --no-automount` |
 
-Missing programs appear unavailable. A previously selected missing applet can still be disabled.
+Missing programs show the Ubuntu package name. A previously selected missing applet can still be disabled.
+If the tray is hidden, choose **Show tray** in **Applets** and press **Apply** to display icons.
 **Startup apps** lists desktop entries visible to PickleDE. Search by application name or desktop file ID.
 The two lists start empty. Disabling an entry prevents its next launch and leaves running processes alone.
 When Waybar starts, the login helper waits up to three seconds for the tray watcher before launching selected applets.

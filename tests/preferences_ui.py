@@ -59,10 +59,17 @@ def exercise():
             assert bytes(round(v * 255) for v in (ink.red, ink.green, ink.blue)).hex() == expected_ink, name
         assert app["preferences_bytes"]() == before, "Previewing a color changed the saved desktop"
         (default if restore else paper).set_active(True)
-        clock, = widgets(page("Panel"), Gtk.Switch)
+        clock, tray_switch = widgets(page("Panel"), Gtk.Switch)
         assert clock.get_active() != restore
         clock.set_active(restore)
+        assert tray_switch.get_active()
+        tray_switch.set_active(False)
         tray = page("Applets")
+        show = next(b for b in widgets(tray, Gtk.Button) if b.get_label() == "Show tray")
+        assert show.get_parent().get_visible()
+        show.emit("clicked")
+        assert tray_switch.get_active() and not show.get_parent().get_visible()
+        assert any("Ubuntu package blueman" in label.get_text() for label in widgets(tray, Gtk.Label))
         label = next(label for label in widgets(tray, Gtk.Label) if label.get_text() == "NetworkManager")
         network = next(widgets(label.get_parent().get_parent(), Gtk.Switch))
         assert network.get_sensitive() and network.get_active() == restore

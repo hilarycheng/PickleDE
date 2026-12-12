@@ -73,18 +73,23 @@ pub fn argv(text: &str) -> Result<Vec<String>, String> {
         .ok_or_else(|| "expected an executable and valid quoted arguments".into())
 }
 
-fn valid(text: &str) -> Result<(), String> {
+fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String> {
     let words: Vec<_> = text.split_whitespace().collect();
     match words.as_slice() {
         ["share", "start" | "stop"] => {}
-        ["lock", "workspace" | "output"] | ["lock", "region", _] | ["unlock"] => {}
+        ["lock", "workspace" | "output"] | ["unlock"] => {}
+        ["lock", "region", name] => {
+            if !regions.contains_key(*name) {
+                return Err(format!("unknown region {name}"));
+            }
+        }
         ["launch", ..] => {
             let (params, exe) = text
                 .split_once(" -- ")
                 .ok_or("expected launch OPTIONS -- PROGRAM")?;
             let opts: Vec<_> = params.split_whitespace().skip(1).collect();
             if opts != ["inherit"] {
-                crate::placement::Rule::launch(&opts)?;
+                crate::placement::Rule::launch(&opts)?.validate(regions)?;
             }
             argv(exe)?;
         }
@@ -146,7 +151,7 @@ impl Config {
         for (key, cmd) in std::mem::take(&mut config.bindings) {
             let normalized = chord(key.split('+').collect())?;
             let cmd = cmd.trim().to_owned();
-            valid(&cmd).map_err(|e| format!("binding {key}: {e}"))?;
+            valid(&cmd, &config.regions).map_err(|e| format!("binding {key}: {e}"))?;
             if config.bindings.insert(normalized, cmd).is_some() {
                 return Err(format!("duplicate shortcut {key}"));
             }
@@ -318,6 +323,40 @@ mod tests {
     use smithay::{
         backend::input::KeyState, input::keyboard::Keycode, reexports::wayland_server::Display,
     };
+    #[test]
+    fn missing_shortcut_regions_reject_reload_before_replacing_plugins() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        state.config_path = Some(path.clone());
+        state.socket_name = Some("picklede-private-invalid".into());
+        fs::write(
+            &path,
+            r#"
+[regions]
+notes = [30, 40, 400, 300]
+[bindings]
+a = "lock region notes"
+b = "launch region=notes lock -- /usr/bin/true"
+c = "launch inherit -- /usr/bin/true"
+[plugins]
+listener = "/bin/sleep 30"
+"#,
+        )
+        .unwrap();
+        state.command("reload").unwrap();
+        let pid = state.plugins["listener"].child.id();
+        for cmd in ["lock region notes", "launch region=notes -- /usr/bin/true"] {
+            fs::write(&path, format!("[bindings]\na = '{cmd}'")).unwrap();
+            let error = state.command("reload").unwrap_err();
+            assert!(error.contains("binding a"), "{error}");
+            assert_eq!(state.config.regions["notes"], [30, 40, 400, 300]);
+            assert_eq!(state.config.bindings["a"], "lock region notes");
+            assert_eq!(state.plugins["listener"].child.id(), pid);
+        }
+    }
+
     #[test]
     fn config_reload_keeps_last_valid_bindings_and_handles_failing_plugins() {
         let display = Display::<ServerState>::new().unwrap();

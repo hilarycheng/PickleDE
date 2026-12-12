@@ -141,6 +141,7 @@ Super + Return launches Alacritty. Super + D launches Fuzzel.
 ```
 
 Bindings use XKB key names with optional Super, Ctrl, Alt and Shift.
+Bindings for `lock region` and `launch region=...` must reference a region in the same configuration.
 Plugin entries start separate programs with the session display. Programs can use the same CLI to observe changes and issue commands.
 Remove an entry and reload to stop a plugin. Startup errors and unexpected exits appear on stderr.
 Executable arguments support quotes. The compositor does not evaluate shell expressions.

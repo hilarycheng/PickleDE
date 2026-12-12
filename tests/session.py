@@ -2,6 +2,7 @@
 import json
 import os
 import shlex
+import socket
 from pathlib import Path
 import subprocess as sp
 import time
@@ -221,7 +222,9 @@ fi
         bus = settings.dbus.SessionBus()
         name = settings.MUTTER
         self.assertFalse(bus.name_has_owner(name))
-        proc = sp.Popen(["/usr/bin/sway", "--config", host], env=env)
+        log = Path.home() / "private-seat.log"
+        with log.open("wb") as errors:
+            proc = sp.Popen(["/usr/bin/sway", "--config", host], env=env, stderr=errors)
         try:
             for _ in range(150):
                 self.assertIsNone(proc.poll())
@@ -237,6 +240,13 @@ fi
             display.ApplyMonitorsConfig(serial, 1, config, {}, timeout=3)
             result = display.GetCurrentState(timeout=3)
             self.assertEqual(result[2][1][1], 720)
+            # Only address the private headless host started by this test.
+            ipc = Path.home() / f"sway-ipc.{os.getuid()}.{proc.pid}.sock"
+            self.assertTrue(ipc.is_socket())
+            with patch.dict(os.environ, PICKLEDE_SESSION="1", SWAYSOCK=str(ipc)), \
+                 patch.object(tools, "menu", return_value="exit"):
+                tools.main("power")
+            self.assertEqual(proc.wait(timeout=5), 0)
         finally:
             proc.terminate()
             try:
@@ -249,6 +259,12 @@ fi
                     break
                 time.sleep(0.04)
             self.assertFalse(bus.name_has_owner(name))
+        errors = log.read_text()
+        self.assertNotIn("BrokenPipe", errors, errors)
+        self.assertNotIn("Unable to connect to", errors, errors)
+        self.assertNotIn("Unable to receive IPC response", errors, errors)
+        self.assertFalse((Path.home() / "picklede-0.ctl").exists())
+        self.assertFalse((Path.home() / "picklede-0").exists())
 
     def test_packaged_plugins_receive_only_the_private_display(self):
         plugins = tomllib.loads((SHARE / "config.toml").read_text())["plugins"]
@@ -307,11 +323,22 @@ fi
         env = dict(os.environ, PATH=str(fake))
         entry = str(ROOT / "bin/picklede-session")
         sp.run([entry], env=env, timeout=3, check=True)
-        sp.run([entry, "--desktop"], env=dict(env, SWAYSOCK="mock"), timeout=3, check=True)
+        ipc = fake / "seat.sock"
+        desktop = dict(env, SWAYSOCK=str(ipc))
+        with socket.socket(socket.AF_UNIX) as seat:
+            seat.bind(str(ipc))
+            sp.run([entry, "--desktop"], env=desktop, timeout=3, check=True)
+            (fake / "swaymsg").write_text('#!/bin/sh\necho "$0 $*" >> "$HOME/log"\necho "seat still running" >&2\nexit 1\n')
+            failure = sp.run([entry, "--desktop"], env=desktop, timeout=3, capture_output=True, text=True)
+            self.assertIn("seat still running", failure.stderr)
+        ipc.unlink()
+        ended = sp.run([entry, "--desktop"], env=desktop, timeout=3, check=True, capture_output=True)
+        self.assertEqual(ended.stderr, b"")
         log = (Path.home() / "log").read_text()
         self.assertIn("sway --config /usr/share/picklede/host.conf", log)
         self.assertIn("picklede --serve --nested --config /usr/share/picklede/config.toml", log)
-        self.assertIn("swaymsg exit", log)
+        self.assertEqual(log.count("swaymsg "), 2)
+        self.assertIn(f"swaymsg -q -s {ipc} exit", log)
 
     def test_package_resolves_the_panel_inventory(self):
         package = Path.home() / "picklede.deb"

@@ -289,6 +289,7 @@ Use a dedicated host for a login session. A nested window cannot secure or lock 
 ## Install a login session
 
 The session uses PickleDE for desktop composition and a dedicated Sway instance for hardware access.
+Log out requests a close on the PickleDE window. The session entry then stops its dedicated Sway host.
 The default server remains headless. The login entry starts a separate fullscreen session.
 Use a disposable test login until hardware, session locking and service behavior have been validated.
 

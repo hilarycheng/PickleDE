@@ -139,7 +139,9 @@ def main(action, *args):
                                   "Stop sharing": "share stop", "Log out": "exit"})
         if choice == "exit":
             if os.environ.get("PICKLEDE_SESSION") == "1":
-                sp.run(["swaymsg", "exit"], check=True, timeout=5)
+                # Request XDG close first. The session entry owns host shutdown.
+                sp.run(["swaymsg", "-q", "-s", os.environ["SWAYSOCK"],
+                        r'[app_id="^org\.picklede\.Session$"] kill'], check=True, timeout=5)
         else:
             ctl(*choice.split())
     else:

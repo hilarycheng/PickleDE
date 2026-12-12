@@ -6,7 +6,14 @@ if [ "${1:-}" = --desktop ]; then
     export PICKLEDE_SESSION=1
     config="${XDG_CONFIG_HOME:-$HOME/.config}/picklede/config.toml"
     if [ ! -f "$config" ]; then config=/usr/share/picklede/config.toml; fi
-    trap 'swaymsg exit >/dev/null || true' EXIT
+    stop_host() {
+        [ -S "$SWAYSOCK" ] || return 0
+        # Sway can remove its socket before acknowledging the exit command.
+        if ! message=$(swaymsg -q -s "$SWAYSOCK" exit 2>&1) && [ -S "$SWAYSOCK" ]; then
+            printf '%s\n' "$message" >&2
+        fi
+    }
+    trap stop_host EXIT
     picklede --serve --nested --config "$config"
     exit
 fi

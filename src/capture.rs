@@ -1,9 +1,7 @@
 use crate::{ClientState, ServerState, output_size, tree::Rect};
+use memmap2::MmapMut;
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{Bind, ExportMem},
-    },
+    backend::allocator::Fourcc,
     reexports::{
         wayland_protocols_wlr::screencopy::v1::server::{
             zwlr_screencopy_frame_v1::{self as frame, ZwlrScreencopyFrameV1 as Frame},
@@ -26,7 +24,7 @@ use std::{
 
 pub struct Image {
     pub size: (u32, u32),
-    bytes: Vec<u8>,
+    bytes: MmapMut,
     permission: Arc<AtomicBool>,
 }
 
@@ -38,15 +36,24 @@ impl Image {
         let mut encoder = png::Encoder::new(out, self.size.0, self.size.1);
         encoder.set_color(png::ColorType::Rgb);
         let mut png = encoder.write_header().map_err(|e| e.to_string())?;
-        let mut rgb = Vec::with_capacity(self.bytes.len() / 4 * 3);
-        for p in self.bytes.chunks_exact(4) {
-            let [_, r, g, b] = u32::from_ne_bytes(p.try_into().unwrap()).to_be_bytes();
-            rgb.extend_from_slice(&[r, g, b]);
+        // Convert a single row at a time. Keep encoding off the compositor thread.
+        let width = self.size.0 as usize;
+        let mut rgb = Vec::with_capacity(width * 3);
+        let mut stream = png
+            .stream_writer_with_size(32768)
+            .map_err(|e| e.to_string())?;
+        for row in self.bytes.chunks_exact(width * 4) {
+            if !self.permission.load(Ordering::Acquire) {
+                return Err("capture revoked".into());
+            }
+            rgb.clear();
+            for p in row.chunks_exact(4) {
+                let [_, r, g, b] = u32::from_ne_bytes(p.try_into().unwrap()).to_be_bytes();
+                rgb.extend_from_slice(&[r, g, b]);
+            }
+            stream.write_all(&rgb).map_err(|e| e.to_string())?;
         }
-        if !self.permission.load(Ordering::Acquire) {
-            return Err("capture revoked".into());
-        }
-        png.write_image_data(&rgb).map_err(|e| e.to_string())?;
+        stream.finish().map_err(|e| e.to_string())?;
         png.finish().map_err(|e| e.to_string())?;
         // The IPC worker holds the entire PNG until this final permission check succeeds.
         if !self.permission.load(Ordering::Acquire) {
@@ -133,28 +140,19 @@ impl ServerState {
         if Arc::strong_count(&self.access.epoch) > 4 {
             return Err("capture busy".into());
         }
-        let target = self
-            .renderer
-            .bind(&mut self.framebuffer)
-            .map_err(|e| e.to_string())?;
-        let image = self
-            .renderer
-            .copy_framebuffer(
-                &target,
-                smithay::utils::Rectangle::new(
-                    (rect.loc.x, rect.loc.y).into(),
-                    (rect.size.w, rect.size.h).into(),
-                ),
-                Fourcc::Argb8888,
-            )
-            .map_err(|e| e.to_string())?;
-        let bytes = self
-            .renderer
-            .map_texture(&image)
-            .map_err(|e| e.to_string())?
-            .to_vec();
-        if bytes.len() != rect.size.w as usize * rect.size.h as usize * 4 {
-            return Err("invalid image size".into());
+        // One independent snapshot for the worker. Dropping it releases all pages.
+        let src =
+            Self::framebuffer_bytes(&mut self.framebuffer, (w, h)).map_err(|e| e.to_string())?;
+        let stride = w as usize * 4;
+        let row_bytes = rect.size.w as usize * 4;
+        let offset = rect.loc.y as usize * stride + rect.loc.x as usize * 4;
+        let mut bytes =
+            MmapMut::map_anon(row_bytes * rect.size.h as usize).map_err(|e| e.to_string())?;
+        for (target, source) in bytes
+            .chunks_exact_mut(row_bytes)
+            .zip(src[offset..].chunks(stride))
+        {
+            target.copy_from_slice(&source[..row_bytes]);
         }
         Ok(Image {
             size: (rect.size.w as u32, rect.size.h as u32),
@@ -338,9 +336,11 @@ mod tests {
                 ..Default::default()
             },
         };
+        let mut bytes = MmapMut::map_anon(4).unwrap();
+        bytes.copy_from_slice(&[0x55, 0x66, 0x77, 0xff]);
         let mut image = Image {
             size: (1, 1),
-            bytes: vec![0x55, 0x66, 0x77, 0xff],
+            bytes,
             permission: staging.access.epoch.clone(),
         };
         let result = image.png(&mut staging);

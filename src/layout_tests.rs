@@ -161,6 +161,30 @@ fn partial_damage_matches_full_render_and_preserves_frame_callbacks() {
             .zip(pixels)
             .all(|(p, v)| p == v.to_ne_bytes())
     );
+    // Crop across both edges of the dirty area. The source stride is a full output.
+    let mut png = Vec::new();
+    state
+        .screenshot("screenshot 115 41 10 6")
+        .unwrap()
+        .png(&mut png)
+        .unwrap();
+    let mut rgb = [0; 10 * 6 * 3];
+    png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap()
+        .next_frame(&mut rgb)
+        .unwrap();
+    for (index, pixel) in rgb.chunks_exact(3).enumerate() {
+        let changed = (2..8).contains(&(index % 10)) && (1..5).contains(&(index / 10));
+        assert_eq!(
+            pixel,
+            if changed {
+                [0xd1, 0x9c, 0x61]
+            } else {
+                [0x28, 0x20, 0x19]
+            }
+        );
+    }
     let count = window.client.frames();
     window.client.request_frame(&window.surface);
     window.surface.commit();

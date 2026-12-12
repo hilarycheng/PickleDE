@@ -214,7 +214,9 @@ def valid_tray_app(key):
             and len(key.encode()) <= 255 and "/" not in key and not re.search(r"[\x00-\x1f\x7f-\x9f]", key))
 
 
-def validate_tray_apps(opts):
+def validate_startup(opts):
+    if not isinstance(opts.get("wayland_only", False), bool):
+        raise ValueError("Invalid XWayland preference")
     entries = opts.get("applet_apps", [])
     if not isinstance(entries, list) or len(entries) > 32 or not all(map(valid_tray_app, entries)):
         raise ValueError("Choose up to 32 installed tray applications")
@@ -234,7 +236,7 @@ def read_options():
         raise ValueError("Invalid theme name")
     validate_palettes(opts)
     validate_panel(opts)
-    validate_tray_apps(opts)
+    validate_startup(opts)
     for key in ("applets", "applications", "hidden_modules"):
         items = opts.get(key, [])
         if not isinstance(items, list) or len(items) > 64 or not all(
@@ -418,7 +420,7 @@ def appearance_assets(opts):
 def write_options(opts):
     validate_palettes(opts)
     validate_panel(opts)
-    validate_tray_apps(opts)
+    validate_startup(opts)
     if opts.get("theme") and opts["theme"] not in THEMES and opts["theme"] not in opts.get("custom_themes", {}):
         raise ValueError("Unknown theme")
     opts = opts.copy()
@@ -1402,6 +1404,24 @@ def preferences():
             row(tray, title, description, switch)
 
         programs = page("Startup apps", "Startup applications", "Choose up to 64 applications to open once at login.")
+        compatibility = None
+        if state.get("xwayland_configured"):
+            compatibility = Gtk.Switch(active=not opts.get("wayland_only", False))
+            compatibility.set_name("xwayland-at-login")
+            row(programs, "X11 compatibility", "Turn off to save memory at next login. Legacy apps and some tray icons need XWayland.",
+                compatibility)
+            pending = Gtk.Label(xalign=0, wrap=True)
+            pending.add_css_class("dim-label")
+            programs.append(pending)
+
+            def show_compatibility(switch, *_):
+                live = state.get("xwayland", False)
+                pending.set_visible(live != switch.get_active())
+                pending.set_text("XWayland stays on for this session." if live else
+                                 "XWayland stays off for this session.")
+
+            compatibility.connect("notify::active", show_compatibility)
+            show_compatibility(compatibility)
         search = Gtk.SearchEntry(placeholder_text="Find an application")
         programs.append(search)
         entries = None
@@ -1508,6 +1528,11 @@ def preferences():
                     new["applet_apps"] = extra.copy()
                 else:
                     new.pop("applet_apps", None)
+                if compatibility is not None:
+                    if compatibility.get_active():
+                        new.pop("wayland_only", None)
+                    else:
+                        new["wayland_only"] = True
                 if indicators:
                     hidden = [key for key, switch in indicators.items() if not switch.get_active()]
                     if hidden:

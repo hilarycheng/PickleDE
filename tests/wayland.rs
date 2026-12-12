@@ -712,6 +712,8 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
             .arg("--config")
             .arg(&config)
             .env("XDG_RUNTIME_DIR", path)
+            .env("XDG_CONFIG_HOME", path)
+            .env("PICKLEDE_PREVIEW_DIR", path)
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("WAYLAND_SOCKET")
@@ -736,6 +738,7 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
         }
     };
     let snapshot = wait_for(|s| s["x11_display"].is_string());
+    assert_eq!(snapshot["xwayland_next_login"], true);
     let name = snapshot["x11_display"].as_str().unwrap();
     assert!(name.strip_prefix(':').unwrap().parse::<u32>().unwrap() >= 1000);
     let (x, screen) = x11rb::connect(Some(name)).unwrap();
@@ -797,6 +800,18 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
     x.flush().unwrap();
     let pair = wait_for(|s| s["windows"][1]["floating"] == true);
     assert_eq!(pair["windows"][0]["group"], pair["windows"][1]["group"]);
+    fs::create_dir_all(path.join("picklede")).unwrap();
+    fs::write(
+        path.join("picklede/desktop.json"),
+        r#"{"wayland_only":true}"#,
+    )
+    .unwrap();
+    assert!(ctl(path, &["reload"]).status().unwrap().success());
+    let pending = wait_for(|_| true);
+    assert_eq!(pending["xwayland_next_login"], false);
+    assert_eq!(pending["xwayland"], true);
+    assert_eq!(pending["x11_display"], name);
+    assert_eq!(pending["windows"].as_array().unwrap().len(), 2);
     x.destroy_window(dialog).unwrap();
     x.flush().unwrap();
     wait_for(|s| s["windows"].as_array().unwrap().len() == 1);

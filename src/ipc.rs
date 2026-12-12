@@ -525,7 +525,11 @@ impl ServerState {
                 "workspace":ws+1,"rect":rect,"floating":s.floating(*id),"fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}));
         }
         Arc::new(
-            json!({"active":d.active+1,"default_layout":self.config.default_layout,"sharing":self.access.enabled,"xwayland":self.config.xwayland,"x11_display":self.x11.display,"windows":windows,"outputs":outputs,
+            json!({"active":d.active+1,"default_layout":self.config.default_layout,"sharing":self.access.enabled,
+            "xwayland":self.x11.enabled.unwrap_or(false),"x11_display":self.x11.display,
+            "xwayland_configured":self.config.xwayland,
+            "xwayland_next_login":self.config.xwayland && !self.config.wayland_only,
+            "windows":windows,"outputs":outputs,
             "theme":self.config.theme.as_ref().map(|t| &t.name),
             "panel":self.config.panel,
             "wallpaper":self.config.wallpaper,

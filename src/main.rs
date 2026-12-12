@@ -872,7 +872,7 @@ fn run_server(
     let required = config_path.is_some();
     state.config_path = config_path.or_else(config::path);
     state.reload(required)?;
-    if state.config.xwayland {
+    if state.x11.enabled == Some(true) {
         x11::attach(&handle, &display.handle())?;
     }
     handle.insert_source(children, |_, _, (_, state)| {

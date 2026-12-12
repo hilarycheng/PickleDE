@@ -493,7 +493,8 @@ class Session(unittest.TestCase):
         shutil.copy(SHARE / "style.css", preferences.ROOT)
         command = f'waybar -c {panel} -s {preferences.ROOT / "style.css"}'
         cfg = root / "window.toml"
-        cfg.write_text('default_layout="tabbed"\ntab_height=28\nfocus_on_map=true\n[bindings]\n'
+        preferences.OPTIONS.write_text('{"wayland_only":true}')
+        cfg.write_text('default_layout="tabbed"\ntab_height=28\nfocus_on_map=true\nxwayland=true\n[bindings]\n'
                        + "".join(f'"{key}"={json.dumps(bindings[key])}\n'
                                  for key in ("Super+Alt+space", "Super+Ctrl+Shift+space", "Super+d"))
                        + f'[plugins]\nbar={json.dumps(command)}\n')
@@ -532,7 +533,7 @@ class Session(unittest.TestCase):
         await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
                     "Settings did not open", timeout=12)
         os.write(0, b"k")
-        await_ready(lambda _: preferences.OPTIONS.is_file(), "Settings did not save")
+        await_ready(lambda _: "default_layout" in preferences.read_options(), "Settings did not save")
         self.assertEqual(preferences.read_options()["default_layout"], "tabbed")
         os.write(0, b"T")
         await_ready(lambda end: has_color(360, "1c1a19", end, "e6b786"), "Theme menu did not open")
@@ -577,13 +578,18 @@ class Session(unittest.TestCase):
                        env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
             expected = ({"default_layout": "stacked", "tab_height": 36, "theme": "Paper", "hidden_modules": ["clock"], "applets": ["network"],
                          "applications": ["Demo.desktop"], "applet_apps": ["Other.desktop"]} if action == "change"
-                        else {"default_layout": "tabbed", "tab_height": 28, "applets": [], "applications": []})
+                        else {"default_layout": "tabbed", "tab_height": 28, "applets": [], "applications": [],
+                              "wayland_only": True})
             self.assertEqual(preferences.read_options(), expected)
             self.assertEqual(json.loads(panel.read_text()), original)
             reduced = preferences.ROOT / "generated/waybar-clock.json"
             self.assertEqual(json.loads(reduced.read_text()), dict(original, **{"modules-center": []}))
             live = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
             self.assertEqual(live["hidden_modules"], expected.get("hidden_modules", []))
+            self.assertTrue(live["xwayland_configured"])
+            self.assertFalse(live["xwayland"])
+            self.assertIsNone(live["x11_display"])
+            self.assertEqual(live["xwayland_next_login"], action == "change")
             await_ready(lambda end: clock_matches(action == "restore", end), "Incorrect clock visibility")
             for key in ("default_layout", "theme", "tab_height"):
                 self.assertEqual(live.get(key), expected.get(key))
@@ -705,6 +711,8 @@ echo "$?" >> "$XDG_RUNTIME_DIR/registered"
         root.mkdir()
         opts = root / "desktop.json"
         with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", opts):
+            with self.assertRaisesRegex(ValueError, "XWayland"):
+                preferences.write_options({"wayland_only": 1})
             for invalid in ("foo", [None], [".desktop"], ["../bad.desktop"], ["a\n.desktop"],
                             ["A" * 248 + ".desktop"], ["demo.desktop"] * 33):
                 data = {"applet_apps": invalid}

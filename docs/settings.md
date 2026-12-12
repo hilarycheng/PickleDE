@@ -78,6 +78,13 @@ Starting the backend leaves screen sharing disabled until you grant access.
 The settings bridge starts swaybg when a local wallpaper is available.
 The dedicated Sway host supplies display and input access.
 
+Users of native Wayland apps can turn off **X11 compatibility** in **Startup apps** to reduce idle memory.
+The setting saves `"wayland_only": true` in `desktop.json` and applies at the next login.
+It never closes running X11 applications. Re-enable it before using legacy applications or X11-only applets.
+The packaged login profile enables compatibility by default. The 1080p preview omits XWayland and hides the switch.
+In `picklede --ctl query`, `xwayland` describes the current session and `xwayland_next_login` includes pending preferences.
+The profile's `xwayland` field still requires a session restart when changed directly.
+
 Waybar hosts StatusNotifierItem icons. GNOME Shell extensions require GNOME Shell.
 Use **Panel** to hide a duplicate indicator. Leave **System tray** enabled for applet icons.
 Use **Applets** to select optional programs for the next login.

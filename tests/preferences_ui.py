@@ -298,6 +298,11 @@ def exercise():
             next(b for b in widgets(tray, Gtk.Button) if b.get_name() == "cancel-applet").emit("clicked")
         assert app["preferences_bytes"]() == before
         startup = page("Startup apps")
+        compatibility = next(w for w in widgets(startup, Gtk.Switch) if w.get_name() == "xwayland-at-login")
+        assert compatibility.get_active() == restore
+        compatibility.set_active(not restore)
+        assert any(label.get_text() == "XWayland stays off for this session." and label.get_visible()
+                   for label in widgets(startup, Gtk.Label)) == (not restore)
         search = next(widgets(startup, Gtk.SearchEntry))
         entries = {check.get_label(): check for check in widgets(startup, Gtk.CheckButton)}
         page("Applets")

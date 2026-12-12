@@ -102,7 +102,14 @@ def wait(test, description):
 
 
 driver = ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--"]
-nested = sys.argv[1:] == ["desktop-nested"]
+compatibility = sys.argv[1:] == ["desktop-x11"]
+nested = compatibility or sys.argv[1:] == ["desktop-nested"]
+if compatibility:
+    shim = home / "bin/Xwayland"
+    if not shim.is_file():
+        raise RuntimeError("The XWayland benchmark requires Xwayland with the headless test wrapper")
+    env["PATH"] = str(shim.parent) + ":" + env["PATH"]
+    path.write_text("xwayland=true\n" + path.read_text())
 args = []
 if nested:
     host_config = home / "private.conf"
@@ -136,6 +143,8 @@ try:
     ready = time.monotonic()
     wait(lambda: pixel(352, 8) == bytes.fromhex("1c1a19") and any(pixel(100, 130)), "bar and wallpaper")
     painted = time.monotonic()
+    if compatibility:
+        wait(lambda: state().get("x11_display"), "private software XWayland")
     desktop = state()
     if not {"bar", "settings"} <= set(desktop["plugins"]) or desktop.get("wallpaper") != "nightfall":
         raise RuntimeError("Missing desktop plugin")

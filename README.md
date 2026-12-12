@@ -360,6 +360,10 @@ The virtual seat test exercises descriptor validation and delivery using guest-o
 ## Legacy applications
 
 Set `xwayland = true` at the top of the configuration and restart the session.
+The packaged profile already enables it. For a Wayland-only session, turn off **Settings → Startup apps → X11 compatibility**.
+The preference takes effect at the next login. Existing X11 clients keep their display.
+Some legacy applications and tray icons require XWayland. Enable compatibility again before using them.
+The switch only appears when the profile permits XWayland.
 PickleDE starts a rootless Xwayland server on an unused high display number.
 The IPC snapshot lists `x11_display` once the window manager is ready.
 Programs started through `exec` or `launch` then inherit this display.
@@ -515,6 +519,7 @@ It opens and closes GTK Settings twice and cycles through the built-in wallpaper
 Each JSON line reports process PSS in KiB, idle CPU ticks or elapsed milliseconds.
 The sample excludes the parent compositor, test bus, hardware services, authentication, notifications, XWayland and login applications.
 Use `bash scripts/headless desktop-nested` to include presentation to a private 1080p headless Sway output.
+Use `bash scripts/headless desktop-x11` for the same workload with an isolated software XWayland server.
 The nested test measures 48 workspace switches and reports the parent separately.
 The `switches` record includes compositor main thread CPU time and CLI round trips in microseconds.
 CLI latency includes process startup and scheduling. It excludes physical input and display refresh.

@@ -27,6 +27,8 @@ pub struct Config {
     pub wallpaper: Option<&'static str>,
     #[serde(skip)]
     pub startup: bool,
+    #[serde(skip)]
+    pub wayland_only: bool,
     pub default_layout: crate::tree::Mode,
     pub tab_height: Option<i32>,
     pub focus_on_map: bool,
@@ -43,6 +45,7 @@ pub struct Config {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct DesktopOptions {
+    wayland_only: bool,
     default_layout: Option<crate::tree::Mode>,
     tab_height: Option<i32>,
     theme: Option<String>,
@@ -358,6 +361,7 @@ impl Config {
             match options.and_then(DesktopOptions::validate) {
                 Ok(mut opts) => {
                     config.startup = opts.has_startup();
+                    config.wayland_only = opts.wayland_only;
                     config.apply_panel(
                         opts.hidden_modules,
                         &file,
@@ -702,14 +706,13 @@ impl ServerState {
             required,
             self.x11.enabled.is_some(),
         )?;
-        if self
-            .x11
-            .enabled
-            .is_some_and(|enabled| enabled != next.xwayland)
-        {
+        if self.x11.enabled.is_some() && self.config.xwayland != next.xwayland {
             return Err("changing xwayland requires a session restart".into());
         }
-        self.x11.enabled = Some(next.xwayland);
+        // Preferences affect only the next login. Existing X11 clients keep their display.
+        self.x11
+            .enabled
+            .get_or_insert(next.xwayland && !next.wayland_only);
         if self.config.theme != next.theme {
             self.config.theme = next.theme.clone();
             self.frame_damage = None;

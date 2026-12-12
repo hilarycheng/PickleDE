@@ -94,6 +94,8 @@ def exercise():
             assert follow.get_active()
             posters = list(widgets(wallpaper, Gtk.Picture))
             assert len(posters) == 2 and all(p.get_paintable() for p in posters)
+            next(c for c in widgets(wallpaper, Gtk.CheckButton) if c.get_name() == "solid").set_active(True)
+            assert not follow.get_active()
             next(c for c in widgets(wallpaper, Gtk.CheckButton) if c.get_name() == "daybreak").set_active(True)
             gtk = page("GTK & GNOME")
             interface = app["interface_settings"]()

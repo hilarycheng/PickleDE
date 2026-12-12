@@ -284,8 +284,15 @@ impl ServerState {
         let mut frame = self
             .renderer
             .render(&mut target, screen_size.into(), Transform::Normal)?;
-        frame.clear(Color32F::BLACK, &damage)?;
-        if self.background.ready() && !self.shell.locked && !self.shell.blank {
+        let show_background = !self.shell.locked && !self.shell.blank;
+        let clear = if show_background && self.config.wallpaper == Some("solid") {
+            let [r, g, b] = self.config.theme.as_ref().map_or([28, 26, 25], |t| t.base);
+            Color32F::new(r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.)
+        } else {
+            Color32F::BLACK
+        };
+        frame.clear(clear, &damage)?;
+        if self.background.ready() && show_background {
             // Opaque tiles usually cover most of the wallpaper. Bound the clipping work for complex windows.
             let covered: Vec<_> = elements
                 .iter()

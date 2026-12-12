@@ -1,21 +1,24 @@
 //! Keep one immutable wallpaper texture for all outputs. Decode only the two built-in images.
 use crate::ServerState;
 use calloop::{LoopHandle, channel};
+use memmap2::MmapMut;
 use smithay::{
-    backend::{
-        allocator::Fourcc,
-        renderer::{
-            Frame, ImportMem,
-            pixman::{PixmanFrame, PixmanTexture},
-        },
+    backend::renderer::{
+        Frame,
+        pixman::{PixmanFrame, PixmanTexture},
     },
-    reexports::wayland_server::Display,
+    reexports::{
+        pixman::{FormatCode, Image, ffi},
+        wayland_server::Display,
+    },
     utils::{Buffer, Physical, Rectangle, Transform},
 };
-use std::io::Cursor;
+use std::{ffi::c_void, io::Cursor};
 
 const SIZE: (i32, i32) = (1920, 1080);
-type Loaded = (&'static str, Result<Vec<u8>, String>);
+const STRIDE: usize = SIZE.0 as usize * 4;
+const LENGTH: usize = STRIDE * SIZE.1 as usize;
+type Loaded = (&'static str, Result<MmapMut, String>);
 
 #[derive(Default)]
 pub struct Background {
@@ -24,7 +27,7 @@ pub struct Background {
     current: Option<(&'static str, PixmanTexture)>,
 }
 
-fn decode(name: &str) -> Result<Vec<u8>, String> {
+fn decode(name: &str) -> Result<MmapMut, String> {
     let png: &[u8] = match name {
         "nightfall" => include_bytes!(concat!(env!("OUT_DIR"), "/nightfall.png")),
         "daybreak" => include_bytes!(concat!(env!("OUT_DIR"), "/daybreak.png")),
@@ -33,7 +36,8 @@ fn decode(name: &str) -> Result<Vec<u8>, String> {
     let mut reader = png::Decoder::new(Cursor::new(png))
         .read_info()
         .map_err(|e| e.to_string())?;
-    let mut pixels = vec![0; (SIZE.0 * SIZE.1 * 4) as usize];
+    // Release the entire image to the OS on replacement, even after many switches.
+    let mut pixels = MmapMut::map_anon(LENGTH).map_err(|e| e.to_string())?;
     let frame = reader.next_frame(&mut pixels).map_err(|e| e.to_string())?;
     if (frame.width as i32, frame.height as i32) != SIZE
         || frame.color_type != png::ColorType::Rgba
@@ -44,9 +48,43 @@ fn decode(name: &str) -> Result<Vec<u8>, String> {
     Ok(pixels)
 }
 
+fn texture(mut pixels: MmapMut) -> Result<PixmanTexture, String> {
+    unsafe extern "C" fn release(_: *mut ffi::pixman_image_t, data: *mut c_void) {
+        // SAFETY: Pixman calls this once, after the last reference to the image is dropped.
+        unsafe { drop(Box::from_raw(data.cast::<MmapMut>())) }
+    }
+    if pixels.len() != LENGTH {
+        return Err("wrong wallpaper length".into());
+    }
+    let format = if cfg!(target_endian = "little") {
+        FormatCode::X8B8G8R8
+    } else {
+        FormatCode::R8G8B8X8
+    };
+    // SAFETY: The anonymous map is page-aligned and holds exactly height * stride bytes.
+    // Transfer its ownership to the image before exposing the texture. No Rust aliases remain.
+    unsafe {
+        let image = Image::from_raw_mut(
+            format,
+            SIZE.0 as usize,
+            SIZE.1 as usize,
+            pixels.as_mut_ptr().cast(),
+            STRIDE,
+            false,
+        )
+        .map_err(|e| e.to_string())?;
+        ffi::pixman_image_set_destroy_function(
+            image.as_ptr(),
+            Some(release),
+            Box::into_raw(Box::new(pixels)).cast(),
+        );
+        Ok(image.into())
+    }
+}
+
 impl Background {
     pub fn request(&mut self, desired: Option<&'static str>) {
-        let Some(name) = desired else {
+        let Some(name) = desired.filter(|name| *name != "solid") else {
             self.current = None;
             return;
         };
@@ -128,13 +166,7 @@ pub fn attach(
             state.background.request(state.config.wallpaper);
             return;
         }
-        let texture = result.and_then(|pixels| {
-            state
-                .renderer
-                .import_memory(&pixels, Fourcc::Xbgr8888, SIZE.into(), false)
-                .map_err(|e| e.to_string())
-        });
-        match texture {
+        match result.and_then(texture) {
             Ok(image) => {
                 state.background.current = Some((name, image));
                 state.repaint = true;
@@ -157,16 +189,9 @@ mod tests {
     fn wallpaper_does_not_show_through_blank_or_locked_frames() {
         let display = Display::<ServerState>::new().unwrap();
         let mut state = ServerState::new(&display.handle()).unwrap();
-        let image = state
-            .renderer
-            .import_memory(
-                &decode("daybreak").unwrap(),
-                Fourcc::Xbgr8888,
-                SIZE.into(),
-                false,
-            )
-            .unwrap();
+        let image = texture(decode("daybreak").unwrap()).unwrap();
         state.background.current = Some(("daybreak", image));
+        state.config.wallpaper = Some("solid");
         for (locked, blank) in [(true, false), (true, true), (false, true)] {
             state.shell.locked = locked;
             state.shell.blank = blank;
@@ -174,8 +199,9 @@ mod tests {
             state.render_if_needed().unwrap();
             crate::tests::assert_framebuffer(&mut state, false);
         }
-        state.background.request(None);
+        state.background.request(Some("solid"));
         assert!(!state.background.ready());
+        assert!(!state.background.decoding);
     }
 
     #[test]
@@ -188,6 +214,7 @@ mod tests {
         assert_eq!(wide.loc.y, 140.);
         assert_eq!(wide.size.h, 800.);
         assert!(decode("../image").is_err());
+        assert!(texture(MmapMut::map_anon(4).unwrap()).is_err());
         for name in ["daybreak", "nightfall"] {
             let pixels = decode(name).unwrap();
             assert!(pixels.chunks_exact(4).all(|rgba| rgba[3] == 255));

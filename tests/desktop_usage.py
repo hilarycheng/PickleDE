@@ -132,6 +132,21 @@ try:
         wait(lambda: not state()["windows"], "Settings close")
     time.sleep(0.5)
     report("closed", server)
+    for n in range(3):
+        for name in ("daybreak", "nightfall", "solid"):
+            (config / "desktop.json").write_text(json.dumps({"wallpaper": name}))
+            ctl("reload")
+            def visible():
+                rgb = pixel(100, 130)
+                if name == "solid":
+                    return rgb == bytes.fromhex("1c1a19")
+                if name == "nightfall":
+                    return 8 < rgb[0] < 100 and rgb != bytes.fromhex("1c1a19")
+                return rgb[0] > 190
+            wait(visible, name)
+            time.sleep(0.2)
+            if n in (0, 2):
+                report(name, server, dict(run=n + 1))
 finally:
     server.terminate()
     server.wait(timeout=4)

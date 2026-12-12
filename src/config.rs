@@ -61,6 +61,7 @@ const PANEL_MODULES: [&str; 5] = ["clock", "tray", "network", "bluetooth", "puls
 #[serde(rename_all = "lowercase")]
 enum Wallpaper {
     Follow,
+    Solid,
     Daybreak,
     Nightfall,
 }
@@ -68,6 +69,7 @@ enum Wallpaper {
 impl Wallpaper {
     fn name(&self, theme: Option<&Theme>) -> &'static str {
         match self {
+            Self::Solid => "solid",
             Self::Daybreak => "daybreak",
             Self::Nightfall => "nightfall",
             Self::Follow => {

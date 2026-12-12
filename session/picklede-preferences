@@ -58,7 +58,7 @@ INTERFACE_KEYS = ("color-scheme", "accent-color", "gtk-theme", "icon-theme", "cu
 
 
 def validate_palettes(opts):
-    if opts.get("wallpaper", "follow") not in ("follow", *WALLPAPERS):
+    if opts.get("wallpaper", "follow") not in ("follow", "solid", *WALLPAPERS):
         raise ValueError("Unknown desktop wallpaper")
     if type(opts.get("gtk_follow", False)) is not bool:
         raise ValueError("Invalid GNOME color preference")
@@ -1148,6 +1148,10 @@ def preferences():
             wallpapers[None] = system
             background.append(system)
         background.append(follow)
+        solid = Gtk.CheckButton(label="Solid theme color · lowest memory use", group=follow)
+        solid.set_name("solid")
+        wallpapers["solid"] = solid
+        background.append(solid)
         posters = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True, column_spacing=12,
                               min_children_per_line=1, max_children_per_line=2)
         background.append(posters)

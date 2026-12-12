@@ -3323,6 +3323,20 @@ GLib.MainLoop().run()
         with self.assertRaises(sp.CalledProcessError):
             ctl("reload")
         self.assertEqual(json.loads(ctl("query"))["wallpaper"], "daybreak")
+        for theme in ("Cinder", "Paper"):
+            (profile / "desktop.json").write_text(json.dumps({"theme": theme, "wallpaper": "solid"}))
+            ctl("reload")
+            self.assertEqual(json.loads(ctl("query"))["wallpaper"], "solid")
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(ctl("screenshot", "0", "0", "480", "270"))
+            loader.close()
+            pixels = loader.get_pixbuf().get_pixels()
+            expected = bytes.fromhex(preferences.THEMES[theme][0])
+            self.assertEqual(pixels[:3], expected)
+            self.assertTrue(pixels == expected * (480 * 270))
+        (profile / "desktop.json").write_text("{}")
+        ctl("reload")
+        await_ready(lambda end: painted("nightfall", end), "Could not restore wallpaper after solid mode")
 
     def test_invalid_output_layout_never_reaches_the_compositor(self):
         path = Path.home() / "bad-outputs.json"

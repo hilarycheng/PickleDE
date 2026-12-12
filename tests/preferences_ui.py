@@ -66,6 +66,10 @@ def exercise():
             before = app["preferences_bytes"]()
             if action == "panel":
                 assert fields["height"].get_value_as_int() == 30
+                for key in app["PANEL_METERS"]:
+                    assert not fields[key].get_active()
+                    fields[key].set_active(True)
+                assert any(l.get_text() == "CPU 12%   RAM 38%   Disk 52%" for l in widgets(panel, Gtk.Label))
                 assert fields["shortcuts"].get_selected() == 0
                 fields["shortcuts"].set_selected(1)
                 assert not fields["launcher_icon"].get_sensitive()
@@ -83,6 +87,10 @@ def exercise():
             else:
                 assert fields["theme"].get_selected_item().get_string() == "Paper"
                 if action == "panel-edit":
+                    assert all(fields[key].get_active() for key in app["PANEL_METERS"])
+                    fields["cpu"].set_active(False)
+                    fields["disk"].set_active(False)
+                    assert any(l.get_text() == "RAM 38%" for l in widgets(panel, Gtk.Label))
                     assert fields["shortcuts"].get_selected() == 1
                     fields["shortcuts"].set_selected(2)
                     assert fields["height"].get_value_as_int() == 46
@@ -95,7 +103,9 @@ def exercise():
                 else:
                     assert fields["height"].get_value_as_int() == 60
                     assert fields["shortcuts"].get_selected() == 2
+                    assert fields["memory"].get_active() and not fields["cpu"].get_active()
                     click("Reset appearance")
+                    assert not any(fields[key].get_active() for key in app["PANEL_METERS"])
                     assert fields["shortcuts"].get_selected() == 0
                     assert fields["height"].get_value_as_int() == 30
                     clock = next(widgets(panel, Gtk.Switch))

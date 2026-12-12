@@ -269,6 +269,32 @@ class Session(unittest.TestCase):
             with self.assertRaises(ValueError):
                 preferences.write_options({"gtk_follow": "false"})
 
+    def test_usage_meters_are_optional_native_waybar_modules(self):
+        root = Path.home() / "metered-bar"
+        original = preferences.panel_profile()
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", root / "desktop.json"):
+            for key in ("cpu", "memory", "disk"):
+                self.assertNotIn(key, original)
+                for invalid in (1, "true", None, ["exec"]):
+                    with self.assertRaises(ValueError):
+                        preferences.validate_panel({"panel": {key: invalid}})
+            opts = {"panel": {"cpu": True, "memory": True, "disk": True}, "appearance_slot": 1}
+            path = root / "generated/appearance-1/waybar.json"
+            preferences.generate_panel(["network"], opts)
+            actual = json.loads(path.read_text())
+            right = [k for k in original["modules-right"] if k != "network"]
+            self.assertEqual(actual["modules-right"], ["cpu", "memory", "disk", *right])
+            self.assertEqual(actual["cpu"], {"format": "CPU {usage}%", "interval": 5})
+            self.assertEqual(actual["memory"], {"format": "RAM {percentage}%", "interval": 10})
+            self.assertEqual(actual["disk"], {"format": "Disk {percentage_used}%", "interval": 30, "path": "/"})
+            opts["panel"] = {"memory": True}
+            preferences.generate_panel([], opts)
+            actual = json.loads(path.read_text())
+            self.assertEqual(actual["modules-right"], ["memory", *original["modules-right"]])
+            self.assertNotIn("cpu", actual)
+            self.assertNotIn("disk", actual)
+            self.assertEqual(original, preferences.panel_profile())
+
     def test_waybar_appearance_keeps_actions_and_switches_generated_files_safely(self):
         root = Path.home() / "tuned-bar"
         path = root / "desktop.json"

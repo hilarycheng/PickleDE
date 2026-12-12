@@ -487,6 +487,9 @@ See [application appearance](docs/settings.md#application-appearance) before cha
 **Panel** shows switches for the clock, tray, network, Bluetooth and audio indicators in the supplied Waybar profile.
 Adjust height, font size, icons, spacing, corners and borders. The live sample shows the effective height.
 The panel can follow the desktop palette or use a different one.
+Under **Usage**, select CPU, RAM or Disk independently. The sample shows example percentages.
+Waybar reads system CPU every five seconds, memory every ten and root disk use every thirty.
+All three start disabled. Enabling them adds no helper process.
 Enable **Desktop shortcuts** for a bottom row of color or GTK icons behind the windows.
 The same Waybar process draws both rows. The shortcut row reserves no window space.
 The preview omits hardware controls. Profiles with custom panel commands or configuration paths keep their own controls.

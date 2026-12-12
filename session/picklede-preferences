@@ -46,6 +46,13 @@ PANEL_CHOICES = {
 }
 PANEL_DEFAULTS = {k: v[0] for k, v in PANEL_SIZES.items()} | {k: next(iter(v)) for k, v in PANEL_CHOICES.items()}
 PANEL_DEFAULTS["theme"] = ""
+# Use Waybar's own modules. The default profile does no extra polling.
+PANEL_METERS = {
+    "cpu": ("CPU", "{usage}", 5),
+    "memory": ("RAM", "{percentage}", 10),
+    "disk": ("Disk", "{percentage_used}", 30),
+}
+PANEL_DEFAULTS.update(dict.fromkeys(PANEL_METERS, False))
 APPLETS = {
     "network": ("NetworkManager", "Network and VPN connections", ["nm-applet", "--indicator"]),
     "bluetooth": ("Blueman", "Bluetooth devices", ["blueman-applet"]),
@@ -92,7 +99,10 @@ def validate_panel(opts):
     if not isinstance(panel, dict) or panel.keys() - PANEL_DEFAULTS.keys():
         raise ValueError("Unknown Waybar setting")
     for key, value in panel.items():
-        if key in PANEL_SIZES:
+        if key in PANEL_METERS:
+            if type(value) is not bool:
+                raise ValueError(f"Invalid Waybar {key} switch")
+        elif key in PANEL_SIZES:
             _, minimum, maximum = PANEL_SIZES[key]
             if type(value) is not int or not minimum <= value <= maximum:
                 raise ValueError(f"Waybar {key} must be between {minimum} and {maximum}")
@@ -357,6 +367,15 @@ def generate_panel(hidden, opts=None):
         name = "waybar.json"
         tuning = PANEL_DEFAULTS | opts["panel"]
         visible = {key for section in SECTIONS for key in panel.get(section, [])}
+        meters = []
+        for key, (title, field, seconds) in PANEL_METERS.items():
+            if tuning[key] and key not in visible:
+                panel[key] = {"format": f"{title} {field}%", "interval": seconds}
+                if key == "disk":
+                    panel[key]["path"] = "/"
+                meters.append(key)
+        if meters:
+            panel["modules-right"] = meters + panel.get("modules-right", [])
         height, width, radius = panel_dimensions(tuning, "tray" in visible)
         panel["height"] = height
         if "tray" in visible:
@@ -740,7 +759,7 @@ def panel_preferences(area, opts, indicators, palettes, selected_theme):
     preview.add_css_class("panel-preview")
     area.append(preview)
     labels = {}
-    for key in ("custom/start", "clock", "tray", "custom/settings", "custom/power"):
+    for key in ("custom/start", "clock", "meters", "tray", "custom/settings", "custom/power"):
         label = Gtk.Label(hexpand=key == "clock", ellipsize=Pango.EllipsizeMode.END)
         labels[key] = label
         preview.append(label)
@@ -781,8 +800,20 @@ def panel_preferences(area, opts, indicators, palettes, selected_theme):
         line.append(control)
         grid.append(line)
 
+    meters = Gtk.Box(spacing=9, hexpand=True)
+    meters.add_css_class("pref-row")
+    meters.append(Gtk.Label(label="Usage", xalign=0, hexpand=True))
+    for key, (title, _, seconds) in PANEL_METERS.items():
+        checkbox = Gtk.CheckButton(label=title, active=current[key])
+        checkbox.set_name("panel-" + key)
+        checkbox.set_tooltip_text(f"System usage, updated every {seconds} seconds")
+        controls[key] = checkbox
+        meters.append(checkbox)
+    grid.append(meters)
+
     def values():
-        return {k: c.get_value_as_int() if k in PANEL_SIZES else choices[k][c.get_selected()]
+        return {k: c.get_value_as_int() if k in PANEL_SIZES else
+                c.get_active() if k in PANEL_METERS else choices[k][c.get_selected()]
                 for k, c in controls.items()}
 
     provider = Gtk.CssProvider()
@@ -820,6 +851,11 @@ def panel_preferences(area, opts, indicators, palettes, selected_theme):
         for key, markup in panel_labels(panel):
             labels[key].set_markup(markup)
         labels["clock"].set_text("12:45" if "clock" in indicators and indicators["clock"].get_active() else "")
+        usage = "   ".join(text for key, text in (("cpu", "CPU 12%"), ("memory", "RAM 38%"), ("disk", "Disk 52%"))
+                           if panel[key])
+        labels["meters"].set_text(usage)
+        labels["meters"].set_visible(bool(usage))
+        labels["meters"].set_tooltip_text("Example values")
         labels["tray"].set_visible(tray)
         labels["tray"].set_markup(f'<span size="{panel["icon_size"] * 768}">◉</span>')
         labels["tray"].set_margin_end(panel["tray_spacing"])
@@ -841,12 +877,15 @@ def panel_preferences(area, opts, indicators, palettes, selected_theme):
         for key, widget in controls.items():
             if key in PANEL_SIZES:
                 widget.set_value(PANEL_DEFAULTS[key])
+            elif key in PANEL_METERS:
+                widget.set_active(False)
             else:
                 widget.set_selected(0)
 
     reset.connect("clicked", restore)
     for key, widget in controls.items():
-        widget.connect("value-changed" if key in PANEL_SIZES else "notify::selected", refresh)
+        signal = "value-changed" if key in PANEL_SIZES else "toggled" if key in PANEL_METERS else "notify::selected"
+        widget.connect(signal, refresh)
     for widget in indicators.values():
         widget.connect("notify::active", refresh)
     refresh()

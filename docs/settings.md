@@ -112,6 +112,9 @@ The profile's `xwayland` field still requires a session restart when changed dir
 
 Waybar hosts StatusNotifierItem icons. GNOME Shell extensions require GNOME Shell.
 Use **Panel** to hide a duplicate indicator. Leave **System tray** enabled for applet icons.
+Choose the optional **Usage** checkboxes for CPU, RAM and root disk usage.
+These show system percentages. They do not measure PickleDE's own processes.
+Waybar polls only the selected modules. **Reset appearance** disables all three.
 Use **Applets** to select optional programs for the next login.
 Use **Add applet** to search installed applications. Choose one that supplies a StatusNotifierItem.
 The launcher cannot add a tray icon to an application lacking tray support.

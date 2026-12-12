@@ -2,6 +2,7 @@
 window#waybar { background: #1c1a19; color: #f6f1e9; }
 #custom-start, #custom-workspace, #clock, #tray, #network, #bluetooth,
 #pulseaudio, #custom-settings, #custom-power { padding: 0 10px; }
+#cpu, #memory, #disk { padding: 0 7px; font-feature-settings: "tnum"; }
 #custom-start { background: #e6b786; color: #1c1a19; font-weight: bold; margin: 3px 5px; border-radius: 7px; }
 #custom-workspace, #custom-power { color: #e6b786; font-weight: bold; }
 #clock { font-weight: 600; }

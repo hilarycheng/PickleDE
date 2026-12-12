@@ -1128,13 +1128,29 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         def image():
             return ctl("screenshot", "330", "260", "620", "180")
         blank = image()
+        # A highlight repaint in the previous menu must not trigger the next key.
+        menus = root / "menus"
+        fuzzel = ROOT / "bin/fuzzel"
+        fuzzel.write_text('#!/bin/sh\necho "$$" >> "$HOME/menus"\nexec /usr/bin/fuzzel "$@"\n')
+        fuzzel.chmod(0o700)
+        step = 0
         # Cancel once, then choose workspace 3, output 1, the custom region, a lock and the sole app.
         for actions in (b"e", b"21200"):
             launcher = spawn(ROOT / "bin/picklede-tools", "place")
             last = blank
-            for index, action in enumerate(actions):
-                wait_for(lambda: image() not in (blank, last), f"Missing Fuzzel menu {index}")
-                last = image()
+            for action in actions:
+                step += 1
+                def ready():
+                    nonlocal last
+                    self.assertIsNone(launcher.poll(), f"Launcher exited before menu {step}")
+                    if not menus.exists() or len(menus.read_text().splitlines()) != step:
+                        return False
+                    current = image()
+                    if current in (blank, last):
+                        return False
+                    last = current
+                    return True
+                wait_for(ready, f"Missing Fuzzel menu {step}")
                 os.write(0, bytes([action]))
             self.assertEqual(launcher.wait(timeout=6), 0)
             if actions == b"e":

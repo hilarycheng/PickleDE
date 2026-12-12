@@ -33,7 +33,11 @@ Install wl-clipboard for the private copy, search, restore and paste test.
 Install slurp to test cross-output selection and Escape cancellation on an isolated Wayland socket.
 Install GdkPixbuf introspection data for the interactive two-output checks (`gir1.2-gdkpixbuf-2.0` on Ubuntu).
 With Waybar and Fuzzel installed, the suite checks pixels on a private virtual desktop.
-With Mako and notify-send installed, it checks notification creation, replacement and dismissal on the same private desktop.
+Install GTK 4 introspection data to exercise PickleDE Settings, application selection and palette changes.
+Weston Terminal, gedit, swaybg, Waybar and Fuzzel enable the private 1080p preview checks.
+Run `bash scripts/headless interactive preview_script` to check the launcher and type into its disposable shell.
+Run `bash scripts/headless interactive desktop_preferences` to check the panel, launcher and GTK controls.
+With Mako and notify-send installed, the suite checks notification creation, replacement, dismissal and theme switching.
 Install PipeWire tools, GStreamer tools, its PipeWire plugin and xdg-desktop-portal-wlr for the stream test.
 Install swaybg to verify capture of the second virtual output with distinct background colors.
 Install xdg-desktop-portal to verify the public ScreenCast API and its PipeWire socket in the private session.
@@ -188,7 +192,7 @@ focus_on_map = true
 `default_layout` accepts `tabbed`, `stacked`, `horizontal` or `vertical`.
 `tab_height` controls tab and stack rows in pixels. It accepts 18 to 48 and defaults to 18 when omitted.
 The supplied profiles use 28 pixels. Change this value in **Settings → Layout** to resize existing headers.
-Reload changes empty workspaces and applies to occupied ones when their last window closes.
+Reload applies a new default layout to empty workspaces. Occupied workspaces adopt it when their last window closes.
 Without these keys the standalone server keeps horizontal tiling and click-to-focus.
 Bindings use XKB key names with optional Super, Ctrl, Alt and Shift.
 Bindings for `lock region` and `launch region=...` must reference a region in the same configuration.
@@ -429,6 +433,7 @@ Changes restart Waybar using a generated copy. The original file and the Setting
 Keep the system tray visible for these icons. Hide duplicate Waybar indicators in **Panel**.
 **Startup apps** lists installed desktop applications. Search by name and tick up to 64 entries.
 Both lists start empty. Changes take effect at the next PickleDE login and never start programs on reload.
+See [login services and applets](docs/settings.md#login-services-and-applets) for startup behavior and package names.
 
 | Session shortcut | Action |
 | --- | --- |

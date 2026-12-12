@@ -174,3 +174,14 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Measure idle resource use and input responsiveness in a repeatable headless workload.
 - [x] Bound queues, buffers, and caches that grow during that workload.
 - [x] Record remaining hardware validation and integration limitations.
+
+## 12. Tabbed desktop and user preferences
+
+- [x] Start login and preview workspaces with labeled tabs and focus the newly opened window.
+- [x] Keep nested labels independent and refresh titles for Wayland and XWayland clients.
+- [x] Configure the default layout and tab height without regrouping occupied workspaces.
+- [x] Open PickleDE Settings from Waybar, Fuzzel and the keyboard.
+- [x] Select Waybar indicators, optional tray applets and installed startup applications separately.
+- [x] Choose among ten palettes and restore the desktop profile from the quick chooser.
+- [x] Preserve settings across failed reloads and reject stale edits.
+- [x] Exercise the 1080p launcher, terminal input, tab selection and cleanup on a private software seat.

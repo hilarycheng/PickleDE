@@ -1,6 +1,8 @@
 # GNOME Control Center integration
 
-Open Settings with Super + comma. Run `picklede-tools settings sound` to open an individual panel.
+Open GNOME Control Center with Super + comma or right-click **Settings** in Waybar.
+Run `picklede-tools settings sound` to open an individual panel.
+Left-click **Settings** or press Super + Alt + Space for [PickleDE Settings](../README.md#picklede-settings).
 Only the control center process receives the GNOME desktop identifier.
 The session keeps the PickleDE identifier for portal selection.
 
@@ -66,3 +68,26 @@ GNOME Shell extensions, desktop search providers, workspace settings, tablet map
 Mako handles notifications independently of GNOME per-application filters.
 The test suite checks service doubles, private D-Bus serialization and in-memory settings changes.
 It does not run an interactive GNOME session or make changes to real devices.
+
+## Login services and applets
+
+The [login profile](../session/config.toml) starts XWayland, Waybar, Mako, the authentication agent, the settings bridge, gsd-rfkill and the screencast backend.
+Starting the backend leaves screen sharing disabled until you grant access.
+The settings bridge starts swaybg when a local wallpaper is available.
+The dedicated Sway host supplies display and input access.
+
+Waybar hosts StatusNotifierItem icons. GNOME Shell extensions require GNOME Shell.
+Use **Panel** to hide a duplicate indicator. Leave **System tray** enabled for applet icons.
+Use **Applets** to select optional programs for the next login.
+
+| Applet | Ubuntu package | Login command |
+| --- | --- | --- |
+| NetworkManager | `network-manager-gnome` | `nm-applet --indicator` |
+| Blueman | `blueman` | `blueman-applet` |
+| Volume | `pasystray` | `pasystray` |
+| Removable drives | `udiskie` | `udiskie --tray --no-automount` |
+
+Missing programs appear unavailable. A previously selected missing applet can still be disabled.
+**Startup apps** lists desktop entries visible to PickleDE. Search by application name or desktop file ID.
+The two lists start empty. Disabling an entry prevents its next launch and leaves running processes alone.
+The 1080p preview uses a temporary home and skips both lists. Its Waybar excludes the three hardware indicators.

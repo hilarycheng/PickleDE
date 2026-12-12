@@ -899,6 +899,43 @@ fi
                         settings.restore_outputs()
                     ctl.assert_not_called()
 
+    def test_virtual_display_ignores_delayed_monitor_events(self):
+        displays = settings.Displays(settings.dbus.SessionBus())
+        self.addCleanup(displays.remove_from_connection)
+        single = [{"x": 0, "y": 0}]
+        row = single + [{"x": 1280, "y": 0}]
+        column = single + [{"x": 0, "y": 720}]
+        config = [(i*1280, 0, 1.0, 0, i == 0, [(f"HEADLESS-{i+1}", "1280x720@60", {})])
+                  for i in range(2)]
+        with patch.object(settings, "ctl", return_value=json.dumps({"outputs": row})) as ctl, \
+             patch.object(displays, "MonitorsChanged") as changed:
+            serial = displays.GetCurrentState()[0]
+            changed.reset_mock()
+            ctl.reset_mock()
+            displays.update(row)
+            ctl.assert_not_called()
+            # A delayed single-output watch event arrives after the newer two-output query.
+            displays.update(single)
+            self.assertEqual(displays.serial, serial)
+            self.assertEqual(displays.heads, [(0, 0), (1280, 0)])
+            changed.assert_not_called()
+            displays.ApplyMonitorsConfig(serial, 0, config, {})
+            ctl.return_value = '{"locked":true}'
+            displays.update(single)
+            self.assertEqual(displays.serial, serial)
+            with self.assertRaises(settings.dbus.DBusException) as locked:
+                displays.GetCurrentState()
+            self.assertEqual(locked.exception.get_dbus_name(), "org.freedesktop.DBus.Error.AccessDenied")
+            with self.assertRaises(settings.dbus.DBusException):
+                displays.ApplyMonitorsConfig(serial, 1, config, {})
+            self.assertEqual(displays.serial, serial)
+            ctl.return_value = json.dumps({"outputs": column})
+            displays.update(column)
+            displays.update(column)
+            self.assertEqual(displays.serial, serial + 1)
+            self.assertEqual(displays.heads, [(0, 0), (0, 720)])
+            changed.assert_called_once_with()
+
     def test_virtual_display_api(self):
         bus = settings.dbus.SessionBus()
         displays = settings.Displays(bus)

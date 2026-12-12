@@ -211,8 +211,16 @@ class Displays(dbus.service.Object):
     def MonitorsChanged(self):
         pass
 
-    def update(self, heads):
-        geometry = [(o["x"], o["y"]) for o in heads]
+    def update(self, event=None):
+        # Watch events can predate the last synchronous DisplayConfig request.
+        if event is not None and [(o["x"], o["y"]) for o in event] == self.heads:
+            return
+        snapshot = json.loads(ctl("query"))
+        if snapshot.get("locked"):
+            if event is not None:
+                return
+            raise dbus.DBusException("Session locked", name="org.freedesktop.DBus.Error.AccessDenied")
+        geometry = [(o["x"], o["y"]) for o in snapshot["outputs"]]
         if self.heads != geometry:
             self.heads = geometry
             self.serial += 1
@@ -221,7 +229,7 @@ class Displays(dbus.service.Object):
     @dbus.service.method(MUTTER, in_signature="",
                          out_signature="ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv}")
     def GetCurrentState(self):
-        self.update(json.loads(ctl("query"))["outputs"])
+        self.update()
         monitors, logical = [], []
         for i, (x, y) in enumerate(self.heads):
             spec = (f"HEADLESS-{i+1}", "PickleDE", "Virtual", str(i+1))
@@ -234,7 +242,7 @@ class Displays(dbus.service.Object):
 
     @dbus.service.method(MUTTER, in_signature="uua(iiduba(ssa{sv}))a{sv}", out_signature="")
     def ApplyMonitorsConfig(self, serial, method, logical, properties):
-        self.update(json.loads(ctl("query"))["outputs"])
+        self.update()
         if serial != self.serial or method not in (0, 1, 2) or properties.get("layout-mode", 1) != 1:
             raise dbus.DBusException("Unsupported or stale monitor configuration")
         count, direction = arrangement(logical)
@@ -255,7 +263,7 @@ class Displays(dbus.service.Object):
                 raise
         else:
             ctl("outputs", str(count), direction)
-        self.update(json.loads(ctl("query"))["outputs"])
+        self.update()
 
     @dbus.service.method(PROPERTIES, in_signature="s", out_signature="a{sv}")
     def GetAll(self, interface):

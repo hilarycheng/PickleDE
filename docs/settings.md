@@ -30,6 +30,8 @@ The bridge retries deferred preferences after unlocking.
 If a watch stream closes, the bridge keeps its sleep inhibitor and resubscribes to the same compositor.
 Retries back off from 250 ms to four seconds. Removing or replacing the control socket ends the bridge.
 Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
+The bridge checks changed output geometry against a fresh query before advancing the display serial.
+It ignores delayed events that describe an older layout. Locked sessions deny display queries and changes.
 Permanent changes use `$XDG_CONFIG_HOME/picklede/outputs.json` or the matching path under `~/.config`.
 The helper writes a temporary file before requesting a permanent layout change.
 It replaces the saved layout only after the compositor accepts the change.

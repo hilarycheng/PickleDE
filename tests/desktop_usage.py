@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import resource
 import shutil
+import signal
 import struct
 import subprocess as sp
 import sys
@@ -27,6 +28,8 @@ config = home / "config/picklede"
 config.mkdir(parents=True)
 sp.run(["sh", "scripts/install-session"], check=True, timeout=10)
 shutil.copy(share / "style.css", config)
+if sys.argv[1:] == ["desktop-launcher"]:
+    shutil.copy(share / "fuzzel.ini", config)
 panel = json.loads((share / "waybar.json").read_text())
 panel["modules-right"] = ["tray", "custom/settings", "custom/power"]
 panel["custom/start"]["tooltip"] = False
@@ -165,6 +168,35 @@ try:
                           seconds=round(time.monotonic() - start, 3))), flush=True)
     if nested:
         report("idle_parent", host)
+    if sys.argv[1:] == ["desktop-launcher"]:
+        def menu_visible():
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(ctl("screenshot", "480", "540", "960", "1"))
+            loader.close()
+            line = loader.get_pixbuf().get_pixels()
+            return bytes.fromhex("1c1a19") * 8 in line and bytes.fromhex("e6b786") in line
+
+        if menu_visible():
+            raise RuntimeError("The desktop already matches the launcher")
+        for n in range(3):
+            start = time.monotonic()
+            ctl("exec", "picklede-tools", "launch")
+            wait(menu_visible, "Fuzzel background and border")
+            elapsed = round(1000 * (time.monotonic() - start), 1)
+            processes = report("launcher", server, dict(run=n + 1, visible_ms=elapsed))
+            client, = (pid for pid, info in processes.items() if info["name"] == "fuzzel")
+            # Pin the identity before checking that this is our private child.
+            fd = os.pidfd_open(client)
+            try:
+                active = {}
+                sample(server.pid, active)
+                if active.get(client, {}).get("name") != "fuzzel":
+                    raise RuntimeError("Lost private Fuzzel process")
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+            finally:
+                os.close(fd)
+            wait(lambda: not menu_visible(), "launcher dismissal")
+        sys.exit(0)
     for n in range(2):
         start = time.monotonic()
         reuse = n == 0 and sys.argv[1:] == ["desktop-settings"]

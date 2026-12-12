@@ -220,6 +220,7 @@ Related windows follow their group's placement. A launch choice takes priority o
 An active launch retains its output lock between closing its last window and opening the next.
 New unrelated windows use the first matching rule or the active workspace.
 Groups follow xdg parents, shared Wayland connections and the process ancestry of tracked launches.
+The Linux ancestry check follows up to 24 processes, including ancestors above nested process groups.
 On Linux, placement survives launcher exit while a descendant remains in the original process group.
 For Wayland clients, `launch` also supplies an empty stdin pipe that returns immediate EOF.
 A detached client can inherit placement if it keeps that stdin and maps within 30 seconds of launch.

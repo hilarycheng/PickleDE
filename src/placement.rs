@@ -227,11 +227,16 @@ pub fn metadata(surface: &ToplevelSurface) -> (String, String) {
 // Follow only the process IDs of clients connected to this server, without reading command lines.
 fn process_chain(mut pid: u32) -> Vec<u32> {
     let mut ids = Vec::new();
-    for _ in 0..24 {
-        if pid <= 1 || ids.contains(&pid) {
+    // A matching process group ID does not mean we have visited its leader's parents.
+    let mut visited = [0; 24];
+    for depth in 0..visited.len() {
+        if pid <= 1 || visited[..depth].contains(&pid) {
             break;
         }
-        ids.push(pid);
+        visited[depth] = pid;
+        if !ids.contains(&pid) {
+            ids.push(pid);
+        }
         let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
             break;
         };
@@ -245,6 +250,7 @@ fn process_chain(mut pid: u32) -> Vec<u32> {
         if let Some(pgrp) = fields.next().and_then(|s| s.parse().ok())
             && pgrp != parent
             && pgrp > 1
+            && !ids.contains(&pgrp)
         {
             ids.push(pgrp)
         }
@@ -501,6 +507,51 @@ mod tests {
         os::unix::process::CommandExt,
         process::{Command, Stdio},
     };
+
+    #[test]
+    fn process_chain_reaches_the_launcher_above_a_nested_group() {
+        use std::io::{BufRead, BufReader};
+
+        // The leaf reports the group leader before the walk reaches it as a parent.
+        let mut leader = Command::new("/usr/bin/python3")
+            .args([
+                "-B",
+                "-c",
+                r#"
+import os, signal
+for _ in range(2):
+    signal.alarm(8)
+    pid = os.fork()
+    if pid:
+        _, status = os.waitpid(pid, 0)
+        os._exit(os.waitstatus_to_exitcode(status))
+signal.alarm(8)
+print(os.getpid(), flush=True)
+os.read(0, 1)
+"#,
+            ])
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(leader.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let leaf = line.trim().parse().unwrap();
+        let chain = process_chain(leaf);
+        let pgid = leader.id();
+        assert!(leader.wait().unwrap().success());
+        assert_eq!(chain[0], leaf);
+        assert!(chain.contains(&pgid));
+        assert_eq!(chain.iter().filter(|&&id| id == pgid).count(), 1);
+        let mut placement = Placement::default();
+        placement.launches.insert(std::process::id(), 7);
+        assert_eq!(placement.related("game", None, &chain), Some(7));
+        placement.launches.insert(pgid, 8);
+        assert_eq!(placement.related("game", None, &chain), Some(8));
+    }
 
     #[test]
     fn output_lock_survives_a_launch_without_mapped_windows() {

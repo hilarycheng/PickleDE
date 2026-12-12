@@ -66,6 +66,13 @@ def has_owner(bus, name, deadline=None):
                              timeout=stream_timeout(deadline, 2))
 
 
+def return_inhibitor(login, fd):
+    descriptors = Mock()
+    descriptors.get_length.return_value = 1
+    descriptors.get.return_value = fd
+    login.call_with_unix_fd_list_sync.return_value = settings.GLib.Variant("(h)", (0,)), descriptors
+
+
 def await_ready(condition, message=None, timeout=4):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -327,7 +334,7 @@ fi
         displays.update.side_effect = replace_socket
         with open(os.devnull, "rb") as inhibitor, \
              patch.dict(os.environ, PATH=str(fixture), XDG_RUNTIME_DIR=str(fixture), WAYLAND_DISPLAY="test"):
-            login.Inhibit.return_value.take.return_value = inhibitor.fileno()
+            return_inhibitor(login, inhibitor.fileno())
             power = settings.Power(bridge, login)
             loop = settings.GLib.MainLoop()
             expired = []
@@ -349,7 +356,7 @@ fi
             displays.update.assert_called_once_with([{"x":0,"y":0}])
             self.assertFalse(power.locked, "Received a stale lock event after session replacement")
             bridge.apply.assert_called_once()
-            login.Inhibit.assert_called_once()
+            login.call_with_unix_fd_list_sync.assert_called_once()
             os.fstat(power.fd)
 
     @unittest.skipUnless(all(Path("/usr/bin", app).is_file() for app in ("fuzzel", "waybar")),
@@ -1978,6 +1985,49 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         self.assertEqual(values["shortcuts"], {"Ctrl+Alt+t":"alacritty"})
         self.assertEqual(values["variant"], "intl")
 
+    def test_silent_system_bus_does_not_block_display_startup(self):
+        runtime = Path.home() / "silent-login"
+        runtime.mkdir(mode=0o700)
+        activation = runtime / "dbus-update-activation-environment"
+        activation.write_text("#!/bin/sh\nexit 0\n")
+        activation.chmod(0o700)
+        config = runtime / "config.toml"
+        config.write_text("[plugins]\nsettings='picklede-settings'\n")
+        bus = settings.dbus.SessionBus()
+        self.assertFalse(has_owner(bus, settings.MUTTER))
+        address = runtime / "silent"
+        env = dict(os.environ, XDG_CONFIG_HOME=str(runtime), XDG_RUNTIME_DIR=str(runtime),
+                   PATH=f"{runtime}:{ROOT / 'bin'}", PICKLEDE_SESSION="1",
+                   DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={address}")
+        log = runtime / "settings.log"
+        with socket.socket(socket.AF_UNIX) as silent, log.open("wb") as errors:
+            silent.bind(str(address))
+            silent.listen()
+            silent.settimeout(4)
+            server = sp.Popen([ROOT / "bin/picklede", "--serve", "--config", config],
+                              env=env, stdout=sp.DEVNULL, stderr=errors)
+            try:
+                with silent.accept()[0] as peer:
+                    # Never finish the handshake. The private session bus must still work.
+                    peer.settimeout(2)
+                    self.assertTrue(peer.recv(128))
+                    await_ready(lambda end: has_owner(bus, settings.MUTTER, end),
+                                "System bus handshake blocked DisplayConfig", timeout=4)
+                    obj = bus.get_object(settings.MUTTER, "/org/gnome/Mutter/DisplayConfig", introspect=False)
+                    display = settings.dbus.Interface(obj, settings.MUTTER)
+                    self.assertEqual(len(display.GetCurrentState(timeout=3)[1]), 1)
+                    self.assertIn("timed out", log.read_text())
+                    self.assertEqual(peer.recv(1), b"", "Cancelled handshake still connected")
+            finally:
+                server.terminate()
+                try:
+                    server.wait(timeout=3)
+                except sp.TimeoutExpired:
+                    server.kill()
+                    server.wait(timeout=2)
+                await_ready(lambda end: not has_owner(bus, settings.MUTTER, end),
+                            "DisplayConfig remained active", timeout=2)
+
     def test_inhibitor_does_not_wait_for_implicit_introspection(self):
         # Run a login manager double on the private test bus. Never connect to the system bus.
         bus = settings.dbus.SessionBus()
@@ -2003,6 +2053,14 @@ class Manager(dbus.service.Object):
         with open(__file__, "rb") as file:
             return dbus.types.UnixFd(file.fileno())
 
+    @dbus.service.signal("org.freedesktop.login1.Manager", signature="b")
+    def PrepareForSleep(self, preparing):
+        pass
+
+    @dbus.service.method("org.freedesktop.login1.Manager", in_signature="b", out_signature="")
+    def TestSleep(self, preparing):
+        self.PrepareForSleep(preparing)
+
 bus = dbus.SessionBus()
 manager = Manager(bus, "/org/freedesktop/login1")
 name = dbus.service.BusName("org.freedesktop.login1", bus, do_not_queue=True)
@@ -2014,13 +2072,27 @@ GLib.MainLoop().run()
                 self.assertIsNone(child.poll())
                 return has_owner(bus, name, end)
             await_ready(ready, "Missing private login manager")
-            with patch.object(settings.dbus, "SystemBus", return_value=bus), \
+            proxy = settings.login_proxy(settings.Gio.BusType.SESSION)
+            self.assertFalse(proxy.get_connection().get_exit_on_close())
+            with patch.object(settings, "login_proxy", return_value=proxy), \
                  patch.dict(os.environ, PICKLEDE_SESSION="1"), patch.object(settings, "Settings"), \
                  patch.object(settings, "Displays"), patch.object(settings, "restore_outputs"), \
                  patch.object(settings, "watch") as watch, patch.object(sp, "run"):
                 settings.main()
             power = watch.call_args.args[1]
             self.assertIsNotNone(power.fd)
+            def signal(preparing):
+                proxy.call_sync("TestSleep", settings.GLib.Variant("(b)", (preparing,)),
+                                settings.Gio.DBusCallFlags.NONE, 2000, None)
+                def handled(_):
+                    settings.GLib.MainContext.default().iteration(False)
+                    return (power.fd is None) == preparing
+                await_ready(handled, f"Missed PrepareForSleep({preparing})")
+            with patch.object(settings, "ctl", return_value='{"locked":true,"lock_confirmed":true}') as ctl:
+                signal(True)
+                ctl.assert_called_once()
+                self.assertTrue(power.locked)
+                signal(False)
             with os.fdopen(power.fd, "rb") as inhibitor:
                 self.assertEqual(inhibitor.read(), service.read_bytes())
             self.assertFalse((Path.home() / "login-introspected").exists())
@@ -2032,14 +2104,24 @@ GLib.MainLoop().run()
                 child.kill()
                 child.wait(timeout=2)
 
+    def test_invalid_inhibitor_descriptors_are_not_used(self):
+        login = Mock()
+        reply = settings.GLib.Variant("(h)", (1,))
+        for fds in (None, settings.Gio.UnixFDList.new()):
+            login.call_with_unix_fd_list_sync.return_value = reply, fds
+            with patch.object(settings, "warn") as warn:
+                power = settings.Power(Mock(), login)
+            self.assertIsNone(power.fd)
+            warn.assert_called_once()
+
     def test_power_order_and_resume(self):
         events = []
         login = Mock()
         fd = os.open(os.devnull, os.O_RDONLY)
-        login.Inhibit.return_value.take.return_value = fd
+        return_inhibitor(login, fd)
         bridge = Mock()
         unavailable = Mock()
-        unavailable.connect_to_signal.side_effect = settings.dbus.DBusException("missing login service")
+        unavailable.connect.side_effect = settings.dbus.DBusException("missing login service")
         self.assertIsNone(settings.Power(bridge, unavailable).login)
         power = settings.Power(bridge, login)
         def request(*args, timeout):
@@ -2058,12 +2140,12 @@ GLib.MainLoop().run()
                 os.fstat(fd)
             power.update({"locked":True,"blank":True})
             host.assert_called_with("output * power off")
-            login.Inhibit.side_effect = FileNotFoundError("logind unavailable")
+            login.call_with_unix_fd_list_sync.side_effect = FileNotFoundError("logind unavailable")
             power.sleep(False)
             host.assert_called_with("output * power on")
             power.update({})
             bridge.apply.assert_called_once()
-            self.assertEqual(login.Inhibit.call_count, 2)
+            self.assertEqual(login.call_with_unix_fd_list_sync.call_count, 2)
 
     def test_sleep_deadline_includes_the_initial_query_and_lock_request(self):
         clock = 0
@@ -2075,7 +2157,7 @@ GLib.MainLoop().run()
             return '{"locked":true,"lock_confirmed":true}' if len(timeouts) == 3 else '{}'
 
         login = Mock()
-        login.Inhibit.return_value.take.return_value = os.open(os.devnull, os.O_RDONLY)
+        return_inhibitor(login, os.open(os.devnull, os.O_RDONLY))
         power = settings.Power(Mock(), login)
         try:
             with patch.object(settings, "ctl", side_effect=slow_request), \
@@ -2093,7 +2175,7 @@ GLib.MainLoop().run()
     def test_pending_lock_keeps_sleep_inhibitor_on_timeout(self):
         login = Mock()
         with open(os.devnull, "rb") as inhibitor:
-            login.Inhibit.return_value.take.return_value = inhibitor.fileno()
+            return_inhibitor(login, inhibitor.fileno())
             power = settings.Power(Mock(), login)
             with patch.object(settings, "ctl", return_value='{"locked":true,"lock_confirmed":false}') as ctl, \
                  patch.object(settings.time, "monotonic", side_effect=[0, 0, 3]), patch.object(settings, "warn") as warn:

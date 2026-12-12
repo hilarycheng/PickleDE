@@ -273,6 +273,39 @@ class Displays(dbus.service.Object):
     def Get(self, interface, prop):
         return self.GetAll(interface)[prop]
 
+def login_proxy(bus_type=Gio.BusType.SYSTEM):
+    # Bound the connection handshake too. A stalled system bus must not block DisplayConfig.
+    loop = GLib.MainLoop()
+    cancel = Gio.Cancellable()
+    result = None
+
+    def connected(_, reply):
+        nonlocal result
+        result = reply
+        loop.quit()
+
+    def expired():
+        cancel.cancel()
+        loop.quit()
+        return False
+
+    timer = GLib.timeout_add(2000, expired)
+    try:
+        Gio.DBusProxy.new_for_bus(bus_type, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
+                                  "org.freedesktop.login1", "/org/freedesktop/login1",
+                                  "org.freedesktop.login1.Manager", cancel, connected)
+        loop.run()
+    finally:
+        if not cancel.is_cancelled():
+            GLib.source_remove(timer)
+    if cancel.is_cancelled():
+        raise TimeoutError("System bus connection to logind timed out")
+    proxy = Gio.DBusProxy.new_for_bus_finish(result)
+    # Losing the optional system bus must not terminate the session settings bridge.
+    proxy.get_connection().set_exit_on_close(False)
+    return proxy
+
+
 class Power:
     def __init__(self, settings, login):
         self.settings = settings
@@ -282,17 +315,25 @@ class Power:
         self.locked = False
         if login:
             try:
-                login.connect_to_signal("PrepareForSleep", self.sleep)
+                login.connect("g-signal", self.login_signal)
                 self.inhibit()
             except ERRORS as error:
                 warn(error)
                 self.login = None
 
+    def login_signal(self, proxy, sender, name, args):
+        if name == "PrepareForSleep" and args.get_type_string() == "(b)":
+            self.sleep(args[0])
+
     def inhibit(self):
         if self.login and self.fd is None:
             try:
-                self.fd = self.login.Inhibit("sleep", "PickleDE", "Lock before sleep",
-                                             "delay", timeout=2).take()
+                request = GLib.Variant("(ssss)", ("sleep", "PickleDE", "Lock before sleep", "delay"))
+                reply, fds = self.login.call_with_unix_fd_list_sync(
+                    "Inhibit", request, Gio.DBusCallFlags.NONE, 2000, None, None)
+                if reply.get_type_string() != "(h)" or not fds or not 0 <= reply[0] < fds.get_length():
+                    raise ValueError("Missing logind inhibitor descriptor")
+                self.fd = fds.get(reply[0])
             except ERRORS as error:
                 warn(error)
 
@@ -453,10 +494,7 @@ def main():
         except ERRORS as error:
             warn(error)
         try:
-            # Implicit introspection can block before the two-second Inhibit timeout starts.
-            obj = dbus.SystemBus().get_object("org.freedesktop.login1", "/org/freedesktop/login1",
-                                              introspect=False)
-            login = dbus.Interface(obj, "org.freedesktop.login1.Manager")
+            login = login_proxy()
         except ERRORS as error:
             warn(error)
         try:

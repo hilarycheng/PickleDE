@@ -30,7 +30,9 @@ The helper retains the inhibitor if confirmation arrives late.
 
 GSettings persists preferences in the user session. Supported changes apply after a short debounce.
 The bridge requests the DisplayConfig bus name after activation setup and the initial sleep inhibitor request finish.
-It skips automatic logind introspection before the two-second Inhibit request.
+The bridge allows two seconds for the asynchronous logind connection and two seconds for the Inhibit request.
+It skips automatic introspection. If the system bus is unavailable, it warns and continues without a sleep inhibitor.
+Losing that bus does not terminate the display service.
 This keeps synchronous startup work ahead of the first display query.
 Custom shortcuts override TOML bindings and launch an argument vector without shell expansion.
 The bridge retries deferred preferences after unlocking.

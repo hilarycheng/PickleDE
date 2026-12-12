@@ -110,6 +110,15 @@ Time off CPU accounted for most of the slowest samples in runs 2 and 3.
 The clocks cannot distinguish scheduler delays from blocking I/O or explain earlier runs without paired clocks.
 The test keeps its low priority and has no timing threshold.
 
+### Clipboard preview workload
+
+The debug workload creates four 4 MiB entries in a private compositor.
+Each entry starts with 120 four-byte characters and ends in a distinct search marker.
+Listing the four previews took 103.32 ms before limiting decoding and 0.25 ms afterward in two individual runs.
+The timer covers listing and JSON encoding. It excludes IPC, data generation and the separate full-text search check.
+The test verifies the last marker remains searchable and checks the full byte count.
+It uses synthetic data and has no timing threshold.
+
 ## Capacity limits
 
 - The nested presenter reuses two SHM buffers. It defers another submission if both are busy.

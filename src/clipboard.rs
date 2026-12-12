@@ -34,6 +34,7 @@ use std::{
 const ITEM_LIMIT: usize = 4 * 1024 * 1024;
 const HISTORY_LIMIT: usize = 16 * 1024 * 1024;
 const COUNT: usize = 32;
+const PREVIEW_CHARS: usize = 120;
 
 #[derive(Clone, Debug)]
 pub struct Item {
@@ -159,14 +160,29 @@ impl Clipboard {
     pub fn search(&mut self, query: &str) -> String {
         self.drain();
         let query = query.to_lowercase();
-        let found:Vec<_>=self.history.iter().filter_map(|item|{
-            let text=if item.mime.starts_with("text/")||item.mime=="UTF8_STRING"{
-                String::from_utf8_lossy(&item.bytes).into_owned()
-            }else{item.mime.clone()};
-            text.to_lowercase().contains(&query).then(||serde_json::json!({
-                "id":item.id,"type":item.mime,"size":item.bytes.len(),"preview":text.chars().take(120).collect::<String>()
-            }))
-        }).collect();
+        let found: Vec<_> = self
+            .history
+            .iter()
+            .filter_map(|item| {
+                let text = if item.mime.starts_with("text/") || item.mime == "UTF8_STRING" {
+                    // A preview needs at most four UTF-8 bytes per character.
+                    let len = if query.is_empty() {
+                        item.bytes.len().min(4 * PREVIEW_CHARS)
+                    } else {
+                        item.bytes.len()
+                    };
+                    String::from_utf8_lossy(&item.bytes[..len])
+                } else {
+                    std::borrow::Cow::Borrowed(item.mime.as_str())
+                };
+                (query.is_empty() || text.to_lowercase().contains(&query)).then(|| {
+                    serde_json::json!({
+                        "id": item.id, "type": item.mime, "size": item.bytes.len(),
+                        "preview": text.chars().take(PREVIEW_CHARS).collect::<String>()
+                    })
+                })
+            })
+            .collect();
         serde_json::Value::Array(found).to_string()
     }
 }
@@ -316,6 +332,38 @@ mod tests {
         assert_eq!(state.clipboard.history.len(), 2);
         assert_eq!(state.clipboard.history[0].id, 4);
         assert_eq!(state.clipboard.history[1].id, 2);
+    }
+
+    #[test]
+    fn headless_workload_clipboard_previews_keep_full_text_search() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let clipboard = &mut state.clipboard;
+        let prefix = "🍋".repeat(120);
+        for id in 1..=4 {
+            let mut bytes = prefix.as_bytes().to_vec();
+            bytes.resize(ITEM_LIMIT - 2, b'x');
+            bytes.extend([b'X', b'0' + id as u8]);
+            clipboard.insert(Item {
+                id,
+                mime: "text/plain".into(),
+                bytes: Arc::new(bytes),
+            });
+        }
+        let start = Instant::now();
+        let listing = clipboard.search("");
+        println!(
+            "headless clipboard: 16 MiB list in {:.1} us",
+            start.elapsed().as_secs_f64() * 1e6
+        );
+        let menu: serde_json::Value = serde_json::from_str(&listing).unwrap();
+        assert_eq!(menu.as_array().unwrap().len(), 4);
+        assert_eq!(menu[0]["preview"], prefix);
+        assert_eq!(menu[0]["size"], ITEM_LIMIT);
+        let found: serde_json::Value = serde_json::from_str(&clipboard.search("x2")).unwrap();
+        assert_eq!(found.as_array().unwrap().len(), 1);
+        assert_eq!(found[0]["id"], 2);
+        assert_eq!(found[0]["preview"], prefix);
     }
 
     #[test]

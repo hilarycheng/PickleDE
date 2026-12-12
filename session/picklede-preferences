@@ -1,20 +1,30 @@
 #!/usr/bin/python3
 """PickleDE preferences and per-login startup actions."""
-import configparser
 import fcntl
 import io
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess as sp
 import sys
-import tempfile
 import time
 
-import gi
-from gi.repository import Gio, GLib
+ERRORS = (OSError, ValueError, sp.SubprocessError)
+
+
+def load_desktop_libraries():
+    global gi, Gio, GLib, configparser, ERRORS
+    import configparser
+    import gi
+    from gi.repository import Gio, GLib
+    ERRORS = (OSError, ValueError, GLib.Error, sp.SubprocessError, configparser.Error)
+
+
+# A normal launch can focus an existing window using just the control socket.
+# Imports and explicit actions expose the full preferences API immediately.
+if __name__ != "__main__" or len(sys.argv) > 1:
+    load_desktop_libraries()
 
 ROOT = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "picklede"
 OPTIONS = ROOT / "desktop.json"
@@ -59,7 +69,6 @@ APPLETS = {
     "volume": ("Volume", "PulseAudio mixer", ["pasystray"]),
     "storage": ("Removable drives", "Tray only, without automatic mounting", ["udiskie", "--tray", "--no-automount"]),
 }
-ERRORS = (OSError, ValueError, GLib.Error, sp.SubprocessError, configparser.Error)
 INTERFACE_KEYS = ("color-scheme", "accent-color", "gtk-theme", "icon-theme", "cursor-theme",
                   "cursor-size", "font-name", "monospace-font-name", "document-font-name",
                   "text-scaling-factor", "enable-animations")
@@ -267,6 +276,7 @@ def read_options():
 
 
 def atomic_write(path, payload):
+    import tempfile
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as file:
         try:
@@ -1027,10 +1037,12 @@ def open_preferences():
         elif opening:
             # A first click is still loading GTK.
             return 0
+        load_desktop_libraries()
         return preferences(state)
 
 
 def preferences(state=None):
+    import shutil
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
     from gi.repository import Gtk, Gdk, Pango

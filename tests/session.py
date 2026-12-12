@@ -586,7 +586,11 @@ class Session(unittest.TestCase):
         settings_id = windows(time.monotonic() + 3)[0]["id"]
         for command in (["scratchpad", "hide"], ["workspace", "2"]):
             sp.run(["picklede", "--ctl", *command], env=env, timeout=4, check=True)
-        sp.run(["picklede-preferences"], env=env, timeout=5, check=True)
+        # Returning to an existing window must work without loading the GUI stack.
+        blocker = root / "no-gui-imports"
+        blocker.mkdir()
+        (blocker / "gi.py").write_text('raise RuntimeError("Unnecessary GI import")\n')
+        sp.run(["picklede-preferences"], env=dict(env, PYTHONPATH=str(blocker)), timeout=5, check=True)
         restored = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
         self.assertEqual(restored["active"], 1)
         self.assertEqual([w["id"] for w in restored["windows"]], [settings_id])

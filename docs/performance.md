@@ -64,6 +64,18 @@ Reopening it from another workspace took 223 and 171 ms across two runs.
 An explicit second window increased desktop PSS by 43.1 and 43.2 MiB respectively.
 The test also closed both windows and opened a fresh one.
 
+## Reopening Settings
+
+The `desktop-settings` workload switches away from a visible Settings window five times per run.
+It checks that each launch restores the same window, workspace and keyboard focus.
+Child CPU includes the launcher and its CLI commands. It excludes the compositor and existing GTK process.
+Elapsed time includes delays at idle priority. These medians cover 15 launches per version.
+
+| Launcher | Elapsed | Child CPU |
+| --- | ---: | ---: |
+| Original script at `0d81f79` | 178.0 ms | 109.6 ms |
+| Defer GI and desktop imports until a new window is needed | 87.5 ms | 70.5 ms |
+
 ## Settings bridge subscription
 
 Three paired 1080p runs used the release binary at `441eb6d` with the previous and updated session scripts.

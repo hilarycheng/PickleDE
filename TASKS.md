@@ -222,3 +222,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Drop redundant wallpaper alpha storage and compare rendered pixels across sizes and palettes.
 - [x] Prepare smaller wallpapers on the worker and keep only one texture after delivery.
 - [x] Subscribe to desktop changes from the settings bridge without a permanent CLI child on current servers.
+- [x] Restore an existing Settings window without importing the GTK bindings in the launcher.

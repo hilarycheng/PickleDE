@@ -10,7 +10,7 @@ vm=$(mktemp -d /tmp/picklede-vkms.XXXXXX)
 trap 'rm -rf -- "$vm"' EXIT
 root="$vm/root"
 mkdir -p "$root"/{lib,lib64,proc,sys,dev,tmp,usr/share/X11,run}
-run() { taskset -c "${PICKLEDE_CPU:-2}" nice -n 19 "$@"; }
+run() { bash scripts/low-priority "$@"; }
 xml=/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
 run wayland-scanner client-header "$xml" "$vm/xdg-shell.h"
 run wayland-scanner private-code "$xml" "$vm/xdg-shell.c"

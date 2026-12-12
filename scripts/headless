@@ -25,7 +25,7 @@ EOF
     export PATH="$TMPDIR/bin:$PATH"
 fi
 run_headless() {
-    taskset -c "${PICKLEDE_CPU:-2}" nice -n 19 timeout --kill-after=5s "${PICKLEDE_TEST_TIMEOUT:-300s}" dbus-run-session --config-file=tests/session-bus.conf -- \
+    bash scripts/low-priority timeout --kill-after=5s "${PICKLEDE_TEST_TIMEOUT:-300s}" dbus-run-session --config-file=tests/session-bus.conf -- \
         cargo test --locked --offline --jobs 1 "$@" -- --test-threads=1 "${report[@]}"
 }
 report=()
@@ -49,7 +49,7 @@ case "${1:-suite}" in
             exit 2
         fi
         export PICKLEDE_TEST_PACKAGE="$archive"
-        sha256sum "$archive"
+        bash scripts/low-priority sha256sum "$archive"
         report=(--show-output)
         run_headless --test session --test interactive
         ;;

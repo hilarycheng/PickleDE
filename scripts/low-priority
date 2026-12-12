@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Apply scheduling only to the build or test process and its children.
+set -eu
+export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1
+if chrt --idle 0 true 2>/dev/null; then
+    set -- chrt --idle 0 "$@"
+else
+    echo "SCHED_IDLE unavailable, keeping nice 19" >&2
+fi
+if ionice -c 3 true 2>/dev/null; then
+    set -- ionice -c 3 "$@"
+else
+    echo "Idle I/O scheduling unavailable" >&2
+fi
+exec taskset -c "${PICKLEDE_CPU:-2}" nice -n 19 "$@"

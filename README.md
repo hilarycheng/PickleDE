@@ -7,7 +7,12 @@ See [DESIGN.md](DESIGN.md) for goals and [TASKS.md](TASKS.md) for progress.
 
 Run this single shell command from the repository root on Linux.
 CPU 2 is the assigned logical CPU on this host.
-The command uses nice 19, one build job, and one test thread.
+The command uses one CPU, one build job and one test thread.
+Compiler and test processes run at nice 19 with Linux idle CPU and I/O scheduling.
+The launcher warns if `chrt` or `ionice` cannot apply its idle policy.
+The other limits still apply. Disk scheduling depends on the underlying device and scheduler.
+Use `bash scripts/low-priority cargo check --locked` for the same limits on a separate build.
+The launcher only affects that command and its children.
 
 The Rust toolchain, native build dependencies, and locked Cargo dependencies must already be available locally.
 Rendering requires the native Pixman library; this host provides Pixman 0.42.2.
@@ -328,7 +333,7 @@ Provide NetworkManager, BlueZ, logind, PipeWire, pipewire-pulse, WirePlumber, xd
 Build and stage the package in an empty directory.
 
 ```bash
-cargo build --release --locked
+bash scripts/low-priority cargo build --release --locked
 DESTDIR="$PWD/target/session" scripts/install-session
 ```
 
@@ -377,12 +382,13 @@ Install QEMU, a C compiler, libdrm and Wayland client development files, wayland
 Use trusted local binaries. The script never downloads or installs kernel packages.
 
 ```bash
-cargo build --locked --all-features
+bash scripts/low-priority cargo build --locked --all-features
 PICKLEDE_KERNEL=/path/to/vmlinuz PICKLEDE_VKMS=/path/to/vkms.ko.zst scripts/headless-vkms
 ```
 
 The script creates a temporary initramfs and boots a software-emulated guest with 384 MiB RAM.
-It uses one CPU at nice 19 without display, network, host device passthrough or shared filesystems.
+The guest build and QEMU use the same idle scheduling as the headless suite.
+The guest has no display, network, host device passthrough or shared filesystems.
 Only the guest loads vkms, creates test input devices and grants an isolated DRM lease.
 A Wayland client checks an actual page flip, pointer motion and buttons, keyboard focus and key delivery.
 After server exit it checks the inactive CRTC and socket cleanup. The VM then powers off.

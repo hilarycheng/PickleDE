@@ -203,7 +203,11 @@ fi
         folder.mkdir(parents=True, exist_ok=True)
         backgrounds = Path("/usr/bin/swaybg").is_file()
         output = "HEADLESS-2" if backgrounds else "HEADLESS-1"
-        (folder / "config").write_text(f"[screencast]\nchooser_type=none\nmax_fps=5\noutput_name={output}\n")
+        chooser = folder / "chooser"
+        chooser.write_text('#!/bin/sh\ncat > "$HOME/offered"\n'
+                           'if [ -f "$HOME/selected" ]; then cat "$HOME/selected"; fi\n')
+        chooser.chmod(0o700)
+        (folder / "config").write_text(f"[screencast]\nchooser_type=dmenu\nmax_fps=5\nchooser_cmd={chooser}\n")
         path = Path.home() / "stream.toml"
         path.write_text("[plugins]\nscreencast='/usr/libexec/xdg-desktop-portal-wlr'\n")
         env = dict(os.environ, PIPEWIRE_RUNTIME_DIR=str(Path.home()), PIPEWIRE_REMOTE="picklede-test",
@@ -247,20 +251,34 @@ fi
         portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
         cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
         request = "/org/freedesktop/portal/desktop/request/picklede/"
-        session = "/org/freedesktop/portal/desktop/session/picklede/test"
-        def call(name, *args, options=None):
-            reply, result = getattr(cast, name)(dbus.ObjectPath(request+name), dbus.ObjectPath(session),
+        session = "/org/freedesktop/portal/desktop/session/picklede/"
+        def call(token, name, *args, options=None, expected=0):
+            handle = dbus.ObjectPath(request + token + "_" + name)
+            reply, result = getattr(cast, name)(handle, dbus.ObjectPath(session + token),
                 "org.picklede.Test", *args, dbus.Dictionary(options or {}, signature="sv"), timeout=4)
-            self.assertEqual(reply, 0, name)
+            self.assertEqual(reply, expected, name)
             return result
-        call("CreateSession")
-        call("SelectSources", options={"types":dbus.UInt32(1), "cursor_mode":dbus.UInt32(1)})
-        node = call("Start", "")["streams"][0][0]
         def nodes():
             objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=3))
             return {o["id"] for o in objects if o["type"] == "PipeWire:Interface:Node"}
+        options = {"types": dbus.UInt32(1), "cursor_mode": dbus.UInt32(1), "persist_mode": dbus.UInt32(0)}
+        initial = nodes()
+        call("declined", "CreateSession")
+        call("declined", "SelectSources", options=options, expected=1)
+        offered = (Path.home() / "offered").read_text().splitlines()
+        self.assertCountEqual(offered, ["HEADLESS-1", "HEADLESS-2"] if backgrounds else ["HEADLESS-1"])
+        self.assertEqual(nodes(), initial)
+        (Path.home() / "selected").write_text(output + "\n")
+        call("allowed", "CreateSession")
+        call("allowed", "SelectSources", options=options)
+        streams = call("allowed", "Start", "")["streams"]
+        self.assertEqual(len(streams), 1)
+        node, properties = streams[0]
+        self.assertEqual(tuple(properties["position"]), (1280 if backgrounds else 0, 0))
+        self.assertEqual(tuple(properties["size"]), (1280, 720))
         self.assertIn(node, nodes())
         # Load only PipeWire and basic stream elements. No device providers or session manager.
+        consumer = None
         plugins = list(Path("/usr/lib").glob("*/gstreamer-1.0/libgstpipewire.so"))
         if plugins and Path("/usr/bin/gst-launch-1.0").is_file():
             directory = Path.home() / "gst"
@@ -292,6 +310,10 @@ fi
         share("stop")
         await_ready(lambda: node not in nodes())
         await_ready(lambda: bus.name_has_owner(service) and bus.get_name_owner(service) != owner)
+        if consumer:
+            consumer.terminate()
+            consumer.wait(timeout=3)
+        await_ready(lambda: nodes() == initial)
         self.assertIsNone(media.poll())
         self.assertIsNone(server.poll())
 

@@ -204,7 +204,10 @@ The test revokes access while the receiver runs. It checks node removal and repl
 On Ubuntu, xdg-desktop-portal-wlr 0.7.1-1build2 sent success followed by an extra `UnknownMethod` reply.
 A private bus trace showed identical reply serials for each pair during `CreateSession`, `SelectSources` and `Start`.
 The bus rejected the duplicate replies. The successful calls returned a working stream.
-The test uses a preselected output. Browser prompts and the live permission chooser remain unverified.
+The backend sends its output list to a scripted chooser. A declined request leaves the private graph unchanged.
+The next request checks the selected output's position, dimensions and pixels.
+After the receiver exits, the test verifies that only the original nodes remain.
+Browser prompts and the interactive chooser remain unverified.
 The SHM-only backend supplies both format identifiers for [the xdpw 0.7.1 startup check](https://github.com/emersion/xdg-desktop-portal-wlr/blob/v0.7.1/src/screencast/screencast.c#L176-L193).
 It exposes no DMA-BUF allocator. Only the configured portal process sees screencopy.
 

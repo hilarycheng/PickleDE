@@ -77,7 +77,8 @@ The optional `screencast` plugin can run the wlr portal backend in the session.
 Only that process can bind the screencopy protocol. The compositor initially denies frame requests.
 Use `picklede --ctl share start` to allow the backend to copy shared-memory frames.
 Run `picklede --ctl share stop` to revoke access. Locking or changing the desktop dimensions also revokes access.
-The headless suite checks a private portal backend and PipeWire graph. Interactive chooser validation remains separate.
+The headless suite uses a scripted chooser to decline one request and select an output for another.
+It checks an isolated PipeWire graph during capture and after revocation. Interactive chooser validation remains separate.
 
 ## Clipboard and input methods
 

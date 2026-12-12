@@ -28,6 +28,8 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
     zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 
+#[path = "support/display_socket.rs"]
+mod display_socket;
 #[path = "../src/seat_timeout.rs"]
 mod seat_timeout;
 
@@ -153,7 +155,7 @@ fn run_case(test: &str, expected: &[u8]) {
         // Always check the socket on waking, even if the idle task missed its last poll.
         if let Some(found) = (0..8).find_map(|i| {
             let name = format!("wayland-{i}");
-            UnixStream::connect(home.join(&name))
+            display_socket::probe(&home.join(&name))
                 .ok()
                 .map(|s| (s, name))
         }) {

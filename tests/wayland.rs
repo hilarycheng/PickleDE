@@ -1,6 +1,6 @@
 use std::{
     fs,
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command, ExitStatus, Stdio},
     thread,
@@ -17,6 +17,9 @@ use wayland_client::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+#[path = "support/display_socket.rs"]
+mod display_socket;
 
 #[path = "support/xdg_client.rs"]
 #[allow(dead_code)]
@@ -59,7 +62,7 @@ impl Server {
                 self.0.try_wait().unwrap().is_none(),
                 "server exited before connection"
             );
-            match UnixStream::connect(socket) {
+            match display_socket::probe(socket) {
                 Ok(stream) => return Connection::from_socket(stream).unwrap(),
                 Err(error) => {
                     assert!(
@@ -315,6 +318,26 @@ fn disconnected_window_leaves_other_client_running_until_server_shutdown() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn full_display_queue_returns_to_the_startup_loop() {
+    let runtime = tempfile::tempdir().unwrap();
+    let path = runtime.path().join("busy");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    smithay::reexports::rustix::net::listen(&listener, 0).unwrap();
+    let _first = display_socket::probe(&path).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker = thread::spawn(move || send.send(display_socket::probe(&path)).unwrap());
+    let result = receive.recv_timeout(Duration::from_secs(2));
+    // Release a blocked connect on regression before joining the helper.
+    drop(listener);
+    worker.join().unwrap();
+    assert_eq!(
+        result.unwrap().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
 fn server_requires_a_runtime_directory() {
     let mut server = Server::start(None);
     assert!(!server.wait().success());
@@ -558,7 +581,8 @@ fn launch_choice_reaches_a_real_client() {
     if std::env::var_os(CHILD).as_deref() == Some(std::ffi::OsStr::new("1")) {
         let dir = Path::new(&std::env::var_os("XDG_RUNTIME_DIR").unwrap()).to_owned();
         let connection =
-            Connection::from_socket(UnixStream::connect(dir.join("picklede-0")).unwrap()).unwrap();
+            Connection::from_socket(display_socket::probe(&dir.join("picklede-0")).unwrap())
+                .unwrap();
         let mut c = xdg_client::XdgClient::new(connection);
         c.discover_globals();
         c.roundtrip(|| {});
@@ -768,7 +792,10 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
 fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     const LOCKER: &str = "PICKLEDE_TEST_LOCKER";
     if std::env::var_os(LOCKER).is_some() {
-        let mut locker = xdg_client::XdgClient::new(Connection::connect_to_env().unwrap());
+        let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+        let socket = runtime.join(std::env::var_os("WAYLAND_DISPLAY").unwrap());
+        let connection = Connection::from_socket(display_socket::probe(&socket).unwrap()).unwrap();
+        let mut locker = xdg_client::XdgClient::new(connection);
         locker.discover_globals();
         locker.roundtrip(|| {});
         let surface = locker.create_surface();
@@ -779,7 +806,6 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
             locker.roundtrip(|| {});
             thread::sleep(Duration::from_millis(10));
         }
-        let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
         if !runtime.join("confirmed").exists() {
             // Disconnect without unlocking. The desktop must stay isolated.
             fs::write(runtime.join("confirmed"), []).unwrap();

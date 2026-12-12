@@ -1,5 +1,6 @@
 # Defaults for a login session.
 default_layout = "tabbed"
+tab_height = 28
 focus_on_map = true
 xwayland = true
 idle_lock = 300

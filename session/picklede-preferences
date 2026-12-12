@@ -62,6 +62,9 @@ def read_options():
     opts = json.loads(data)
     if not isinstance(opts, dict) or opts.get("default_layout", "tabbed") not in LAYOUTS:
         raise ValueError("Invalid desktop layout")
+    height = opts.get("tab_height", 18)
+    if not isinstance(height, int) or not 18 <= height <= 48:
+        raise ValueError("Tab height must be between 18 and 48 pixels")
     if "theme" in opts and not isinstance(opts["theme"], str):
         raise ValueError("Invalid theme name")
     for key in ("applets", "applications", "hidden_modules"):
@@ -293,6 +296,9 @@ def preferences():
         layout = Gtk.DropDown.new_from_strings([name.title() for name in LAYOUTS])
         layout.set_selected(LAYOUTS.index(opts.get("default_layout", state.get("default_layout", "tabbed"))))
         row(desktop, "Default layout", "Occupied workspaces keep their current layout.", layout)
+        height = Gtk.SpinButton.new_with_range(18, 48, 1)
+        height.set_value(opts.get("tab_height", state.get("tab_height", 18)))
+        row(desktop, "Tab height", "Tab and stack rows use 18 to 48 pixels. Changes apply immediately.", height)
         shortcuts = Gtk.Label(label="Keyboard shortcuts", xalign=0, margin_top=8)
         shortcuts.add_css_class("heading")
         desktop.append(shortcuts)
@@ -395,7 +401,9 @@ def preferences():
 
         def save(_):
             try:
+                height.update()
                 new = dict(opts, default_layout=LAYOUTS[layout.get_selected()],
+                           tab_height=height.get_value_as_int(),
                            applets=[k for k, switch in switches.items() if switch.get_active()],
                            applications=[key for key, _, check in entries if check.get_active()])
                 if indicators:

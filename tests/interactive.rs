@@ -369,7 +369,8 @@ fn run_case(test: &str, expected: &[u8]) {
                             960
                         };
                         let y = if byte[0].is_ascii_uppercase() {
-                            26
+                            // Hit the lower part of a 28-pixel tab on the scaled 1080p output.
+                            36
                         } else {
                             360
                         };

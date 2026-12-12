@@ -4,6 +4,7 @@ use crate::tree::{Direction, Id, Mode, Rect, Scene, Tree};
 pub struct Space {
     tree: Tree,
     default_layout: Mode,
+    pub tab_height: Option<i32>,
     order: Vec<Id>,
     floats: Vec<(Id, Rect)>,
     scratch: Vec<Id>,
@@ -26,6 +27,10 @@ pub fn fit(mut rect: Rect, area: Rect) -> Rect {
 }
 
 impl Space {
+    pub fn tab_height(&self) -> i32 {
+        self.tab_height.unwrap_or(18)
+    }
+
     pub fn set_default_layout(&mut self, mode: Mode) {
         self.default_layout = mode;
         if self.order.is_empty() {
@@ -141,7 +146,8 @@ impl Space {
 
     pub fn regular_scene(&self, area: Rect) -> Scene {
         let mut scene = Scene::default();
-        self.tree.arrange(area, &self.skipped(), &mut scene);
+        self.tree
+            .arrange(area, &self.skipped(), &mut scene, self.tab_height());
         for &(i, rect) in &self.floats {
             if !self.hidden(i) {
                 scene.windows.push((i, fit(rect, area)))
@@ -259,7 +265,10 @@ impl Space {
                 );
             }
             Resize(dir, amount) => {
-                if !self.tree.resize(id, dir, amount, area, &skip) {
+                if !self
+                    .tree
+                    .resize(id, dir, amount, area, &skip, self.tab_height())
+                {
                     return Err("invalid size or missing neighbor");
                 }
             }

@@ -973,10 +973,13 @@ fn tabbed_session_maps_clicks_and_restores_focus_without_repacking_on_reload() {
     );
     std::fs::write(
         config.path(),
-        "default_layout='vertical'\nfocus_on_map=true",
+        "default_layout='vertical'\ntab_height=34\nfocus_on_map=true",
     )
     .unwrap();
     state.reload(true).unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.headers[0].1.size.h, 34);
+    assert_eq!(state.tiles[0].rect.loc.y, 34);
     state.command("workspace 2").unwrap();
     state.command("workspace 1").unwrap();
     state.render_if_needed().unwrap();
@@ -998,6 +1001,48 @@ fn tabbed_session_maps_clicks_and_restores_focus_without_repacking_on_reload() {
         let scene = space.scene(Rectangle::from_size(OUTPUT_SIZE.into()));
         assert_eq!(scene.windows[1].1.loc.y, 360);
     }
+}
+
+#[test]
+fn custom_tab_height_preserves_split_resize_and_tiny_stacks() {
+    use crate::{
+        space::{Space, parse},
+        tree::Rect,
+    };
+    let mut space = Space::default();
+    space.tab_height = Some(28);
+    let area = Rect::from_size(OUTPUT_SIZE.into());
+    let apply = |space: &mut Space, command: &str| {
+        space
+            .apply(
+                parse(&command.split_whitespace().collect::<Vec<_>>()).unwrap(),
+                area,
+            )
+            .unwrap();
+    };
+    space.insert(1);
+    space.insert(2);
+    apply(&mut space, "layout tabbed");
+    apply(&mut space, "split vertical");
+    space.insert(3);
+    apply(&mut space, "resize up 20");
+    let scene = space.scene(area);
+    assert_eq!(scene.headers.len(), 2);
+    assert_eq!(
+        scene.windows[0].1,
+        Rect::new((0, 28).into(), (1280, 326).into())
+    );
+    assert_eq!(
+        scene.windows[1].1,
+        Rect::new((0, 354).into(), (1280, 366).into())
+    );
+    apply(&mut space, "layout stacked");
+    let tiny = space.scene(Rect::from_size((120, 40).into()));
+    assert_eq!(tiny.headers[2].1.size.h, 5);
+    assert_eq!(
+        tiny.windows[0].1,
+        Rect::new((0, 38).into(), (120, 2).into())
+    );
 }
 
 #[test]

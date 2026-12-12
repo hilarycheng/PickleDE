@@ -22,6 +22,7 @@ pub struct Config {
     #[serde(skip)]
     pub hidden_modules: Option<BTreeSet<String>>,
     pub default_layout: crate::tree::Mode,
+    pub tab_height: Option<i32>,
     pub focus_on_map: bool,
     pub xwayland: bool,
     pub idle_lock: u64,
@@ -36,6 +37,7 @@ pub struct Config {
 #[serde(default)]
 struct DesktopOptions {
     default_layout: Option<crate::tree::Mode>,
+    tab_height: Option<i32>,
     theme: Option<String>,
     hidden_modules: BTreeSet<String>,
     applets: Vec<String>,
@@ -44,8 +46,16 @@ struct DesktopOptions {
 
 const PANEL_MODULES: [&str; 5] = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
 
+fn validate_tab_height(height: Option<i32>) -> Result<(), String> {
+    if height.is_some_and(|h| !(18..=48).contains(&h)) {
+        return Err("tab_height must be between 18 and 48 pixels".into());
+    }
+    Ok(())
+}
+
 impl DesktopOptions {
     fn validate(self) -> Result<Self, String> {
+        validate_tab_height(self.tab_height)?;
         for entries in [&self.applets, &self.applications] {
             if entries.len() > 64
                 || entries
@@ -210,6 +220,7 @@ impl Config {
             match options.and_then(DesktopOptions::validate) {
                 Ok(opts) => {
                     config.apply_panel(opts.hidden_modules, &file)?;
+                    config.tab_height = opts.tab_height.or(config.tab_height);
                     if let Some(mode) = opts.default_layout {
                         config.default_layout = mode;
                     }
@@ -324,6 +335,7 @@ impl Config {
 
     fn parse(text: &str) -> Result<Self, String> {
         let mut config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        validate_tab_height(config.tab_height)?;
         for (name, rect) in &config.regions {
             if name.is_empty() || name.contains(char::is_whitespace) {
                 return Err("invalid region name".into());
@@ -497,7 +509,9 @@ impl ServerState {
         }
         for space in &mut self.desktop.spaces {
             space.set_default_layout(next.default_layout);
+            space.tab_height = next.tab_height;
         }
+        self.repaint |= self.config.tab_height != next.tab_height;
         self.config = next;
         Ok(())
     }
@@ -528,6 +542,8 @@ mod tests {
         let config = super::Config::parse(include_str!("../session/config.toml")).unwrap();
         assert!(config.xwayland);
         assert_eq!(config.default_layout, crate::tree::Mode::Tabbed);
+        assert_eq!(config.tab_height, Some(28));
+        assert!(super::Config::parse("tab_height=49").is_err());
         assert!(config.focus_on_map);
         for name in [
             "notifications",

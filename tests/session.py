@@ -293,7 +293,7 @@ class Session(unittest.TestCase):
         panel.write_text(json.dumps(original))
         command = f'waybar -c {panel} -s {SHARE / "style.css"}'
         cfg = root / "window.toml"
-        cfg.write_text('default_layout="tabbed"\nfocus_on_map=true\n[bindings]\n'
+        cfg.write_text('default_layout="tabbed"\ntab_height=28\nfocus_on_map=true\n[bindings]\n'
                        + "".join(f'"{key}"={json.dumps(bindings[key])}\n'
                                  for key in ("Super+Alt+space", "Super+Ctrl+Shift+space", "Super+d"))
                        + f'[plugins]\nbar={json.dumps(command)}\n')
@@ -368,9 +368,9 @@ class Session(unittest.TestCase):
         for action in ("change", "restore"):
             sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", action],
                    env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
-            expected = ({"default_layout": "stacked", "theme": "Paper", "hidden_modules": ["clock"], "applets": ["network"],
+            expected = ({"default_layout": "stacked", "tab_height": 36, "theme": "Paper", "hidden_modules": ["clock"], "applets": ["network"],
                          "applications": ["Demo.desktop"]} if action == "change"
-                        else {"default_layout": "tabbed", "applets": [], "applications": []})
+                        else {"default_layout": "tabbed", "tab_height": 28, "applets": [], "applications": []})
             self.assertEqual(preferences.read_options(), expected)
             self.assertEqual(json.loads(panel.read_text()), original)
             reduced = preferences.ROOT / "generated/waybar-clock.json"
@@ -378,7 +378,7 @@ class Session(unittest.TestCase):
             live = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
             self.assertEqual(live["hidden_modules"], expected.get("hidden_modules", []))
             await_ready(lambda end: clock_matches(action == "restore", end), "Incorrect clock visibility")
-            for key in ("default_layout", "theme"):
+            for key in ("default_layout", "theme", "tab_height"):
                 self.assertEqual(live.get(key), expected.get(key))
             self.assertFalse((root / "unexpected-launch").exists())
         os.write(0, b"w")
@@ -432,7 +432,7 @@ class Session(unittest.TestCase):
         self.assertFalse((runtime / "blueman-applet.log").exists())
         self.assertEqual(cfg.read_text(), 'default_layout="tabbed"\n')
         original = opts.read_bytes()
-        for malformed in ("{", '{"theme":"../invalid"}', '{"hidden_modules":["unknown"]}',
+        for malformed in ("{", '{"theme":"../invalid"}', '{"hidden_modules":["unknown"]}', '{"tab_height":17}',
                           '{"default_layout":"wrong"}', '{"applications":["bad/file"]}', 'x' * 65537):
             opts.write_text(malformed)
             rejected = sp.run([binary, "--ctl", "reload"], env=env, timeout=3, capture_output=True)
@@ -761,7 +761,7 @@ fi
             return child
 
         config = root / "terminal.toml"
-        config.write_text('default_layout="tabbed"\nfocus_on_map=true' if tabbed else "")
+        config.write_text('default_layout="tabbed"\ntab_height=28\nfocus_on_map=true' if tabbed else "")
         server = spawn(binary, "--serve", "--nested", "--config", config)
         env["WAYLAND_DISPLAY"] = "picklede-0"
         def snapshot(deadline):
@@ -777,7 +777,7 @@ fi
             spawn("gedit", "--standalone")
             def editor_ready(end):
                 windows = snapshot(end)["windows"]
-                return len(windows) == 1 and windows[0]["rect"] == [0, 48, 1920, 1032]
+                return len(windows) == 1 and windows[0]["rect"] == [0, 58, 1920, 1022]
             await_ready(editor_ready, "Missing editor, Waybar or tab strip", timeout=12)
         for index in range(2):
             if tabbed and index == 0:
@@ -790,9 +790,9 @@ fi
                         f"Terminal {index} failed to map", timeout=8)
         windows = snapshot(None)["windows"]
         if tabbed:
-            self.assertEqual([w["rect"] for w in windows], [None, [0, 48, 1920, 1032]])
+            self.assertEqual([w["rect"] for w in windows], [None, [0, 58, 1920, 1022]])
             def strip():
-                return sp.check_output([binary, "--ctl", "screenshot", "0", "30", "960", "18"],
+                return sp.check_output([binary, "--ctl", "screenshot", "0", "30", "960", "28"],
                                        env=env, timeout=4)
             entered = root / "entered-1"
             os.write(0, b"0")

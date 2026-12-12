@@ -180,7 +180,7 @@ impl Tree {
             .collect()
     }
 
-    pub fn arrange(&self, area: Rect, skip: &[Id], scene: &mut Scene) {
+    pub fn arrange(&self, area: Rect, skip: &[Id], scene: &mut Scene, tab_height: i32) {
         let indices = self.visible(skip);
         if indices.is_empty() || area.is_empty() {
             return;
@@ -190,7 +190,7 @@ impl Tree {
         let deck = tab || self.mode == Mode::Stacked;
         let count = indices.len() as i32;
         let height = if tab { 1 } else { count };
-        let row = 18.min((area.size.h - 1) / height);
+        let row = tab_height.min((area.size.h - 1) / height);
         let active = self.active(skip);
         let spans = self.spans(&indices, if vertical { area.size.h } else { area.size.w });
         for (pos, (&i, (start, extent))) in indices.iter().zip(spans).enumerate() {
@@ -226,12 +226,20 @@ impl Tree {
             }
             match node {
                 Node::Leaf(id) => scene.windows.push((*id, rect)),
-                Node::Group(child) => child.arrange(rect, skip, scene),
+                Node::Group(child) => child.arrange(rect, skip, scene, tab_height),
             }
         }
     }
 
-    pub fn resize(&mut self, id: Id, dir: Direction, delta: i32, area: Rect, skip: &[Id]) -> bool {
+    pub fn resize(
+        &mut self,
+        id: Id,
+        dir: Direction,
+        delta: i32,
+        area: Rect,
+        skip: &[Id],
+        tab_height: i32,
+    ) -> bool {
         let Some(i) = self.index(id) else {
             return false;
         };
@@ -246,10 +254,13 @@ impl Tree {
             match self.mode {
                 Mode::Horizontal => rect.size.w = spans[pos].1,
                 Mode::Vertical => rect.size.h = spans[pos].1,
-                Mode::Tabbed => rect.size.h = (area.size.h - 18).max(1),
-                Mode::Stacked => rect.size.h = (area.size.h - 18 * indices.len() as i32).max(1),
+                Mode::Tabbed => rect.size.h = (area.size.h - tab_height).max(1),
+                Mode::Stacked => {
+                    let rows = indices.len() as i32;
+                    rect.size.h -= rows * tab_height.min((area.size.h - 1) / rows);
+                }
             }
-            if child.resize(id, dir, delta, rect, skip) {
+            if child.resize(id, dir, delta, rect, skip, tab_height) {
                 return true;
             }
         }

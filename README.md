@@ -172,6 +172,7 @@ Super + Return launches Alacritty. Super + D launches Fuzzel.
 
 ```toml
 default_layout = "tabbed"
+tab_height = 28
 focus_on_map = true
 
 [bindings]
@@ -185,6 +186,8 @@ focus_on_map = true
 ```
 
 `default_layout` accepts `tabbed`, `stacked`, `horizontal` or `vertical`.
+`tab_height` controls tab and stack rows in pixels. It accepts 18 to 48 and defaults to 18 when omitted.
+The supplied profiles use 28 pixels. Change this value in **Settings → Layout** to resize existing headers.
 Reload changes empty workspaces and applies to occupied ones when their last window closes.
 Without these keys the standalone server keeps horizontal tiling and click-to-focus.
 Bindings use XKB key names with optional Super, Ctrl, Alt and Shift.

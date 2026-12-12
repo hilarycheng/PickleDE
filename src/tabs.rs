@@ -31,9 +31,12 @@ fn render(
         let layout = functions::create_layout(&context);
         layout.set_text(title);
         layout.set_single_paragraph_mode(true);
-        layout.set_font_description(Some(&pango::FontDescription::from_string(
-            "Sans Medium 12px",
-        )));
+        let font = match h {
+            35.. => "Sans Medium 16px",
+            23.. => "Sans Medium 14px",
+            _ => "Sans Medium 12px",
+        };
+        layout.set_font_description(Some(&pango::FontDescription::from_string(font)));
         layout.set_width((w - 16) * pango::SCALE);
         layout.set_ellipsize(pango::EllipsizeMode::End);
         layout.set_alignment(pango::Alignment::Center);

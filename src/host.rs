@@ -69,10 +69,86 @@ impl Events {
 }
 
 struct Buffer {
-    file: File,
+    pixels: HostPixels,
     buffer: wl_buffer::WlBuffer,
     size: (i32, i32),
     stale: Damage,
+}
+
+struct HostPixels {
+    file: File,
+    map: Option<memmap2::MmapRaw>,
+}
+
+impl HostPixels {
+    fn new(length: usize) -> io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        if let Ok(pixels) = Self::shared(length) {
+            return Ok(pixels);
+        }
+        // Keep the row writer for systems without sealed shared memory.
+        let file = tempfile::tempfile()?;
+        file.set_len(length as u64)?;
+        Ok(Self { file, map: None })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn shared(length: usize) -> io::Result<Self> {
+        use smithay::reexports::rustix::fs::{
+            MemfdFlags, SealFlags, fcntl_add_seals, memfd_create,
+        };
+        let file = File::from(memfd_create(
+            c"picklede-frame",
+            MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+        )?);
+        file.set_len(length as u64)?;
+        fcntl_add_seals(&file, SealFlags::SEAL | SealFlags::GROW | SealFlags::SHRINK)?;
+        let map = Some(memmap2::MmapRaw::map_raw(&file)?);
+        Ok(Self { file, map })
+    }
+
+    fn remember(&self, stale: &mut Damage, size: (i32, i32), changed: &[Rectangle<i32, Physical>]) {
+        if self.map.is_some() {
+            for &area in changed {
+                stale.add(area);
+            }
+        } else {
+            remember_rows(stale, size, changed);
+        }
+    }
+
+    fn upload(&mut self, bytes: &[u8], size: (i32, i32), stale: &Damage) -> io::Result<()> {
+        let Some(map) = &mut self.map else {
+            return write_damage(&self.file, bytes, size, stale);
+        };
+        let stride = size.0 as usize * 4;
+        if map.len() != bytes.len() || bytes.len() != stride * size.1 as usize {
+            return Err(io::Error::other("wrong nested framebuffer size"));
+        }
+        let copy = |offset: usize, len: usize| {
+            let source = &bytes[offset..offset + len];
+            // SAFETY: The size-sealed mapping and source have identical bounds. The source
+            // belongs to Pixman. This slot is new or released by the parent before writing.
+            // No Rust references to shared pixels survive the transfer to the parent.
+            unsafe {
+                std::ptr::copy_nonoverlapping(source.as_ptr(), map.as_mut_ptr().add(offset), len);
+            }
+        };
+        let full = Rectangle::from_size(size.into());
+        for area in stale.as_slice().iter().filter_map(|r| r.intersection(full)) {
+            let offset = area.loc.y as usize * stride + area.loc.x as usize * 4;
+            let width = area.size.w as usize * 4;
+            let height = area.size.h as usize;
+            if width == stride {
+                copy(offset, height * stride);
+            } else {
+                for row in 0..height {
+                    copy(offset + row * stride, width);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 pub struct Host {
@@ -94,13 +170,12 @@ fn buffer(
     index: usize,
 ) -> io::Result<Buffer> {
     let (w, h) = size;
-    let file = tempfile::tempfile()?;
-    file.set_len((w * h * 4) as u64)?;
-    let pool = shm.create_pool(file.as_fd(), w * h * 4, q, ());
+    let pixels = HostPixels::new((w * h * 4) as usize)?;
+    let pool = shm.create_pool(pixels.file.as_fd(), w * h * 4, q, ());
     let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, q, index);
     pool.destroy();
     Ok(Buffer {
-        file,
+        pixels,
         buffer,
         size,
         stale: Damage::full(size),
@@ -164,7 +239,7 @@ impl Host {
         // The other slot can still be on screen. Accumulate damage until its release.
         if let Some(other) = &mut self.buffers[1 - i] {
             if other.size == size {
-                remember_rows(&mut other.stale, size, changed);
+                other.pixels.remember(&mut other.stale, size, changed);
             } else {
                 other.stale = Damage::full(other.size);
             }
@@ -177,8 +252,8 @@ impl Host {
             *slot = Some(buffer(&self.shm, &self.queue.handle(), size, i)?);
         }
         let b = slot.as_mut().unwrap();
-        remember_rows(&mut b.stale, size, changed);
-        write_damage(&b.file, bytes, size, &b.stale)?;
+        b.pixels.remember(&mut b.stale, size, changed);
+        b.pixels.upload(bytes, size, &b.stale)?;
         b.stale = Damage::default();
         let (w, h) = self.events.size;
         self.viewport.set_destination(w, h);
@@ -273,7 +348,7 @@ pub fn attach(
             pixels[i..i + 4].copy_from_slice(&color.to_ne_bytes());
         }
     }
-    arrow.file.write_all_at(&pixels, 0)?;
+    arrow.pixels.file.write_all_at(&pixels, 0)?;
     queue.flush()?;
     let events = Events {
         lock_frame: LockFrame::Idle,
@@ -641,9 +716,8 @@ mod tests {
         let cpu = || std::time::Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).unwrap();
         let size = (1920, 1080);
         let mut source = vec![17u8; 1920 * 1080 * 4];
-        let file = tempfile::tempfile().unwrap();
-        file.set_len(source.len() as u64).unwrap();
-        write_damage(&file, &source, size, &Damage::full(size)).unwrap();
+        let mut pixels = HostPixels::new(source.len()).unwrap();
+        pixels.upload(&source, size, &Damage::full(size)).unwrap();
         let rect = |x, y, w, h| Rectangle::new((x, y).into(), (w, h).into());
         let cases: [(&str, &[_], usize); 5] = [
             ("caret", &[rect(84, 912, 8, 18)], 512),
@@ -658,7 +732,7 @@ mod tests {
         ];
         for (name, changed, iterations) in cases {
             let mut stale = Damage::default();
-            remember_rows(&mut stale, size, changed);
+            pixels.remember(&mut stale, size, changed);
             let total: i32 = stale
                 .as_slice()
                 .iter()
@@ -677,14 +751,48 @@ mod tests {
             };
             let start = cpu();
             for _ in 0..count {
-                write_damage(&file, &source, size, &stale).unwrap();
+                std::hint::black_box(&mut pixels)
+                    .upload(std::hint::black_box(&source), size, &stale)
+                    .unwrap();
             }
             let elapsed = (cpu() - start).as_nanos() / count as u128;
             let mut actual = vec![0; source.len()];
-            file.read_exact_at(&mut actual, 0).unwrap();
+            pixels.file.read_exact_at(&mut actual, 0).unwrap();
             assert!(actual == source, "nested buffer mismatch for {name}");
             println!("headless upload {name} bytes={total} thread_ns={elapsed}");
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn sealed_upload_preserves_neighbors_and_clips_accumulated_damage() {
+        let mut pixels = HostPixels::shared(256).unwrap();
+        assert!(pixels.file.set_len(0).is_err());
+        assert!(pixels.file.set_len(512).is_err());
+        let size = (8, 8);
+        let mut expected = [1; 256];
+        pixels.upload(&expected, size, &Damage::full(size)).unwrap();
+        let mut stale = Damage::default();
+        for (x, y) in [(-1, 3), (7, 3), (2, 7), (15, 15)] {
+            pixels.remember(
+                &mut stale,
+                size,
+                &[Rectangle::new((x, y).into(), (2, 2).into())],
+            );
+        }
+        assert!(pixels.upload(&[7; 255], size, &stale).is_err());
+        assert!(pixels.upload(&[7; 257], size, &stale).is_err());
+        let mut actual = [0; 256];
+        pixels.file.read_exact_at(&mut actual, 0).unwrap();
+        assert_eq!(actual, expected);
+        pixels.upload(&[9; 256], size, &stale).unwrap();
+        for row in [3, 4] {
+            expected[row * 32..row * 32 + 4].fill(9);
+            expected[row * 32 + 28..row * 32 + 32].fill(9);
+        }
+        expected[232..240].fill(9);
+        pixels.file.read_exact_at(&mut actual, 0).unwrap();
+        assert_eq!(actual, expected);
     }
 
     #[test]

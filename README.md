@@ -124,6 +124,8 @@ The lock screen uses a solid desktop palette background. The default is Cinder.
 While locked, the compositor hides normal surfaces, disables shortcuts, redacts IPC snapshots and rejects capture.
 The redacted snapshot reports `locked` immediately and `lock_confirmed` after the protected frame.
 Nested sessions wait for the parent compositor's frame callback. This does not certify physical scanout.
+On Linux, each nested buffer uses a size-sealed shared file when available.
+The compositor copies changed rectangles after the parent releases the buffer. Other systems use bounded row writes.
 If the locker exits without unlocking, the compositor keeps the output locked and starts one replacement.
 If that attempt fails, the session remains locked. Use an isolated test environment during development.
 Use top-level `idle_lock` and `idle_blank` in seconds to request idle locking and blank locked frames.

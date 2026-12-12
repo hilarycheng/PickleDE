@@ -163,9 +163,18 @@ The private parent test compares three panel captures against the compositor aft
 | Direct framebuffer access (`24fde8a`) | 3 | 699.5 ms | 16.07 ms |
 | Surface damage (`c570b1f`) | 2 | 87.5–92.2 ms | 12.06–12.13 ms |
 | Track rows in both parent buffers (`5c8615b`) | 1 | 32.7 ms | 11.35 ms |
+| Paired row uploads (`2b3edb4`) | 3 | 22.28 ms | 9.023 ms |
+| Paired mapped uploads | 3 | 17.68 ms | 9.027 ms |
 
 Three-run rows use the median of the individual runs. The two-run row shows the range.
 This workload exercises a small panel change. Switching between full-screen videos can still require complete repaints.
+The last two rows alternate the previous and updated builds. The samples include the workspace indicator repaint.
+The first unpaired runs showed a 1 ms increase in CLI time. The paired runs did not reproduce it consistently.
+
+The parent and child now map the same sealed-size presentation buffers on Linux.
+The compositor's PSS includes its share of these pages. The parent's share drops accordingly.
+Across the three paired samples the median combined idle PSS was 96,528 KiB before and 96,371 KiB after.
+These small differences fall within observed variation. The two mappings share the same storage.
 
 The cursor test uses two Wayland tabs and an 8×18 update near the bottom of a 1280×720 output.
 It alternates shared buffers, checks every release and frame callback, and compares the final framebuffer with a full redraw.
@@ -186,11 +195,28 @@ The client and compositor share the measured thread. These numbers exclude copyi
 | Keep up to eight separate regions | 34.3, 33.4, 36.6 µs |
 
 Overlapping regions merge so translucent content blends once. Heavily fragmented updates fall back to a bounding rectangle.
-The nested output tracks missed scanlines separately for each shared buffer.
-For the same corner patches at 1920×1080, two row writes cover 276,480 bytes instead of 8,048,640.
-These are byte counts from the region test. Initial frames, deferred updates and locking still use a full upload.
+The nested output tracks missed regions separately for each shared buffer.
+On systems without sealed mappings, row writes still cover 276,480 bytes for two separated patches at 1920×1080.
+Initial frames, deferred updates and locking still use a full upload.
 Native scanout tracks up to eight rectangles per buffer. It copies only their columns, respecting the hardware row pitch.
 The virtual KMS test reads both scanout buffers after four individual pixel changes and two separated pairs.
+
+### Nested buffer copy cost
+
+`headless_workload_nested_uploads` measures thread CPU for copying pixels into one warm 1920×1080 presentation buffer.
+It excludes rendering, IPC, parent composition and display refresh. Every case compares all pixels after the timed loop.
+Values are medians of three release runs. Small rectangles repeatedly touch the same cache lines.
+
+| Update | Bytes at `65e9e76` | Bytes mapped | Previous CPU | Mapped CPU |
+| --- | ---: | ---: | ---: | ---: |
+| 8×18 caret | 138,240 | 576 | 9.40 µs | 0.048 µs |
+| Two distant 8×18 changes | 276,480 | 1,152 | 25.11 µs | 0.118 µs |
+| 1920×40 panel | 307,200 | 307,200 | 24.53 µs | 15.50 µs |
+| 980×680 window | 5,222,400 | 2,665,600 | 491.67 µs | 407.40 µs |
+| Full frame | 8,294,400 | 8,294,400 | 967.42 µs | 1,005.91 µs |
+
+Full-frame results varied between runs. The mapped version also measured 882.66 µs in an earlier three-run series.
+The separate nested parent test captures all 64 pixels after each of six single and paired updates.
 
 The debug subscription test at `edbf750` ran 1,024 unchanged checks without windows.
 A full subscriber used 98.0 ms of thread CPU. A desktop subscriber used 0.55 ms.

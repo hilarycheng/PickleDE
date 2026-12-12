@@ -960,6 +960,43 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
             thread::sleep(Duration::from_millis(40));
         }
     }
+    // Alternate narrow changes across one row. Each parent frame must retain
+    // the previous slot's updates, including the untouched pixels in between.
+    let mut pixels = [0xff33aa77u32; 64];
+    for (index, columns) in [&[0][..], &[7], &[0, 7], &[2], &[5], &[1, 6]]
+        .into_iter()
+        .enumerate()
+    {
+        for &x in columns {
+            pixels[40 + x] = 0xff445500 + index as u32;
+            surface.damage(x as i32, 5, 1, 1);
+        }
+        let buffer = c.create_pixels_buffer((8, 8), &pixels);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        c.roundtrip(|| {});
+        let expected: Vec<_> = pixels
+            .iter()
+            .flat_map(|value| value.to_be_bytes().into_iter().skip(1))
+            .collect();
+        let until = Instant::now() + TIMEOUT;
+        loop {
+            let out = ctl(runtime, &["screenshot", "0", "0", "8", "8"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let mut reader = png::Decoder::new(std::io::Cursor::new(out.stdout))
+                .read_info()
+                .unwrap();
+            let mut actual = [0; 8 * 8 * 3];
+            reader.next_frame(&mut actual).unwrap();
+            if actual.as_slice() == expected {
+                break;
+            }
+            assert!(Instant::now() < until, "lost narrow update {index}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
     // A hidden parent surface cannot acknowledge the child's lock frame.
     let control = |socket: &str, args: &[&str]| {
         let out = ctl(runtime, args)

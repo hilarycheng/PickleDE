@@ -167,7 +167,7 @@ bindings = {
     "Super+Shift+d": "exec picklede-tools place",
     "Super+c": "exec picklede-tools clipboard",
     "Super+comma": "exec picklede-tools settings",
-    "Super+Alt+space": "exec picklede-preferences",
+    "Super+Alt+space": "preferences",
     "Super+Ctrl+Shift+space": "exec picklede-preferences --theme",
     "Super+Shift+Escape": "exec picklede-preview-power",
     "Super+Shift+q": f"exec {stop}",

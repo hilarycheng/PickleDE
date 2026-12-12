@@ -328,7 +328,7 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
             }
             argv(exe)?;
         }
-        ["reload" | "disabled" | "lock-session"] | ["clipboard", "clear"] => {}
+        ["reload" | "disabled" | "lock-session" | "preferences"] | ["clipboard", "clear"] => {}
         ["workspace", n] | ["move", "workspace", n] => {
             number(n, 10)?;
         }

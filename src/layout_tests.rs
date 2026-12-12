@@ -1540,6 +1540,43 @@ fn added_outputs_fail_atomically_without_enough_unlocked_workspaces() {
 }
 
 #[test]
+fn preferences_recalls_local_settings_before_switching_workspaces() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut clients = Vec::new();
+    for (workspace, app, title) in [
+        (1, "org.picklede.Preferences", "About"),
+        (1, "other", "PickleDE Settings"),
+        (1, "org.picklede.Preferences", "PickleDE Settings"),
+        (2, "org.picklede.Preferences", "PickleDE Settings"),
+    ] {
+        state.command(&format!("workspace {workspace}")).unwrap();
+        let mut client = Window::new(&mut display, &mut state);
+        client.role.set_app_id(app.into());
+        client.role.set_title(title.into());
+        client.paint(&mut display, &mut state, 0xff123456, 0);
+        clients.push(client);
+    }
+    state.command("scratchpad hide").unwrap();
+    state.command("preferences").unwrap();
+    assert_eq!(state.desktop.active, 1);
+    assert_eq!(state.desktop.current().focus, Some(4));
+    assert!(!state.desktop.current().hidden(4));
+    state.command("workspace 3").unwrap();
+    state.command("preferences").unwrap();
+    assert_eq!(state.desktop.active, 0);
+    assert_eq!(state.desktop.current().focus, Some(3));
+    assert_eq!(
+        state.keyboard.current_focus().as_ref(),
+        Some(state.windows[2].1.wl_surface())
+    );
+    assert!(state.children.is_empty());
+    state.isolate();
+    assert!(state.command("preferences").is_err());
+    assert!(state.keyboard.current_focus().is_none());
+}
+
+#[test]
 fn focus_by_id_recalls_only_the_target_and_keeps_its_workspace() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

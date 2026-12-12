@@ -336,7 +336,7 @@ def desktop_shortcuts(tuning, colors):
         (("editor", "Text Editor", "accessories-text-editor", "gedit --standalone") if preview
          else ("files", "Files", "folder", 'gio open "$HOME"')),
         ("themes", "Themes", "applications-graphics", "picklede-preferences --theme"),
-        ("settings", "Settings", "preferences-system", "picklede-preferences"),
+        ("settings", "Settings", "preferences-system", "picklede --ctl preferences || picklede-preferences"),
     ]
     size = min(48, tuning["icon_size"] + 24)
     width = size + 16

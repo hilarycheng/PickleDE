@@ -53,6 +53,27 @@ impl ServerState {
         if command == "lock-session" {
             return self.start_locker();
         }
+        if command == "preferences" {
+            // Match the GTK launcher's policy without starting Python or serializing all windows.
+            let existing = self
+                .windows
+                .iter()
+                .filter_map(|(id, top)| {
+                    let (app, title) = crate::placement::metadata(top);
+                    if app != "org.picklede.Preferences" || title != "PickleDE Settings" {
+                        return None;
+                    }
+                    Some((*id, self.desktop.locate(*id)?))
+                })
+                .min_by_key(|(_, workspace)| *workspace != self.desktop.active);
+            if let Some((id, workspace)) = existing {
+                self.desktop.spaces[workspace].reveal(id);
+                self.select_window(id);
+                return Ok(());
+            }
+            // The normal launcher serializes simultaneous first clicks.
+            return self.command("exec picklede-preferences");
+        }
         if let Some(json) = command.strip_prefix("settings ") {
             return self.preferences(json);
         }

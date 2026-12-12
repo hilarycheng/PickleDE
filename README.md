@@ -257,6 +257,7 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 | `outputs N horizontal` or `outputs N vertical` | Set the virtual output count and arrangement |
 | `focus output N`, `move output N`, `workspace output N` | Focus an output, send a window, or move the active workspace |
 | `focus window ID` | Switch to a window from `query`, including a hidden tab or scratchpad window |
+| `preferences` | Focus the current workspace's Settings window, restore one elsewhere or open Settings |
 | `split MODE` or `layout MODE` | Use horizontal, vertical, tabbed or stacked layout |
 | `focus DIR`, `move DIR`, `resize DIR PX` | Use left, right, up or down with a signed resize amount |
 | `move DX DY`, `resize DW DH` | Adjust the floating window in pixels |
@@ -481,6 +482,8 @@ The settings helper uses swaybg for local wallpaper files and switches images wi
 Click **Settings** in Waybar, search for **PickleDE Settings** in Fuzzel or press Super + Alt + Space.
 Opening Settings again focuses its existing window, including unsaved changes.
 This works across workspaces and the scratchpad. Each compositor has its own window.
+The default panel and shortcut use the compositor's `preferences` command. Existing windows need no Python launcher.
+Use `picklede --ctl preferences` in scripts or bind `preferences` directly in the compositor configuration.
 Run `picklede-preferences --new-window` to open another copy explicitly.
 Right-click Settings for GNOME Control Center.
 Use **Layout** to choose a default for empty workspaces. The header switches to a menu in narrow windows.

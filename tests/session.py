@@ -220,7 +220,8 @@ class Session(unittest.TestCase):
             self.assertEqual(result["modules-left"], profile["modules-left"])
             self.assertEqual(result["modules-center"], [])
             self.assertEqual(result["modules-right"], ["custom/settings", "custom/power"])
-            self.assertEqual(result["custom/settings"]["on-click"], "picklede-preferences")
+            self.assertEqual(result["custom/settings"]["on-click"],
+                             "picklede --ctl preferences || picklede-preferences")
             self.assertEqual(preferences.panel_profile(), profile)
             with self.assertRaises(ValueError):
                 preferences.write_options({"hidden_modules": ["custom/power"]})

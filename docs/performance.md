@@ -76,6 +76,17 @@ Elapsed time includes delays at idle priority. These medians cover 15 launches p
 | Original script at `0d81f79` | 178.0 ms | 109.6 ms |
 | Defer GI and desktop imports until a new window is needed | 87.5 ms | 70.5 ms |
 
+Three subsequent runs alternated the two launch methods on the same desktop.
+Both restored the same window 15 times each. The first double click opened only one window.
+
+| Paired reopen method | Median elapsed | Median child CPU |
+| --- | ---: | ---: |
+| `picklede-preferences` with deferred imports | 121.9 ms | 71.3 ms |
+| `picklede --ctl preferences` | 10.7 ms | 5.3 ms |
+
+The panel uses the second path. The shortcut issues the command within the compositor, without a CLI process.
+The timings end when each command returns. They exclude the following focus check and physical display latency.
+
 ## Settings bridge subscription
 
 Three paired 1080p runs used the release binary at `441eb6d` with the previous and updated session scripts.

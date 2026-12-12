@@ -223,3 +223,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Prepare smaller wallpapers on the worker and keep only one texture after delivery.
 - [x] Subscribe to desktop changes from the settings bridge without a permanent CLI child on current servers.
 - [x] Restore an existing Settings window without importing the GTK bindings in the launcher.
+- [x] Focus existing Settings windows directly from the panel and keyboard across workspaces and the scratchpad.

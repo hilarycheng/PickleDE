@@ -128,10 +128,32 @@ def main(action, *args):
     elif action in ("launch", "place"):
         launch(action == "place")
     elif action == "clipboard":
-        choices = {f"{e['id']}  {' '.join(e['preview'].split())}": str(e["id"])
-                   for e in json.loads(ctl("clipboard"))}
-        if choices:
-            ctl("clipboard", "restore", menu("Clipboard", choices))
+        def entries(*filters):
+            return {f"{e['id']}  {' '.join(e['preview'].split())}": str(e["id"])
+                    for e in json.loads(ctl("clipboard", *filters))}
+        choices = entries()
+        if not choices:
+            return
+        selected = menu("Clipboard", {**choices, "Search full text": None})
+        prompt = "Search clipboard"
+        while selected is None:
+            result = sp.run(["fuzzel", "--config=" + str(theme("fuzzel.ini")), "--dmenu",
+                             "--lines=1", "--prompt=" + prompt + " > "],
+                            input="", stdout=sp.PIPE, text=True)
+            if result.returncode:
+                return
+            query = result.stdout.strip()
+            if not query:
+                return
+            if any(c in query for c in "\0\r\n") or len(query.encode()) > 8192 - len("clipboard search "):
+                prompt = "Invalid search. Try again"
+                continue
+            matches = entries("search", query)
+            if matches:
+                selected = menu("Matches", matches)
+            else:
+                prompt = "No matches. Search again"
+        ctl("clipboard", "restore", selected)
     elif action in ("screen", "region"):
         screenshot(action == "region")
     elif action == "doctor":

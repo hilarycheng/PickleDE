@@ -94,7 +94,9 @@ Wayland clients use the seat data device for drag and drop and text or image sel
 Run `picklede --ctl clipboard` for recent entries or `picklede --ctl clipboard search WORDS` to filter them.
 Use `picklede --ctl clipboard restore ID` to offer the selected bytes again.
 The in-memory history keeps up to 32 distinct entries and 16 MiB in total.
-The menu lists 120-character previews. Text searches also match content beyond each preview.
+Super + C opens a list of 120-character previews. Type to filter these previews.
+Choose **Search full text** to find text beyond a preview, then select a matching entry.
+Escape cancels the search and preserves the current clipboard.
 It skips transfers over 4 MiB and supports UTF-8 text, PNG and JPEG.
 Restored UTF-8 text offers plain text and `UTF8_STRING` alongside the original type.
 Images and invalid UTF-8 keep their original type only.

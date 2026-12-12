@@ -199,6 +199,15 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(time, 1, 1);
                         keyboard.key(time + 1, 1, 0);
                     }
+                    b'n' => {
+                        // Type the suffix "needle" and confirm the search.
+                        let mut t = time;
+                        for code in [49, 18, 18, 32, 38, 18, 28] {
+                            keyboard.key(t, code, 1);
+                            keyboard.key(t + 1, code, 0);
+                            t += 2;
+                        }
+                    }
                     // Select a menu row using Down followed by Return.
                     row @ b'0'..=b'9' => {
                         let mut t = time;
@@ -241,4 +250,9 @@ fn portal_chooser_on_a_private_seat() {
 #[test]
 fn fuzzel_tracks_a_detached_wayland_application() {
     run_case("Session.check_detached_launcher", b"e21200");
+}
+
+#[test]
+fn fuzzel_searches_text_beyond_the_clipboard_preview() {
+    run_case("Session.test_wayland_clipboard_tools", b"2e2n0");
 }

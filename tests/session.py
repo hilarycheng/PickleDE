@@ -824,10 +824,24 @@ fi
     @unittest.skipUnless(shutil.which("wl-copy") and shutil.which("wl-paste"), "wl-clipboard unavailable")
     def test_wayland_clipboard_tools(self):
         binary = ROOT / "bin/picklede"
-        runtime = Path.home() / "clipboard"
-        runtime.mkdir(mode=0o700)
+        host = os.getenv("PICKLEDE_TEST_HOST")
+        if host and not Path("/usr/bin/fuzzel").is_file():
+            self.skipTest("Fuzzel unavailable")
+        runtime = Path.home() if host else Path.home() / "clipboard"
+        if not host:
+            runtime.mkdir(mode=0o700)
         env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0")
-        server = sp.Popen([binary, "--serve"], env=env, stdout=sp.DEVNULL)
+        if host:
+            self.assertRegex(host, r"^wayland-[0-7]$")
+            self.assertTrue((runtime / host).is_socket())
+            config = Path.home() / "config/picklede"
+            config.mkdir(parents=True)
+            (config / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
+            env.update(PATH=f"{ROOT / 'bin'}:/usr/bin:/bin", LANG="C.UTF-8")
+            server = sp.Popen([binary, "--serve", "--nested"], env=dict(env, WAYLAND_DISPLAY=host),
+                              stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+        else:
+            server = sp.Popen([binary, "--serve"], env=env, stdout=sp.DEVNULL)
         def stop(proc):
             proc.terminate()
             try:
@@ -886,7 +900,37 @@ fi
         found = json.loads(ctl("clipboard", "search", "needle"))
         self.assertEqual([item["id"] for item in found], [entry])
         self.assertNotIn("needle", found[0]["preview"])
-        ctl("clipboard", "restore", str(entry))
+        if host:
+            # A selection highlight can change before the next prompt has even started.
+            launches = runtime / "menus"
+            launcher = ROOT / "bin/fuzzel"
+            launcher.write_text('#!/bin/sh\necho "$$" >> "$HOME/menus"\nexec /usr/bin/fuzzel "$@"\n')
+            launcher.chmod(0o700)
+            def menu_pixels():
+                return ctl("screenshot", "330", "260", "620", "180")
+            blank = menu_pixels()
+            step = 0
+            for actions in (b"2e", b"2n0"):
+                proc = sp.Popen([ROOT / "bin/picklede-tools", "clipboard"], env=env, stdin=sp.DEVNULL)
+                self.addCleanup(stop, proc)
+                last = blank
+                for index, action in enumerate(actions):
+                    step += 1
+                    for _ in range(100):
+                        self.assertIsNone(proc.poll(), f"Clipboard menu exited before step {index}")
+                        if launches.exists() and len(launches.read_text().splitlines()) == step \
+                                and (current := menu_pixels()) not in (blank, last):
+                            break
+                        time.sleep(0.03)
+                    else:
+                        self.fail(f"Missing clipboard menu at step {index}")
+                    last = current
+                    os.write(0, bytes([action]))
+                self.assertEqual(proc.wait(timeout=5), 0)
+                if actions == b"2e":
+                    self.assertEqual(paste("image/png"), data)
+        else:
+            ctl("clipboard", "restore", str(entry))
         self.assertEqual(paste(mime), text)
         self.assertEqual(paste("text/plain"), text)
         self.assertEqual(paste("UTF8_STRING"), text)
@@ -1019,6 +1063,24 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
              patch.object(sp, "run", return_value=Mock(returncode=1)):
             tools.main("region")
             ctl.assert_not_called()
+
+    def test_clipboard_full_search_retries_without_restoring_unmatched_items(self):
+        preview = '[{"id":8,"preview":"short"}]'
+        replies = [Mock(returncode=0, stdout=line + "\n") for line in
+                   ("Search full text", "a" * 8192, "nothing", "late words", "8  short")]
+        with patch.object(tools, "ctl", side_effect=[preview, "[]", preview, b"ok"]) as ctl, \
+             patch.object(sp, "run", side_effect=replies) as run:
+            tools.main("clipboard")
+            self.assertEqual([call.args for call in ctl.call_args_list], [
+                ("clipboard",), ("clipboard", "search", "nothing"),
+                ("clipboard", "search", "late words"), ("clipboard", "restore", "8")])
+            self.assertIn("Invalid search", run.call_args_list[2].args[0][-1])
+            self.assertIn("No matches", run.call_args_list[3].args[0][-1])
+        for result in (Mock(returncode=1), Mock(returncode=0, stdout=" \n")):
+            with patch.object(tools, "ctl", return_value=preview) as ctl, \
+                 patch.object(sp, "run", side_effect=[Mock(returncode=0, stdout="Search full text\n"), result]):
+                tools.main("clipboard")
+                ctl.assert_called_once_with("clipboard")
 
     def test_launcher_uses_current_named_regions(self):
         state = {"outputs": [{"id": 1}], "regions": {"left": [30, 0, 240, 720], "notes&docs": [270, 0, 480, 720]}}

@@ -961,6 +961,8 @@ fi
             await_ready(lambda end: snapshot(end)["windows"][1]["rect"], "Terminal tab ignored click")
             os.write(0, b"0")
             await_ready(lambda _: entered.read_text() == "y\ny\n", "Reactivated terminal lost keyboard input")
+            os.write(0, b"w0")
+            await_ready(lambda _: entered.read_text() == "y\ny\ny\n", "Clicking Waybar stole terminal input")
             return
         self.assertEqual([w["rect"] for w in windows], [[0, 0, 960, 1080], [960, 0, 960, 1080]])
         for index, action in enumerate((b"a", b"b")):

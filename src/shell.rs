@@ -33,6 +33,7 @@ pub struct View {
     pub rect: Rect,
     pub origin: Point<i32, Logical>,
     pub exclusive: bool,
+    panel_keyboard: Option<KeyboardInteractivity>,
 }
 impl View {
     pub fn new(surface: &WlSurface, rect: Rect, exclusive: bool) -> Self {
@@ -41,6 +42,7 @@ impl View {
             rect,
             origin: rect.loc,
             exclusive,
+            panel_keyboard: None,
         }
     }
 }
@@ -110,6 +112,12 @@ impl Shell {
             .rev()
             .find(|v| v.exclusive)
             .map(|v| v.surface.clone())
+    }
+
+    pub fn passive_panel(&self, surface: &WlSurface) -> bool {
+        self.views
+            .iter()
+            .any(|v| &v.surface == surface && v.panel_keyboard == Some(KeyboardInteractivity::None))
     }
 }
 fn mapped(s: &WlSurface) -> bool {
@@ -430,11 +438,12 @@ impl ServerState {
                 }
                 let mut rect = panel_rect(data);
                 rect.loc += Point::from(self.desktop.origin(*i));
-                let view = View::new(
+                let mut view = View::new(
                     s.wl_surface(),
                     rect,
                     data.keyboard_interactivity == KeyboardInteractivity::Exclusive,
                 );
+                view.panel_keyboard = Some(data.keyboard_interactivity);
                 if matches!(data.layer, Layer::Background | Layer::Bottom) {
                     views.push(view)
                 } else {
@@ -474,7 +483,16 @@ impl ServerState {
             }
         }
         let changed = views != self.shell.views;
-        let restore = self.shell.exclusive().is_some();
+        let restore = self.shell.exclusive().is_some()
+            || (changed
+                && self.keyboard.current_focus().is_some_and(|focus| {
+                    // An on-demand panel can release keyboard input or disappear.
+                    let on_demand = |v: &View| {
+                        v.surface == focus
+                            && v.panel_keyboard == Some(KeyboardInteractivity::OnDemand)
+                    };
+                    self.shell.views.iter().any(on_demand) && !views.iter().any(on_demand)
+                }));
         self.shell.views = views;
         if let Some(surface) = self.shell.exclusive() {
             if self.keyboard.current_focus().as_ref() != Some(&surface) {

@@ -236,7 +236,9 @@ impl ServerState {
                 self.desktop.select(*id);
                 self.repaint = true;
             }
-            self.keyboard.clone().set_focus(self, focus, serial);
+            if !focus.as_ref().is_some_and(|s| self.shell.passive_panel(s)) {
+                self.keyboard.clone().set_focus(self, focus, serial);
+            }
         } else {
             let Some(index) = self.pressed_buttons.iter().position(|held| *held == button) else {
                 return;

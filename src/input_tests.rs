@@ -318,6 +318,51 @@ fn click(state: &mut ServerState) {
 }
 
 #[test]
+fn passive_panels_receive_clicks_without_taking_keyboard_focus() {
+    use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::KeyboardInteractivity;
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    let surface = window.client.create_surface();
+    let panel = window.client.panel(&surface, false);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    let buffer = window.client.create_solid_buffer((1280, 30), 0xff112233);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    state.select_window(1);
+    let owner = state.keyboard.current_focus().unwrap();
+    state.pointer_motion((40., 10.).into(), 0);
+    let bar = state.pointer.current_focus().unwrap();
+    assert_ne!(bar, owner);
+    window.events(&mut display, &mut state);
+    click(&mut state);
+    key_pair(&mut state, 30);
+    let events = window.events(&mut display, &mut state);
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
+    assert!(events.contains(&InputEvent::Key(30, wl_keyboard::KeyState::Pressed)));
+    assert_eq!(state.keyboard.current_focus().as_ref(), Some(&owner));
+    panel.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+    surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    click(&mut state);
+    assert_eq!(state.keyboard.current_focus().as_ref(), Some(&bar));
+    panel.set_keyboard_interactivity(KeyboardInteractivity::None);
+    surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(state.keyboard.current_focus().as_ref(), Some(&owner));
+    panel.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
+    surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    click(&mut state);
+    assert_eq!(state.keyboard.current_focus(), Some(bar));
+    surface.attach(None, 0, 0);
+    surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(state.keyboard.current_focus(), Some(owner));
+}
+
+#[test]
 fn input_routes_to_the_focused_client_and_clears_on_unmap() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

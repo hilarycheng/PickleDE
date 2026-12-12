@@ -544,6 +544,10 @@ impl XdgShellHandler for ServerState {
             && parent.is_alive()
             && self.shell.views.iter().any(|v| v.surface == parent)
         {
+            if self.shell.passive_panel(&parent) {
+                self.focus_window();
+                return;
+            }
             self.keyboard.clone().set_focus(
                 self,
                 Some(parent),

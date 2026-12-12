@@ -472,7 +472,7 @@ fn terminal_clicks_route_keys_on_a_scaled_1080p_desktop() {
 
 #[test]
 fn terminal_and_editor_tabs_above_wallpaper_on_a_private_seat() {
-    run_case("Session.check_preview_tabs", b"0AB0");
+    run_case("Session.check_preview_tabs", b"0AB0w0");
 }
 
 #[test]

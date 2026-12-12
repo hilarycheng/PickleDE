@@ -872,6 +872,7 @@ fi
         await_ready(mapped, "Missing preview tools or 1080p output", timeout=16)
         state = query()
         self.assertEqual(state["default_layout"], "tabbed")
+        self.assertEqual(state["regions"], {"left": [0, 0, 960, 1080], "right": [960, 0, 960, 1080]})
         self.assertFalse(state["xwayland"])
         windows = state["windows"]
         self.assertIn("Welcome.md", windows[0]["title"], windows)
@@ -1575,6 +1576,25 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                     server.wait(timeout=2)
                 await_ready(lambda end: not has_owner(bus, settings.MUTTER, end),
                             "DisplayConfig remained active between sessions", timeout=2)
+
+    def test_automatic_regions_cover_odd_outputs_and_respect_overrides(self):
+        root = Path.home() / "halves"
+        root.mkdir(mode=0o700)
+        cfg = root / "config.toml"
+        cfg.write_text("half_screen_regions=true\n")
+        binary = ROOT / "bin/picklede"
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(root), PICKLEDE_OUTPUT_SIZE="1001x653")
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", cfg], env=env, stdout=sp.DEVNULL)
+        self.addCleanup(server.wait, timeout=3)
+        self.addCleanup(server.terminate)
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing compositor")
+        def regions():
+            return json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=3))["regions"]
+        self.assertEqual(regions(), {"left": [0, 0, 500, 653], "right": [500, 0, 501, 653]})
+        cfg.write_text("half_screen_regions=true\n[regions]\nleft=[20,30,400,500]\n")
+        sp.check_output([binary, "--ctl", "reload"], env=env, timeout=3)
+        self.assertEqual(regions(), {"left": [20, 30, 400, 500], "right": [500, 0, 501, 653]})
 
     def test_fifo_reload_keeps_controls_responsive(self):
         binary = ROOT / "bin/picklede"

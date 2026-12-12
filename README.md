@@ -228,6 +228,8 @@ The server releases disconnected watch slots even when the desktop stays idle.
 ## Placement and locks
 
 Add named regions as output-local rectangles in pixels. Rules match the first exact app ID or prefix ending in `*`.
+The supplied profiles set `half_screen_regions = true` at the top level to match the current output size.
+An explicit `left` or `right` region overrides that half. Custom profiles can omit this option to define only their own regions.
 The placement menu reads `regions` from the latest unlocked IPC snapshot whenever it opens.
 The default half-screen regions keep their short labels. Custom rectangles appear under their configured names.
 

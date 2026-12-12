@@ -6,9 +6,8 @@ xwayland = true
 idle_lock = 300
 idle_blank = 600
 
-[regions]
-left = [0, 0, 640, 720]
-right = [640, 0, 640, 720]
+# Explicit left or right entries under [regions] override the automatic halves.
+half_screen_regions = true
 
 [bindings]
 "Super+Return" = "exec alacritty"

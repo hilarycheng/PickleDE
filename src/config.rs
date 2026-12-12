@@ -28,6 +28,7 @@ pub struct Config {
     pub idle_lock: u64,
     pub idle_blank: u64,
     pub rules: Vec<crate::placement::Rule>,
+    pub half_screen_regions: bool,
     pub regions: BTreeMap<String, [i32; 4]>,
     pub bindings: BTreeMap<String, String>,
     pub plugins: BTreeMap<String, String>,
@@ -336,6 +337,21 @@ impl Config {
     fn parse(text: &str) -> Result<Self, String> {
         let mut config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         validate_tab_height(config.tab_height)?;
+        if config.half_screen_regions {
+            let (width, height) = crate::output_size();
+            let middle = width / 2;
+            if middle > 0 {
+                // Explicit regions always win. Give an odd final pixel to the right half.
+                config
+                    .regions
+                    .entry("left".into())
+                    .or_insert([0, 0, middle, height]);
+                config
+                    .regions
+                    .entry("right".into())
+                    .or_insert([middle, 0, width - middle, height]);
+            }
+        }
         for (name, rect) in &config.regions {
             if name.is_empty() || name.contains(char::is_whitespace) {
                 return Err("invalid region name".into());
@@ -543,6 +559,8 @@ mod tests {
         assert!(config.xwayland);
         assert_eq!(config.default_layout, crate::tree::Mode::Tabbed);
         assert_eq!(config.tab_height, Some(28));
+        assert_eq!(config.regions["left"], [0, 0, 640, 720]);
+        assert_eq!(config.regions["right"], [640, 0, 640, 720]);
         assert!(super::Config::parse("tab_height=49").is_err());
         assert!(config.focus_on_map);
         for name in [

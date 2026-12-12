@@ -73,8 +73,11 @@ def sample(pid, seen):
             name += " " + os.fsdecode(cmd[2])
         memory = (proc / "smaps_rollup").read_text()
         pss = int(next(l.split()[1] for l in memory.splitlines() if l.startswith("Pss:")))
+        shmem = next((int(l.split()[1]) for l in memory.splitlines() if l.startswith("Pss_Shmem:")), None)
+        anon = next((int(l.split()[1]) for l in memory.splitlines() if l.startswith("Pss_Anon:")), None)
         stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
-        seen[pid] = dict(name=name, pss_kib=pss, ticks=int(stat[11]) + int(stat[12]))
+        seen[pid] = dict(name=name, pss_kib=pss, shmem_kib=shmem, anon_kib=anon,
+                         ticks=int(stat[11]) + int(stat[12]))
         for task in (proc / "task").iterdir():
             for child in (task / "children").read_text().split():
                 sample(int(child), seen)
@@ -160,6 +163,8 @@ try:
     ticks = sum(after[pid]["ticks"] - p["ticks"] for pid, p in before.items())
     print(json.dumps(dict(stage="idle_cpu", ticks=ticks, hz=os.sysconf("SC_CLK_TCK"),
                           seconds=round(time.monotonic() - start, 3))), flush=True)
+    if nested:
+        report("idle_parent", host)
     for n in range(2):
         start = time.monotonic()
         reuse = n == 0 and sys.argv[1:] == ["desktop-settings"]

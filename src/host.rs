@@ -636,6 +636,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn headless_workload_nested_uploads() {
+        use smithay::reexports::rustix::time::{ClockId, clock_gettime};
+        let cpu = || std::time::Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).unwrap();
+        let size = (1920, 1080);
+        let mut source = vec![17u8; 1920 * 1080 * 4];
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(source.len() as u64).unwrap();
+        write_damage(&file, &source, size, &Damage::full(size)).unwrap();
+        let rect = |x, y, w, h| Rectangle::new((x, y).into(), (w, h).into());
+        let cases: [(&str, &[_], usize); 5] = [
+            ("caret", &[rect(84, 912, 8, 18)], 512),
+            (
+                "paired",
+                &[rect(16, 16, 8, 18), rect(1896, 1046, 8, 18)],
+                256,
+            ),
+            ("panel", &[rect(0, 0, 1920, 40)], 128),
+            ("window", &[rect(300, 120, 980, 680)], 24),
+            ("full", &[rect(0, 0, 1920, 1080)], 16),
+        ];
+        for (name, changed, iterations) in cases {
+            let mut stale = Damage::default();
+            remember_rows(&mut stale, size, changed);
+            let total: i32 = stale
+                .as_slice()
+                .iter()
+                .map(|r| r.size.w * r.size.h * 4)
+                .sum();
+            for r in changed {
+                for y in r.loc.y..r.loc.y + r.size.h {
+                    let offset = (y * size.0 + r.loc.x) as usize * 4;
+                    source[offset..offset + r.size.w as usize * 4].fill(name.as_bytes()[0]);
+                }
+            }
+            let count = if cfg!(debug_assertions) {
+                2
+            } else {
+                iterations
+            };
+            let start = cpu();
+            for _ in 0..count {
+                write_damage(&file, &source, size, &stale).unwrap();
+            }
+            let elapsed = (cpu() - start).as_nanos() / count as u128;
+            let mut actual = vec![0; source.len()];
+            file.read_exact_at(&mut actual, 0).unwrap();
+            assert!(actual == source, "nested buffer mismatch for {name}");
+            println!("headless upload {name} bytes={total} thread_ns={elapsed}");
+        }
+    }
+
+    #[test]
     fn nested_buffer_updates_include_rows_missed_while_busy() {
         let size = (8, 8);
         let file = tempfile::tempfile().unwrap();

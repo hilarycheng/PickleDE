@@ -1390,6 +1390,71 @@ fi
     def check_private_desktop_preview(self):
         self.check_private_preview(fullscreen=True, desktop=True)
 
+    @unittest.skipUnless(all(Path("/usr/bin", app).is_file() for app in ("weston-terminal", "waybar", "fuzzel")),
+                         "Window switcher applications unavailable")
+    def check_window_switcher(self):
+        root = Path.home()
+        host = os.environ["PICKLEDE_TEST_HOST"]
+        self.assertRegex(host, r"^wayland-[0-7]$")
+        self.assertEqual(root, Path(os.environ["XDG_RUNTIME_DIR"]))
+        self.assertTrue((root / host).is_socket())
+        env = dict(os.environ, WAYLAND_DISPLAY=host, PATH=f"{ROOT / 'bin'}:/usr/bin:/bin",
+                   GDK_BACKEND="wayland", GDK_DEBUG="no-portals", GTK_A11Y="none", NO_AT_BRIDGE="1",
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"))
+        cfg = root / "config/picklede"
+        cfg.mkdir(parents=True)
+        shutil.copy(SHARE / "fuzzel.ini", cfg)
+        bindings = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]
+        self.assertEqual(bindings["Super+Tab"], "exec picklede-tools windows")
+        (cfg / "config.toml").write_text('focus_on_map=true\n[bindings]\n"Super+Tab"='
+                                         + json.dumps(bindings["Super+Tab"]) + "\n")
+        panel = json.loads((SHARE / "waybar.json").read_text())
+        panel.update({"modules-left": ["custom/workspace"], "modules-center": [], "modules-right": []})
+        path = cfg / "waybar.json"
+        path.write_text(json.dumps(panel))
+        def spawn(*args):
+            proc = sp.Popen([*WITH_DRIVER, *args], env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+            self.addCleanup(proc.wait, timeout=3)
+            self.addCleanup(proc.terminate)
+            return proc
+        server = spawn("picklede", "--serve", "--nested")
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing switcher compositor")
+        def ctl(*args, deadline=None):
+            self.assertIsNone(server.poll())
+            return sp.check_output(["picklede", "--ctl", *args], env=env, timeout=stream_timeout(deadline))
+        def snapshot(end=None):
+            return json.loads(ctl("query", deadline=end))
+        def region(end=None):
+            return ctl("screenshot", "400", "335", "480", "50", deadline=end)
+        spawn("waybar", "-c", path, "-s", SHARE / "style.css")
+        shell = root / "needle-shell"
+        shell.write_text('#!/bin/sh\nprintf "\\033]0;Needle\\007"\nread -r line\ntouch "$HOME/received"\nexec cat\n')
+        shell.chmod(0o700)
+        spawn("weston-terminal", f"--shell={shell}")
+        await_ready(lambda end: any("Needle" in w["title"] and w["rect"] and w["rect"][1] == 30
+                                    for w in snapshot(end)["windows"]), "Missing named terminal or panel", timeout=8)
+        target = snapshot()["windows"][0]["id"]
+        ctl("scratchpad", "hide")
+        ctl("workspace", "3")
+        spawn("weston-terminal", "--shell=/bin/cat")
+        await_ready(lambda end: len(snapshot(end)["windows"]) == 2, "Missing second terminal")
+        self.cancel_menu_shortcut(b"W", region)
+        current = snapshot()
+        self.assertEqual(current["active"], 3)
+        self.assertTrue(next(w for w in current["windows"] if w["id"] == target)["scratchpad"])
+        before = region()
+        os.write(0, b"q")
+        await_ready(lambda end: region(end) != before, "Right-click did not open the window switcher")
+        os.write(0, b"n")
+        def recalled(end):
+            state = snapshot(end)
+            return (state["active"] == 1 and state["workspaces"][0]["focus"] == target and
+                    any(w["id"] == target and w["rect"] and not w["scratchpad"] for w in state["windows"]))
+        await_ready(recalled, "Fuzzel did not recall the matching scratchpad window")
+        os.write(0, b"0")
+        await_ready(lambda _: (root / "received").exists(), "Recalled terminal did not receive keyboard focus")
+
     def terminal_focus(self, tabbed):
         host = os.environ["PICKLEDE_TEST_HOST"]
         self.assertRegex(host, r"^wayland-[0-7]$")
@@ -3064,6 +3129,46 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         window, = windows()
         self.assertFalse(window["locked"])
         self.assertEqual(window["rect"], [0, 0, 1280, 720])
+
+    def test_window_switcher_keeps_choices_unique_and_titles_inert(self):
+        win = {"app_id": "org.demo.Editor", "title": "報告\n一\0二\t<b> & \u202etitle",
+               "workspace": 1, "scratchpad": False}
+        state = {"active": 1, "workspaces": [{"id": 1, "focus": 81}],
+                 "windows": [dict(win, id=81), dict(win, id=3), dict(win, id=2),
+                             dict(win, id=6, workspace=3, scratchpad=True, app_id="", title=""),
+                             dict(win, id=7, workspace=3, title="", app_id="Terminal", x11=True)]}
+        with patch.object(tools, "ctl", return_value=json.dumps(state)) as ctl, \
+                patch.object(sp, "run") as run:
+            def choose(args, **kwargs):
+                self.assertIn("--dmenu", args)
+                rows = kwargs["input"].splitlines()
+                self.assertEqual([r.split("#")[-1] for r in rows], ["2", "3", "6", "7", "81"])
+                self.assertIn("報告 一 二 <b> & title", rows[0])
+                self.assertIn("org.demo.Editor", rows[0])
+                self.assertNotIn("\0", kwargs["input"])
+                self.assertIn("[3]  Scratchpad", rows[2])
+                self.assertIn("Untitled", rows[2])
+                self.assertEqual(rows[3].count("Terminal"), 1)
+                return Mock(returncode=0, stdout=rows[1] + "\n")
+            run.side_effect = choose
+            tools.main("windows")
+            self.assertEqual([c.args for c in ctl.call_args_list], [("query",), ("focus", "window", "3")])
+            for result in [Mock(returncode=1, stdout=""), Mock(returncode=0, stdout="focus window 81\n")]:
+                ctl.reset_mock()
+                run.side_effect = None
+                run.return_value = result
+                with self.assertRaises(SystemExit):
+                    tools.main("windows")
+                ctl.assert_called_once_with("query")
+            ctl.reset_mock()
+            ctl.return_value = json.dumps(dict(state, windows=[]))
+            run.return_value = Mock(returncode=0, stdout="No open windows\n")
+            tools.main("windows")
+            ctl.assert_called_once_with("query")
+            ctl.return_value = '{"locked":true}'
+            run.reset_mock()
+            tools.main("windows")
+            run.assert_not_called()
 
     def test_launcher_and_clipboard(self):
         with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}],"regions":{"right":[640,0,640,720]}}'), \

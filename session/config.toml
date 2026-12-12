@@ -17,6 +17,7 @@ floating_size = [980, 680]
 [bindings]
 "Super+Return" = "exec alacritty"
 "Super+d" = "exec picklede-tools launch"
+"Super+Tab" = "exec picklede-tools windows"
 "Super+Shift+d" = "exec picklede-tools place"
 "Super+c" = "exec picklede-tools clipboard"
 "Super+Shift+Escape" = "exec picklede-tools power"

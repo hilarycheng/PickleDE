@@ -215,3 +215,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Add on-demand clipboard usage, storage limits and confirmed clearing to GTK Settings.
 - [x] Keep distant repaints separate and compare overlapping translucent tab updates with a full redraw.
 - [x] Preserve gaps between distant changes on nested Wayland and both virtual KMS scanout buffers.
+- [x] Search open windows from Fuzzel and the panel, including hidden tabs and scratchpad windows on other workspaces.

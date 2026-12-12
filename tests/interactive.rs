@@ -398,21 +398,23 @@ fn run_case(test: &str, expected: &[u8]) {
                         pointer.button(time + 2, 0x110, ButtonState::Released);
                         pointer.frame();
                     }
-                    b'w' => {
+                    b'w' | b'q' => {
                         // Click the first module of the private Waybar fixture.
+                        let button = if byte[0] == b'q' { 0x111 } else { 0x110 };
                         pointer.motion_absolute(time, 14, 14, 1280, 720);
                         pointer.frame();
-                        pointer.button(time + 1, 0x110, ButtonState::Pressed);
+                        pointer.button(time + 1, button, ButtonState::Pressed);
                         pointer.frame();
-                        pointer.button(time + 2, 0x110, ButtonState::Released);
+                        pointer.button(time + 2, button, ButtonState::Released);
                         pointer.frame();
                     }
-                    b't' | b'h' | b'v' | b'l' => {
-                        // Super+0, Super+1, Super+C and Super+D.
+                    b't' | b'h' | b'v' | b'l' | b'W' => {
+                        // Super+0, Super+1, Super+C, Super+D and Super+Tab.
                         let code = match byte[0] {
                             b't' => 11,
                             b'h' => 2,
                             b'v' => 46,
+                            b'W' => 15,
                             _ => 32,
                         };
                         keyboard.key(time, 125, 1);
@@ -531,4 +533,9 @@ fn print_shortcuts_capture_only_the_selected_pixels() {
 #[test]
 fn waybar_switches_workspaces_with_the_private_keyboard_and_pointer() {
     run_case("Session.test_layer_clients", b"w2th");
+}
+
+#[test]
+fn window_switcher_recalls_a_hidden_terminal_by_title() {
+    run_case("Session.check_window_switcher", b"Weqn0");
 }

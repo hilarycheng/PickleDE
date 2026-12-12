@@ -27,7 +27,9 @@
     "exec": "exec picklede --ctl waybar",
     "return-type": "json",
     "restart-interval": 2,
-    "on-click": "picklede-tools workspace"
+    "on-click": "picklede-tools workspace",
+    "on-click-right": "picklede-tools windows",
+    "tooltip-format": "Switch workspace • Right-click to find a window"
   },
   "clock": {
     "format": "{:%a  %d %b   %H:%M}",

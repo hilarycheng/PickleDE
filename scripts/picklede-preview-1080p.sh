@@ -124,6 +124,7 @@ PickleDE · Wayland preview
 =========================
 
 Super + D              Open the Fuzzel application launcher
+Super + Tab            Find an open window on any workspace
 Super + Shift + D      Choose a workspace and placement before launch
 Super + Return         Open a terminal
 Super + Alt + Space    Open PickleDE Settings
@@ -162,6 +163,7 @@ text += '\n[[rules]]\napp_id = "org.picklede.Preferences"\nfloating = true\nfloa
 bindings = {
     "Super+Return": f"exec {bin_dir / 'picklede-terminal'}",
     "Super+d": "exec picklede-tools launch",
+    "Super+Tab": "exec picklede-tools windows",
     "Super+Shift+d": "exec picklede-tools place",
     "Super+c": "exec picklede-tools clipboard",
     "Super+comma": "exec picklede-tools settings",

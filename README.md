@@ -175,6 +175,11 @@ Use Super + Space to cycle or Super + Left and Right to change tabs.
 Layout changes affect the selected container. Click a tab or stack strip to select its window.
 The scratchpad recalls the last hidden window in this workspace.
 
+Press Super + Tab or right-click the workspace label in Waybar to search all open windows.
+The list puts other windows on the current workspace first. The focused window appears last.
+Select a title with Return to switch to its workspace and reveal hidden tabs or scratchpad windows.
+Escape cancels without changing focus. The chooser runs only while open.
+
 | Shortcut | Action |
 | --- | --- |
 | Super + H or V | Split horizontally or vertically |
@@ -184,6 +189,7 @@ The scratchpad recalls the last hidden window in this workspace.
 | Super + Shift + arrows | Move a tile |
 | Super + Ctrl + arrows | Grow toward a neighbor by 20 pixels. Add Shift to shrink. |
 | Super + Space | Cycle focus |
+| Super + Tab | Find an open window by title, application or workspace |
 | Super + Shift + Space | Toggle floating |
 | Super + Alt + arrows | Move a floating window. Add Shift to resize it. |
 | Super + F | Toggle fullscreen and restore the previous layout |
@@ -517,6 +523,7 @@ See [login services and applets](docs/settings.md#login-services-and-applets) fo
 | Session shortcut | Action |
 | --- | --- |
 | Super + D | Open Fuzzel |
+| Super + Tab | Search open windows, including hidden tabs and scratchpad windows |
 | Super + Alt + Space | Open PickleDE Settings |
 | Super + Ctrl + Shift + Space | Choose a theme |
 | Super + Shift + D | Choose workspace, output, region and placement lock before launching |

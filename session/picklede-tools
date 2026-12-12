@@ -36,6 +36,36 @@ def menu(title, choices):
     return choices[key]
 
 
+def windows():
+    state = json.loads(ctl("query"))
+    if state.get("locked"):
+        return
+    active = state["active"]
+    focused = next((ws["focus"] for ws in state["workspaces"] if ws["id"] == active), None)
+
+    def label(value):
+        # A client title must never create another dmenu row or metadata field.
+        clean = "".join(c if c.isprintable() else " " for c in value[:256])
+        return " ".join(clean.split())
+
+    def order(window):
+        return window["id"] == focused, window["workspace"] != active, window["workspace"], window["id"]
+
+    choices = {}
+    for window in sorted(state["windows"], key=order):
+        app = label(window["app_id"])
+        title = label(window["title"]) or app or "Untitled"
+        if app and app.casefold() != title.casefold():
+            title += "  ·  " + app
+        if window["scratchpad"]:
+            title = "Scratchpad  ·  " + title
+        key = window["id"]
+        choices[f"[{window['workspace']}]  {title}  #{key}"] = str(key)
+    selected = menu("Windows", choices or {"No open windows": None})
+    if selected is not None:
+        ctl("focus", "window", selected)
+
+
 def launch(place):
     prefix = "picklede --ctl exec"
     if place:
@@ -197,6 +227,8 @@ def main(action, *args):
         status()
     elif action == "workspace":
         ctl("workspace", menu("Workspace", {str(i): str(i) for i in range(1, 11)}))
+    elif action == "windows":
+        windows()
     elif action in ("launch", "place"):
         launch(action == "place")
     elif action == "clipboard":

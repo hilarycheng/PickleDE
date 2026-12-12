@@ -6,7 +6,8 @@ install -Dm755 "${PICKLEDE_BIN:-target/release/picklede}" "$root/bin/picklede"
 for name in picklede-session picklede-tools picklede-settings picklede-preferences; do
     install -Dm755 "session/$name" "$root/bin/$name"
 done
-for name in config.toml host.conf style.css waybar.json fuzzel.ini panels.json themes.json nightfall.svg daybreak.svg; do
+for name in config.toml host.conf style.css waybar.json fuzzel.ini panels.json themes.json nightfall.svg daybreak.svg \
+    shortcut-apps.svg shortcut-terminal.svg shortcut-editor.svg shortcut-files.svg shortcut-themes.svg shortcut-settings.svg; do
     install -Dm644 "session/$name" "$root/share/picklede/$name"
 done
 install -Dm644 session/PickleDE.desktop "$root/share/wayland-sessions/PickleDE.desktop"

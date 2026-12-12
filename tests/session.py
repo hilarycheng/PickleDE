@@ -317,10 +317,41 @@ class Session(unittest.TestCase):
             self.assertEqual(preferences.panel_profile(), original)
             for bad in ({"height": 0}, {"height": True}, {"icon_size": 49}, {"tray_spacing": -1},
                         {"border": "none; color: red"}, {"theme": "../bad"}, {"theme": []}, {"radius": 25},
-                        {"icons": "custom"}, {"font_size": 8}, {"css": "foo"}, "broken"):
+                        {"icons": "custom"}, {"shortcuts": True}, {"shortcuts": "external"},
+                        {"font_size": 8}, {"css": "foo"}, "broken"):
                 with self.assertRaises(ValueError):
                     preferences.write_options({"panel": bad})
             self.assertEqual(preferences.read_options(), {})
+
+    def test_desktop_shortcuts_preserve_the_top_bar_and_launch_only_on_click(self):
+        root = Path.home() / "desktop-shortcuts"
+        root.mkdir()
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", root / "desktop.json"):
+            for style in ("color", "symbolic"):
+                preferences.write_options({"theme": "Paper", "panel": {"shortcuts": style}})
+                slot = preferences.read_options()["appearance_slot"]
+                folder = root / f"generated/appearance-{slot}"
+                top, bottom = json.loads((folder / "waybar.json").read_text())
+                self.assertEqual(top["modules-right"], preferences.panel_profile()["modules-right"])
+                self.assertEqual(bottom["layer"], "bottom")
+                self.assertFalse(bottom["exclusive"])
+                self.assertEqual(len(bottom["modules-center"]), 5)
+                self.assertEqual(bottom["custom/shortcut-files"]["on-click"], 'gio open "$HOME"')
+                self.assertEqual(bottom["custom/shortcut-terminal"]["on-click"], "alacritty")
+                css = (folder / "panel.css").read_text()
+                for module in bottom["modules-center"]:
+                    self.assertNotIn("exec", bottom[module])
+                    self.assertIn("on-click", bottom[module])
+                    if style == "color":
+                        asset = preferences.ASSETS / (module.split("/")[1] + ".svg")
+                        self.assertTrue(asset.is_file())
+                        self.assertIn(asset.as_uri(), css)
+                self.assertEqual(css.count("-gtk-icontheme("), 5 if style == "symbolic" else 0)
+            with patch.dict(os.environ, PICKLEDE_PREVIEW_DIR=str(root)):
+                dock, _ = preferences.desktop_shortcuts(preferences.PANEL_DEFAULTS, preferences.THEMES["Cinder"])
+                self.assertEqual(dock["custom/shortcut-terminal"]["on-click"], "picklede-terminal")
+                self.assertNotIn("custom/shortcut-files", dock)
+                self.assertEqual(dock["custom/shortcut-editor"]["on-click"], "gedit --standalone")
 
     def test_gtk_preview_scopes_themes_and_never_falls_back_to_the_user_backend(self):
         root = Path.home() / "gtk-preview"

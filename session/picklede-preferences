@@ -40,6 +40,7 @@ PANEL_SIZES = {
 }
 PANEL_CHOICES = {
     "icons": {"text": "Text", "both": "Icons and text", "icons": "Icons only"},
+    "shortcuts": {"off": "Off", "color": "Color icons", "symbolic": "GTK icons"},
     "launcher_icon": {"grid": "▦  Grid", "diamond": "◆  Diamond", "menu": "☰  Menu"},
     "border": {"none": "None", "solid": "Solid", "dashed": "Dashed", "dotted": "Dotted", "double": "Double"},
 }
@@ -296,6 +297,49 @@ def panel_palette(opts):
     return (THEMES | opts.get("custom_themes", {})).get(name, THEMES["Cinder"])
 
 
+def desktop_shortcuts(tuning, colors):
+    preview = bool(os.getenv("PICKLEDE_PREVIEW_DIR"))
+    entries = [
+        ("apps", "Applications", "view-app-grid", "picklede-tools launch"),
+        ("terminal", "Terminal", "utilities-terminal", "picklede-terminal" if preview else "alacritty"),
+        (("editor", "Text Editor", "accessories-text-editor", "gedit --standalone") if preview
+         else ("files", "Files", "folder", 'gio open "$HOME"')),
+        ("themes", "Themes", "applications-graphics", "picklede-preferences --theme"),
+        ("settings", "Settings", "preferences-system", "picklede-preferences"),
+    ]
+    size = min(48, tuning["icon_size"] + 24)
+    width = size + 16
+    dock = {"name": "shortcuts", "position": "bottom", "layer": "bottom", "margin-bottom": 18,
+            "exclusive": False, "height": size + 24, "width": width * len(entries) + 16,
+            "spacing": 0, "modules-center": []}
+    base, ink = colors[:2]
+    css = f"""
+window#waybar.shortcuts {{
+    background: alpha(#{base}, 0.93); color: #{ink};
+    border: 1px solid alpha(#{ink}, 0.18); border-radius: 22px;
+}}
+window#waybar.shortcuts label {{
+    padding: 0; margin: 6px 2px; min-width: {width - 4}px;
+    border-radius: 15px; font-size: 1px;
+    background-repeat: no-repeat; background-position: center;
+}}
+window#waybar.shortcuts label:hover {{ background-color: alpha(#{ink}, 0.13); }}
+"""
+    for key, label, icon, command in entries:
+        module = "custom/shortcut-" + key
+        dock["modules-center"].append(module)
+        dock[module] = {"format": "\u2007", "tooltip-format": label, "on-click": command}
+        if tuning["shortcuts"] == "symbolic":
+            image = f'-gtk-icontheme("{icon}-symbolic")'
+            pixels = size - 12
+        else:
+            image = f'url("{(ASSETS / ("shortcut-" + key + ".svg")).as_uri()}")'
+            pixels = size
+        css += (f'window#waybar.shortcuts #custom-shortcut-{key} {{ '
+                f'background-image: {image}; background-size: {pixels}px {pixels}px; }}\n')
+    return dock, css
+
+
 def generate_panel(hidden, opts=None):
     if set(hidden) - MODULES.keys():
         raise ValueError("Unknown panel module")
@@ -328,6 +372,10 @@ def generate_panel(hidden, opts=None):
                 f'border-radius: {radius}px; }}\n')
         inner = max(7, radius - width - 3)
         css += f'#custom-start {{ border-radius: {inner}px; }}\n'
+        if tuning["shortcuts"] != "off":
+            dock, style = desktop_shortcuts(tuning, colors)
+            panel = [panel, dock]
+            css += style
         atomic_write(folder / "panel.css", css.encode())
     atomic_write(folder / name, json.dumps(panel, indent=2).encode())
 
@@ -710,7 +758,8 @@ def panel_preferences(area, opts, indicators, palettes, selected_theme):
     for key, title in (("height", "Height"), ("font_size", "Font size"), ("theme", "Palette"),
                        ("icons", "Button labels"), ("launcher_icon", "Launcher"), ("icon_size", "Icon size"),
                        ("tray_spacing", "Tray spacing"), ("radius", "Corner radius"),
-                       ("border", "Border"), ("border_width", "Border width")):
+                       ("border", "Border"), ("border_width", "Border width"),
+                       ("shortcuts", "Desktop shortcuts")):
         line = Gtk.Box(spacing=7, hexpand=True)
         line.add_css_class("pref-row")
         line.append(Gtk.Label(label=title, xalign=0, wrap=True, hexpand=True))

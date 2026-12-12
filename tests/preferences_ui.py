@@ -66,6 +66,8 @@ def exercise():
             before = app["preferences_bytes"]()
             if action == "panel":
                 assert fields["height"].get_value_as_int() == 30
+                assert fields["shortcuts"].get_selected() == 0
+                fields["shortcuts"].set_selected(1)
                 assert not fields["launcher_icon"].get_sensitive()
                 for key, value in (("height", 46), ("font_size", 16), ("icon_size", 20),
                                    ("tray_spacing", 11), ("radius", 12), ("border_width", 2)):
@@ -81,6 +83,8 @@ def exercise():
             else:
                 assert fields["theme"].get_selected_item().get_string() == "Paper"
                 if action == "panel-edit":
+                    assert fields["shortcuts"].get_selected() == 1
+                    fields["shortcuts"].set_selected(2)
                     assert fields["height"].get_value_as_int() == 46
                     fields["height"].set_value(20)
                     fields["icon_size"].set_value(36)
@@ -90,7 +94,9 @@ def exercise():
                     fields["height"].set_value(60)
                 else:
                     assert fields["height"].get_value_as_int() == 60
+                    assert fields["shortcuts"].get_selected() == 2
                     click("Reset appearance")
+                    assert fields["shortcuts"].get_selected() == 0
                     assert fields["height"].get_value_as_int() == 30
                     clock = next(widgets(panel, Gtk.Switch))
                     assert not clock.get_active()

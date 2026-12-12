@@ -411,6 +411,7 @@ impl ServerState {
             }
         } else {
             let mut upper = Vec::new();
+            let mut backgrounds = 0;
             self.shell.panels.retain(|(s, i)| {
                 if s.alive() && *i >= self.desktop.visible.len() {
                     s.send_close()
@@ -444,7 +445,11 @@ impl ServerState {
                     data.keyboard_interactivity == KeyboardInteractivity::Exclusive,
                 );
                 view.panel_keyboard = Some(data.keyboard_interactivity);
-                if matches!(data.layer, Layer::Background | Layer::Bottom) {
+                if data.layer == Layer::Background {
+                    // GNOME can replace its wallpaper after a bottom-layer panel has mapped.
+                    views.insert(backgrounds, view);
+                    backgrounds += 1;
+                } else if data.layer == Layer::Bottom {
                     views.push(view)
                 } else {
                     upper.push((if data.layer == Layer::Overlay { 1 } else { 0 }, view))

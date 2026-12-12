@@ -95,6 +95,7 @@ pub struct PanelOptions {
     icon_size: u8,
     tray_spacing: u8,
     icons: String,
+    shortcuts: String,
     launcher_icon: String,
     theme: String,
     border: String,
@@ -110,6 +111,7 @@ impl Default for PanelOptions {
             icon_size: 16,
             tray_spacing: 7,
             icons: "text".into(),
+            shortcuts: "off".into(),
             launcher_icon: "grid".into(),
             theme: String::new(),
             border: "none".into(),
@@ -192,6 +194,7 @@ impl DesktopOptions {
                 || !(1..=6).contains(&panel.border_width)
                 || panel.radius > 24
                 || !matches!(panel.icons.as_str(), "text" | "both" | "icons")
+                || !matches!(panel.shortcuts.as_str(), "off" | "color" | "symbolic")
                 || !matches!(panel.launcher_icon.as_str(), "grid" | "diamond" | "menu")
                 || !matches!(
                     panel.border.as_str(),
@@ -819,6 +822,7 @@ mod tests {
             r#"{"icon_size":9}"#,
             r#"{"tray_spacing":25}"#,
             r#"{"icons":"icon;"}"#,
+            r#"{"shortcuts":"other"}"#,
             r#"{"launcher_icon":"unknown"}"#,
             r#"{"theme":"../bad"}"#,
             r#"{"border":"custom"}"#,

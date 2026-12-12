@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+    <stop stop-color="#ffddad"/>
+    <stop offset="1" stop-color="#da995e"/>
+  </linearGradient>
+  <rect x="1" y="2" width="46" height="46" rx="12" fill="#180f09" opacity=".25"/>
+  <rect x="1" y="1" width="46" height="45" rx="12" fill="url(#tile)" stroke="#fff" stroke-opacity=".22"/>
+  <g fill="#4d2f20">
+    <rect x="12" y="12" width="10" height="10" rx="3"/>
+    <rect x="26" y="12" width="10" height="10" rx="3"/>
+    <rect x="12" y="26" width="10" height="10" rx="3"/>
+    <rect x="26" y="26" width="10" height="10" rx="3"/>
+  </g>
+</svg>

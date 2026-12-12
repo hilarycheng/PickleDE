@@ -281,6 +281,59 @@ fn headless_workload_tabbed_cursor() {
 }
 
 #[test]
+fn headless_workload_stacked_title_textures() {
+    use smithay::backend::renderer::Texture;
+    use std::hash::{DefaultHasher, Hasher};
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let config = tempfile::NamedTempFile::new().unwrap();
+    state.config_path = Some(config.path().to_owned());
+    std::fs::write(config.path(), "default_layout='stacked'\ntab_height=28").unwrap();
+    state.reload(true).unwrap();
+    let mut windows = Vec::new();
+    for title in [
+        "Terminal",
+        "檔案",
+        "Editor — 日記",
+        "Café",
+        "עברית",
+        "Notes",
+        "桌面設定",
+        "Files",
+        "Browser",
+        "🖼 Photo",
+        "Long title",
+        "Calendar",
+    ] {
+        let mut window = Window::new(&mut display, &mut state);
+        window.role.set_title(if title == "Long title" {
+            title.repeat(30)
+        } else {
+            title.into()
+        });
+        window.paint(&mut display, &mut state, 0xff342719, 0);
+        windows.push(window);
+    }
+    assert_eq!(state.tab_labels.len(), windows.len());
+    let bytes: u32 = state
+        .tab_labels
+        .values()
+        .map(|label| label.texture.width() * label.texture.height() * 4)
+        .sum();
+    let mut hash = DefaultHasher::new();
+    hash.write(ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap());
+    println!(
+        "headless stacked titles: {} labels, {} texture bytes, frame {:016x}",
+        windows.len(),
+        bytes,
+        hash.finish()
+    );
+    state.command("workspace 2").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(state.tab_labels.is_empty());
+}
+
+#[test]
 fn small_overlay_updates_preserve_tab_titles_and_selection_marks() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

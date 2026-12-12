@@ -164,6 +164,10 @@ fn run_case(test: &str, expected: &[u8]) {
             ])
             .env("DESTDIR", home)
             .env("PICKLEDE_TEST_HOST", name)
+            .env(
+                "PICKLEDE_TEST_PACKAGE",
+                std::env::var_os("PICKLEDE_TEST_PACKAGE").unwrap_or_default(),
+            )
             .env("PICKLEDE_BIN", env!("CARGO_BIN_EXE_picklede"))
             .stdin(Stdio::from(OwnedFd::from(child)))
             .stdout(Stdio::null())
@@ -180,7 +184,9 @@ fn run_case(test: &str, expected: &[u8]) {
                 "actions: {actions:?}\n{trace}\n{}",
                 fs::read_to_string(&log).unwrap()
             );
-            if !trace.contains("OK (skipped=1)") {
+            if trace.contains("OK (skipped=1)") {
+                eprintln!("{trace}");
+            } else {
                 assert!(
                     actions.starts_with(expected),
                     "missing input actions: {actions:?}"

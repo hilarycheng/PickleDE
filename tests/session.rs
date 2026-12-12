@@ -17,6 +17,10 @@ fn session_install_and_service_doubles() {
             format!("unix:path={}/absent", runtime.display()),
         )
         .env("DESTDIR", runtime)
+        .env(
+            "PICKLEDE_TEST_PACKAGE",
+            std::env::var_os("PICKLEDE_TEST_PACKAGE").unwrap_or_default(),
+        )
         .env("PICKLEDE_BIN", env!("CARGO_BIN_EXE_picklede"))
         .args([
             // Keep per-service deadlines and allow the full session suite to run at nice 19.
@@ -41,4 +45,9 @@ fn session_install_and_service_doubles() {
         String::from_utf8_lossy(&result.stderr),
         std::fs::read_to_string(runtime.join("private-seat.log")).unwrap_or_default()
     );
+    for line in String::from_utf8_lossy(&result.stderr).lines() {
+        if line.contains(" ... skipped ") || line.starts_with("Ran ") || line.starts_with("OK") {
+            eprintln!("{line}");
+        }
+    }
 }

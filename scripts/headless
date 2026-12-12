@@ -7,6 +7,7 @@ trap 'rm -rf -- "$picklede_test_dir"' EXIT
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XAUTHORITY
 unset XKB_DEFAULT_RULES XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS
 unset PICKLEDE_TEST_LAUNCHED_CLIENT PICKLEDE_TEST_LOCKER SWAYSOCK PICKLEDE_SESSION
+unset PICKLEDE_TEST_PACKAGE
 export TMPDIR="$picklede_test_dir"
 export XDG_CONFIG_HOME="$TMPDIR/config" XDG_CACHE_HOME="$TMPDIR/cache" XDG_DATA_HOME="$TMPDIR/data"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TMPDIR/target}"
@@ -41,6 +42,17 @@ case "${1:-suite}" in
     nested) run_headless --test wayland nested_frame ;;
     session) run_headless --test session ;;
     interactive) run_headless --test interactive ;;
+    package)
+        archive=$(realpath -e -- "${2:?Supply the trusted local PickleDE .deb}")
+        if [[ $(dpkg-deb --field "$archive" Package) != picklede ]]; then
+            echo "Expected a PickleDE package" >&2
+            exit 2
+        fi
+        export PICKLEDE_TEST_PACKAGE="$archive"
+        sha256sum "$archive"
+        report=(--show-output)
+        run_headless --test session --test interactive
+        ;;
     measure) report=(--show-output); run_headless headless_workload ;;
     protocols) run_headless --bin picklede desktop_protocols ;;
     all) run_headless --all-features ;;

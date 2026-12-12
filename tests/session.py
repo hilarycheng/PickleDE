@@ -19,7 +19,14 @@ if os.environ.get("GSETTINGS_BACKEND") != "memory" or os.getenv("HOME") != os.en
 
 ROOT = Path(os.environ["DESTDIR"]) / "usr"
 SHARE = ROOT / "share/picklede"
-sp.run(["sh", "scripts/install-session"], check=True, timeout=8)
+PACKAGE = os.getenv("PICKLEDE_TEST_PACKAGE")
+if PACKAGE:
+    # Extract below the private runtime so archive permissions cannot change its mode.
+    payload = Path.home() / "payload"
+    sp.run(["dpkg-deb", "--extract", PACKAGE, payload], check=True, timeout=10)
+    (payload / "usr").rename(ROOT)
+else:
+    sp.run(["sh", "scripts/install-session"], check=True, timeout=8)
 
 
 def load(name):
@@ -779,8 +786,9 @@ fi
         self.assertIn(f"swaymsg -q -s {ipc} exit", log)
 
     def test_package_resolves_the_panel_inventory(self):
-        package = Path.home() / "picklede.deb"
-        sp.run(["scripts/package-session", str(package)], check=True, timeout=10)
+        package = PACKAGE or Path.home() / "picklede.deb"
+        if not PACKAGE:
+            sp.run(["scripts/package-session", str(package)], check=True, timeout=10)
         fields = sp.check_output(["dpkg-deb", "-f", package], text=True, timeout=3)
         panels = json.loads((SHARE / "panels.json").read_text())
         self.assertEqual(len(panels), 27)

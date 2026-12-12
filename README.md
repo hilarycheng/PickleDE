@@ -333,6 +333,10 @@ The installer accepts `PICKLEDE_BIN` for a different binary path.
 Ubuntu 24.04 builds can run `scripts/package-session` after the release build.
 This produces a local Debian package in `target` with dependencies from the GNOME panel inventory.
 The package builder requires binutils, dpkg-deb and Python 3.11 or newer.
+Run `bash scripts/headless package target/picklede_0.1.0_amd64.deb` to test the local archive on amd64.
+Use only a trusted local build. This command executes programs from the archive in private headless sessions.
+Each session extracts its own copy of the executable, helpers and configuration without installing the package.
+The command prints the archive checksum, skipped client checks and session test counts.
 For other distributions, package the staged `usr` tree for the target system.
 Running `sudo scripts/install-session` without DESTDIR installs directly under `/usr`.
 Select PickleDE from a fresh display manager login. The entry refuses an existing display.

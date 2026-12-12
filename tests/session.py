@@ -1620,6 +1620,35 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                 await_ready(lambda end: not has_owner(bus, settings.MUTTER, end),
                             "DisplayConfig remained active between sessions", timeout=2)
 
+    def test_headless_cold_build_has_its_own_deadline(self):
+        root = Path.home() / "driver-budget"
+        root.mkdir()
+        # Record each deadline without recursively invoking the test suite.
+        timer = root / "timeout"
+        timer.write_text('#!/bin/sh\necho "$*" >> "$HOME/commands"\nexit "${PROBE_STATUS:-0}"\n')
+        timer.chmod(0o700)
+        (root / "cargo").symlink_to("/usr/bin/false")
+        log = root / "commands"
+        env = dict(os.environ, HOME=str(root), PATH=f"{root}:/usr/bin:/bin",
+                   PICKLEDE_CPU=str(min(os.sched_getaffinity(0))))
+        env.pop("PICKLEDE_TEST_TIMEOUT", None)
+        for overrides, expected, code in [
+            ({}, ["600s", "300s"], 0),
+            ({"PROBE_STATUS": "124"}, ["600s"], 124),
+            ({"PICKLEDE_TEST_TIMEOUT": "35s"}, ["35s"], 0),
+        ]:
+            with self.subTest(overrides=overrides):
+                log.write_text("")
+                result = sp.run(["bash", "scripts/headless", "unit", "passive_panels"],
+                                env=env | overrides, timeout=5)
+                self.assertEqual(result.returncode, code)
+                calls = [line.split() for line in log.read_text().splitlines()]
+                self.assertEqual([call[1] for call in calls], expected)
+                for call in calls:
+                    self.assertIn("passive_panels", call)
+                    self.assertEqual("--no-run" in call, call[1] == "600s")
+                    self.assertEqual("--test-threads=1" in call, call[1] != "600s")
+
     def test_automatic_regions_cover_odd_outputs_and_respect_overrides(self):
         root = Path.home() / "halves"
         root.mkdir(mode=0o700)

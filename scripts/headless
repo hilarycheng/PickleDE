@@ -26,8 +26,14 @@ EOF
     export PATH="$TMPDIR/bin:$PATH"
 fi
 run_headless() {
+    local -a test_command=(cargo test --locked --offline --jobs 1)
+    # An idle-priority cold build can consume the entire test deadline.
+    # Preserve an explicitly requested combined deadline for existing callers.
+    if [[ -z ${PICKLEDE_TEST_TIMEOUT:-} ]]; then
+        bash scripts/low-priority timeout --kill-after=5s 600s "${test_command[@]}" --no-run "$@"
+    fi
     bash scripts/low-priority timeout --kill-after=5s "${PICKLEDE_TEST_TIMEOUT:-300s}" dbus-run-session --config-file=tests/session-bus.conf -- \
-        cargo test --locked --offline --jobs 1 "$@" -- --test-threads=1 "${report[@]}"
+        "${test_command[@]}" "$@" -- --test-threads=1 "${report[@]}"
 }
 report=()
 case "${1:-suite}" in

@@ -42,7 +42,7 @@ The environment must permit CPU 2 affinity and local Unix socket creation.
 If a sandbox blocks socket binding, use a permitted local shell.
 
 ```bash
-PICKLEDE_TEST_TIMEOUT=600s bash scripts/headless
+bash scripts/headless
 ```
 
 Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python, dpkg-deb, binutils and Xwayland.
@@ -74,8 +74,9 @@ Set `CARGO_TARGET_DIR` to an isolated absolute directory to reuse builds; that d
 Each socket test creates its own private runtime directory inside the temporary directory.
 Temporary files are removed when the command exits.
 The command tests default, native-drm, native-input, and combined builds serially in the same build directory.
-Each run has a five-minute default deadline, plus five seconds for termination.
-Set `PICKLEDE_TEST_TIMEOUT=600s` for slow cold builds.
+Each configuration has ten minutes for a low-priority build, followed by five minutes for tests.
+The launcher allows five seconds for termination. Individual client and service deadlines stay unchanged.
+Set `PICKLEDE_TEST_TIMEOUT=900s` to use a single combined deadline per configuration instead.
 Native tests use mocks, ordinary files, and private socket streams; they never open real display or input devices.
 
 The suite covers CLI startup, virtual output, xdg-shell configure timing, ACK handling, and lifecycle cleanup.

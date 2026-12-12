@@ -64,6 +64,14 @@ Reopening it from another workspace took 223 and 171 ms across two runs.
 An explicit second window increased desktop PSS by 43.1 and 43.2 MiB respectively.
 The test also closed both windows and opened a fresh one.
 
+## Built-in wallpaper storage
+
+Both bundled images cover the full canvas. The build verifies every pixel is opaque before dropping the alpha channel.
+The worker decodes RGB directly into Pixman's backing storage. It never creates a second RGBA copy while decoding.
+One 1920×1080 texture now uses 6,220,800 bytes, down from 8,294,400 bytes at `d6b9ec4`.
+All six framebuffer checksums matched across three release runs with each format.
+The test covers both wallpapers at 1920×1080, 1280×720 and 900×1080.
+
 ## Frame requests on an unchanged surface
 
 One private Wayland client requests a new frame immediately after each callback for half a second.

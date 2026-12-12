@@ -17,6 +17,18 @@ fn main() {
             tiny_skia::Transform::default(),
             &mut pixels.as_mut(),
         );
-        pixels.save_png(output.join(format!("{name}.png"))).unwrap();
+        // The illustrations are opaque. Omit alpha throughout decoding and display.
+        let mut rgb = Vec::with_capacity(pixels.data().len() / 4 * 3);
+        for pixel in pixels.data().chunks_exact(4) {
+            assert_eq!(pixel[3], 255);
+            rgb.extend_from_slice(&pixel[..3]);
+        }
+        let file = fs::File::create(output.join(format!("{name}.png"))).unwrap();
+        let mut encoder = png::Encoder::new(file, size.width(), size.height());
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&rgb).unwrap();
+        writer.finish().unwrap();
     }
 }

@@ -16,7 +16,7 @@ use smithay::{
 use std::{ffi::c_void, io::Cursor};
 
 const SIZE: (i32, i32) = (1920, 1080);
-const STRIDE: usize = SIZE.0 as usize * 4;
+const STRIDE: usize = SIZE.0 as usize * 3;
 const LENGTH: usize = STRIDE * SIZE.1 as usize;
 type Loaded = (&'static str, Result<MmapMut, String>);
 
@@ -40,7 +40,7 @@ fn decode(name: &str) -> Result<MmapMut, String> {
     let mut pixels = MmapMut::map_anon(LENGTH).map_err(|e| e.to_string())?;
     let frame = reader.next_frame(&mut pixels).map_err(|e| e.to_string())?;
     if (frame.width as i32, frame.height as i32) != SIZE
-        || frame.color_type != png::ColorType::Rgba
+        || frame.color_type != png::ColorType::Rgb
         || frame.bit_depth != png::BitDepth::Eight
     {
         return Err("wrong wallpaper format".into());
@@ -57,9 +57,9 @@ fn texture(mut pixels: MmapMut) -> Result<PixmanTexture, String> {
         return Err("wrong wallpaper length".into());
     }
     let format = if cfg!(target_endian = "little") {
-        FormatCode::X8B8G8R8
+        FormatCode::B8G8R8
     } else {
-        FormatCode::R8G8B8X8
+        FormatCode::R8G8B8
     };
     // SAFETY: The anonymous map is page-aligned and holds exactly height * stride bytes.
     // Transfer its ownership to the image before exposing the texture. No Rust aliases remain.
@@ -280,7 +280,7 @@ mod tests {
         assert!(texture(MmapMut::map_anon(4).unwrap()).is_err());
         for name in ["daybreak", "nightfall"] {
             let pixels = decode(name).unwrap();
-            assert!(pixels.chunks_exact(4).all(|rgba| rgba[3] == 255));
+            assert_eq!(pixels.len(), 1920 * 1080 * 3);
         }
     }
 }

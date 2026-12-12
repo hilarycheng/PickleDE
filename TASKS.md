@@ -219,3 +219,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Save validated screenshots in bounded blocks and discard interrupted files without reporting success.
 - [x] Release raw screenshot pixels before socket writes while retaining the transfer limit and revocation checks.
 - [x] Pace client frame requests at the advertised refresh rate and resume callbacks when hidden windows return.
+- [x] Drop redundant wallpaper alpha storage and compare rendered pixels across sizes and palettes.

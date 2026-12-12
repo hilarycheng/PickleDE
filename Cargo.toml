@@ -26,6 +26,7 @@ smithay = { version = "=0.7.0", default-features = false, features = ["wayland_f
 libc = { version = "=0.2.191", optional = true }
 
 [build-dependencies]
+png = "0.18"
 resvg = { version = "0.48.1", default-features = false }
 
 [dev-dependencies]

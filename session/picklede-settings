@@ -408,10 +408,6 @@ def main():
         except ERRORS as error:
             warn(error)
         try:
-            displays = Displays(dbus.SessionBus())
-        except (dbus.exceptions.NameExistsException, *ERRORS) as error:
-            warn(error)
-        try:
             obj = dbus.SystemBus().get_object("org.freedesktop.login1", "/org/freedesktop/login1")
             login = dbus.Interface(obj, "org.freedesktop.login1.Manager")
         except ERRORS as error:
@@ -422,7 +418,14 @@ def main():
         except ERRORS as error:
             warn(error)
     try:
-        watch(displays, Power(settings, login))
+        power = Power(settings, login)
+        # Advertise DisplayConfig only after blocking activation and inhibitor requests.
+        if os.getenv("PICKLEDE_SESSION") == "1":
+            try:
+                displays = Displays(dbus.SessionBus())
+            except (dbus.exceptions.NameExistsException, *ERRORS) as error:
+                warn(error)
+        watch(displays, power)
     finally:
         if settings.wallpaper:
             settings.wallpaper.terminate()

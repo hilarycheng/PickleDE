@@ -556,7 +556,14 @@ fi
         saved.write_text("null")
         self.addCleanup(saved.unlink)
         activation = ROOT / "bin/dbus-update-activation-environment"
-        activation.write_text("#!/bin/sh\nexit 0\n")
+        # Check the private bus while the synchronous activation command still blocks startup.
+        activation.write_text(f"""#!/usr/bin/python3
+import dbus, os
+from pathlib import Path
+bus = dbus.bus.BusConnection(os.environ["DBUS_SESSION_BUS_ADDRESS"])
+owned = bus.name_has_owner({settings.MUTTER!r})
+(Path.home() / "display-during-activation").write_text("owned" if owned else "absent")
+""")
         activation.chmod(0o700)
         # The Sway process can exit before the session script finishes its EXIT trap.
         entry = Path.home() / "login-test"
@@ -585,6 +592,8 @@ fi
             self.assertTrue(bus.name_has_owner(name))
             display = settings.dbus.Interface(bus.get_object(name, "/org/gnome/Mutter/DisplayConfig"), name)
             serial, heads, logical, props = display.GetCurrentState(timeout=3)
+            self.assertEqual((Path.home() / "display-during-activation").read_text(), "absent",
+                             "DisplayConfig advertised before activation finished")
             self.assertEqual(len(heads), 1)
             self.assertEqual(logical[0][2], 1)
             config = [(0,i*720,1.0,0,i==0,[(f"HEADLESS-{i+1}","1280x720@60",{})]) for i in range(2)]

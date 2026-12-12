@@ -25,6 +25,8 @@ An activatable bus name counts as available. This check cannot verify credential
 | Resume | The bridge reacquires its inhibitor and restores output power and preferences. | Workspaces remain in the existing compositor process. Restart recovery is unavailable. |
 
 GSettings persists preferences in the user session. Supported changes apply after a short debounce.
+The bridge requests the DisplayConfig bus name after activation setup and the initial sleep inhibitor request finish.
+This keeps synchronous startup work ahead of the first display query.
 Custom shortcuts override TOML bindings and launch an argument vector without shell expansion.
 The bridge retries deferred preferences after unlocking.
 If a watch stream closes, the bridge keeps its sleep inhibitor and resubscribes to the same compositor.

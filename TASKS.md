@@ -33,8 +33,8 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [x] Provide one command for the headless test suite.
 - [x] Render a Wayland application window.
 - [x] Route keyboard and pointer events to the focused window.
-- [ ] Add native display output support.
-- [ ] Add native keyboard and pointer input.
+- [x] Add native display output support.
+- [x] Add native keyboard and pointer input.
 - [x] Shut down cleanly when clients disconnect or the session exits.
 
 ## 2. Window layouts

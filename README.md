@@ -228,7 +228,7 @@ Shutdown disables its activated CRTC and releases its buffers.
 The headless command checks feature builds, safe startup rejection, row copying, and mocked submission behavior.
 Physical scanout, driver compatibility, lease revocation, and recovery after hotplug remain unverified.
 There is no seat acquisition, VT switching, or automatic lease provider.
-The native display task remains unchecked until isolated physical or virtual KMS acceptance succeeds.
+The separate virtual KMS test exercises the lease, activation, page flip and shutdown paths.
 
 ## Experimental native input
 
@@ -248,9 +248,9 @@ EOF, malformed records, and SYN_DROPPED stop the server instead of continuing wi
 
 Headless tests feed simulated native records through a private stream and verify delivery to real Wayland clients.
 Production descriptor validation rejects files and sockets; the test stream is internal to the test binary.
-Real device reads, evdev capability acceptance, unplug behavior, and physical acceptance remain unverified.
+Physical device reads, unplug behavior and physical acceptance remain unverified.
 Acceleration, touchpads, absolute motion, scrolling, and hotplug discovery are outside this backend's current scope.
-The native input task remains unchecked until device acceptance is verified.
+The virtual seat test exercises descriptor validation and delivery using guest-only evdev devices.
 
 ## Legacy applications
 
@@ -320,3 +320,22 @@ Right-click the launcher for placement options. Right-click networking for Wi-Fi
 Enabling sharing permits the configured backend to request frames until revoked.
 The panel indicates this permission. Approve the desired output in the portal chooser.
 The compositor restarts the backend on revocation to disconnect its PipeWire streams.
+
+## Virtual native seat acceptance
+
+Run the separate Linux acceptance test with a readable x86-64 kernel and its matching vkms module.
+The kernel needs built-in DRM, evdev, uinput, devtmpfs and gzip initramfs support.
+Install QEMU, a C compiler, libdrm and Wayland client development files, wayland-protocols, binutils, cpio, gzip and zstd.
+Use trusted local binaries. The script never downloads or installs kernel packages.
+
+```bash
+cargo build --locked --all-features
+PICKLEDE_KERNEL=/path/to/vmlinuz PICKLEDE_VKMS=/path/to/vkms.ko.zst scripts/headless-vkms
+```
+
+The script creates a temporary initramfs and boots a software-emulated guest with 384 MiB RAM.
+It uses one CPU at nice 19 without display, network, host device passthrough or shared filesystems.
+Only the guest loads vkms, creates test input devices and grants an isolated DRM lease.
+A Wayland client checks an actual page flip, pointer motion and buttons, keyboard focus and key delivery.
+After server exit it checks the inactive CRTC and socket cleanup. The VM then powers off.
+The test uses no host input events. It does not establish physical driver compatibility.

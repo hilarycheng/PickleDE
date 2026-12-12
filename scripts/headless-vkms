@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Boot an ephemeral, software-only Linux guest. No host device or filesystem passthrough.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$0")/.."
+: "${PICKLEDE_KERNEL:?Supply a readable x86_64 kernel}"
+: "${PICKLEDE_VKMS:?Supply its matching vkms.ko or vkms.ko.zst}"
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS SWAYSOCK
+vm=$(mktemp -d /tmp/picklede-vkms.XXXXXX)
+trap 'rm -rf -- "$vm"' EXIT
+root="$vm/root"
+mkdir -p "$root"/{lib,lib64,proc,sys,dev,tmp,usr/share/X11,run}
+run() { taskset -c "${PICKLEDE_CPU:-2}" nice -n 19 "$@"; }
+xml=/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
+run wayland-scanner client-header "$xml" "$vm/xdg-shell.h"
+run wayland-scanner private-code "$xml" "$vm/xdg-shell.c"
+run cc -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$vm" tests/vkms/guest.c \
+    "$vm/xdg-shell.c" -o "$root/init" $(pkg-config --cflags --libs libdrm wayland-client)
+run strip -o "$root/picklede" "${PICKLEDE_BIN:-target/debug/picklede}"
+run cp -r /usr/share/X11/xkb "$root/usr/share/X11/"
+while read -r library; do
+    case "$library" in
+        */ld-linux-x86-64.so.2) run cp -L "$library" "$root/lib64/" ;;
+        *) run cp -L "$library" "$root/lib/" ;;
+    esac
+done < <(ldd "$root/init" "$root/picklede" | awk '$2=="=>" && $3 ~ /^\// {print $3} $1 ~ /^\// && NF>1 {print $1}' | sort -u)
+case "$PICKLEDE_VKMS" in
+    *.zst) run zstd -dc "$PICKLEDE_VKMS" > "$root/vkms.ko" ;;
+    *.ko) run cp "$PICKLEDE_VKMS" "$root/vkms.ko" ;;
+    *) exit 2 ;;
+esac
+(cd "$root" && find . -print0 | run cpio --quiet --null -o -H newc | run gzip -1 > "$vm/ramfs")
+run timeout --kill-after=5s 150s qemu-system-x86_64 -no-user-config -nodefaults -no-reboot \
+    -accel tcg,thread=single -machine pc -cpu max -smp 1 -m 384M -display none -vga none -nic none \
+    -monitor none -serial stdio -kernel "$PICKLEDE_KERNEL" -initrd "$vm/ramfs" \
+    -append "console=ttyS0 quiet panic=1 drm_kms_helper.fbdev_emulation=0 PICKLEDE_TEST_GUEST=1" \
+    < /dev/null | tee "$vm/log"
+grep -q '^PickleDE virtual seat PASS' "$vm/log"

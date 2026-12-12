@@ -1103,7 +1103,8 @@ owned = bus.name_has_owner({settings.MUTTER!r})
             data, _ = proc.communicate(timeout=5)
             self.assertEqual(proc.returncode, 0)
             return data
-        text = ("Ω" * 130 + "\nneedle\n").encode()
+        # NUL separates metadata in dmenu. The restored bytes must still include it.
+        text = ("prefix\0" + "Ω" * 130 + "\nneedle\n").encode()
         mime = "text/plain;charset=utf-8"
         entry = copy(mime, text)
         self.assertEqual(paste(mime), text)
@@ -1112,6 +1113,7 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertEqual(paste("image/png"), data)
         found = json.loads(ctl("clipboard", "search", "needle"))
         self.assertEqual([item["id"] for item in found], [entry])
+        self.assertTrue(found[0]["preview"].startswith("prefix\0"))
         self.assertNotIn("needle", found[0]["preview"])
         if host:
             # A selection highlight can change before the next prompt has even started.
@@ -1288,6 +1290,11 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
              patch.object(sp, "run", return_value=Mock(returncode=0, stdout="7  word other\n")):
             tools.main("clipboard")
             ctl.assert_called_with("clipboard", "restore", "7")
+        with patch.object(tools, "ctl", return_value=json.dumps([{"id": 8, "preview": "a\0b"}])) as ctl, \
+             patch.object(sp, "run", return_value=Mock(returncode=0, stdout="8  a␀b\n")) as run:
+            tools.main("clipboard")
+            self.assertEqual(run.call_args.kwargs["input"], "8  a␀b\nSearch full text\n")
+            ctl.assert_called_with("clipboard", "restore", "8")
         with patch.object(tools, "ctl") as ctl, \
              patch.object(sp, "run", return_value=Mock(returncode=1)):
             tools.main("region")

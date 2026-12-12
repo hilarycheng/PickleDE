@@ -128,8 +128,11 @@ def main(action, *args):
     elif action in ("launch", "place"):
         launch(action == "place")
     elif action == "clipboard":
+        def preview(text):
+            # Keep NUL out of the dmenu rows. Restoration uses the original entry ID.
+            return " ".join(text.replace("\0", "␀").split())
         def entries(*filters):
-            return {f"{e['id']}  {' '.join(e['preview'].split())}": str(e["id"])
+            return {f"{e['id']}  {preview(e['preview'])}": str(e["id"])
                     for e in json.loads(ctl("clipboard", *filters))}
         choices = entries()
         if not choices:

@@ -105,6 +105,7 @@ Run `picklede --ctl clipboard` for recent entries or `picklede --ctl clipboard s
 Use `picklede --ctl clipboard restore ID` to offer the selected bytes again.
 The in-memory history keeps up to 32 distinct entries and 16 MiB in total.
 Super + C opens a list of 120-character previews. Type to filter these previews.
+The menu displays embedded NUL bytes as ␀. Restoring the entry preserves the original bytes.
 Choose **Search full text** to find text beyond a preview, then select a matching entry.
 Escape cancels the search and preserves the current clipboard.
 It skips transfers over 4 MiB and supports UTF-8 text, PNG and JPEG.

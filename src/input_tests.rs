@@ -92,6 +92,106 @@ fn key_pair(state: &mut ServerState, evdev_key: u32) {
 }
 
 #[test]
+fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
+    use smithay::reexports::wayland_server::ListeningSocket;
+    use std::{
+        path::Path,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
+    };
+
+    let tool = Path::new("/usr/bin/slurp");
+    if !tool.is_file() {
+        eprintln!("skipping region selection: slurp unavailable");
+        return;
+    }
+    let runtime = tempfile::tempdir().unwrap();
+    let socket = ListeningSocket::bind_absolute(runtime.path().join("wayland-test")).unwrap();
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(2, false).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    let color = window
+        .client
+        .create_solid_buffer(crate::OUTPUT_SIZE, 0xff226644);
+    window.surface.attach(Some(&color), 0, 0);
+    window.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+    window.surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    state.pointer_motion((0., 0.).into(), 1);
+    click(&mut state);
+    let focus = state.keyboard.current_focus().unwrap();
+    let capture = |state: &mut ServerState, bounds: &str| {
+        let image = state.screenshot(&format!("screenshot {bounds}")).unwrap();
+        let mut bytes = Vec::new();
+        image.png(&mut bytes).unwrap();
+        bytes
+    };
+    let before = capture(&mut state, "1200 100 200 80");
+    assert_ne!(
+        capture(&mut state, "1279 100 1 1"),
+        capture(&mut state, "1280 100 1 1")
+    );
+    for cancel in [false, true] {
+        let mut child = Command::new(tool)
+            .args(["-f", "%x %y %w %h"])
+            .env_clear()
+            .env("HOME", runtime.path())
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .env("WAYLAND_DISPLAY", "wayland-test")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut sent = false;
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("slurp timed out, sent input: {sent}");
+            }
+            if let Some(stream) = socket.accept().unwrap() {
+                display
+                    .handle()
+                    .insert_client(stream, Arc::new(ClientState::default()))
+                    .unwrap();
+            }
+            display.dispatch_clients(&mut state).unwrap();
+            state.render_if_needed().unwrap();
+            if !sent && state.shell.views.iter().filter(|v| v.exclusive).count() == 2 {
+                if cancel {
+                    key_pair(&mut state, 1);
+                } else {
+                    state.pointer_motion((1200., 100.).into(), 10);
+                    state.pointer_button(LEFT, ButtonState::Pressed, 11);
+                    // Slurp includes both endpoints in the selected rectangle.
+                    state.pointer_motion((1399., 179.).into(), 12);
+                    state.pointer_button(LEFT, ButtonState::Released, 13);
+                }
+                sent = true;
+            }
+            display.flush_clients().unwrap();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let result = child.wait_with_output().unwrap();
+        assert!(sent);
+        assert_eq!(result.status.success(), !cancel);
+        roundtrip(&mut window.client, &mut display, &mut state);
+        assert_eq!(state.keyboard.current_focus().as_ref(), Some(&focus));
+        assert!(!state.pointer.is_grabbed());
+        assert_eq!(state.shell.views.len(), 1);
+        if cancel {
+            assert!(result.stdout.is_empty());
+        } else {
+            let bounds = std::str::from_utf8(&result.stdout).unwrap().trim();
+            assert_eq!(bounds, "1200 100 200 80");
+            assert!(capture(&mut state, bounds) == before);
+        }
+    }
+}
+
+#[test]
 fn disconnected_client_releases_its_window_and_grab() {
     use crate::tests::assert_framebuffer;
     use smithay::reexports::wayland_server::Resource;

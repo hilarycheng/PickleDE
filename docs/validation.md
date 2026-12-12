@@ -209,6 +209,9 @@ The private notification bus name disappeared when the test desktop exited.
 The harness allows the bus to finish processing disconnects. It retries a missing portal owner during backend replacement.
 The screenshot helper saved a 2560×720 desktop and a 4×1 selection spanning the two outputs.
 The test validates PNG dimensions and private file permissions with scripted selection and notification helpers.
+The real slurp client also selected a 200×80 region across two differently colored outputs.
+The PNG matched the original pixels after the selection overlay closed.
+Escape returned no coordinates. Both paths released the pointer and restored keyboard focus.
 Cancellation and invalid regions produced no files or success notices.
 Simulated disk exhaustion left the previous screenshot intact and removed the partial file.
 Display settings tests cover failed writes, rejected configurations and failure to replace the saved layout.

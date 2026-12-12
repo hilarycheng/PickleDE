@@ -49,6 +49,24 @@ SELECTION_TIMEOUT = 4
 APPLY_MONITORS = "uua(iiduba(ssa{sv}))a{sv}"
 
 
+def output_strips(png):
+    """Read both output samples from one compositor frame without opening a display."""
+    import gi
+    try:
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+    except (ImportError, ValueError):
+        raise unittest.SkipTest("GdkPixbuf unavailable for two-output checks")
+    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+    loader.write(png)
+    loader.close()
+    frame = loader.get_pixbuf()
+    if (frame.get_width(), frame.get_height(), frame.get_n_channels()) != (2560, 1, 3):
+        raise AssertionError("Expected one RGB scanline across two virtual outputs")
+    data = frame.get_pixels()
+    return [data[:1280*3], data[1280*3:]]
+
+
 def drive_selection(token, started, changed_outputs, reply, send):
     """Wait for both overlays and the portal reply within one selection deadline."""
     context = settings.GLib.MainContext.default()
@@ -105,6 +123,16 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def test_chooser_waits_for_both_outputs_in_the_same_frame(self):
+        frames = Mock(side_effect=[[True, False], [False, True], [True, True],
+                                   [False, True], [False, False]])
+        sent = []
+        with patch.object(time, "sleep"):
+            drive_selection("allowed", time.monotonic(), frames, lambda: 0 if sent else None,
+                            lambda: sent.append(frames.call_count))
+        self.assertEqual(sent, [3])
+        self.assertEqual(frames.call_count, 5)
+
     def test_chooser_checks_for_early_replies_and_uses_one_deadline(self):
         send = Mock()
         sample = Mock(return_value=[True, True])
@@ -336,11 +364,13 @@ fi
             self.addCleanup(stop)
             return proc
         def await_ready(condition):
-            for _ in range(100):
+            deadline = time.monotonic() + 4
+            while time.monotonic() < deadline:
                 if condition():
                     return
                 time.sleep(0.04)
-            self.fail("Private stream did not converge")
+            self.fail(f"Private stream did not converge at {condition.__name__} "
+                      f"(session.py line {condition.__code__.co_firstlineno})")
         media = spawn("/usr/bin/pipewire", "-c", str(Path("tests/pipewire.conf").resolve()))
         await_ready(lambda: (Path.home() / "picklede-test").is_socket())
         binary = str(ROOT / "bin/picklede")
@@ -375,13 +405,13 @@ fi
             await_ready(lambda: len(samples() - blank) == 2)
         if host:
             def strips(deadline=None):
-                result = []
-                for x in ("0", "1280"):
-                    timeout = 3 if deadline is None else max(0.001, min(3, deadline - time.monotonic()))
-                    result.append(sp.check_output([binary, "--ctl", "screenshot", x, "48", "1280", "1"],
-                                                  env=env, timeout=timeout))
-                return result
+                timeout = 3 if deadline is None else max(0.001, min(3, deadline - time.monotonic()))
+                png = sp.check_output([binary, "--ctl", "screenshot", "0", "48", "2560", "1"],
+                                      env=env, timeout=timeout)
+                return output_strips(png)
             original = strips()
+            self.assertTrue(original == [b"\xff\0\0" * 1280, b"\0\0\xff" * 1280],
+                            "Missing red and blue output backgrounds")
             def choose(token, started, reply):
                 def changed(deadline):
                     return [a != b for a, b in zip(original, strips(deadline))]
@@ -565,7 +595,7 @@ fi
 
     def check_public_cast(self, bus, name, nodes, await_ready, output):
         dbus = settings.dbus
-        obj = bus.get_object(name, "/org/freedesktop/portal/desktop")
+        obj = bus.get_object(name, "/org/freedesktop/portal/desktop", introspect=False)
         portal = dbus.Interface(obj, "org.freedesktop.portal.ScreenCast")
         context = settings.GLib.MainContext.default()
         responses = {}
@@ -1005,7 +1035,7 @@ owned = bus.name_has_owner({settings.MUTTER!r})
             return sp.check_output([binary, "--ctl", *args], env=env, timeout=4)
         ctl("outputs", "2", "horizontal")
         def strips():
-            return [ctl("screenshot", x, "90", "1280", "1") for x in ("0", "1280")]
+            return output_strips(ctl("screenshot", "0", "90", "2560", "1"))
         blank = strips()
         spawn("/usr/bin/swaybg", "-o", "HEADLESS-1", "-c", "#ff0000", "-o", "HEADLESS-2", "-c", "#0000ff")
         wait_for(lambda: len(set(strips()) - set(blank)) == 2, "Missing output backgrounds")

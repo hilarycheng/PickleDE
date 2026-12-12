@@ -314,6 +314,8 @@ The test waits for the permission flag to clear, the stream node to disappear an
 It cancels the session menu once and verifies that sharing stays disabled.
 It opens the menu again and selects Allow sharing before the next request.
 It submits the backend request asynchronously and checks a strip on each output before sending input.
+Both halves now come from a single 2560-pixel scanline to prevent combining different frames.
+Alternating one-sided changes do not trigger input. Five consecutive private chooser runs passed with this check.
 The test checks that both strips return to their original pixels after the chooser closes.
 It also removes and restores the second output without moving the pointer.
 Before the fix, the pointer stayed at x=1279 and selected the first output after restoration.

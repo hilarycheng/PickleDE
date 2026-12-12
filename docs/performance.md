@@ -142,3 +142,14 @@ The PSS column compares the compositor just before the series with its sample af
 
 A high-water mark can already include earlier peaks. The difference does not measure every temporary allocation.
 PNG size and timing vary with image content. The measurements exclude the CLI process.
+
+The screenshot saver test uses a separate 1920×1080 PNG with uncompressed DEFLATE blocks.
+The CLI validates the complete 6,222,423-byte reply. A private notification helper reads the saver's Linux `VmHWM`.
+The test checks the saved file byte for byte. These peaks cover only the Python process running `picklede-tools screen`.
+
+| Saver | Peak resident memory in three runs |
+| --- | --- |
+| Collect the whole CLI reply (`1889542`) | 26,704, 26,580, 26,756 KiB |
+| Read blocks up to 64 KiB | 14,816, 14,796, 14,768 KiB |
+
+One eight-second deadline covers the CLI and all reads. A failed transfer removes only its own partial file.

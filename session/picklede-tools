@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Session actions for shortcuts and status bar clicks."""
+from contextlib import closing
 import json
 import os
 import select
@@ -92,6 +93,29 @@ def launch(place):
     sp.run(["fuzzel", "--config=" + str(theme("fuzzel.ini")), "--launch-prefix=" + prefix], check=False)
 
 
+def screenshot_blocks(bounds):
+    # The CLI verifies the complete PNG before emitting bytes. Share one deadline across all reads.
+    command = ["picklede", "--ctl", "screenshot", *bounds]
+    deadline = time.monotonic() + 8
+    with sp.Popen(command, stdout=sp.PIPE, bufsize=0) as proc:
+        try:
+            events = select.poll()
+            events.register(proc.stdout, select.POLLIN)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not events.poll(remaining * 1000):
+                    raise sp.TimeoutExpired(command, 8)
+                block = proc.stdout.read(65536)
+                if not block:
+                    break
+                yield block
+            if code := proc.wait(timeout=max(0, deadline - time.monotonic())):
+                raise sp.CalledProcessError(code, command)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
 def screenshot(select):
     bounds = []
     if select:
@@ -101,19 +125,26 @@ def screenshot(select):
         bounds = result.stdout.split()
         if len(bounds) != 4 or not all(n.isdecimal() for n in bounds):
             raise ValueError("Invalid region")
-    data = ctl("screenshot", *bounds)
-    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("Missing PNG")
-    folder = Path.home() / "Pictures" / "Screenshots"
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    file = tempfile.NamedTemporaryFile(prefix=time.strftime("PickleDE-%Y%m%d-%H%M%S-"),
-                                       suffix=".png", dir=folder, delete=False)
-    try:
-        with file:
-            file.write(data)
-    except OSError:
-        Path(file.name).unlink(missing_ok=True)
-        raise
+    with closing(screenshot_blocks(bounds)) as blocks:
+        first = b""
+        for block in blocks:
+            first += block
+            if len(first) >= 8:
+                break
+        if not first.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("Missing PNG")
+        folder = Path.home() / "Pictures" / "Screenshots"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        file = tempfile.NamedTemporaryFile(prefix=time.strftime("PickleDE-%Y%m%d-%H%M%S-"),
+                                           suffix=".png", dir=folder, delete=False)
+        try:
+            with file:
+                file.write(first)
+                for block in blocks:
+                    file.write(block)
+        except (OSError, sp.SubprocessError):
+            Path(file.name).unlink(missing_ok=True)
+            raise
     sp.run(["notify-send", "Screenshot saved", file.name], timeout=4)
 
 

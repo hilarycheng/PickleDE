@@ -2819,13 +2819,34 @@ sys.stdin.buffer.read(1)
         partial = tools.tempfile.NamedTemporaryFile(suffix=".png", dir=folder, delete=False)
         partial.write(b"partial")
         partial.write = Mock(side_effect=OSError("disk full"))
-        with patch.dict(os.environ, HOME=str(home)), patch.object(tools, "ctl", return_value=b"\x89PNG\r\n\x1a\n"), \
+        def blocks(_):
+            yield b"\x89PNG"
+            yield b"\r\n\x1a\n"
+        with patch.dict(os.environ, HOME=str(home)), patch.object(tools, "screenshot_blocks", blocks), \
              patch.object(tools.tempfile, "NamedTemporaryFile", return_value=partial), patch.object(sp, "run") as notify:
             with self.assertRaisesRegex(OSError, "disk full"):
                 tools.screenshot(False)
             notify.assert_not_called()
         self.assertEqual(list(folder.iterdir()), [existing])
         self.assertEqual(existing.read_bytes(), b"previous screenshot")
+
+    def test_screenshot_writer_discards_interrupted_output_and_reaps_the_reader(self):
+        home = Path.home() / "capture-interrupted"
+        home.mkdir()
+        # A helper can die after the CLI has validated an image but before the pipe drains.
+        binary = home / "picklede"
+        binary.write_text('#!/bin/sh\nprintf "\\211PNG\\r\\n\\032\\npartial"\nexit 8\n')
+        binary.chmod(0o700)
+        with patch.dict(os.environ, HOME=str(home), PATH=str(home)), patch.object(sp, "run") as notify:
+            with self.assertRaises(sp.CalledProcessError):
+                tools.screenshot(False)
+            self.assertEqual(list((home / "Pictures/Screenshots").iterdir()), [])
+            binary.write_text('#!/bin/sh\nexec /bin/sleep 15\n')
+            with patch.object(tools.select, "poll") as poll:
+                poll.return_value.poll.return_value = []
+                with self.assertRaises(sp.TimeoutExpired):
+                    tools.screenshot(False)
+            notify.assert_not_called()
 
     def test_late_menu_frame_cannot_trigger_the_next_input(self):
         clock, sent = 0, []

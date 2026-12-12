@@ -20,6 +20,7 @@ use smithay::reexports::{
 };
 
 use crate::output_size;
+use smithay::utils::{Physical, Rectangle};
 
 struct Card(OwnedFd);
 
@@ -132,6 +133,7 @@ impl NativeOutput {
             output.buffers.push(ScanoutBuffer {
                 buffer,
                 framebuffer,
+                stale: Some(Rectangle::from_size((width, height).into())),
             });
         }
         Ok(Self {
@@ -140,7 +142,16 @@ impl NativeOutput {
         })
     }
 
-    pub(super) fn present(&mut self, pixels: &[u8]) -> io::Result<()> {
+    pub(super) fn present(
+        &mut self,
+        pixels: &[u8],
+        changed: Rectangle<i32, Physical>,
+    ) -> io::Result<()> {
+        // The front buffer cannot be written until the next flip completes.
+        // Remember everything each buffer missed since its last successful upload.
+        for slot in &mut self.output.buffers {
+            slot.stale = Some(slot.stale.map_or(changed, |old| old.merge(changed)));
+        }
         self.presenter.present(&mut self.output, pixels)
     }
 }
@@ -148,6 +159,7 @@ impl NativeOutput {
 struct ScanoutBuffer {
     buffer: DumbBuffer,
     framebuffer: framebuffer::Handle,
+    stale: Option<Rectangle<i32, Physical>>,
 }
 
 struct DrmOutput {
@@ -197,11 +209,24 @@ impl Presenter {
 
 impl Scanout for DrmOutput {
     fn upload(&mut self, index: usize, pixels: &[u8]) -> io::Result<()> {
-        let buffer = &mut self.buffers[index].buffer;
+        let slot = &mut self.buffers[index];
+        let Some(dirty) = slot.stale else {
+            return Ok(());
+        };
+        let buffer = &mut slot.buffer;
         let pitch = buffer.pitch() as usize;
         let mut mapping = self.card.map_dumb_buffer(buffer)?;
         let (width, height) = output_size();
-        copy_rows(pixels, width as usize, height as usize, pitch, &mut mapping)
+        copy_rows(
+            pixels,
+            width as usize,
+            height as usize,
+            pitch,
+            &mut mapping,
+            dirty,
+        )?;
+        slot.stale = None;
+        Ok(())
     }
 
     fn activate(&mut self, index: usize) -> io::Result<()> {
@@ -307,6 +332,7 @@ fn copy_rows(
     height: usize,
     pitch: usize,
     target: &mut [u8],
+    dirty: Rectangle<i32, Physical>,
 ) -> io::Result<()> {
     let invalid = || {
         io::Error::new(
@@ -320,12 +346,29 @@ fn copy_rows(
     if width == 0 || height == 0 || row > pitch || pixels.len() != packed || target.len() < mapped {
         return Err(invalid());
     }
-    target[..mapped].fill(0);
-    for (source, destination) in pixels
-        .chunks_exact(row)
-        .zip(target[..mapped].chunks_exact_mut(pitch))
-    {
-        destination[..row].copy_from_slice(source);
+    let screen = Rectangle::from_size(
+        (
+            i32::try_from(width).map_err(|_| invalid())?,
+            i32::try_from(height).map_err(|_| invalid())?,
+        )
+            .into(),
+    );
+    let area = dirty.intersection(screen).ok_or_else(invalid)?;
+    let start = area.loc.y as usize;
+    let end = start + area.size.h as usize;
+    let left = area.loc.x as usize * 4;
+    let right = left + area.size.w as usize * 4;
+    if pitch == row && right - left == row {
+        target[start * row..end * row].copy_from_slice(&pixels[start * row..end * row]);
+        return Ok(());
+    }
+    for y in start..end {
+        target[y * pitch + left..y * pitch + right]
+            .copy_from_slice(&pixels[y * row + left..y * row + right]);
+        // The initial upload covers the entire screen. Only clear row padding.
+        if pitch != row && area == screen {
+            target[y * pitch + row..(y + 1) * pitch].fill(0);
+        }
     }
     Ok(())
 }
@@ -419,7 +462,8 @@ mod tests {
     fn copy_respects_pitch_and_rejects_invalid_lengths_before_writing() {
         let pixels: Vec<u8> = (1..=16).collect();
         let mut target = [99; 24];
-        copy_rows(&pixels, 2, 2, 12, &mut target).unwrap();
+        let full = Rectangle::from_size((2, 2).into());
+        copy_rows(&pixels, 2, 2, 12, &mut target, full).unwrap();
         assert_eq!(&target[..8], &pixels[..8]);
         assert_eq!(&target[8..12], &[0; 4]);
         assert_eq!(&target[12..20], &pixels[8..]);
@@ -428,8 +472,31 @@ mod tests {
             [(2, 2, 4, 24), (2, 2, 12, 23), (usize::MAX, 2, 12, 24)]
         {
             let mut invalid = vec![99; length];
-            assert!(copy_rows(&pixels, width, height, pitch, &mut invalid).is_err());
+            assert!(copy_rows(&pixels, width, height, pitch, &mut invalid, full).is_err());
             assert_eq!(invalid, vec![99; length]);
+        }
+    }
+
+    #[test]
+    fn partial_uploads_touch_only_clipped_pixels_and_keep_padding_intact() {
+        let pixels: Vec<u8> = (1..=48).collect();
+        for pitch in [16, 24] {
+            let mut target = vec![99; pitch * 3];
+            let dirty = Rectangle::new((2, 1).into(), (10, 20).into());
+            copy_rows(&pixels, 4, 3, pitch, &mut target, dirty).unwrap();
+            let mut expected = vec![99; pitch * 3];
+            for y in 1..3 {
+                expected[y * pitch + 8..y * pitch + 16]
+                    .copy_from_slice(&pixels[y * 16 + 8..y * 16 + 16]);
+            }
+            assert_eq!(target, expected);
+            let band = Rectangle::new((-3, -2).into(), (8, 3).into());
+            copy_rows(&pixels, 4, 3, pitch, &mut target, band).unwrap();
+            expected[..16].copy_from_slice(&pixels[..16]);
+            assert_eq!(target, expected);
+            let outside = Rectangle::new((4, 0).into(), (2, 1).into());
+            assert!(copy_rows(&pixels, 4, 3, pitch, &mut target, outside).is_err());
+            assert_eq!(target, expected);
         }
     }
 }

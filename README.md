@@ -335,8 +335,10 @@ The default `picklede` and `picklede --serve` behavior stays headless.
 The backend duplicates the inherited descriptor; it never opens a DRM device or requests DRM master.
 Lease resource queries cannot prove that a descriptor belongs to a lessee rather than a master.
 The caller must supply a trusted lease, never a descriptor controlling the active desktop.
-The backend rejects active outputs and requires one connector, one compatible CRTC, and a 1280×720@60 mode.
+The backend rejects active outputs and requires one connector and one compatible CRTC.
+The configured resolution must support a progressive mode at exactly 60 Hz. The default is 1280×720.
 It advertises `LEASE-1`, copies rendered pixels into two dumb buffers, and waits for page flip completion before reuse.
+Each buffer receives a full first frame. Subsequent uploads copy the bounding rectangle of changes since its last use.
 Shutdown disables its activated CRTC and releases its buffers.
 
 The headless command checks feature builds, safe startup rejection, row copying, and mocked submission behavior.

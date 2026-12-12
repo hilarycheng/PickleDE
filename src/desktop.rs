@@ -83,9 +83,8 @@ impl Desktop {
             self.active = ws;
         }
     }
-    fn count(&mut self, count: usize) {
-        while self.visible.len() < count {
-            let ws = (0..10).find(|i| !self.visible.contains(i)).unwrap();
+    fn count(&mut self, count: usize, additions: Vec<usize>) {
+        for ws in additions {
             self.assigned[ws] = self.visible.len();
             self.visible.push(ws);
         }
@@ -144,6 +143,22 @@ impl ServerState {
         if !(1..=MAX_OUTPUTS).contains(&count) || (self.native && count != 1) {
             return Err("expected 1 to 4 virtual outputs or one native output".into());
         }
+        // Check every requested output before reallocating buffers or revoking a stream.
+        let needed = count.saturating_sub(self.desktop.visible.len());
+        let additions: Vec<_> = (0..self.desktop.spaces.len())
+            .filter(|ws| !self.desktop.visible.contains(ws))
+            .filter(|ws| {
+                !self
+                    .placement
+                    .groups
+                    .values()
+                    .any(|g| g.output_lock && g.workspace == *ws)
+            })
+            .take(needed)
+            .collect();
+        if additions.len() != needed {
+            return Err("not enough workspaces without output locks".into());
+        }
         let size = if vertical {
             (OUTPUT_SIZE.0, count as i32 * OUTPUT_SIZE.1)
         } else {
@@ -156,7 +171,7 @@ impl ServerState {
                 .create_buffer(Fourcc::Argb8888, size.into())
                 .map_err(|e| e.to_string())?;
         }
-        self.desktop.count(count);
+        self.desktop.count(count, additions);
         self.desktop.vertical = vertical;
         self.output_info();
         while self.globals.len() < count {

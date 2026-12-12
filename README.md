@@ -112,6 +112,7 @@ The scratchpad recalls the last hidden window in this workspace.
 | Super + Shift + 1–9 or 0 | Send the selected window to workspaces 1–10 |
 
 The headless backend supports one to four 1280×720 virtual outputs in a row or column.
+New outputs skip workspaces pinned to existing outputs. Adding outputs fails if too few workspaces are available.
 Each shows one workspace. Sending a workspace to a different output exchanges the visible workspaces.
 Removing an output reassigns its workspaces to the first output. The active workspace stays visible.
 The experimental DRM backend supports one leased output.

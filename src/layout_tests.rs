@@ -725,3 +725,50 @@ fn desktop_protocols_show_application_menus_without_tiling_them() {
     roundtrip(&mut window.client, &mut display, &mut state);
     assert_eq!(state.shell.views.len(), 1);
 }
+
+#[test]
+fn added_outputs_skip_hidden_workspaces_with_output_locks() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(1, false).unwrap();
+    state.command("workspace 2").unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff224466, 0);
+    state.command("lock output").unwrap();
+    state.command("workspace 1").unwrap();
+    state.command("outputs 3 vertical").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.desktop.assigned[1], 0);
+    assert_eq!(state.desktop.visible, [0, 2, 3]);
+    assert!(state.tiles.is_empty());
+    state.command("workspace 2").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[0].rect.loc, (0, 0).into());
+    assert!(state.command("workspace output 3").is_err());
+    state.command("unlock").unwrap();
+    state.command("workspace output 3").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[0].rect.loc, (0, 1440).into());
+}
+
+#[test]
+fn added_outputs_fail_atomically_without_enough_unlocked_workspaces() {
+    let display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(1, false).unwrap();
+    for workspace in 2..=9 {
+        state.desktop.switch(workspace - 1);
+        state.place_app(workspace as u64, "locked".into(), None, None, None);
+        state.command("lock output").unwrap();
+    }
+    state.desktop.switch(0);
+    state.command("share start").unwrap();
+    let before = state.snapshot();
+    assert!(state.command("outputs 3 vertical").is_err());
+    assert_eq!(state.snapshot(), before);
+    assert!(state.access.enabled);
+    assert_eq!(state.globals.len(), 1);
+    assert!(!state.desktop.vertical);
+    state.command("outputs 2").unwrap();
+    assert_eq!(state.desktop.visible, [0, 9]);
+}

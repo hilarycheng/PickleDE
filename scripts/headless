@@ -36,6 +36,7 @@ case "${1:-suite}" in
         run_headless --all-features
         ;;
     default) run_headless ;;
+    unit) run_headless --bin picklede "${2:-}" ;;
     x11) run_headless --test wayland private_xwayland ;;
     session) run_headless --test session ;;
     measure) report=(--show-output); run_headless headless_workload ;;

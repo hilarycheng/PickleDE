@@ -5,6 +5,30 @@ Use `bash scripts/headless` from the repository root.
 Use `bash scripts/headless measure` to print measurements from the default debug build.
 The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
 
+## Cold desktop suite on 2026-12-13
+
+The clean run at `9d96a44` used the default debug profile and an empty temporary target directory.
+CPU 2 ran one build job and one test thread at nice 19 with idle CPU and I/O scheduling.
+
+```bash
+env -u CARGO_TARGET_DIR -u PICKLEDE_TEST_TIMEOUT -u CARGO_PROFILE_TEST_DEBUG bash scripts/headless suite
+```
+
+All 382 Cargo test executions passed across the four configurations. No Cargo tests failed or were ignored.
+Counts include repeated tests. The Python session driver counts as one Cargo test per configuration.
+The build column measures the initial compilation for each feature set. Test time sums test binary durations.
+
+| Cargo features | Build | Test time | Passed |
+| --- | ---: | ---: | ---: |
+| Default | 3m 26s | 85.51 s | 93 |
+| `native-drm` | 53.09s | 85.88 s | 97 |
+| `native-input` | 39.08s | 81.62 s | 94 |
+| All features | 1m 11s | 99.23 s | 98 |
+
+Each build finished within 600 seconds. Each test phase finished within its separate 300-second deadline.
+The first build and tests together took about 292 seconds, close to the former combined limit.
+See [desktop speed and memory](performance.md) for separate release measurements.
+
 ## Tabbed desktop validation on 2026-12-12
 
 Builds and tests at `00c745d` used CPU 2, nice 19 and idle CPU and I/O scheduling.

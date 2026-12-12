@@ -1246,6 +1246,14 @@ def preferences():
             panel.append(heading_modules)
             for key, control in indicators.items():
                 row(panel, *MODULES[key], control)
+        app_names = None
+
+        def installed_apps():
+            nonlocal app_names
+            if app_names is None:
+                app_names = {key: app.get_display_name() for key, app in applications().items()}
+            return app_names
+
         tray = page("Applets", "Tray applets", "Choose which applets to start at your next PickleDE login.")
         if "tray" in indicators:
             tray_switch = indicators["tray"]
@@ -1254,6 +1262,85 @@ def preferences():
             warning.set_visible(not tray_switch.get_active())
             tray_switch.connect("notify::active", lambda s, _: warning.set_visible(not s.get_active()))
             show.connect("clicked", lambda _: tray_switch.set_active(True))
+        extra = list(dict.fromkeys(opts.get("applet_apps", [])))
+        add_applet = Gtk.Button(label="Add applet")
+        add_applet.set_sensitive(len(extra) < 32)
+        row(tray, "Installed apps", "Choose an app that provides a tray icon. Each app starts once.", add_applet)
+        picker = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, visible=False)
+        tray.append(picker)
+        chosen = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, visible=False)
+        tray.append(chosen)
+
+        def close_picker(*_):
+            picker.set_visible(False)
+            while picker.get_first_child():
+                picker.remove(picker.get_first_child())
+            add_applet.set_sensitive(len(extra) < 32)
+
+        def show_entry(key):
+            remove = Gtk.Button(label="Remove")
+            remove.set_name("remove-" + key)
+            title = installed_apps().get(key, "Unavailable app")
+            line = row(chosen, title, key, remove)
+            remove.update_property([Gtk.AccessibleProperty.LABEL], ["Remove " + title])
+            chosen.set_visible(True)
+
+            def discard(_):
+                close_picker()
+                extra.remove(key)
+                chosen.remove(line)
+                chosen.set_visible(bool(extra))
+                add_applet.set_sensitive(True)
+
+            remove.connect("clicked", discard)
+
+        def show_applets(obj, _):
+            if obj.get_visible_child_name() == "Applets" and extra and not chosen.get_first_child():
+                for key in extra:
+                    show_entry(key)
+
+        def open_picker(_):
+            names = installed_apps()
+            keys = sorted((k for k in names if k not in extra and valid_tray_app(k)),
+                          key=lambda k: (names[k].casefold(), k))
+            if not keys:
+                status.set_text("No more installed applications are available.")
+                return
+            menu = names_menu([f"{names[k]}  ·  {k}" for k in keys])
+            menu.set_name("tray-app-picker")
+            menu.set_enable_search(True)
+            menu.update_property([Gtk.AccessibleProperty.LABEL], ["Installed tray application"])
+            picker.append(menu)
+            actions = Gtk.Box(halign=Gtk.Align.END, spacing=8)
+            cancel = Gtk.Button(label="Cancel")
+            cancel.set_name("cancel-applet")
+            cancel.connect("clicked", close_picker)
+            actions.append(cancel)
+
+            def append_selected(_):
+                index = menu.get_selected()
+                if index >= len(keys) or len(extra) >= 32:
+                    return
+                key = keys[index]
+                extra.append(key)
+                show_entry(key)
+                close_picker()
+                status.set_text("Apply to save your startup choices.")
+
+            add = Gtk.Button(label="Add selected")
+            add.add_css_class("suggested-action")
+            add.connect("clicked", append_selected)
+            actions.append(add)
+            picker.append(actions)
+            picker.set_visible(True)
+            add_applet.set_sensitive(False)
+            menu.grab_focus()
+
+        stack.connect("notify::visible-child-name", show_applets)
+        add_applet.connect("clicked", open_picker)
+        heading_applets = Gtk.Label(label="System applets", xalign=0, margin_top=8)
+        heading_applets.add_css_class("heading")
+        tray.append(heading_applets)
         switches = {}
         for key, (title, description, args) in APPLETS.items():
             switch = Gtk.Switch(active=key in opts.get("applets", []))
@@ -1275,9 +1362,9 @@ def preferences():
             if obj.get_visible_child_name() != "Startup apps" or entries is not None:
                 return
             selected = set(opts.get("applications", []))
-            names = {key: app.get_display_name() for key, app in applications().items()}
+            names = installed_apps()
             entries = []
-            for key in sorted(names.keys() | selected, key=lambda k: (k not in selected, names.get(k, k).casefold())):
+            for key in sorted(names.keys() | selected, key=lambda k: (k not in selected, names.get(k, k).casefold(), k)):
                 label = names.get(key, f"{key} (unavailable)")
                 check = Gtk.CheckButton(label=label, active=key in selected)
                 programs.append(check)
@@ -1368,6 +1455,10 @@ def preferences():
                            applets=[k for k, switch in switches.items() if switch.get_active()],
                            applications=(opts.get("applications", []) if entries is None else
                                          [key for key, _, check in entries if check.get_active()]))
+                if extra:
+                    new["applet_apps"] = extra.copy()
+                else:
+                    new.pop("applet_apps", None)
                 if indicators:
                     hidden = [key for key, switch in indicators.items() if not switch.get_active()]
                     if hidden:

@@ -545,7 +545,7 @@ class Session(unittest.TestCase):
                 sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", "quick"],
                        env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
             expected = ({"default_layout": "stacked", "tab_height": 36, "theme": "Paper", "hidden_modules": ["clock"], "applets": ["network"],
-                         "applications": ["Demo.desktop"]} if action == "change"
+                         "applications": ["Demo.desktop"], "applet_apps": ["Other.desktop"]} if action == "change"
                         else {"default_layout": "tabbed", "tab_height": 28, "applets": [], "applications": []})
             self.assertEqual(preferences.read_options(), expected)
             self.assertEqual(json.loads(panel.read_text()), original)

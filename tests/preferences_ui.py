@@ -269,6 +269,28 @@ def exercise():
         assert network.get_sensitive() and network.get_active() == restore
         assert any(not switch.get_sensitive() for switch in widgets(tray, Gtk.Switch))
         network.set_active(not restore)
+        def remove_other():
+            next(b for b in widgets(tray, Gtk.Button) if b.get_name() == "remove-Other.desktop").emit("clicked")
+
+        def applet_picker():
+            click("Add applet")
+            return next(w for w in widgets(tray, Gtk.DropDown) if w.get_name() == "tray-app-picker")
+
+        before = app["preferences_bytes"]()
+        if restore:
+            remove_other()
+        else:
+            chooser = applet_picker()
+            model = chooser.get_model()
+            assert chooser.get_enable_search()
+            chooser.set_selected(next(i for i in range(model.get_n_items())
+                                      if model.get_string(i).endswith("Other.desktop")))
+            click("Add selected")
+            assert any(b.get_name() == "remove-Other.desktop" for b in widgets(tray, Gtk.Button))
+            model = applet_picker().get_model()
+            assert not any(model.get_string(i).endswith("Other.desktop") for i in range(model.get_n_items()))
+            next(b for b in widgets(tray, Gtk.Button) if b.get_name() == "cancel-applet").emit("clicked")
+        assert app["preferences_bytes"]() == before
         startup = page("Startup apps")
         search = next(widgets(startup, Gtk.SearchEntry))
         entries = {check.get_label(): check for check in widgets(startup, Gtk.CheckButton)}

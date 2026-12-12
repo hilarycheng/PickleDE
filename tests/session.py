@@ -307,6 +307,27 @@ class Session(unittest.TestCase):
         await_ready(lambda end: has_color(8, "122330", end), "Original bar color not restored")
         os.write(0, b"e")
         await_ready(lambda end: not windows(end), "Settings window still open")
+        # Expose only one mock applet and two mock desktop applications to GTK.
+        for name in ("nm-applet", "demo"):
+            path = safe / name
+            path.write_text('#!/bin/sh\necho "$0" >> "$HOME/unexpected-launch"\n')
+            path.chmod(0o700)
+        apps = root / "xdg/applications"
+        apps.mkdir()
+        for name in ("Demo", "Other"):
+            (apps / f"{name}.desktop").write_text(
+                f"[Desktop Entry]\nType=Application\nName={name}\nExec={safe}/demo\n")
+        for action in ("change", "restore"):
+            sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", action],
+                   env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
+            expected = ({"default_layout": "stacked", "theme": "Paper", "applets": ["network"],
+                         "applications": ["Demo.desktop"]} if action == "change"
+                        else {"default_layout": "tabbed", "applets": [], "applications": []})
+            self.assertEqual(preferences.read_options(), expected)
+            live = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
+            for key in ("default_layout", "theme"):
+                self.assertEqual(live.get(key), expected.get(key))
+            self.assertFalse((root / "unexpected-launch").exists())
 
     def test_desktop_startup_runs_selected_entries_once_per_login(self):
         runtime = Path.home() / "startup"

@@ -1,0 +1,136 @@
+"""Measure the isolated 1080p desktop and Settings. Run through scripts/headless desktop."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import time
+
+import gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+
+home = Path.home()
+if (os.getenv("GSETTINGS_BACKEND") != "memory" or os.getenv("WAYLAND_DISPLAY") or os.getenv("DISPLAY")
+        or not all(os.getenv(k) == str(home) for k in ("DESTDIR", "XDG_RUNTIME_DIR", "TMPDIR"))
+        or not home.name.startswith("picklede-headless.")):
+    raise RuntimeError("Run through the isolated headless harness")
+
+root = home / "usr"
+share = root / "share/picklede"
+bin_dir = root / "bin"
+config = home / "config/picklede"
+config.mkdir(parents=True)
+sp.run(["sh", "scripts/install-session"], check=True, timeout=10)
+shutil.copy(share / "style.css", config)
+panel = json.loads((share / "waybar.json").read_text())
+panel["modules-right"] = ["tray", "custom/settings", "custom/power"]
+panel["custom/start"]["tooltip"] = False
+(config / "waybar.json").write_text(json.dumps(panel))
+path = config / "config.toml"
+path.write_text('default_layout="tabbed"\ntab_height=28\nfocus_on_map=true\n'
+                '[[rules]]\napp_id="org.picklede.Preferences"\nfloating=true\nfloating_size=[980,680]\n'
+                '[plugins]\nsettings="picklede-settings"\nwallpaper="picklede-preferences --wallpaper"\n'
+                f'bar="waybar -c {config}/waybar.json -s {config}/style.css"\n')
+env = dict(os.environ, PATH=f"{bin_dir}:/usr/bin:/bin", XDG_CURRENT_DESKTOP="PickleDE",
+           XDG_SESSION_TYPE="wayland", XDG_DATA_DIRS=f"{share}:/usr/local/share:/usr/share",
+           PICKLEDE_OUTPUT_SIZE="1920x1080", PICKLEDE_SESSION="0", PICKLEDE_PREVIEW_DIR=str(home),
+           GDK_BACKEND="wayland", GDK_DEBUG="no-portals", GTK_A11Y="none", NO_AT_BRIDGE="1",
+           GIO_USE_VFS="local", GIO_USE_VOLUME_MONITOR="unix", GSK_RENDERER="cairo", LIBGL_ALWAYS_SOFTWARE="1")
+
+
+def ctl(*args):
+    return sp.check_output(["picklede", "--ctl", *args], env=env, timeout=4)
+
+
+def state():
+    return json.loads(ctl("query"))
+
+
+def pixel(x, y):
+    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+    loader.write(ctl("screenshot", str(x), str(y), "1", "1"))
+    loader.close()
+    return loader.get_pixbuf().get_pixels()[:3]
+
+
+def sample(pid, seen):
+    if pid in seen:
+        return
+    proc = Path("/proc", str(pid))
+    try:
+        cmd = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        if not cmd[0]:
+            return
+        name = Path(os.fsdecode(cmd[0])).name
+        if name.startswith("python") and len(cmd) > 1:
+            name = Path(os.fsdecode(cmd[1])).name
+        if name == "picklede" and len(cmd) > 2 and cmd[1] == b"--ctl":
+            name += " " + os.fsdecode(cmd[2])
+        memory = (proc / "smaps_rollup").read_text()
+        pss = int(next(l.split()[1] for l in memory.splitlines() if l.startswith("Pss:")))
+        stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+        seen[pid] = dict(name=name, pss_kib=pss, ticks=int(stat[11]) + int(stat[12]))
+        for task in (proc / "task").iterdir():
+            for child in (task / "children").read_text().split():
+                sample(int(child), seen)
+    except (FileNotFoundError, ProcessLookupError):
+        return
+
+
+def report(stage, server, start=None):
+    processes = {}
+    sample(server.pid, processes)
+    record = dict(stage=stage, pss_kib=sum(p["pss_kib"] for p in processes.values()),
+                  processes=list(processes.values()))
+    if start is not None:
+        record.update(start)
+    print(json.dumps(record), flush=True)
+    return processes
+
+
+def wait(test, description):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if test():
+            return
+        time.sleep(0.02)
+    raise RuntimeError("Timed out waiting for " + description)
+
+
+started = time.monotonic()
+server = sp.Popen(["/usr/bin/setpriv", "--pdeathsig", "TERM", "--", "picklede", "--serve", "--config", path],
+                  env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+try:
+    env["WAYLAND_DISPLAY"] = "picklede-0"
+    wait(lambda: (home / "picklede-0.ctl").is_socket(), "compositor")
+    ready = time.monotonic()
+    wait(lambda: pixel(352, 8) == bytes.fromhex("1c1a19") and any(pixel(100, 130)), "bar and wallpaper")
+    painted = time.monotonic()
+    if not {"bar", "settings", "wallpaper"} <= set(state()["plugins"]):
+        raise RuntimeError("Missing desktop plugin")
+    time.sleep(1.0)
+    before = report("desktop", server, dict(socket_ms=round(1000 * (ready - started)),
+                                             visible_ms=round(1000 * (painted - started))))
+    start = time.monotonic()
+    time.sleep(3.0)
+    after = report("idle", server)
+    if before.keys() != after.keys():
+        raise RuntimeError("Processes changed during the idle sample")
+    ticks = sum(after[pid]["ticks"] - p["ticks"] for pid, p in before.items())
+    print(json.dumps(dict(stage="idle_cpu", ticks=ticks, hz=os.sysconf("SC_CLK_TCK"),
+                          seconds=round(time.monotonic() - start, 3))), flush=True)
+    for n in range(2):
+        start = time.monotonic()
+        ctl("exec", "picklede-preferences")
+        wait(lambda: any(w["rect"] and w["title"] == "PickleDE Settings" for w in state()["windows"]), "Settings")
+        shown = time.monotonic()
+        time.sleep(0.4)
+        report("settings", server, dict(run=n + 1, mapped_ms=round(1000 * (shown - start))))
+        ctl("close")
+        wait(lambda: not state()["windows"], "Settings close")
+    time.sleep(0.5)
+    report("closed", server)
+finally:
+    server.terminate()
+    server.wait(timeout=4)

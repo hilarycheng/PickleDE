@@ -502,6 +502,12 @@ The test uses no host input events. It does not establish physical driver compat
 ## Measurements and coverage
 
 Use `bash scripts/headless measure` for an isolated idle sample and Wayland input round trips.
+After a release build, run `bash scripts/headless desktop` for a separate 1920×1080 Linux sample.
+It starts a private compositor, Waybar, workspace monitor, wallpaper and settings bridge at idle priority.
+It opens and closes GTK Settings twice on the private output.
+Each JSON line reports process PSS in KiB, idle CPU ticks or elapsed milliseconds.
+The sample excludes the parent compositor, test bus, hardware services, authentication, notifications, XWayland and login applications.
+Scheduler contention affects elapsed times. Compare several runs under similar load.
 Linux reports thread CPU time alongside elapsed time for the same 256 input pairs.
 The slowest 13 pairs also show the fraction of elapsed time spent off CPU.
 See [validation results](docs/validation.md) for tested conditions, service doubles, limits and remaining integration checks.

@@ -131,7 +131,9 @@ fi
         self.assertFalse(bus.name_has_owner(service))
         folder = Path.home() / "config/xdg-desktop-portal-wlr"
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "config").write_text("[screencast]\nchooser_type=none\nmax_fps=5\noutput_name=HEADLESS-1\n")
+        backgrounds = Path("/usr/bin/swaybg").is_file()
+        output = "HEADLESS-2" if backgrounds else "HEADLESS-1"
+        (folder / "config").write_text(f"[screencast]\nchooser_type=none\nmax_fps=5\noutput_name={output}\n")
         path = Path.home() / "stream.toml"
         path.write_text("[plugins]\nscreencast='/usr/libexec/xdg-desktop-portal-wlr'\n")
         env = dict(os.environ, PIPEWIRE_RUNTIME_DIR=str(Path.home()), PIPEWIRE_REMOTE="picklede-test",
@@ -159,9 +161,19 @@ fi
         server = spawn(binary, "--serve", "--config", str(path))
         await_ready(lambda: bus.name_has_owner(service))
         env["WAYLAND_DISPLAY"] = "picklede-0"
+        if backgrounds:
+            sp.run([binary, "--ctl", "outputs", "2", "horizontal"], check=True, timeout=4, env=env)
+            def samples():
+                return {sp.check_output([binary, "--ctl", "screenshot", x, "10", "1", "1"],
+                                        env=env, timeout=4) for x in ("10", "1290")}
+            blank = samples()
+            spawn("/usr/bin/swaybg", "-o", "HEADLESS-1", "-c", "#ff0000",
+                  "-o", "HEADLESS-2", "-c", "#0000ff")
+            await_ready(lambda: len(samples() - blank) == 2)
         def share(mode):
             sp.run([binary, "--ctl", "share", mode], check=True, timeout=4, env=env)
         share("start")
+        owner = bus.get_name_owner(service)
         portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
         cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
         request = "/org/freedesktop/portal/desktop/request/picklede/"
@@ -187,8 +199,9 @@ fi
                 (directory / lib).symlink_to(plugins[0].parent / lib)
             env.update(GST_PLUGIN_SYSTEM_PATH_1_0=str(directory), GST_REGISTRY_1_0=str(directory / "registry"))
             raw = Path.home() / "frame"
-            consumer = spawn("gst-launch-1.0", "-q", "pipewiresrc", f"path={node}", "num-buffers=1",
-                             "!", "filesink", f"location={raw}")
+            consumer = spawn("gst-launch-1.0", "-q", "pipewiresrc", f"path={node}", "num-buffers=10",
+                             "!", "video/x-raw,width=1280,height=720",
+                             "!", "filesink", "buffer-mode=unbuffered", f"location={raw}")
             def ports():
                 objects = json.loads(sp.check_output(["pw-dump"], env=env, timeout=3))
                 return {o["info"]["direction"]:o["id"] for o in objects
@@ -196,11 +209,19 @@ fi
             await_ready(lambda: len(ports()) == 2)
             ids = ports()
             sp.run(["pw-link", str(ids["output"]), str(ids["input"])], env=env, check=True, timeout=3)
-            self.assertEqual(consumer.wait(timeout=5), 0)
-            self.assertEqual(raw.stat().st_size, 1280*720*4)
-            self.assertEqual(raw.read_bytes()[:3], b"\0\0\0")
+            frame_size = 1280 * 720 * 4
+            await_ready(lambda: raw.exists() and raw.stat().st_size >= frame_size)
+            with raw.open("rb") as stream:
+                frame = stream.read(frame_size)
+            # Check every BGR pixel. The unused XRGB padding byte can vary.
+            expected = b"\xff\0\0" if backgrounds else b"\0\0\0"
+            for index, value in enumerate(expected):
+                self.assertTrue(frame[index::4] == bytes([value]) * (1280 * 720),
+                                f"Incorrect channel {index} from {output}")
+            self.assertIsNone(consumer.poll())
         share("stop")
         await_ready(lambda: node not in nodes())
+        await_ready(lambda: bus.name_has_owner(service) and bus.get_name_owner(service) != owner)
         self.assertIsNone(media.poll())
         self.assertIsNone(server.poll())
 

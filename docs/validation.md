@@ -179,7 +179,13 @@ Interactive authentication, actual suspend, physical power management and a logi
 A lock inside a nested window only protects PickleDE content.
 
 The stream test uses a private PipeWire daemon with no hardware providers, a portal frontend double and the wlr backend.
-A GStreamer receiver checks a 1280×720 raw frame. Revocation removes the stream node.
+A GStreamer receiver checks every pixel of a 1280×720 raw frame.
+With swaybg installed, the first output is red and the selected second output is blue.
+Without swaybg the test checks a black frame on the only output.
+The test revokes access while the receiver runs. It checks node removal and replacement of the backend bus owner.
+On Ubuntu, xdg-desktop-portal-wlr 0.7.1-1build2 sent success followed by an extra `UnknownMethod` reply.
+A private bus trace showed identical reply serials for each pair during `CreateSession`, `SelectSources` and `Start`.
+The bus rejected the duplicate replies. The successful calls returned a working stream.
 The test uses a preselected output. Browser prompts and the live permission chooser remain unverified.
 The SHM-only backend supplies both format identifiers for [the xdpw 0.7.1 startup check](https://github.com/emersion/xdg-desktop-portal-wlr/blob/v0.7.1/src/screencast/screencast.c#L176-L193).
 It exposes no DMA-BUF allocator. Only the configured portal process sees screencopy.

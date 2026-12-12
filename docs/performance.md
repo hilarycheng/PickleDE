@@ -153,3 +153,14 @@ The test checks the saved file byte for byte. These peaks cover only the Python 
 | Read blocks up to 64 KiB | 14,816, 14,796, 14,768 KiB |
 
 One eight-second deadline covers the CLI and all reads. A failed transfer removes only its own partial file.
+
+The slow-reader test requests a 2560×720 capture over a small private socket and pauses after the reply header.
+Three other clients hold tiny captures. The server must refuse a fifth capture until the stalled transfer finishes.
+These debug samples compare process RSS before capture with RSS while a 7,043-byte PNG waits for delivery.
+
+| Raw image lifetime | Additional RSS in three runs |
+| --- | --- |
+| Through socket delivery (`741709a`) | 7,716, 7,660, 7,716 KiB |
+| Through PNG encoding | 420, 420, 420 KiB |
+
+The raw mapping holds 7,200 KiB. Encoding still needs those pixels. A slow receiver only keeps the encoded image.

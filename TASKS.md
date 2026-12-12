@@ -217,3 +217,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Preserve gaps between distant changes on nested Wayland and both virtual KMS scanout buffers.
 - [x] Search open windows from Fuzzel and the panel, including hidden tabs and scratchpad windows on other workspaces.
 - [x] Save validated screenshots in bounded blocks and discard interrupted files without reporting success.
+- [x] Release raw screenshot pixels before socket writes while retaining the transfer limit and revocation checks.

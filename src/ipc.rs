@@ -401,15 +401,11 @@ fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()>
         let result = receive
             .recv_timeout(Duration::from_secs(5))
             .map_err(io::Error::other)?;
-        match result {
+        match result.and_then(crate::capture::Image::encode) {
             Ok(image) => {
-                let mut bytes = Vec::new();
-                if let Err(e) = image.png(&mut bytes) {
-                    return writeln!(reply(), "error {e}");
-                }
                 let mut output = reply();
                 writeln!(output, "png")?;
-                return output.write_all(&bytes);
+                return image.write_to(output);
             }
             Err(e) => return writeln!(reply(), "error {e}"),
         }

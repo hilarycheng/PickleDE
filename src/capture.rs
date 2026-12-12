@@ -28,7 +28,40 @@ pub struct Image {
     permission: Arc<AtomicBool>,
 }
 
+pub struct EncodedImage {
+    bytes: Vec<u8>,
+    permission: Arc<AtomicBool>,
+}
+
+impl EncodedImage {
+    pub fn write_to(self, mut writer: impl Write) -> std::io::Result<()> {
+        let mut rest = &self.bytes[..];
+        while !rest.is_empty() {
+            if !self.permission.load(Ordering::Acquire) {
+                return Err(std::io::Error::other("capture revoked"));
+            }
+            match writer.write(rest) {
+                Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+                Ok(n) => rest = &rest[n..],
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Image {
+    pub fn encode(self) -> Result<EncodedImage, String> {
+        let mut bytes = Vec::new();
+        self.png(&mut bytes)?;
+        // Drop the raw mapping before socket I/O. Keep the capture slot until delivery ends.
+        Ok(EncodedImage {
+            bytes,
+            permission: self.permission,
+        })
+    }
+
     pub fn png(&self, out: impl Write) -> Result<(), String> {
         if !self.permission.load(Ordering::Acquire) {
             return Err("capture revoked".into());
@@ -318,6 +351,38 @@ impl Dispatch<Frame, Request> for ServerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_png_writes_stop_after_revocation() {
+        struct SlowWriter {
+            access: Access,
+            accepted: usize,
+        }
+        impl Write for SlowWriter {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                let count = data.len().min(8);
+                self.accepted += count;
+                self.access.stop();
+                Ok(count)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut writer = SlowWriter {
+            access: Access::default(),
+            accepted: 0,
+        };
+        let image = Image {
+            size: (1, 1),
+            bytes: MmapMut::map_anon(4).unwrap(),
+            permission: writer.access.epoch.clone(),
+        }
+        .encode()
+        .unwrap();
+        assert!(image.write_to(&mut writer).is_err());
+        assert_eq!(writer.accepted, 8);
+    }
 
     #[test]
     fn revocation_during_png_encoding_discards_the_pending_reply() {

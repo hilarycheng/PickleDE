@@ -44,7 +44,10 @@ def launch(place):
         outputs = {"Keep assignment": ""}
         outputs.update({f"Output {o['id']}": f"output={o['id']}" for o in state["outputs"]})
         output = menu("Output", outputs)
-        halves = {"left": [0, 0, 640, 720], "right": [640, 0, 640, 720]}
+        head = next(iter(state["outputs"]), {})
+        width, height = head.get("width", 1280), head.get("height", 720)
+        middle = width // 2
+        halves = {"left": [0, 0, middle, height], "right": [middle, 0, width - middle, height]}
         placements = {"Workspace": ""}
         for name, rect in state.get("regions", halves).items():
             if not name.isprintable() or any(c.isspace() for c in name):

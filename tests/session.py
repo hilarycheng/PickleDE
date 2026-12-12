@@ -1534,6 +1534,8 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                     for i in range(2)]
         for first in (True, False):
             self.assertFalse(has_owner(bus, settings.MUTTER))
+            if not first:
+                env["PICKLEDE_OUTPUT_SIZE"] = "1920x1080"
             server = sp.Popen([*WITH_DRIVER, ROOT / "bin/picklede", "--serve", "--config", config],
                               env=env, stdout=sp.DEVNULL)
             try:
@@ -1548,10 +1550,20 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                     self.assertEqual(len(heads), 1)
                     display.ApplyMonitorsConfig(serial, 2, vertical, {}, signature=APPLY_MONITORS, timeout=4)
                     serial, heads, positions, _ = display.GetCurrentState(timeout=4)
-                self.assertEqual([(head[0], head[1]) for head in positions], [(0, 0), (0, 720)])
+                width, height = (1280, 720) if first else (1920, 1080)
+                self.assertEqual([(head[0], head[1]) for head in positions], [(0, 0), (0, height)])
+                for monitor in heads:
+                    self.assertEqual(tuple(monitor[1][0][:3]), (f"{width}x{height}@60", width, height))
                 if first:
                     display.ApplyMonitorsConfig(serial, 1, vertical[:1], {}, signature=APPLY_MONITORS, timeout=4)
                     self.assertEqual(len(display.GetCurrentState(timeout=4)[1]), 1)
+                else:
+                    with self.assertRaises(settings.dbus.DBusException):
+                        display.ApplyMonitorsConfig(serial, 0, vertical, {}, signature=APPLY_MONITORS, timeout=4)
+                    row = [(i*width, 0, 1.0, 0, i == 0, [(f"HEADLESS-{i+1}", "1920x1080@60", {})])
+                           for i in range(2)]
+                    display.ApplyMonitorsConfig(serial, 1, row, {}, signature=APPLY_MONITORS, timeout=4)
+                    self.assertEqual(display.GetCurrentState(timeout=4)[2][1][0], width)
                 self.assertEqual(json.loads(saved.read_text()), [2, "vertical"])
                 self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
             finally:
@@ -2483,6 +2495,14 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
                 ctl.assert_called_once_with("clipboard")
 
     def test_launcher_uses_current_named_regions(self):
+        preview = {"outputs": [{"id": 1, "width": 1920, "height": 1080}],
+                   "regions": {"left": [0, 0, 960, 1080], "right": [960, 0, 960, 1080]}}
+        with patch.object(tools, "ctl", return_value=json.dumps(preview)), patch.object(sp, "run") as run:
+            run.side_effect = [Mock(returncode=0, stdout=x) for x in
+                               ["2", "Keep assignment", "Left half", "Keep together", ""]]
+            tools.main("place")
+            self.assertIn("Right half", run.call_args_list[2].kwargs["input"])
+            self.assertIn("region=left", run.call_args.args[0][-1])
         state = {"outputs": [{"id": 1}], "regions": {"left": [30, 0, 240, 720], "notes&docs": [270, 0, 480, 720]}}
         with patch.object(tools, "ctl", side_effect=[json.dumps(state), '{"outputs":[],"regions":{}}']), \
              patch.object(sp, "run") as run:

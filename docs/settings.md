@@ -18,7 +18,7 @@ A timeout warning on stderr identifies the affected bus.
 
 | Panel | Implementation | Limits |
 | --- | --- | --- |
-| Displays | The settings helper owns org.gnome.Mutter.DisplayConfig on the dedicated session bus. | One to four fixed 1280×720 outputs in connector order. |
+| Displays | The settings helper owns org.gnome.Mutter.DisplayConfig on the dedicated session bus. | One to four virtual outputs share the compositor's startup size and follow connector order. |
 | Keyboard | GSettings input sources, key repeat and custom media-key bindings feed the XKB seat. | The selected XKB source takes priority. Configure an IME plugin for other methods. |
 | Mouse and touchpad | The session sends speed, natural scrolling, handedness, tapping and event settings to Sway. | Requires the dedicated seat provider. |
 | Appearance | GTK apps read desktop preferences. The profile follows the color scheme for tabs and stacks. | Local wallpaper files use swaybg. PickleDE Settings offers ten palettes for tabs, Waybar, Fuzzel and standard Mako notifications. |
@@ -53,6 +53,8 @@ It monitors the socket path even while the subscription is idle.
 If file monitoring fails, it checks the path once per second.
 If the socket disappears or changes, the bridge discards pending events and stops its watch process.
 Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
+DisplayConfig reports the output dimensions from the compositor, including a custom `PICKLEDE_OUTPUT_SIZE`.
+Saved rows and columns use the new dimensions after a restart. The saved file contains only the count and direction.
 The bridge checks changed output geometry against a fresh query before advancing the display serial.
 It ignores delayed events that describe an older layout. Locked sessions deny display queries and changes.
 Permanent changes use `$XDG_CONFIG_HOME/picklede/outputs.json` or the matching path under `~/.config`.

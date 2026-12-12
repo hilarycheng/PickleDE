@@ -140,7 +140,12 @@ pub fn attach(
     stop: LoopSignal,
 ) -> Result<Host, Box<dyn std::error::Error>> {
     let connection = Connection::connect_to_env()?;
-    let (globals, queue) = registry_queue_init::<Events>(&connection)?;
+    let (globals, queue) = crate::seat_timeout::request(
+        &connection,
+        "parent registry",
+        std::time::Duration::from_secs(8),
+        || registry_queue_init::<Events>(&connection),
+    )?;
     let q = queue.handle();
     let compositor: wl_compositor::WlCompositor = globals.bind(&q, 1..=4, ())?;
     let shm: wl_shm::WlShm = globals.bind(&q, 1..=1, ())?;
@@ -290,6 +295,28 @@ delegate_noop!(Events: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(Events: ignore wl_surface::WlSurface);
 delegate_noop!(Events: ignore wp_viewporter::WpViewporter);
 delegate_noop!(Events: ignore wp_viewport::WpViewport);
+
+#[cfg(test)]
+#[test]
+fn silent_parent_cannot_block_registry_discovery() {
+    use std::{io::Read, os::unix::net::UnixStream, time::Duration};
+
+    let (client, mut peer) = UnixStream::pair().unwrap();
+    let connection = Connection::from_socket(client).unwrap();
+    // Drain requests without answering them. Bound even a failed test.
+    peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let reader = std::thread::spawn(move || peer.read_to_end(&mut Vec::new()));
+    let result = crate::seat_timeout::request(
+        &connection,
+        "parent registry",
+        Duration::from_millis(100),
+        || registry_queue_init::<Events>(&connection),
+    );
+    let error = result.err().expect("silent parent answered a request");
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(error.to_string().contains("parent registry"));
+    assert!(reader.join().unwrap().unwrap() > 0);
+}
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Events {
     fn event(

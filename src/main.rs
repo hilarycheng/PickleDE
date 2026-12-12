@@ -16,6 +16,7 @@ mod native;
 mod native_input;
 mod output_info;
 mod placement;
+mod seat_timeout;
 mod settings;
 mod shell;
 mod space;

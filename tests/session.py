@@ -32,6 +32,25 @@ settings.DBusGMainLoop(set_as_default=True)
 tools = load("picklede-tools")
 
 
+class TrayItem(settings.dbus.service.Object):
+    def __init__(self, bus):
+        super().__init__(bus, "/StatusNotifierItem")
+        dbus = settings.dbus
+        self.properties = {
+            "Category": "ApplicationStatus", "Id": "picklede-test", "Title": "Test icon",
+            "Status": "Active", "IconName": "",
+            "IconPixmap": dbus.Array([(16, 16, dbus.ByteArray(b"\xff\xff\0\0" * 256))], signature="(iiay)"),
+        }
+
+    @settings.dbus.service.method(settings.PROPERTIES, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, interface):
+        return self.properties if interface == "org.kde.StatusNotifierItem" else {}
+
+    @settings.dbus.service.method(settings.PROPERTIES, in_signature="ss", out_signature="v")
+    def Get(self, interface, name):
+        return self.GetAll(interface)[name]
+
+
 class Session(unittest.TestCase):
     def test_bridge_resubscribes_without_losing_the_sleep_inhibitor(self):
         fixture = Path.home() / "watch-fixture"
@@ -124,21 +143,51 @@ fi
                 def transition(command, x, width, previous, restore=False):
                     sp.run([binary, "--ctl", *command.split()], env=env, timeout=4,
                            stdout=sp.DEVNULL, check=True)
+                    # Ignore intermediate GTK repaints while the label changes size.
+                    last = None
                     for _ in range(65):
                         self.assertIsNone(proc.poll())
                         time.sleep(0.07)
-                        matches_previous = pixels(0, x, width) == previous
-                        if matches_previous == restore:
+                        current = pixels(0, x, width)
+                        matches_previous = current == previous
+                        if current == last and matches_previous == restore:
                             return
+                        last = current
                     self.fail("Waybar did not update after " + command)
                 # The sharing label extends beyond the single workspace number.
                 plain = pixels(0, 175, 125)
                 transition("share start", 175, 125, plain)
                 transition("share stop", 175, 125, plain, restore=True)
-                first = pixels(0, 0, 175)
-                transition("workspace 2", 0, 175, first)
-                transition("workspace 1", 0, 175, first, restore=True)
+                first = pixels(0, 85, 90)
+                transition("workspace 2", 85, 90, first)
+                transition("workspace 1", 85, 90, first, restore=True)
+                self.check_tray(lambda: pixels(0, 1180, 100))
             stop(proc)
+
+    def check_tray(self, pixels):
+        dbus = settings.dbus
+        context = settings.GLib.MainContext.default()
+        empty = pixels()
+        def wait_for_icon(visible):
+            for _ in range(80):
+                while context.pending():
+                    context.iteration(False)
+                if (pixels() != empty) == visible:
+                    return
+                time.sleep(0.04)
+            self.fail(f"Tray failed to reach visibility {visible}")
+        bus = dbus.SessionBus(private=True)
+        bus.set_exit_on_disconnect(False)
+        try:
+            item = TrayItem(bus)
+            watcher = bus.get_object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                                     introspect=False)
+            watcher.RegisterStatusNotifierItem("/StatusNotifierItem",
+                dbus_interface="org.kde.StatusNotifierWatcher", timeout=3)
+            wait_for_icon(True)
+        finally:
+            bus.close()
+        wait_for_icon(False)
 
     @unittest.skipUnless(all(Path(p).is_file() for p in ("/usr/bin/pipewire", "/usr/bin/pw-dump",
                          "/usr/libexec/xdg-desktop-portal-wlr")), "PipeWire and portal backend unavailable")

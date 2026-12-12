@@ -242,7 +242,9 @@ The test checks the public response signals and the peer of the file descriptor 
 The public session requests process-lifetime selection only. Closing the session removes its stream node.
 The installed portal 1.18.4 also received duplicate replies from wlr 0.7.1. The private bus rejected those duplicates.
 The private bus has no RealtimeKit service. The scripted cancellation can produce a missing-output diagnostic.
-Browser prompts and the interactive chooser remain unverified.
+An isolated test runs the default chooser command `slurp -f %o -or` with a virtual pointer and keyboard.
+Clicking the second monitor returns `HEADLESS-2`. Escape cancels without selecting a monitor.
+Browser prompts remain unverified.
 The SHM-only backend supplies both format identifiers for [the xdpw 0.7.1 startup check](https://github.com/emersion/xdg-desktop-portal-wlr/blob/v0.7.1/src/screencast/screencast.c#L176-L193).
 It exposes no DMA-BUF allocator. Only the configured portal process sees screencopy.
 

@@ -82,7 +82,8 @@ Only that process can bind the screencopy protocol. The compositor initially den
 Use `picklede --ctl share start` to allow the backend to copy shared-memory frames.
 Run `picklede --ctl share stop` to revoke access. Locking or changing the desktop dimensions also revokes access.
 The headless suite uses a scripted chooser to decline one request and select an output for another.
-It checks an isolated PipeWire graph during capture and after revocation. Interactive chooser validation remains separate.
+It checks an isolated PipeWire graph during capture and after revocation.
+The suite separately drives the default slurp chooser on two virtual outputs and checks cancellation.
 
 ## Clipboard and input methods
 

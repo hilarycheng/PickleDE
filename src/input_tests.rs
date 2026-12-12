@@ -143,9 +143,16 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
         capture(&mut state, "1279 100 1 1"),
         capture(&mut state, "1280 100 1 1")
     );
-    for cancel in [false, true] {
+    let region = ["-f", "%x %y %w %h"].as_slice();
+    let output = ["-f", "%o", "-or"].as_slice();
+    for (args, cancel) in [
+        (region, false),
+        (region, true),
+        (output, false),
+        (output, true),
+    ] {
         let mut child = Command::new(tool)
-            .args(["-f", "%x %y %w %h"])
+            .args(args)
             .env_clear()
             .env("HOME", runtime.path())
             .env("XDG_RUNTIME_DIR", runtime.path())
@@ -182,6 +189,9 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
                 );
                 if cancel {
                     key_pair(&mut state, 1);
+                } else if args == output {
+                    state.pointer_motion((1600., 200.).into(), 10);
+                    click(&mut state);
                 } else {
                     state.pointer_motion((1200., 100.).into(), 10);
                     state.pointer_button(LEFT, ButtonState::Pressed, 11);
@@ -204,6 +214,11 @@ fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
         assert_eq!(state.shell.menus.len(), 1);
         if cancel {
             assert!(result.stdout.is_empty());
+        } else if args == output {
+            assert_eq!(
+                std::str::from_utf8(&result.stdout).unwrap().trim(),
+                "HEADLESS-2"
+            );
         } else {
             let bounds = std::str::from_utf8(&result.stdout).unwrap().trim();
             assert_eq!(bounds, "1200 100 200 80");

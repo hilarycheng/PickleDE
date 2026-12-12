@@ -104,6 +104,13 @@ impl XdgClient {
         self.frame_for_output(1)
     }
     pub fn frame_for_output(&mut self, index: usize) -> frame::ZwlrScreencopyFrameV1 {
+        self.frame_region(index, (1277, 719, 6, 3))
+    }
+    pub fn frame_region(
+        &mut self,
+        index: usize,
+        (x, y, width, height): (i32, i32, i32, i32),
+    ) -> frame::ZwlrScreencopyFrameV1 {
         let d = &mut self.state.desktop;
         d.status = None;
         d.frame_size = None;
@@ -112,10 +119,10 @@ impl XdgClient {
         d.capture.as_ref().unwrap().capture_output_region(
             0,
             output,
-            1277,
-            719,
-            6,
-            3,
+            x,
+            y,
+            width,
+            height,
             &self.queue.handle(),
             (),
         )
@@ -125,16 +132,34 @@ impl XdgClient {
         (d.status, d.frame_size)
     }
     pub fn copy_frame(&self, f: &frame::ZwlrScreencopyFrameV1) -> std::fs::File {
+        self.copy_frame_at(f, 3, 1, 0)
+    }
+    pub fn copy_frame_at(
+        &self,
+        f: &frame::ZwlrScreencopyFrameV1,
+        width: i32,
+        height: i32,
+        offset: i32,
+    ) -> std::fs::File {
         let file = tempfile::tempfile().unwrap();
-        file.set_len(12).unwrap();
+        let length = offset + width * height * 4;
+        file.set_len(length as u64).unwrap();
         let q = &self.queue.handle();
         let pool = self
             .state
             .shm
             .as_ref()
             .unwrap()
-            .create_pool(file.as_fd(), 12, q, ());
-        let buf = pool.create_buffer(0, 3, 1, 12, wl_shm::Format::Xrgb8888, q, ());
+            .create_pool(file.as_fd(), length, q, ());
+        let buf = pool.create_buffer(
+            offset,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Xrgb8888,
+            q,
+            (),
+        );
         pool.destroy();
         f.copy_with_damage(&buf);
         file

@@ -61,25 +61,29 @@ impl Image {
         }
         Ok(())
     }
+}
 
-    fn copy(&self, buffer: &WlBuffer) -> bool {
+impl ServerState {
+    fn copy_screencast(&mut self, rect: Rect, buffer: &WlBuffer) -> bool {
+        let Ok(rows) = self.capture_rows(rect) else {
+            return false;
+        };
+        let length = rect.size.w as usize * rect.size.h as usize * 4;
         with_buffer_contents_mut(buffer, |ptr, len, b| {
             if b.format != wl_shm::Format::Xrgb8888
                 || b.offset < 0
-                || b.width != self.size.0 as i32
-                || b.height != self.size.1 as i32
+                || b.width != rect.size.w
+                || b.height != rect.size.h
                 || b.stride != b.width * 4
-                || (b.offset as usize).saturating_add(self.bytes.len()) > len
+                || (b.offset as usize).saturating_add(length) > len
             {
                 return false;
             }
-            // Smithay maps the pool for this call. The checked region is disjoint from our private pixel copy.
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    self.bytes.as_ptr(),
-                    ptr.add(b.offset as usize),
-                    self.bytes.len(),
-                )
+            // SAFETY: The checked pool range holds every packed row. Smithay maps it
+            // synchronously and the compositor's own framebuffer cannot alias this pool.
+            for (index, row) in rows.enumerate() {
+                let start = b.offset as usize + index * b.stride as usize;
+                unsafe { std::ptr::copy_nonoverlapping(row.as_ptr(), ptr.add(start), row.len()) }
             }
             true
         })
@@ -122,7 +126,7 @@ impl ServerState {
         };
         self.capture(rect)
     }
-    fn capture(&mut self, rect: Rect) -> Result<Image, String> {
+    fn capture_rows(&mut self, rect: Rect) -> Result<impl Iterator<Item = &[u8]>, String> {
         let (w, h) = self.desktop.size();
         if self.shell.locked || self.shell.blank {
             return Err("session locked".into());
@@ -140,19 +144,25 @@ impl ServerState {
         if Arc::strong_count(&self.access.epoch) > 4 {
             return Err("capture busy".into());
         }
-        // One independent snapshot for the worker. Dropping it releases all pages.
         let src =
             Self::framebuffer_bytes(&mut self.framebuffer, (w, h)).map_err(|e| e.to_string())?;
         let stride = w as usize * 4;
         let row_bytes = rect.size.w as usize * 4;
         let offset = rect.loc.y as usize * stride + rect.loc.x as usize * 4;
+        Ok(src[offset..]
+            .chunks(stride)
+            .take(rect.size.h as usize)
+            .map(move |row| &row[..row_bytes]))
+    }
+
+    fn capture(&mut self, rect: Rect) -> Result<Image, String> {
+        // Only the asynchronous PNG worker needs its own snapshot.
+        let rows = self.capture_rows(rect)?;
+        let row_bytes = rect.size.w as usize * 4;
         let mut bytes =
             MmapMut::map_anon(row_bytes * rect.size.h as usize).map_err(|e| e.to_string())?;
-        for (target, source) in bytes
-            .chunks_exact_mut(row_bytes)
-            .zip(src[offset..].chunks(stride))
-        {
-            target.copy_from_slice(&source[..row_bytes]);
+        for (target, source) in bytes.chunks_exact_mut(row_bytes).zip(rows) {
+            target.copy_from_slice(source);
         }
         Ok(Image {
             size: (rect.size.w as u32, rect.size.h as u32),
@@ -287,7 +297,7 @@ impl Dispatch<Frame, Request> for ServerState {
         }
         if !data.epoch.ptr_eq(&Arc::downgrade(&state.access.epoch))
             || !state.access.enabled
-            || !state.capture(rect).is_ok_and(|image| image.copy(&buffer))
+            || !state.copy_screencast(rect, &buffer)
         {
             frame.failed();
             return;

@@ -771,6 +771,26 @@ fn desktop_protocols_enforce_lock_and_per_frame_permission() {
         assert_eq!(data.to_vec(), 0xff123456u32.to_ne_bytes().repeat(3));
         frame.destroy();
     }
+    let region = portal.frame_region(1, (1276, 717, 12, 8));
+    roundtrip(&mut portal, &mut display, &mut state);
+    assert_eq!(portal.frame_status(), (None, Some((4, 3))));
+    let file = portal.copy_frame_at(&region, 4, 3, 16);
+    roundtrip(&mut portal, &mut display, &mut state);
+    assert_eq!(portal.frame_status().0, Some(true));
+    let mut copied = [0xaa; 64];
+    file.read_exact_at(&mut copied, 0).unwrap();
+    assert_eq!(copied[..16], [0; 16]);
+    assert_eq!(copied[16..], 0xff123456u32.to_ne_bytes().repeat(12));
+    region.destroy();
+    let wrong = portal.frame();
+    roundtrip(&mut portal, &mut display, &mut state);
+    let file = portal.copy_frame_at(&wrong, 2, 1, 4);
+    roundtrip(&mut portal, &mut display, &mut state);
+    assert_eq!(portal.frame_status().0, Some(false));
+    let mut unchanged = [0xaa; 12];
+    file.read_exact_at(&mut unchanged, 0).unwrap();
+    assert_eq!(unchanged, [0; 12]);
+    wrong.destroy();
     let stale = portal.frame();
     roundtrip(&mut portal, &mut display, &mut state);
     // Keep the old permission alive across revocation and a new sharing session.

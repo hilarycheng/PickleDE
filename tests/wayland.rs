@@ -1042,6 +1042,63 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn headless_workload_continuous_frame_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::start(Some(dir.path()));
+    let connection = server.connect(&dir.path().join("picklede-0"));
+    let mut client = xdg_client::XdgClient::new(connection);
+    client.discover_globals();
+    client.roundtrip(|| {});
+    let surface = client.create_surface();
+    let (xdg, _toplevel) = client.create_toplevel(&surface);
+    surface.commit();
+    client.roundtrip(|| {});
+    xdg.ack_configure(client.configure_serials()[0]);
+    let buffer = client.create_buffer();
+    surface.attach(Some(&buffer), 0, 0);
+    surface.damage_buffer(0, 0, xdg_client::WINDOW_SIZE.0, xdg_client::WINDOW_SIZE.1);
+    client.request_frame(&surface);
+    surface.commit();
+    client.roundtrip(|| {});
+    let cpu_ns = || {
+        fs::read_to_string(format!("/proc/{}/schedstat", server.0.id()))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    let before = cpu_ns();
+    let start = Instant::now();
+    let mut commits = 0;
+    // A client that requests another frame immediately should still yield to the display.
+    while start.elapsed() < Duration::from_millis(500) {
+        client.request_frame(&surface);
+        surface.commit();
+        client.roundtrip(|| {});
+        commits += 1;
+    }
+    let elapsed = start.elapsed();
+    let cost = cpu_ns().saturating_sub(before);
+    assert_eq!(client.frames(), commits + 1);
+    println!(
+        "headless frame requests: {commits} callbacks in {:.1} ms, {:.1} Hz, server CPU {:.2} ms",
+        elapsed.as_secs_f64() * 1000.,
+        commits as f64 / elapsed.as_secs_f64(),
+        cost as f64 / 1e6
+    );
+    // Multiple requests on one commit must all complete.
+    for _ in 0..3 {
+        client.request_frame(&surface);
+    }
+    surface.commit();
+    client.roundtrip(|| {});
+    assert_eq!(client.frames(), commits + 4);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn headless_workload_idle_server() {
     let dir = tempfile::tempdir().unwrap();
     let mut server = Server::start(Some(dir.path()));

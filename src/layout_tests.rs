@@ -322,6 +322,12 @@ fn headless_workload_stacked_title_textures() {
         .sum();
     let mut hash = DefaultHasher::new();
     hash.write(ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap());
+    let full: i32 = state
+        .headers
+        .iter()
+        .map(|(_, rect, _)| (rect.size.w - 1) * (rect.size.h - 1) * 4)
+        .sum();
+    assert!(bytes < full as u32 / 2);
     println!(
         "headless stacked titles: {} labels, {} texture bytes, frame {:016x}",
         windows.len(),

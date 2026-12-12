@@ -408,13 +408,18 @@ impl ServerState {
                 }
             }
             if let Some(label) = self.tab_labels.get(&(index, *id)) {
+                let mut glyphs = label.bounds;
+                glyphs.loc += bar.loc;
+                let Some(area) = dirty.intersection(glyphs) else {
+                    continue;
+                };
                 frame.render_texture_at(
                     &label.texture,
-                    bar.loc,
+                    glyphs.loc,
                     1,
                     1.0,
                     Transform::Normal,
-                    &[Rectangle::new(dirty.loc - bar.loc, dirty.size)],
+                    &[Rectangle::new(area.loc - glyphs.loc, area.size)],
                     &[],
                     1.0,
                 )?;

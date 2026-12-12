@@ -8,6 +8,7 @@ use smithay::backend::{
         pixman::{PixmanRenderer, PixmanTexture},
     },
 };
+use smithay::utils::{Physical, Rectangle};
 use std::collections::HashMap;
 
 // A nested container can display the same window in several differently sized headers.
@@ -16,6 +17,7 @@ pub type Labels = HashMap<(usize, Id), Label>;
 pub struct Label {
     size: (i32, i32),
     ink: [u8; 3],
+    pub bounds: Rectangle<i32, Physical>,
     pub texture: PixmanTexture,
 }
 
@@ -24,10 +26,12 @@ fn render(
     title: &str,
     (w, h): (i32, i32),
     ink: [u8; 3],
-) -> Option<PixmanTexture> {
-    let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).ok()?;
-    {
-        let context = cairo::Context::new(&image).ok()?;
+) -> Option<Label> {
+    // Keep layout and ellipsizing relative to the whole bar. Only allocate pixels
+    // for the measured ink, including a small margin for antialiasing.
+    let layout = {
+        let sample = cairo::ImageSurface::create(cairo::Format::ARgb32, 1, 1).ok()?;
+        let context = cairo::Context::new(&sample).ok()?;
         let layout = functions::create_layout(&context);
         layout.set_text(title);
         layout.set_single_paragraph_mode(true);
@@ -40,16 +44,35 @@ fn render(
         layout.set_width((w - 16) * pango::SCALE);
         layout.set_ellipsize(pango::EllipsizeMode::End);
         layout.set_alignment(pango::Alignment::Center);
-        let y = (h - layout.pixel_size().1) / 2;
-        context.move_to(8., f64::from(y));
+        layout
+    };
+    let y = (h - layout.pixel_size().1) / 2;
+    let (extents, _) = layout.pixel_extents();
+    let bounds = Rectangle::new(
+        (8 + extents.x() - 2, y + extents.y() - 2).into(),
+        (extents.width() + 4, extents.height() + 4).into(),
+    )
+    .intersection(Rectangle::from_size((w, h).into()))
+    .unwrap_or_else(|| Rectangle::from_size((1, 1).into()));
+    let size = (bounds.size.w, bounds.size.h);
+    let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, size.0, size.1).ok()?;
+    {
+        let context = cairo::Context::new(&image).ok()?;
+        context.move_to(f64::from(8 - bounds.loc.x), f64::from(y - bounds.loc.y));
         let [r, g, b] = ink.map(|c| f64::from(c) / 255.);
         context.set_source_rgb(r, g, b);
         functions::show_layout(&context, &layout);
     }
     let pixels = image.data().ok()?;
-    renderer
-        .import_memory(&pixels, Fourcc::Argb8888, (w, h).into(), false)
-        .ok()
+    let texture = renderer
+        .import_memory(&pixels, Fourcc::Argb8888, size.into(), false)
+        .ok()?;
+    Some(Label {
+        size: (w, h),
+        ink,
+        bounds,
+        texture,
+    })
 }
 
 impl ServerState {
@@ -99,8 +122,8 @@ impl ServerState {
             } else {
                 name.chars().take(256).filter(|c| !c.is_control()).collect()
             };
-            if let Some(texture) = render(&mut self.renderer, &title, size, ink) {
-                self.tab_labels.insert(key, Label { size, ink, texture });
+            if let Some(label) = render(&mut self.renderer, &title, size, ink) {
+                self.tab_labels.insert(key, label);
             }
         }
         changed

@@ -403,6 +403,18 @@ impl ServerState {
                 let data = with_states(s.wl_surface(), |st| {
                     *st.cached_state.get::<LayerSurfaceCachedState>().current()
                 });
+                if data.layer == Layer::Top
+                    && matches!(data.exclusive_zone, ExclusiveZone::Exclusive(_))
+                    && data.keyboard_interactivity != KeyboardInteractivity::Exclusive
+                    && let Some(id) = self.desktop.spaces[self.desktop.visible[*i]].fullscreen
+                    && self
+                        .placement
+                        .group(id)
+                        .and_then(|group| group.region)
+                        .is_none_or(|region| region.size == OUTPUT_SIZE.into())
+                {
+                    continue;
+                }
                 let mut rect = panel_rect(data);
                 rect.loc += Point::from(self.desktop.origin(*i));
                 let view = View::new(

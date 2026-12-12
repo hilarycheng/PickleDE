@@ -813,6 +813,47 @@ fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
 }
 
 #[test]
+fn fullscreen_hides_only_the_panel_on_its_output_and_preserves_overlays() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(2, false).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff225566, 0);
+    for (ws, overlay) in [(1, false), (2, false), (1, true)] {
+        state.command(&format!("workspace {ws}")).unwrap();
+        let surface = window.client.create_surface();
+        let _role = window.client.panel(&surface, overlay);
+        roundtrip(&mut window.client, &mut display, &mut state);
+        let buffer = window.client.create_solid_buffer((1280, 30), 0xff559955);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        roundtrip(&mut window.client, &mut display, &mut state);
+    }
+    assert_eq!(state.tiles[0].rect.loc.y, 30);
+    let original = state.shell.views.clone();
+    assert_eq!(original.len(), 4);
+    state.command("fullscreen").unwrap();
+    window.paint(&mut display, &mut state, 0xff225566, 0);
+    assert_eq!(state.tiles[0].rect.size, OUTPUT_SIZE.into());
+    assert_eq!(state.shell.views.len(), 3);
+    assert_eq!(state.shell.views[1].surface, original[2].surface);
+    assert_eq!(state.shell.views[2].surface, original[3].surface);
+    state
+        .config
+        .regions
+        .insert("small".into(), [100, 80, 700, 400]);
+    state.command("lock region small").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.shell.views.len(), 4);
+    assert_eq!(state.shell.views[1].surface, original[1].surface);
+    state.command("unlock").unwrap();
+    state.command("fullscreen").unwrap();
+    window.paint(&mut display, &mut state, 0xff225566, 0);
+    assert_eq!(state.tiles[0].rect.loc.y, 30);
+    assert!(state.shell.views == original);
+}
+
+#[test]
 fn region_headers_follow_their_window_and_output_for_drawing_and_clicks() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

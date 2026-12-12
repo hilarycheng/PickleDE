@@ -119,6 +119,7 @@ New outputs skip workspaces pinned to existing outputs. Adding outputs fails if 
 Each shows one workspace. Sending a workspace to a different output exchanges the visible workspaces.
 Removing an output reassigns its workspaces to the first output. The active workspace stays visible.
 The experimental DRM backend supports one leased output.
+Full-output fullscreen hides that output's status bar. Overlays and bars on other outputs stay visible.
 
 ## Configuration and IPC
 

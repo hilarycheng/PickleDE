@@ -4,6 +4,9 @@ use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1 as lm, ext_session_lock_surface_v1 as ls,
     ext_session_lock_v1 as lock,
 };
+use wayland_protocols_wlr::layer_shell::v1::client::{
+    zwlr_layer_shell_v1 as layers, zwlr_layer_surface_v1 as panel,
+};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1 as frame, zwlr_screencopy_manager_v1 as cm,
 };
@@ -15,6 +18,7 @@ pub(super) struct Desktop {
     crossings: Vec<(bool, String)>,
     capture: Option<cm::ZwlrScreencopyManagerV1>,
     manager: Option<lm::ExtSessionLockManagerV1>,
+    layers: Option<layers::ZwlrLayerShellV1>,
     pub locked: bool,
     pub size: Option<(u32, u32)>,
     pub status: Option<bool>,
@@ -37,11 +41,42 @@ impl Desktop {
             }
             "zwlr_screencopy_manager_v1" => self.capture = Some(r.bind(n, v.min(3), q, ())),
             "ext_session_lock_manager_v1" => self.manager = Some(r.bind(n, 1, q, ())),
+            "zwlr_layer_shell_v1" => self.layers = Some(r.bind(n, v.min(4), q, ())),
             _ => (),
         }
     }
 }
 impl XdgClient {
+    pub fn panel(
+        &self,
+        surface: &wl_surface::WlSurface,
+        overlay: bool,
+    ) -> panel::ZwlrLayerSurfaceV1 {
+        let layer = if overlay {
+            layers::Layer::Overlay
+        } else {
+            layers::Layer::Top
+        };
+        let role = self
+            .state
+            .desktop
+            .layers
+            .as_ref()
+            .unwrap()
+            .get_layer_surface(
+                surface,
+                None,
+                layer,
+                "test-panel".into(),
+                &self.queue.handle(),
+                (),
+            );
+        role.set_size(0, 30);
+        role.set_anchor(panel::Anchor::Top | panel::Anchor::Left | panel::Anchor::Right);
+        role.set_exclusive_zone(if overlay { -1 } else { 30 });
+        surface.commit();
+        role
+    }
     pub fn take_output_changes(&mut self) -> Vec<(bool, String)> {
         std::mem::take(&mut self.state.desktop.crossings)
     }
@@ -139,6 +174,28 @@ impl Dispatch<wl_surface::WlSurface, ()> for State {
 }
 delegate_noop!(State: ignore cm::ZwlrScreencopyManagerV1);
 delegate_noop!(State: ignore lm::ExtSessionLockManagerV1);
+delegate_noop!(State: ignore layers::ZwlrLayerShellV1);
+
+impl Dispatch<panel::ZwlrLayerSurfaceV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        role: &panel::ZwlrLayerSurfaceV1,
+        event: panel::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let panel::Event::Configure {
+            serial,
+            width,
+            height,
+        } = event
+        {
+            assert_eq!((width, height), (1280, 30));
+            role.ack_configure(serial);
+        }
+    }
+}
 
 impl Dispatch<lock::ExtSessionLockV1, ()> for State {
     fn event(

@@ -272,6 +272,22 @@ fn run_case(test: &str, expected: &[u8]) {
                 let sent = start.elapsed();
                 let time = sent.as_millis() as u32;
                 match byte[0] {
+                    b'i' => {
+                        // Open PickleDE Settings with Super+Alt+Space.
+                        for (i, (code, down)) in
+                            [(125, 1), (56, 1), (57, 1), (57, 0), (56, 0), (125, 0)]
+                                .into_iter()
+                                .enumerate()
+                        {
+                            keyboard.key(time + i as u32, code, down);
+                        }
+                    }
+                    b'k' => {
+                        keyboard.key(time, 29, 1);
+                        keyboard.key(time + 1, 28, 1);
+                        keyboard.key(time + 2, 28, 0);
+                        keyboard.key(time + 3, 29, 0);
+                    }
                     b'e' => {
                         keyboard.key(time, 1, 1);
                         keyboard.key(time + 1, 1, 0);
@@ -403,6 +419,11 @@ fn run_case(test: &str, expected: &[u8]) {
         }
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn desktop_preferences_open_and_save_on_a_private_seat() {
+    run_case("Session.check_preferences_window", b"ike");
 }
 
 #[test]

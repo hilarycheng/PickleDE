@@ -28,6 +28,22 @@ pub struct Config {
     pub plugins: BTreeMap<String, String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct DesktopOptions {
+    default_layout: Option<crate::tree::Mode>,
+}
+
+pub fn desktop_options() -> Option<PathBuf> {
+    if env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+        || env::var_os("PICKLEDE_PREVIEW_DIR").is_some()
+    {
+        path().map(|p| p.with_file_name("desktop.json"))
+    } else {
+        None
+    }
+}
+
 pub fn path() -> Option<PathBuf> {
     env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -120,7 +136,7 @@ impl Config {
         let Some(path) = path else {
             return Ok(Self::default());
         };
-        let read = || -> io::Result<String> {
+        let read = |path: &Path| -> io::Result<String> {
             let mut text = String::new();
             // A FIFO can block the compositor before the descriptor type check.
             let file = fs::File::options()
@@ -136,12 +152,30 @@ impl Config {
             }
             Ok(text)
         };
-        match read() {
+        let mut config = match read(path) {
             Ok(text) => Self::parse(&text),
             Err(e) if !required && e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.to_string()),
         }
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(file) = desktop_options() {
+            let options = match read(&file) {
+                Ok(text) => {
+                    serde_json::from_str::<DesktopOptions>(&text).map_err(|e| e.to_string())
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(DesktopOptions::default()),
+                Err(e) => Err(e.to_string()),
+            };
+            match options {
+                Ok(opts) => {
+                    if let Some(mode) = opts.default_layout {
+                        config.default_layout = mode;
+                    }
+                }
+                Err(e) => eprintln!("Ignoring {}: {e}", file.display()),
+            }
+        }
+        Ok(config)
     }
 
     fn parse(text: &str) -> Result<Self, String> {

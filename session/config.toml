@@ -16,6 +16,7 @@ right = [640, 0, 640, 720]
 "Super+c" = "exec picklede-tools clipboard"
 "Super+Shift+Escape" = "exec picklede-tools power"
 "Super+comma" = "exec picklede-tools settings"
+"Super+Alt+space" = "exec picklede-preferences"
 "Print" = "exec picklede-tools screen"
 "Shift+Print" = "exec picklede-tools region"
 "Super+Shift+p" = "share stop"

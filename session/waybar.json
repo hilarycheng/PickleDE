@@ -58,7 +58,9 @@
   },
   "custom/settings": {
     "format": "Settings",
-    "on-click": "picklede-tools settings"
+    "on-click": "picklede-preferences",
+    "on-click-right": "picklede-tools settings",
+    "tooltip-format": "PickleDE preferences • Right-click for GNOME Settings"
   },
   "custom/power": {
     "format": "Session",

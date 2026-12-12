@@ -1,0 +1,237 @@
+#!/usr/bin/python3
+"""PickleDE preferences and per-login startup actions."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+import gi
+from gi.repository import Gio, GLib
+
+ROOT = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "picklede"
+OPTIONS = ROOT / "desktop.json"
+LAYOUTS = ("tabbed", "stacked", "horizontal", "vertical")
+APPLETS = {
+    "network": ("NetworkManager", "Network and VPN connections", ["nm-applet", "--indicator"]),
+    "bluetooth": ("Blueman", "Bluetooth devices", ["blueman-applet"]),
+    "volume": ("Volume", "PulseAudio mixer", ["pasystray"]),
+    "storage": ("Removable drives", "Tray only, without automatic mounting", ["udiskie", "--tray", "--no-automount"]),
+}
+ERRORS = (OSError, ValueError, GLib.Error, sp.SubprocessError)
+
+
+def read_options():
+    try:
+        fd = os.open(OPTIONS, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(fd, "rb") as file:
+        import stat
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("Expected a regular preferences file")
+        data = file.read(65537)
+    if len(data) > 65536:
+        raise ValueError("Preferences exceed 64 KiB")
+    opts = json.loads(data)
+    if not isinstance(opts, dict) or opts.get("default_layout", "tabbed") not in LAYOUTS:
+        raise ValueError("Invalid desktop layout")
+    for key in ("applets", "applications"):
+        items = opts.get(key, [])
+        if not isinstance(items, list) or len(items) > 64 or not all(
+                isinstance(i, str) and i and "/" not in i and "\0" not in i for i in items):
+            raise ValueError(f"Invalid {key} list")
+    return opts
+
+
+def write_options(opts):
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    payload = (json.dumps(opts, indent=2, sort_keys=True) + "\n").encode()
+    if len(payload) > 65536 or len(opts.get("applications", [])) > 64:
+        raise ValueError("Choose up to 64 applications and keep settings below 64 KiB")
+    with tempfile.NamedTemporaryFile(dir=ROOT, delete=False) as file:
+        try:
+            file.write(payload)
+            file.flush()
+            os.replace(file.name, OPTIONS)
+        finally:
+            Path(file.name).unlink(missing_ok=True)
+
+
+def ctl(*args):
+    return sp.check_output(["picklede", "--ctl", *args], timeout=4, text=True, stderr=sp.PIPE)
+
+
+def applications():
+    excluded = {args[0] for _, _, args in APPLETS.values()} | {"picklede-preferences"}
+    return {app.get_id(): app for app in Gio.AppInfo.get_all()
+            if app.should_show() and app.get_id() and app.get_id().endswith(".desktop")
+            and Path(app.get_executable() or "").name not in excluded}
+
+
+def startup():
+    if os.getenv("PICKLEDE_SESSION") != "1" or os.getenv("PICKLEDE_PREVIEW_DIR"):
+        return
+    opts = read_options()
+    if not opts.get("applets") and not opts.get("applications"):
+        return
+    # A freshly started Xwayland advertises its display asynchronously.
+    deadline = time.monotonic() + 5
+    while True:
+        state = json.loads(ctl("query"))
+        if state.get("locked"):
+            return
+        if state.get("x11_display"):
+            os.environ["DISPLAY"] = state["x11_display"]
+            break
+        if not state.get("xwayland") or time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+    for key, (_, _, args) in APPLETS.items():
+        if key in opts.get("applets", []):
+            try:
+                ctl("exec", *args)
+            except ERRORS as error:
+                print(f"Cannot start {key}: {error}", file=sys.stderr)
+    if opts.get("applications"):
+        visible = applications()
+        for key in dict.fromkeys(opts["applications"]):
+            if key in visible:
+                try:
+                    visible[key].launch([], None)
+                except ERRORS as error:
+                    print(f"Cannot start {key}: {error}", file=sys.stderr)
+
+
+def preferences():
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    opts = read_options()
+    state = json.loads(ctl("query"))
+    preview = bool(os.getenv("PICKLEDE_PREVIEW_DIR"))
+    app = Gtk.Application(application_id="org.picklede.Preferences", flags=Gio.ApplicationFlags.NON_UNIQUE)
+
+    def build(application):
+        win = Gtk.ApplicationWindow(application=application, title="PickleDE Settings",
+                                    default_width=740, default_height=620)
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=20,
+                         margin_bottom=20, margin_start=24, margin_end=24)
+        win.set_child(column)
+        heading = Gtk.Label(label="PickleDE Settings", xalign=0)
+        heading.add_css_class("title-1")
+        column.append(heading)
+        stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
+        column.append(Gtk.StackSwitcher(stack=stack, halign=Gtk.Align.START))
+        if preview:
+            column.append(Gtk.Label(label="Preview only. Closing the preview discards these changes.",
+                                    xalign=0, wrap=True))
+        column.append(stack)
+
+        def page(title, hint):
+            area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+            area.append(Gtk.Label(label=hint, xalign=0, wrap=True))
+            scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
+            scroll.set_child(area)
+            stack.add_titled(scroll, title, title)
+            return area
+
+        def row(parent, title, detail, control):
+            box = Gtk.Box(spacing=12, margin_top=7, margin_bottom=7, margin_end=12)
+            labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+            name = Gtk.Label(label=title, xalign=0, wrap=True)
+            name.add_css_class("heading")
+            labels.append(name)
+            subtitle = Gtk.Label(label=detail, xalign=0, wrap=True)
+            subtitle.add_css_class("dim-label")
+            labels.append(subtitle)
+            box.append(labels)
+            control.set_valign(Gtk.Align.CENTER)
+            control.update_property([Gtk.AccessibleProperty.LABEL], [title])
+            box.append(control)
+            parent.append(box)
+
+        desktop = page("Layout", "Choose how windows share an empty workspace. Occupied workspaces keep their layout.")
+        layout = Gtk.DropDown.new_from_strings([name.title() for name in LAYOUTS])
+        layout.set_selected(LAYOUTS.index(opts.get("default_layout", state.get("default_layout", "tabbed"))))
+        row(desktop, "Default layout", "Applies when the workspace is empty.", layout)
+        for key, label in [("Super + W", "Tabs"), ("Super + S", "Stack"),
+                           ("Super + E", "Horizontal tiles"), ("Super + Shift + E", "Vertical tiles"),
+                           ("Super + Space", "Next window")]:
+            desktop.append(Gtk.Label(label=f"{key}    ·    {label}", xalign=0))
+        tray = page("Applets", "Start these optional tray applets at your next PickleDE login. Waybar indicators are separate.")
+        switches = {}
+        for key, (title, description, args) in APPLETS.items():
+            switch = Gtk.Switch(active=key in opts.get("applets", []))
+            available = bool(shutil.which(args[0]))
+            if not available:
+                description = f"Not installed · {args[0]}"
+                switch.set_sensitive(switch.get_active())
+            switches[key] = switch
+            row(tray, title, description, switch)
+
+        programs = page("Startup apps", "Select applications to open once at login. Reloading settings will not launch them.")
+        search = Gtk.SearchEntry(placeholder_text="Find an application")
+        programs.append(search)
+        selected = set(opts.get("applications", []))
+        names = {key: app.get_display_name() for key, app in applications().items()}
+        entries = []
+        for key in sorted(names.keys() | selected, key=lambda k: (k not in selected, names.get(k, k).casefold())):
+            label = names.get(key, f"{key} (unavailable)")
+            check = Gtk.CheckButton(label=label, active=key in selected)
+            programs.append(check)
+            entries.append((key, label.casefold(), check))
+        def filter_apps(entry):
+            text = entry.get_text().casefold()
+            for key, label, check in entries:
+                check.set_visible(text in label or text in key.casefold())
+        search.connect("search-changed", filter_apps)
+
+        footer = Gtk.Box(spacing=12)
+        status = Gtk.Label(xalign=0, wrap=True, hexpand=True)
+        footer.append(status)
+        close = Gtk.Button(label="Close")
+        close.connect("clicked", lambda *_: win.close())
+        footer.append(close)
+        apply = Gtk.Button(label="Apply", tooltip_text="Ctrl + Enter")
+        apply.add_css_class("suggested-action")
+        footer.append(apply)
+        column.append(footer)
+
+        def save(_):
+            try:
+                if read_options() != opts:
+                    raise ValueError("Settings changed elsewhere. Reopen this window.")
+                new = dict(opts, default_layout=LAYOUTS[layout.get_selected()],
+                           applets=[k for k, switch in switches.items() if switch.get_active()],
+                           applications=[key for key, _, check in entries if check.get_active()])
+                write_options(new)
+                opts.update(new)
+                ctl("reload")
+                status.set_text("Applied to this preview." if preview else "Saved. Startup changes take effect at next login.")
+            except ERRORS as error:
+                status.set_text(str(error))
+        apply.connect("clicked", save)
+        for name, keys, action in (("save", ["<Control>Return"], save),
+                                   ("close", ["Escape"], lambda *_: win.close())):
+            shortcut = Gio.SimpleAction.new(name, None)
+            shortcut.connect("activate", lambda *_, callback=action: callback(None))
+            win.add_action(shortcut)
+            application.set_accels_for_action("win." + name, keys)
+        win.present()
+
+    app.connect("activate", build)
+    return app.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["--startup"]:
+            startup()
+        else:
+            sys.exit(preferences())
+    except ERRORS as error:
+        sys.exit(f"picklede-preferences: {error}")

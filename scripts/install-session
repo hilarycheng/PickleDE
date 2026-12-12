@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 root="${DESTDIR:-}/usr"
 install -Dm755 "${PICKLEDE_BIN:-target/release/picklede}" "$root/bin/picklede"
-for name in picklede-session picklede-tools picklede-settings; do
+for name in picklede-session picklede-tools picklede-settings picklede-preferences; do
     install -Dm755 "session/$name" "$root/bin/$name"
 done
 for name in config.toml host.conf style.css waybar.json fuzzel.ini panels.json; do

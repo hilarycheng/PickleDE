@@ -45,6 +45,7 @@ def load(name):
 settings = load("picklede-settings")
 settings.DBusGMainLoop(set_as_default=True)
 tools = load("picklede-tools")
+preferences = load("picklede-preferences")
 
 SELECTION_TIMEOUT = 4
 APPLY_MONITORS = "uua(iiduba(ssa{sv}))a{sv}"
@@ -188,6 +189,80 @@ class TrayItem(settings.dbus.service.Object):
 
 
 class Session(unittest.TestCase):
+    def check_preferences_window(self):
+        host = os.environ["PICKLEDE_TEST_HOST"]
+        self.assertRegex(host, r"^wayland-[0-7]$")
+        root = Path.home()
+        env = dict(os.environ, WAYLAND_DISPLAY=host, PICKLEDE_PREVIEW_DIR=str(root),
+                   PATH=f"{ROOT / 'bin'}:/usr/bin:/bin", GDK_BACKEND="wayland", GSK_RENDERER="cairo",
+                   GTK_A11Y="none", GDK_DEBUG="no-portals", XDG_CURRENT_DESKTOP="PickleDE")
+        binding = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]["Super+Alt+space"]
+        cfg = root / "window.toml"
+        cfg.write_text('default_layout="tabbed"\nfocus_on_map=true\n[bindings]\n'
+                       f'"Super+Alt+space"={json.dumps(binding)}\n')
+        server = sp.Popen([*WITH_DRIVER, "picklede", "--serve", "--nested", "--config", cfg],
+                          env=env, stdout=sp.DEVNULL, stdin=sp.DEVNULL)
+        self.addCleanup(server.wait, timeout=3)
+        self.addCleanup(server.terminate)
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing compositor")
+        def windows(end):
+            data = sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=stream_timeout(end))
+            return json.loads(data)["windows"]
+        os.write(0, b"i")
+        await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
+                    "Settings did not open", timeout=12)
+        os.write(0, b"k")
+        await_ready(lambda _: preferences.OPTIONS.is_file(), "Settings did not save")
+        self.assertEqual(preferences.read_options()["default_layout"], "tabbed")
+        os.write(0, b"e")
+        await_ready(lambda end: not windows(end), "Escape did not close Settings")
+
+    def test_desktop_startup_runs_selected_entries_once_per_login(self):
+        runtime = Path.home() / "startup"
+        runtime.mkdir(mode=0o700)
+        apps = runtime / "data/applications"
+        apps.mkdir(parents=True)
+        config = runtime / "picklede"
+        config.mkdir()
+        cfg = config / "config.toml"
+        cfg.write_text('default_layout="tabbed"\n')
+        opts = config / "desktop.json"
+        opts.write_text(json.dumps({"default_layout": "stacked", "applets": ["network", "network"],
+                                    "applications": ["example.desktop", "example.desktop"]}))
+        for script in ("nm-applet", "blueman-applet", "example"):
+            path = runtime / script
+            path.write_text('#!/bin/sh\necho "$WAYLAND_DISPLAY $*" >> "$0.log"\n')
+            path.chmod(0o700)
+        (apps / "example.desktop").write_text(
+            f"[Desktop Entry]\nType=Application\nName=Example\nExec={runtime}/example hello\n")
+        env = dict(os.environ, PATH=f"{runtime}:{ROOT / 'bin'}:/usr/bin:/bin",
+                   XDG_CONFIG_HOME=str(runtime), XDG_RUNTIME_DIR=str(runtime), XDG_DATA_HOME=str(apps.parent),
+                   XDG_DATA_DIRS=str(apps.parent), PICKLEDE_SESSION="1")
+        binary = ROOT / "bin/picklede"
+        def start():
+            server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", cfg],
+                              env=env, stdout=sp.DEVNULL)
+            self.addCleanup(server.wait, timeout=3)
+            self.addCleanup(server.terminate)
+            await_ready(lambda _: (runtime / "picklede-0.ctl").is_socket(), "Missing compositor")
+        start()
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        def ctl(action):
+            return sp.check_output([binary, "--ctl", action], env=env, timeout=3)
+        self.assertEqual(json.loads(ctl("query"))["default_layout"], "stacked")
+        def started(_):
+            return all((runtime / name).exists() and (runtime / name).stat().st_size
+                       for name in ["nm-applet.log", "example.log"])
+        await_ready(started, "Missing applet or startup app", timeout=8)
+        opts.write_text('{"default_layout":"vertical","applets":["bluetooth"]}')
+        ctl("reload")
+        self.assertEqual(json.loads(ctl("query"))["default_layout"], "vertical")
+        self.assertEqual((runtime / "nm-applet.log").read_text(), "picklede-0 --indicator\n")
+        self.assertEqual((runtime / "example.log").read_text(), "picklede-0 hello\n")
+        self.assertFalse((runtime / "blueman-applet.log").exists())
+        self.assertEqual(cfg.read_text(), 'default_layout="tabbed"\n')
+
     def test_pipewire_disconnect_batches_do_not_hide_the_graph(self):
         core = {"id": 0, "type": "PipeWire:Interface:Core"}
         node = {"id": 13, "type": "PipeWire:Interface:Node"}

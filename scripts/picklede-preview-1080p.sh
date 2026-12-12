@@ -13,10 +13,15 @@ case "$parent_display" in
 esac
 [ -S "$parent_display" ] || { printf 'Parent Wayland socket unavailable\n' >&2; exit 1; }
 [ -x "$binary" ] || { printf 'Build the release binary first: cargo build --release --locked\n' >&2; exit 1; }
-for command in dbus-run-session waybar fuzzel swaybg weston-terminal python3; do
+for command in dbus-run-session waybar fuzzel swaybg weston-terminal gedit python3 setpriv; do
   command -v "$command" >/dev/null || { printf 'Required command unavailable: %s\n' "$command" >&2; exit 1; }
 done
 waybar_bin=$(command -v waybar)
+# Keep the initial clients and programs launched from Waybar on one private bus.
+if [[ ${1:-} != --private-session ]]; then
+  exec dbus-run-session --config-file="$repo/tests/session-bus.conf" -- \
+    bash "$repo/scripts/picklede-preview-1080p.sh" --private-session
+fi
 
 live=$(mktemp -d /tmp/picklede-interactive.XXXXXXXX)
 chmod 700 "$live"
@@ -44,10 +49,13 @@ cleanup() {
   [ -z "$session_pid" ] || wait "$session_pid" 2>/dev/null || true
   rm -rf -- "$live"
 }
-trap cleanup EXIT INT TERM HUP
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 ln -s "$repo/target/release/picklede" "$bin/picklede"
 ln -s "$repo/session/picklede-tools" "$bin/picklede-tools"
+ln -s "$repo/session/picklede-preferences" "$bin/picklede-preferences"
 cp "$repo/session/style.css" "$config/style.css"
 cp "$repo/session/fuzzel.ini" "$config/fuzzel.ini"
 cp "$repo/session/waybar.json" "$config/waybar.json"
@@ -80,7 +88,7 @@ fi
 EOF
 chmod 700 "$live/welcome-shell" "$bin/picklede-terminal"
 export PICKLEDE_PREVIEW_DIR="$live"
-sed -i "s|^terminal=.*$|terminal=$bin/picklede-terminal|" "$config/fuzzel.ini"
+sed -i "s|^terminal=.*$|terminal=$bin/picklede-terminal -e|" "$config/fuzzel.ini"
 mkdir -p "$live/home/.local/share/applications"
 cat > "$live/home/.local/share/applications/picklede-terminal.desktop" <<'EOF'
 [Desktop Entry]
@@ -105,6 +113,7 @@ PickleDE · Wayland preview
 Super + D              Open the Fuzzel application launcher
 Super + Shift + D      Choose a workspace and placement before launch
 Super + Return         Open a terminal
+Super + Alt + Space    Open PickleDE Settings
 Super + Space          Switch to the next window
 Super + W / E          Use tabs / horizontal tiles
 Super + Shift + Escape Open the preview menu
@@ -141,6 +150,7 @@ bindings = {
     "Super+Shift+d": "exec picklede-tools place",
     "Super+c": "exec picklede-tools clipboard",
     "Super+comma": "exec picklede-tools settings",
+    "Super+Alt+space": "exec picklede-preferences",
     "Super+Shift+Escape": "exec picklede-preview-power",
     "Super+Shift+q": f"exec {stop}",
     "Print": "exec picklede-tools screen",
@@ -179,10 +189,11 @@ export PICKLEDE_OUTPUT_SIZE=1920x1080
 export PATH="$bin:/usr/local/bin:/usr/bin:/bin"
 
 printf 'Starting PickleDE on the current Wayland display. Press Super+Shift+Q to exit.\n'
-dbus-run-session --config-file="$repo/tests/session-bus.conf" -- /usr/bin/bash --noprofile --norc -c '
-  export PICKLEDE_SESSION=0 PICKLEDE_PREVIEW_PID=$$
-exec /usr/bin/env bash "$1/scripts/low-priority" "$1/target/release/picklede" --serve --nested --config "$2/config.toml"
-' picklede-preview "$repo" "$config" &
+export PICKLEDE_SESSION=0
+(
+  export PICKLEDE_PREVIEW_PID=$BASHPID
+  exec bash "$repo/scripts/low-priority" "$binary" --serve --nested --config "$config/config.toml"
+) &
 session_pid=$!
 
 for _ in {1..120}; do

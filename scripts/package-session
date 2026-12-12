@@ -18,12 +18,13 @@ panels = json.loads((repo / "session/panels.json").read_text())
 providers = {pkg for entry in panels.values() for pkg in entry["providers"]}
 required = set("""
     libpixman-1-0 libpangocairo-1.0-0 libgcc-s1 libxkbcommon0 xkb-data python3-dbus python3-gi
-    dbus-user-session dbus-bin gsettings-desktop-schemas gnome-settings-daemon
+    dbus-user-session dbus-bin gsettings-desktop-schemas gnome-settings-daemon gir1.2-gtk-4.0
     gnome-control-center sway swaybg swaylock xwayland waybar fuzzel slurp alacritty
     mako-notifier libnotify-bin polkitd policykit-1-gnome pipewire pipewire-pulse
     wireplumber xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
 """.split())
 suggested = set(panels["ubuntu"]["providers"])
+applets = {"network-manager-gnome", "blueman", "pasystray", "udiskie"}
 recommended = providers - required - suggested - {"picklede"}
 with tempfile.TemporaryDirectory(prefix="picklede-package-") as tmp:
     sp.run([repo / "scripts/install-session"], env=dict(os.environ, DESTDIR=tmp), check=True)
@@ -40,7 +41,7 @@ Priority: optional
 Maintainer: PickleDE contributors <picklede@localhost>
 Depends: libc6 (>= 2.39), python3 (>= 3.11), {', '.join(sorted(required))}
 Recommends: {', '.join(sorted(recommended))}
-Suggests: {', '.join(sorted(suggested))}
+Suggests: {', '.join(sorted(suggested) + sorted(applets - suggested - recommended - required))}
 Description: Tiling Wayland desktop with a dedicated seat provider
  Includes the PickleDE compositor, session entry, desktop helpers and default configuration.
 """

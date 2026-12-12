@@ -862,6 +862,14 @@ fn run_server(
 
     println!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
     std::io::stdout().flush()?;
+    // Start user-selected applications only once per login, never on config reload.
+    if std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+        && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
+        && config::desktop_options().is_some_and(|path| path.is_file())
+        && let Err(error) = state.command("exec picklede-preferences --startup")
+    {
+        eprintln!("Desktop startup: {error}");
+    }
     let mut runtime = (display, state);
     event_loop.run(None, &mut runtime, |_| {})?;
     if runtime.1.host.is_some_and(|host| host.configure_timed_out) {

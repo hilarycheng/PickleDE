@@ -353,6 +353,8 @@ Use a dedicated host for a login session. A nested window cannot secure or lock 
 
 Run `bash scripts/picklede-preview-1080p.sh` from a Wayland session to open a 1920×1080 preview.
 Build `target/release/picklede` first. The launcher uses a temporary HOME, runtime directory and D-Bus session.
+Install Weston Terminal, gedit, swaybg, Waybar, Fuzzel and the GTK 4 Python bindings for this preview.
+Click Settings on Waybar to try preferences. The preview discards them on exit and skips login applications.
 It exits when you press Super+Shift+Q or close the parent surface.
 
 ## Install a login session
@@ -364,7 +366,7 @@ Use a disposable test login until hardware, session locking and service behavior
 
 Build with a stable Rust toolchain supporting edition 2024, pkg-config, Pixman, PangoCairo, libxkbcommon and XKB data.
 Install Sway, swaylock with ext-session-lock support, Xwayland, Alacritty, Fuzzel, Waybar, Slurp, Mako and notify-send.
-Install Python 3.11 or newer with PyGObject and dbus-python under `/usr/bin/python3`.
+Install Python 3.11 or newer with PyGObject, GTK 4 introspection and dbus-python under `/usr/bin/python3`.
 Install GNOME Control Center, GNOME settings schemas, gsd-rfkill and a polkit prompt agent.
 The defaults use Ubuntu paths for polkit-gnome and xdg-desktop-portal-wlr.
 Provide NetworkManager, BlueZ, logind, PipeWire, pipewire-pulse, WirePlumber, xdg-desktop-portal and its GTK and wlr backends.
@@ -396,6 +398,17 @@ Change the plugin paths for other distributions. The login session reloads its s
 Copy [fuzzel.ini](session/fuzzel.ini) to the same user directory to customize the launcher.
 The [settings guide](docs/settings.md) lists supported GNOME controls and known gaps.
 The settings helper uses swaybg for local wallpaper files and switches images with the desktop color scheme.
+
+### PickleDE Settings
+
+Click **Settings** in Waybar or press Super + Alt + Space. Right-click Settings for GNOME Control Center.
+Use **Layout** to choose a default for empty workspaces. Press Apply or Ctrl + Enter to save.
+The session stores choices in `$XDG_CONFIG_HOME/picklede/desktop.json` (normally `~/.config/picklede/desktop.json`).
+These override the corresponding profile defaults. Existing TOML files remain intact.
+**Applets** offers NetworkManager, Blueman, pasystray and udiskie. Install each desired applet separately.
+Waybar indicators work independently. An applet may duplicate a corresponding status indicator.
+**Startup apps** lists installed desktop applications. Search by name and tick up to 64 entries.
+Both lists start empty. Changes take effect at the next PickleDE login and never start programs on reload.
 
 | Session shortcut | Action |
 | --- | --- |

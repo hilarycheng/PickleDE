@@ -91,6 +91,9 @@ Use `picklede --ctl clipboard restore ID` to offer the selected bytes again.
 The in-memory history keeps up to 32 distinct entries and 16 MiB in total.
 The menu lists 120-character previews. Text searches also match content beyond each preview.
 It skips transfers over 4 MiB and supports UTF-8 text, PNG and JPEG.
+Restored UTF-8 text offers plain text and `UTF8_STRING` alongside the original type.
+Images and invalid UTF-8 keep their original type only.
+Clients using temporary Wayland windows for clipboard access still need keyboard focus.
 Locking cancels pending compositor clipboard transfers and rejects new clipboard commands.
 Completed history stays available after unlock and disappears when the session exits.
 

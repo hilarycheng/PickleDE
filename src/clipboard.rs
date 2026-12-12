@@ -35,12 +35,49 @@ const ITEM_LIMIT: usize = 4 * 1024 * 1024;
 const HISTORY_LIMIT: usize = 16 * 1024 * 1024;
 const COUNT: usize = 32;
 const PREVIEW_CHARS: usize = 120;
+const TEXT_TYPES: [&str; 5] = [
+    "text/plain;charset=utf-8",
+    "text/plain;charset=UTF-8",
+    "text/plain; charset=utf-8",
+    "text/plain",
+    "UTF8_STRING",
+];
+
+fn text_type(mime: &str) -> bool {
+    TEXT_TYPES.iter().any(|ty| ty.eq_ignore_ascii_case(mime))
+}
 
 #[derive(Clone, Debug)]
 pub struct Item {
     id: u64,
     mime: String,
     bytes: Arc<Vec<u8>>,
+    utf8: bool,
+}
+
+impl Item {
+    fn from_transfer(id: u64, mime: String, bytes: Vec<u8>) -> Self {
+        // Validate on the reader thread so restoring a large entry never scans it.
+        let utf8 = text_type(&mime) && std::str::from_utf8(&bytes).is_ok();
+        Self {
+            id,
+            mime,
+            bytes: Arc::new(bytes),
+            utf8,
+        }
+    }
+
+    fn offers(&self) -> Vec<String> {
+        let mut types = vec![self.mime.clone()];
+        if self.utf8 {
+            for mime in TEXT_TYPES {
+                if mime != self.mime {
+                    types.push(mime.into());
+                }
+            }
+        }
+        types
+    }
 }
 
 pub struct Clipboard {
@@ -154,11 +191,7 @@ impl Clipboard {
                     }
                     match rx.read(&mut block) {
                         Ok(0) => {
-                            let _ = sender.try_send(Item {
-                                id,
-                                mime,
-                                bytes: Arc::new(bytes),
-                            });
+                            let _ = sender.try_send(Item::from_transfer(id, mime, bytes));
                             return;
                         }
                         Ok(n) if bytes.len() + n <= ITEM_LIMIT => {
@@ -203,7 +236,7 @@ impl Search {
             .iter()
             .take_while(|_| self.session.strong_count() != 0)
             .filter_map(|item| {
-                let text = if item.mime.starts_with("text/") || item.mime == "UTF8_STRING" {
+                let text = if text_type(&item.mime) {
                     // A preview needs at most four UTF-8 bytes per character.
                     let len = if query.is_empty() {
                         item.bytes.len().min(4 * PREVIEW_CHARS)
@@ -243,12 +276,7 @@ impl ServerState {
             .find(|i| i.id == id)
             .ok_or("clipboard item unavailable")?
             .clone();
-        set_data_device_selection(
-            &self.handle,
-            &self.clipboard.seat,
-            vec![item.mime.clone()],
-            item,
-        );
+        set_data_device_selection(&self.handle, &self.clipboard.seat, item.offers(), item);
         Ok(())
     }
 }
@@ -265,15 +293,10 @@ impl SelectionHandler for ServerState {
             return;
         }
         let types = source.map(|s| s.mime_types()).unwrap_or_default();
-        self.clipboard.pending = [
-            "image/png",
-            "image/jpeg",
-            "text/plain;charset=utf-8",
-            "text/plain",
-            "UTF8_STRING",
-        ]
-        .into_iter()
-        .find_map(|mime| types.iter().find(|s| s.eq_ignore_ascii_case(mime)).cloned());
+        self.clipboard.pending = ["image/png", "image/jpeg"]
+            .into_iter()
+            .chain(TEXT_TYPES)
+            .find_map(|mime| types.iter().find(|s| s.eq_ignore_ascii_case(mime)).cloned());
     }
     fn send_selection(
         &mut self,
@@ -283,7 +306,10 @@ impl SelectionHandler for ServerState {
         _: Seat<Self>,
         item: &Item,
     ) {
-        if self.shell.locked || mime != item.mime || Arc::strong_count(&self.clipboard.jobs) > 4 {
+        if self.shell.locked
+            || (mime != item.mime && !(item.utf8 && TEXT_TYPES.contains(&mime.as_str())))
+            || Arc::strong_count(&self.clipboard.jobs) > 4
+        {
             return;
         }
         let slot = self.clipboard.jobs.clone();
@@ -354,6 +380,22 @@ mod tests {
     use smithay::reexports::wayland_server::Display;
 
     #[test]
+    fn restored_clipboard_offers_only_compatible_types() {
+        for ty in ["text/plain", "text/plain; charset=UTF-8", "UTF8_STRING"] {
+            let item = Item::from_transfer(1, ty.into(), "Hello Ω".as_bytes().to_vec());
+            let offers = item.offers();
+            assert_eq!(offers[0], ty);
+            for alias in TEXT_TYPES {
+                assert_eq!(offers.iter().filter(|s| *s == alias).count(), 1);
+            }
+        }
+        let invalid = Item::from_transfer(2, "text/plain".into(), vec![0xff]);
+        assert_eq!(invalid.offers(), ["text/plain"]);
+        let image = Item::from_transfer(3, "image/png".into(), vec![0]);
+        assert_eq!(image.offers(), ["image/png"]);
+    }
+
+    #[test]
     fn clipboard_search_shares_bytes_and_revokes_pending_results_on_lock() {
         let display = Display::<ServerState>::new().unwrap();
         let mut state = ServerState::new(&display.handle()).unwrap();
@@ -362,6 +404,7 @@ mod tests {
             id: 1,
             mime: "text/plain".into(),
             bytes: bytes.clone(),
+            utf8: true,
         });
         let mut jobs: Vec<_> = (0..4)
             .map(|_| state.clipboard.search_snapshot().unwrap())
@@ -393,6 +436,7 @@ mod tests {
             id: 1,
             mime: "text/plain".into(),
             bytes: Arc::new(b"private".to_vec()),
+            utf8: true,
         };
         state.clipboard.insert(item.clone());
         state.clipboard.pending = Some("text/plain".into());
@@ -438,6 +482,7 @@ mod tests {
             id,
             mime: "text/plain".into(),
             bytes: Arc::new(text.as_bytes().to_vec()),
+            utf8: true,
         };
         for entry in [item(2, "other"), item(3, "repeat")] {
             state.clipboard.sender.try_send(entry).unwrap();
@@ -469,6 +514,7 @@ mod tests {
                 id,
                 mime: "text/plain".into(),
                 bytes: Arc::new(bytes),
+                utf8: true,
             });
         }
         let start = Instant::now();
@@ -497,6 +543,7 @@ mod tests {
                 id,
                 mime: "text/plain".into(),
                 bytes: Arc::new(vec![id as u8]),
+                utf8: true,
             });
         }
         assert_eq!(history.history.len(), COUNT);
@@ -506,12 +553,14 @@ mod tests {
                 id,
                 mime: "image/png".into(),
                 bytes: Arc::new(vec![id as u8; ITEM_LIMIT]),
+                utf8: false,
             });
         }
         history.insert(Item {
             id: 47,
             mime: "image/png".into(),
             bytes: Arc::new(vec![0; ITEM_LIMIT + 1]),
+            utf8: false,
         });
         assert_eq!(history.history.len(), 4);
         assert_eq!(history.history.front().unwrap().id, 46);

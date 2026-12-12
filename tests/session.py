@@ -827,6 +827,8 @@ fi
         self.assertNotIn("needle", found[0]["preview"])
         ctl("clipboard", "restore", str(entry))
         self.assertEqual(paste(mime), text)
+        self.assertEqual(paste("text/plain"), text)
+        self.assertEqual(paste("UTF8_STRING"), text)
         ctl("clipboard", "restore", str(image))
         self.assertEqual(paste("image/png"), data)
 

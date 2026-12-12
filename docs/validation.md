@@ -214,6 +214,7 @@ Simulated disk exhaustion left the previous screenshot intact and removed the pa
 Display settings tests cover failed writes, rejected configurations and failure to replace the saved layout.
 The wl-clipboard test uses a separate runtime directory. It explicitly focuses each temporary helper window via IPC.
 It copies, searches, restores and pastes multiline UTF-8 text and a PNG from the test compositor.
+After restoration it requests the original UTF-8 type, plain text and `UTF8_STRING` and compares the bytes.
 Interactive authentication, actual suspend, physical power management and a login-manager installation require separate testing.
 A lock inside a nested window only protects PickleDE content.
 

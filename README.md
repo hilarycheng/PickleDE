@@ -24,6 +24,7 @@ Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python, dpkg
 With Waybar and Fuzzel installed, the suite checks pixels on a private virtual desktop.
 Install PipeWire tools, GStreamer tools, its PipeWire plugin and xdg-desktop-portal-wlr for the stream test.
 Install swaybg to verify capture of the second virtual output with distinct background colors.
+Install xdg-desktop-portal to verify the public ScreenCast API and its PipeWire socket in the private session.
 Optional client tests skip missing tools. The private D-Bus configuration disables service activation.
 
 Set `PICKLEDE_CPU` to choose a different CPU. The command clears desktop connection variables and uses a temporary build directory by default.

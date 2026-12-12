@@ -314,8 +314,65 @@ fi
             consumer.terminate()
             consumer.wait(timeout=3)
         await_ready(lambda: nodes() == initial)
+        frontend_path = Path("/usr/libexec/xdg-desktop-portal")
+        descriptor = Path("/usr/share/xdg-desktop-portal/portals/wlr.portal")
+        if frontend_path.is_file() and descriptor.is_file():
+            # Release the test frontend and route a public request through the packaged config.
+            del frontend
+            name = "org.freedesktop.portal.Desktop"
+            self.assertFalse(bus.name_has_owner(name))
+            directory = ROOT / "share/xdg-desktop-portal"
+            (directory / descriptor.name).symlink_to(descriptor)
+            env.update(XDG_DESKTOP_PORTAL_DIR=str(directory), XDG_DATA_DIRS=str(ROOT / "share"),
+                       XDG_CONFIG_DIRS=str(Path.home() / "config"), XDG_DATA_HOME=str(Path.home() / "data"),
+                       GSETTINGS_SCHEMA_DIR="/usr/share/glib-2.0/schemas",
+                       GIO_USE_VFS="local", GDK_BACKEND="wayland", GTK_A11Y="none", NO_AT_BRIDGE="1")
+            app = spawn(str(frontend_path))
+            await_ready(lambda: bus.name_has_owner(name))
+            share("start")
+            self.check_public_cast(bus, name, nodes, await_ready, output)
+            await_ready(lambda: nodes() == initial)
+            share("stop")
+            self.assertIsNone(app.poll())
         self.assertIsNone(media.poll())
         self.assertIsNone(server.poll())
+
+    def check_public_cast(self, bus, name, nodes, await_ready, output):
+        dbus = settings.dbus
+        obj = bus.get_object(name, "/org/freedesktop/portal/desktop")
+        portal = dbus.Interface(obj, "org.freedesktop.portal.ScreenCast")
+        context = settings.GLib.MainContext.default()
+        responses = {}
+        def response(code, result, path):
+            responses[path] = code, result
+        signal = bus.add_signal_receiver(response, "Response", "org.freedesktop.portal.Request",
+                                         bus_name=name, path_keyword="path")
+        self.addCleanup(signal.remove)
+        def request(method, *args, **options):
+            options["handle_token"] = method.lower()
+            handle = getattr(portal, method)(*args, dbus.Dictionary(options, signature="sv"), timeout=5)
+            def ready():
+                context.iteration(False)
+                return handle in responses
+            await_ready(ready)
+            code, result = responses.pop(handle)
+            self.assertEqual(code, 0, method)
+            return result
+        result = request("CreateSession", session_handle_token="public")
+        session = dbus.ObjectPath(result["session_handle"])
+        # Only allow the private portal to remember this choice for the requesting process.
+        request("SelectSources", session, types=dbus.UInt32(1), cursor_mode=dbus.UInt32(1),
+                persist_mode=dbus.UInt32(1))
+        streams = request("Start", session, "")["streams"]
+        self.assertEqual(len(streams), 1)
+        node, properties = streams[0]
+        self.assertIn(node, nodes())
+        self.assertEqual(tuple(properties["position"]), (1280 if output == "HEADLESS-2" else 0, 0))
+        remote = portal.OpenPipeWireRemote(session, dbus.Dictionary({}, signature="sv"), timeout=4)
+        with socket.socket(fileno=remote.take()) as connection:
+            self.assertEqual(connection.getpeername(), str(Path.home() / "picklede-test"))
+        obj = bus.get_object(name, session, introspect=False)
+        dbus.Interface(obj, "org.freedesktop.portal.Session").Close(timeout=4)
 
     @unittest.skipUnless(Path("/usr/bin/sway").is_file(), "Sway unavailable")
     def test_login_with_headless_seat_and_private_display_service(self):

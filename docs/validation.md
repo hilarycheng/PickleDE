@@ -207,6 +207,12 @@ The bus rejected the duplicate replies. The successful calls returned a working 
 The backend sends its output list to a scripted chooser. A declined request leaves the private graph unchanged.
 The next request checks the selected output's position, dimensions and pixels.
 After the receiver exits, the test verifies that only the original nodes remain.
+When installed, the real desktop portal then takes over the frontend name on the same isolated bus.
+It reads the packaged ScreenCast selection and uses the wlr backend for a new request.
+The test checks the public response signals and the peer of the file descriptor returned by `OpenPipeWireRemote`.
+The public session requests process-lifetime selection only. Closing the session removes its stream node.
+The installed portal 1.18.4 also received duplicate replies from wlr 0.7.1. The private bus rejected those duplicates.
+The private bus has no RealtimeKit service. The scripted cancellation can produce a missing-output diagnostic.
 Browser prompts and the interactive chooser remain unverified.
 The SHM-only backend supplies both format identifiers for [the xdpw 0.7.1 startup check](https://github.com/emersion/xdg-desktop-portal-wlr/blob/v0.7.1/src/screencast/screencast.c#L176-L193).
 It exposes no DMA-BUF allocator. Only the configured portal process sees screencopy.

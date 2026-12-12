@@ -230,7 +230,7 @@ impl ServerState {
     pub fn reap(&mut self) {
         if let Some(child) = self.shell.locker.as_mut() {
             if let Ok(Some(status)) = child.try_wait() {
-                self.shell.locker = None;
+                self.shell.locker_exited();
                 if !status.success() {
                     eprintln!("locker exited: {status}")
                 }

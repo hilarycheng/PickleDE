@@ -522,10 +522,12 @@ fn lock_clears_input_and_revokes_pending_captures() {
     assert!(state.shell.blank);
     state.unlock();
     state.render_if_needed().unwrap();
-    assert!(state.keyboard.current_focus().is_some());
-    assert!(!state.shell.blank);
+    // Input isolation alone cannot authorize an unlock.
+    assert!(state.shell.locked);
+    assert!(state.keyboard.current_focus().is_none());
+    assert!(state.shell.blank);
     assert!(!state.access.enabled);
-    assert_columns(&mut state, &[(1280, 0xff3388cc)]);
+    assert_columns(&mut state, &[(1280, 0xff000000)]);
 }
 
 #[test]
@@ -696,11 +698,18 @@ fn desktop_protocols_enforce_lock_and_per_frame_permission() {
     roundtrip(&mut portal, &mut display, &mut state);
     assert_eq!(portal.frame_status().0, Some(false));
     blocked.destroy();
+    state.config.idle_blank = 1;
+    state.shell.last_input -= std::time::Duration::from_secs(2);
+    state.idle();
+    assert!(state.shell.blank);
     lock.unlock_and_destroy();
     role.destroy();
     surface.destroy();
     roundtrip(&mut locker, &mut display, &mut state);
     assert!(!state.shell.locked);
+    assert!(!state.shell.blank);
+    assert!(state.keyboard.current_focus().is_some());
+    assert!(!state.access.enabled);
     assert_columns(&mut state, &[(1280, 0xff123456)]);
 }
 

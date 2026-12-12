@@ -771,18 +771,27 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
         locker.discover_globals();
         locker.roundtrip(|| {});
         let surface = locker.create_surface();
-        let (_lock, _role) = locker.lock_desktop(&surface);
+        let (lock, _role) = locker.lock_desktop(&surface);
         let until = Instant::now() + TIMEOUT;
         while !locker.lock_status().0 {
             assert!(Instant::now() < until);
             locker.roundtrip(|| {});
             thread::sleep(Duration::from_millis(10));
         }
-        fs::write(
-            Path::new(&std::env::var_os("XDG_RUNTIME_DIR").unwrap()).join("confirmed"),
-            [],
-        )
-        .unwrap();
+        let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+        if !runtime.join("confirmed").exists() {
+            // Disconnect without unlocking. The desktop must stay isolated.
+            fs::write(runtime.join("confirmed"), []).unwrap();
+            return;
+        }
+        fs::write(runtime.join("replacement"), []).unwrap();
+        while !runtime.join("allow-unlock").exists() {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+        lock.unlock_and_destroy();
+        locker.roundtrip(|| {});
+        fs::write(runtime.join("unlocked"), []).unwrap();
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -869,6 +878,32 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     wait_for_lock(false);
     control("picklede-0", &["workspace", "1"]);
     wait_for_lock(true);
+    let until = Instant::now() + TIMEOUT;
+    while !runtime.join("replacement").exists() {
+        let snapshot: serde_json::Value =
+            serde_json::from_slice(&control("picklede-1", &["query"])).unwrap();
+        assert_eq!(snapshot["locked"], true);
+        assert!(snapshot.get("windows").is_none());
+        assert!(Instant::now() < until, "missing replacement locker");
+        thread::sleep(Duration::from_millis(40));
+    }
+    wait_for_lock(true);
+    assert!(
+        !ctl(runtime, &["screenshot"])
+            .env("WAYLAND_DISPLAY", "picklede-1")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    fs::write(runtime.join("allow-unlock"), []).unwrap();
+    while !runtime.join("unlocked").exists() {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let unlocked: serde_json::Value =
+        serde_json::from_slice(&control("picklede-1", &["query"])).unwrap();
+    assert_eq!(unlocked["windows"].as_array().unwrap().len(), 1);
     assert!(ctl(runtime, &["close"]).output().unwrap().status.success());
     assert!(child.wait().success());
     assert!(!runtime.join("picklede-1").exists());

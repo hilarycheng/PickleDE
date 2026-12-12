@@ -44,6 +44,14 @@ impl View {
     }
 }
 
+#[derive(PartialEq)]
+enum LockerRecovery {
+    Available,
+    Delay(Instant),
+    Requested,
+    Spent,
+}
+
 pub struct Shell {
     pub menus: Vec<PopupSurface>,
     layers: WlrLayerShellState,
@@ -53,6 +61,7 @@ pub struct Shell {
     pub locked: bool,
     pub lock_confirmed: bool,
     pub locker: Option<Child>,
+    recovery: LockerRecovery,
     pub pending: Option<SessionLocker>,
     pub views: Vec<View>,
     pub last_input: Instant,
@@ -76,6 +85,7 @@ impl Shell {
             locked: false,
             lock_confirmed: false,
             locker: None,
+            recovery: LockerRecovery::Available,
             pending: None,
             views: Vec::new(),
             last_input: Instant::now(),
@@ -83,6 +93,14 @@ impl Shell {
             retry: None,
         }
     }
+    pub fn locker_exited(&mut self) {
+        self.locker = None;
+        if self.locked && self.recovery == LockerRecovery::Available {
+            // Let an unlock queued before process exit reach the display first.
+            self.recovery = LockerRecovery::Delay(Instant::now());
+        }
+    }
+
     pub fn exclusive(&self) -> Option<WlSurface> {
         self.views
             .iter()
@@ -125,7 +143,11 @@ impl SessionLockHandler for ServerState {
     }
     fn lock(&mut self, confirmation: SessionLocker) {
         if self.shell.locked {
-            return;
+            if self.shell.recovery != LockerRecovery::Requested || self.shell.locker.is_none() {
+                return;
+            }
+            self.shell.recovery = LockerRecovery::Spent;
+            self.shell.surfaces.clear();
         }
         self.isolate();
         self.shell.pending = Some(confirmation);
@@ -138,6 +160,7 @@ impl SessionLockHandler for ServerState {
             .clone()
             .set_focus(self, None, SERIAL_COUNTER.next_serial());
         self.shell.locked = false;
+        self.shell.recovery = LockerRecovery::Available;
         self.shell.lock_confirmed = false;
         self.shell.pending = None;
         self.shell.surfaces.clear();
@@ -284,7 +307,9 @@ impl ServerState {
     }
 
     pub fn start_locker(&mut self) -> Result<(), String> {
-        if self.shell.locker.is_some() || self.shell.locked {
+        if self.shell.locker.is_some()
+            || (self.shell.locked && self.shell.recovery != LockerRecovery::Requested)
+        {
             return Err("locker is already active".into());
         }
         self.shell.locker =
@@ -301,6 +326,15 @@ impl ServerState {
     }
 
     pub fn idle(&mut self) {
+        if let LockerRecovery::Delay(since) = self.shell.recovery
+            && since.elapsed() >= Duration::from_millis(250)
+        {
+            self.shell.recovery = LockerRecovery::Requested;
+            if let Err(error) = self.start_locker() {
+                self.shell.recovery = LockerRecovery::Spent;
+                eprintln!("replacement locker: {error}");
+            }
+        }
         let elapsed = self.shell.last_input.elapsed().as_secs();
         let (lock, blank) = self
             .preferences

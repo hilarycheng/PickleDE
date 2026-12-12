@@ -424,6 +424,18 @@ class Session(unittest.TestCase):
             for key in ("default_layout", "theme", "tab_height"):
                 self.assertEqual(live.get(key), expected.get(key))
             self.assertFalse((root / "unexpected-launch").exists())
+        for action, base in (("custom", "113355"), ("edit", "0a2e56"), ("delete", "122330")):
+            sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", action],
+                   env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
+            actual = preferences.read_options()
+            if action == "delete":
+                self.assertEqual(actual, expected)
+            else:
+                self.assertEqual(actual["theme"], "海港 Blue")
+                self.assertEqual(actual["custom_themes"], {"海港 Blue": [base, "fff9ff", "99dda9", "224466"]})
+            live = json.loads(sp.check_output(["picklede", "--ctl", "query"], env=env, timeout=3))
+            self.assertEqual(live["theme"], actual.get("theme"))
+            await_ready(lambda end: has_color(8, base, end), f"Bar did not update after {action}")
         os.write(0, b"w")
         await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
                     "Waybar click did not launch Settings", timeout=12)

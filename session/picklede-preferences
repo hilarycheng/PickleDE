@@ -61,6 +61,11 @@ def validate_palettes(opts):
         raise ValueError("Invalid generated theme slot")
 
 
+def dark_palette(colors):
+    r, g, b = bytes.fromhex(colors[0])
+    return 299 * r + 587 * g + 114 * b < 128000
+
+
 def preferences_bytes():
     try:
         fd = os.open(OPTIONS, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)
@@ -298,7 +303,7 @@ def startup():
 def preferences():
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
-    from gi.repository import Gtk, Gdk
+    from gi.repository import Gtk, Gdk, Pango
 
     opts = read_options()
     state = json.loads(ctl("query"))
@@ -374,9 +379,19 @@ def preferences():
             desktop.append(shortcut)
         appearance = page("Themes", "Desktop colors",
                           "Preview colors here. Apply to tabs, Waybar, Fuzzel and standard notifications.")
+        custom = dict(opts.get("custom_themes", {}))
+        palettes = THEMES | custom
+        actions = Gtk.Box(spacing=8)
+        customize = Gtk.Button(label="Customize", hexpand=True)
+        delete = Gtk.Button(label="Delete theme", visible=False)
+        actions.append(customize)
+        actions.append(delete)
+        appearance.append(actions)
+        editor = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, visible=False)
+        appearance.append(editor)
         filters = Gtk.Box(spacing=8)
         theme_search = Gtk.SearchEntry(placeholder_text="Find a theme", hexpand=True)
-        tone = Gtk.DropDown.new_from_strings(["All", "Dark", "Light"])
+        tone = Gtk.DropDown.new_from_strings(["All", "Dark", "Light", "Custom"])
         tone.update_property([Gtk.AccessibleProperty.LABEL], ["Palette filter"])
         filters.append(theme_search)
         filters.append(tone)
@@ -387,21 +402,6 @@ def preferences():
                            min_children_per_line=1, max_children_per_line=3, homogeneous=True)
         appearance.append(grid)
         buttons = {}
-        css = [".pref-row {padding: 11px 14px; border-radius: 10px; background: alpha(currentColor, 0.05);}"]
-        for index, (name, (base, text, accent, selection)) in enumerate(THEMES.items()):
-            button = Gtk.CheckButton(group=reset)
-            palette = Gtk.Box(spacing=8, hexpand=True)
-            palette.add_css_class("sample" + str(index))
-            palette.append(Gtk.Label(label=name, xalign=0, hexpand=True))
-            palette.append(Gtk.Label(label=" Aa "))
-            button.set_child(palette)
-            button.update_property([Gtk.AccessibleProperty.LABEL], [name])
-            css.append(f".sample{index} {{padding: 9px 12px; border-radius: 8px; background: #{base}; color: #{text};"
-                       f"border: 1px solid #{selection};}}"
-                       f".sample{index} label:last-child {{background: #{accent}; color: #{base};"
-                       "padding: 3px; border-radius: 4px; font-weight: bold;}")
-            buttons[name] = button
-            grid.append(button)
         no_match = Gtk.Label(label="No matching themes.", visible=False)
         appearance.append(no_match)
         def filter_themes(*_):
@@ -409,16 +409,14 @@ def preferences():
             choice = tone.get_selected()
             found = False
             for name, button in buttons.items():
-                r, g, b = bytes.fromhex(THEMES[name][0])
-                dark = 299 * r + 587 * g + 114 * b < 128000
-                visible = query in name.casefold() and choice in (0, 1 if dark else 2)
+                tone_match = name in custom if choice == 3 else choice in (0, 1 if dark_palette(palettes[name]) else 2)
+                visible = query in name.casefold() and tone_match
                 button.get_parent().set_visible(visible)
                 found |= visible
             no_match.set_visible(not found)
         theme_search.connect("search-changed", filter_themes)
         tone.connect("notify::selected", filter_themes)
         provider = Gtk.CssProvider()
-        provider.load_from_data("\n".join(css).encode())
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         # Only this window previews a palette. Applying changes does not modify system GTK settings.
@@ -429,10 +427,11 @@ def preferences():
         def preview_theme(button, name):
             if not button.get_active():
                 return
+            delete.set_visible(name in custom)
             if name == PROFILE:
                 palette_css.load_from_data(b"")
                 return
-            base, ink, accent, surface = ("#" + value for value in THEMES[name])
+            base, ink, accent, surface = ("#" + value for value in palettes[name])
             palette_css.load_from_data(f"""
                 window, headerbar, popover > contents {{
                     background: {base}; color: {ink}; border-color: {surface};
@@ -459,9 +458,130 @@ def preferences():
                 .dim-label {{ opacity: 0.8; }}
             """.encode())
 
-        for name, button in [(PROFILE, reset), *buttons.items()]:
-            button.connect("toggled", preview_theme, name)
-        buttons.get(opts.get("theme"), reset).set_active(True)
+        def selected_theme():
+            return next((name for name, button in buttons.items() if button.get_active()), PROFILE)
+
+        def render_swatches(selected):
+            reset.set_active(True)
+            buttons.clear()
+            while grid.get_first_child():
+                grid.remove(grid.get_first_child())
+            css = [".pref-row {padding: 11px 14px; border-radius: 10px; background: alpha(currentColor, 0.05);}"]
+            for index, (name, (base, text, accent, selection)) in enumerate(palettes.items()):
+                button = Gtk.CheckButton(group=reset, tooltip_text=name)
+                palette = Gtk.Box(spacing=8, hexpand=True)
+                palette.add_css_class("sample" + str(index))
+                palette.append(Gtk.Label(label=name, xalign=0, hexpand=True, ellipsize=Pango.EllipsizeMode.END,
+                                         max_width_chars=14))
+                palette.append(Gtk.Label(label=" Aa "))
+                button.set_child(palette)
+                button.update_property([Gtk.AccessibleProperty.LABEL], [name])
+                css.append(f".sample{index} {{padding: 9px 12px; border-radius: 8px; background: #{base}; color: #{text};"
+                           f"border: 1px solid #{selection};}}"
+                           f".sample{index} label:last-child {{background: #{accent}; color: #{base};"
+                           "padding: 3px; border-radius: 4px; font-weight: bold;}")
+                buttons[name] = button
+                grid.append(button)
+                button.connect("toggled", preview_theme, name)
+            provider.load_from_data("\n".join(css).encode())
+            buttons.get(selected, reset).set_active(True)
+            filter_themes()
+
+        reset.connect("toggled", preview_theme, PROFILE)
+        render_swatches(opts.get("theme"))
+        theme_name = Gtk.Entry(placeholder_text="Theme name", max_length=40)
+        theme_name.update_property([Gtk.AccessibleProperty.LABEL], ["Theme name"])
+        editor.append(theme_name)
+        editor.append(Gtk.Label(label="Choose a new name to save a copy. Apply saves your changes.", xalign=0, wrap=True))
+        sample = Gtk.Label(use_markup=True)
+        editor.append(sample)
+        color_entries = []
+
+        def draft_colors():
+            return [entry.get_text().strip().removeprefix("#").lower() for entry in color_entries]
+
+        def show_draft(entry, picker):
+            color = Gdk.RGBA()
+            value = entry.get_text().strip().removeprefix("#")
+            if re.fullmatch("[0-9a-fA-F]{6}", value) and color.parse("#" + value):
+                picker.set_rgba(color)
+            colors = draft_colors()
+            if not all(re.fullmatch("[0-9a-f]{6}", c) for c in colors):
+                sample.set_text("Enter six hexadecimal digits for each color.")
+                return
+            base, ink, accent, surface = colors
+            sample.set_markup(f'<span background="#{base}" foreground="#{ink}">  Desktop  </span>'
+                              f'<span background="#{surface}" foreground="#{ink}">  Window  </span>'
+                              f'<span background="#{accent}" foreground="#{base}">  Active  </span>')
+
+        def pick_color(picker, entry):
+            c = picker.get_rgba()
+            entry.set_text("#" + bytes(round(v * 255) for v in (c.red, c.green, c.blue)).hex())
+
+        for title in ("Background", "Text", "Accent", "Selection"):
+            line = Gtk.Box(spacing=8)
+            line.append(Gtk.Label(label=title, xalign=0, hexpand=True, wrap=True))
+            picker = Gtk.ColorButton(title=title, use_alpha=False)
+            entry = Gtk.Entry(max_length=7, width_chars=8, max_width_chars=8)
+            color_entries.append(entry)
+            entry.update_property([Gtk.AccessibleProperty.LABEL], [title + " hex color"])
+            picker.update_property([Gtk.AccessibleProperty.LABEL], [title + " color"])
+            picker.connect("color-set", pick_color, entry)
+            entry.connect("changed", show_draft, picker)
+            line.append(picker)
+            line.append(entry)
+            editor.append(line)
+        edit_actions = Gtk.Box(spacing=8, homogeneous=True)
+        cancel = Gtk.Button(label="Cancel")
+        use = Gtk.Button(label="Use theme")
+        edit_actions.append(cancel)
+        edit_actions.append(use)
+        editor.append(edit_actions)
+
+        def editing(active):
+            editor.set_visible(active)
+            for widget in (actions, filters, reset, grid):
+                widget.set_visible(not active)
+            no_match.set_visible(not active and not any(b.get_parent().get_visible() for b in buttons.values()))
+
+        def edit_theme(_):
+            name = selected_theme()
+            source = "Harbour" if name == PROFILE else name
+            theme_name.set_text(name if name in custom else source + " copy")
+            for entry, value in zip(color_entries, palettes[source]):
+                entry.set_text("#" + value)
+            editing(True)
+            theme_name.grab_focus()
+
+        def use_theme(_):
+            name = theme_name.get_text().strip()
+            colors = draft_colors()
+            try:
+                if name != selected_theme() and name in custom:
+                    raise ValueError("Choose a unique theme name")
+                validate_palettes({"custom_themes": custom | {name: colors}})
+            except ValueError as error:
+                status.set_text(str(error))
+                return False
+            custom[name] = palettes[name] = colors
+            theme_search.set_text("")
+            tone.set_selected(3)
+            render_swatches(name)
+            editing(False)
+            status.set_text("Theme selected. Apply to save.")
+            return True
+
+        def delete_theme(_):
+            name = selected_theme()
+            if name in custom:
+                del custom[name], palettes[name]
+                render_swatches(PROFILE)
+                status.set_text("Theme removed. Apply to save, or close to discard changes.")
+
+        customize.connect("clicked", edit_theme)
+        delete.connect("clicked", delete_theme)
+        use.connect("clicked", use_theme)
+        cancel.connect("clicked", lambda _: editing(False))
         indicators = {}
         if state.get("hidden_modules") is not None:
             panel = page("Panel", "Waybar indicators", "Keep the system tray visible for applet icons.")
@@ -536,6 +656,9 @@ def preferences():
 
         def save(_):
             try:
+                if editor.get_visible() and not use_theme(None):
+                    stack.set_visible_child_name("Themes")
+                    return
                 height.update()
                 new = dict(opts, default_layout=LAYOUTS[layout.get_selected()],
                            tab_height=height.get_value_as_int(),
@@ -547,10 +670,14 @@ def preferences():
                         new["hidden_modules"] = hidden
                     else:
                         new.pop("hidden_modules", None)
+                if custom:
+                    new["custom_themes"] = custom.copy()
+                else:
+                    new.pop("custom_themes", None)
                 if reset.get_active():
                     new.pop("theme", None)
                 else:
-                    new["theme"] = next(name for name, button in buttons.items() if button.get_active())
+                    new["theme"] = selected_theme()
                 apply_options(opts, new)
                 opts.clear()
                 opts.update(new)

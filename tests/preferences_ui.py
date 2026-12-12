@@ -12,10 +12,12 @@ if (os.getenv("WAYLAND_DISPLAY") != "picklede-0" or os.getenv("GSETTINGS_BACKEND
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gtk
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
 
 app = runpy.run_path(str(Path.home() / "usr/bin/picklede-preferences"))
-restore = sys.argv[1] == "restore"
+action = sys.argv[1]
+restore = action == "restore"
 completed = []
 
 
@@ -40,6 +42,51 @@ def exercise():
             stack.set_visible_child_name(name)
             assert stack.get_visible_child_name() == name
             return stack.get_visible_child()
+
+        def click(label):
+            next(b for b in widgets(win, Gtk.Button) if b.get_label() == label).emit("clicked")
+
+        if action in ("custom", "edit", "delete"):
+            themes = page("Themes")
+            before = app["preferences_bytes"]()
+            name = "海港 Blue"
+            if action != "custom":
+                assert next(c for c in widgets(themes, Gtk.CheckButton) if c.get_tooltip_text() == name).get_active()
+            if action == "delete":
+                click("Delete theme")
+            else:
+                click("Customize")
+                entries = list(widgets(themes, Gtk.Entry))
+                title, base, text, accent, surface = entries
+                assert title.get_text() == ("Harbour copy" if action == "custom" else name)
+                title.set_text("Paper")
+                click("Use theme")
+                assert any(l.get_text() == "Choose a unique theme name" for l in widgets(win, Gtk.Label))
+                title.set_text(name)
+                base.set_text("bad")
+                click("Apply")
+                assert any("six-digit RGB" in l.get_text() for l in widgets(win, Gtk.Label))
+                base.set_text("113355" if action == "custom" else "#0a2E56")
+                text.set_text("#fff9ff")
+                surface.set_text("224466")
+                picker = list(widgets(themes, Gtk.ColorButton))[2]
+                color = Gdk.RGBA()
+                assert color.parse("#99dda9")
+                picker.set_rgba(color)
+                picker.emit("color-set")
+                assert accent.get_text() == "#99dda9"
+                click("Use theme")
+                assert next(widgets(themes, Gtk.DropDown)).get_selected() == 3
+                assert [c.get_tooltip_text() for c in widgets(themes, Gtk.CheckButton)
+                        if c.get_tooltip_text() and c.get_parent().get_visible()] == [name]
+                click("Customize")
+                base.set_text("000000")
+                click("Cancel")
+            assert app["preferences_bytes"]() == before
+            click("Apply")
+            assert any(label.get_text() == "Applied to this preview." for label in widgets(win, Gtk.Label))
+            completed.append(True)
+            return False
 
         layout = next(widgets(page("Layout"), Gtk.DropDown))
         assert layout.get_selected_item().get_string() == ("Stacked" if restore else "Tabbed")

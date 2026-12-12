@@ -46,6 +46,74 @@ def exercise():
         def click(label):
             next(b for b in widgets(win, Gtk.Button) if b.get_label() == label).emit("clicked")
 
+        if action == "gtk":
+            gtk = page("GTK & GNOME")
+            interface = app["interface_settings"]()
+            fields = {w.get_name(): w for w in widgets(gtk, Gtk.Widget) if w.get_name() in app["INTERFACE_KEYS"]}
+            assert ("accent-color" in fields) == interface.props.settings_schema.has_key("accent-color")
+            original = {k: interface.get_value(k).unpack() for k in fields}
+
+            def select(key, label):
+                dropdown = fields[key]
+                model = dropdown.get_model()
+                dropdown.set_selected(next(i for i in range(model.get_n_items()) if model.get_string(i) == label))
+
+            def choose_theme(name):
+                next(c for c in widgets(page("Themes"), Gtk.CheckButton) if c.get_tooltip_text() == name).set_active(True)
+
+            select("color-scheme", "Follow desktop")
+            select("gtk-theme", "Adwaita-dark")
+            fields["cursor-size"].set_value(36)
+            assert fields["font-name"].get_child().get_text() == original["font-name"]
+            fields["font-name"].emit("clicked")
+            dialog = next(w for w in Gtk.Window.get_toplevels() if isinstance(w, Gtk.FontChooserDialog))
+            # The font chooser loads available faces asynchronously.
+            loaded = GLib.MainLoop()
+            context = win.get_pango_context()
+            family = context.load_font(context.get_font_description()).describe().get_family()
+            dialog.set_font(family + " 13")
+            def ready():
+                if (dialog.get_font() or "").endswith(" 13"):
+                    loaded.quit()
+                    return False
+                return True
+            GLib.timeout_add(20, ready)
+            limit = GLib.timeout_add(2000, loaded.quit)
+            loaded.run()
+            chosen = dialog.get_font()
+            assert chosen and chosen.endswith(" 13"), (family, chosen)
+            GLib.source_remove(limit)
+            dialog.response(Gtk.ResponseType.OK)
+            fields["text-scaling-factor"].set_value(1.25)
+            fields["enable-animations"].set_active(not original["enable-animations"])
+            choose_theme("Denim")
+            assert all(interface.get_value(k).unpack() == v for k, v in original.items())
+            click("Apply")
+            assert app["read_options"]()["gtk_follow"]
+            assert interface.get_string("color-scheme") == "prefer-dark"
+            assert interface.get_string("gtk-theme") == "Adwaita-dark"
+            assert interface.get_int("cursor-size") == 36
+            assert interface.get_string("font-name") == chosen
+            assert interface.get_double("text-scaling-factor") == 1.25
+            assert interface.get_boolean("enable-animations") != original["enable-animations"]
+            assert interface.get_user_value("icon-theme") is None
+            choose_theme("Paper")
+            click("Apply")
+            assert interface.get_string("color-scheme") == "prefer-light"
+            page("GTK & GNOME")
+            select("color-scheme", "Dark")
+            click("Apply")
+            assert "gtk_follow" not in app["read_options"]()
+            assert interface.get_string("color-scheme") == "prefer-dark"
+            click("Restore defaults")
+            assert interface.get_int("cursor-size") == 36
+            next(c for c in widgets(page("Themes"), Gtk.CheckButton) if c.get_label() == app["PROFILE"]).set_active(True)
+            click("Apply")
+            assert all(interface.get_user_value(k) is None for k in fields), fields
+            assert all(interface.get_value(k).unpack() == v for k, v in original.items())
+            completed.append(True)
+            return False
+
         if action in ("custom", "edit", "delete"):
             themes = page("Themes")
             before = app["preferences_bytes"]()

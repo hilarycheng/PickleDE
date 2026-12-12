@@ -499,11 +499,11 @@ class Session(unittest.TestCase):
             for key in ("default_layout", "theme", "tab_height"):
                 self.assertEqual(live.get(key), expected.get(key))
             self.assertFalse((root / "unexpected-launch").exists())
-        for action, base in (("custom", "113355"), ("edit", "0a2e56"), ("delete", "122330")):
+        for action, base in (("custom", "113355"), ("edit", "0a2e56"), ("delete", "122330"), ("gtk", "122330")):
             sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", action],
                    env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
             actual = preferences.read_options()
-            if action == "delete":
+            if action in ("delete", "gtk"):
                 self.assertEqual(actual, expected)
             else:
                 self.assertEqual(actual["theme"], "海港 Blue")

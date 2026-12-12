@@ -124,12 +124,16 @@ def desktop_scheme(opts):
     return "prefer-dark" if dark_palette(palette) else "prefer-light"
 
 
+def follows_palette(previous, updated):
+    return updated.get("gtk_follow") and (not previous.get("gtk_follow")
+                                          or previous.get("theme") != updated.get("theme")
+                                          or desktop_scheme(previous) != desktop_scheme(updated))
+
+
 def stage_interface(previous, updated, changes):
     # Only explicit edits and opted-in palette changes may affect the shared account.
     changes = dict(changes)
-    if updated.get("gtk_follow") and (not previous.get("gtk_follow")
-                                      or previous.get("theme") != updated.get("theme")
-                                      or desktop_scheme(previous) != desktop_scheme(updated)):
+    if follows_palette(previous, updated):
         changes["color-scheme"] = (changes.get("color-scheme", (None,))[0], desktop_scheme(updated))
     if not changes:
         return None
@@ -402,6 +406,147 @@ def startup():
                     print(f"Cannot start {key}: {error}", file=sys.stderr)
 
 
+def gtk_preferences(area, row, opts):
+    from gi.repository import Gtk, Pango
+
+    interface = interface_settings()
+    if not interface:
+        area.append(Gtk.Label(label="GNOME interface settings are unavailable in this session.", xalign=0, wrap=True))
+        return lambda _: {}, lambda _: None
+    schema = interface.props.settings_schema
+    themes = installed_themes()
+    controls = {}
+    original = {}
+    initial = {}
+    defaults = {}
+    resetting = set()
+
+    def add(key, title, detail, widget, read, set_value):
+        widget.set_name(key)
+        widget.set_sensitive(interface.is_writable(key))
+        if not widget.get_sensitive():
+            detail += " Read-only."
+        row(area, title, detail, widget)
+        controls[key] = (widget, read, set_value)
+        initial[key] = read()
+
+    def choice(key, title, detail, values, labels, selected):
+        dropdown = Gtk.DropDown.new_from_strings(labels)
+        dropdown.set_enable_search(len(labels) > 6)
+        dropdown.set_selected(values.index(selected))
+        add(key, title, detail, dropdown, lambda: values[dropdown.get_selected()],
+            lambda value: dropdown.set_selected(values.index(value)))
+
+    def font_choice(key, title, detail, current):
+        # Keep the configured name visible even when Pango substitutes a missing font.
+        label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, max_width_chars=20)
+        button = Gtk.Button(child=label)
+
+        def update(value):
+            label.set_text(value)
+            button.set_tooltip_text(value)
+
+        def respond(dialog, response):
+            if response == Gtk.ResponseType.OK and dialog.get_font():
+                update(dialog.get_font())
+            dialog.destroy()
+
+        def choose(_):
+            dialog = Gtk.FontChooserDialog(title=title, transient_for=button.get_root(), modal=True)
+            dialog.set_font(label.get_text())
+            dialog.connect("response", respond)
+            dialog.present()
+
+        update(current)
+        button.connect("clicked", choose)
+        add(key, title, detail, button, label.get_text, update)
+
+    descriptions = {
+        "color-scheme": ("Color scheme", "Follow desktop matches the palette when you apply or switch themes."),
+        "accent-color": ("GNOME accent", "Highlight color in compatible GNOME apps."),
+        "gtk-theme": ("GTK theme", "For apps that support GTK themes. Newer GNOME apps use the color scheme."),
+        "icon-theme": ("Icon theme", "Icons in GTK apps and supported tray items."),
+        "cursor-theme": ("Cursor theme", "Pointer shapes for GTK apps."),
+        "cursor-size": ("Cursor size", "Preferred size in pixels."),
+        "font-name": ("Interface font", "Menus and controls in GTK apps."),
+        "monospace-font-name": ("Monospace font", "Fixed-width text in editors and terminals."),
+        "document-font-name": ("Document font", "Default body text in supported apps."),
+        "text-scaling-factor": ("Text scale", "Use 1.00 for standard text size."),
+        "enable-animations": ("Animations", "Transitions in compatible apps."),
+    }
+    for key in INTERFACE_KEYS:
+        if not schema.has_key(key):
+            continue
+        current = original[key] = interface.get_value(key).unpack()
+        default = defaults[key] = interface.get_default_value(key).unpack()
+        title, detail = descriptions[key]
+        if key in themes:
+            values = sorted(themes[key] | {current, default}, key=str.casefold)
+            choice(key, title, detail, values, values, current)
+        elif key in ("color-scheme", "accent-color"):
+            kind, values = schema.get_key(key).get_range().unpack()
+            if kind != "enum" or current not in values:
+                continue
+            if key == "color-scheme" and {"default", "prefer-light", "prefer-dark"} <= set(values):
+                values = [*values, "follow"]
+                if opts.get("gtk_follow"):
+                    current = "follow"
+            titles = {"default": "Default", "prefer-light": "Light", "prefer-dark": "Dark", "follow": "Follow desktop"}
+            choice(key, title, detail, values, [titles.get(v, v.capitalize()) for v in values], current)
+        elif key.endswith("font-name"):
+            font_choice(key, title, detail, current)
+        elif key == "enable-animations":
+            enabled = Gtk.Switch(active=current)
+            add(key, title, detail, enabled, enabled.get_active, enabled.set_active)
+        else:
+            size = key == "cursor-size"
+            limits = (min(8, current, default), max(128, current, default), 1) if size else (0.5, 3.0, 0.05)
+            spin = Gtk.SpinButton.new_with_range(*limits)
+            spin.set_digits(0 if size else 2)
+            spin.set_value(current)
+            spin.update()
+            add(key, title, detail, spin, spin.get_value_as_int if size else spin.get_value, spin.set_value)
+
+    def reset(_):
+        for key, (widget, read, set_value) in controls.items():
+            if widget.get_sensitive():
+                set_value(defaults[key])
+                resetting.add(key)
+
+    button = Gtk.Button(label="Restore defaults")
+    button.connect("clicked", reset)
+    row(area, "GTK & GNOME defaults", "Apply to reset the settings on this page.", button)
+
+    def collect(new):
+        changes = {}
+        for key, (widget, read, _) in controls.items():
+            if not widget.get_sensitive():
+                continue
+            if isinstance(widget, Gtk.SpinButton):
+                widget.update()
+            value = read()
+            if key == "color-scheme":
+                if value == "follow":
+                    new["gtk_follow"] = True
+                    if follows_palette(opts, new):
+                        changes[key] = (original[key], desktop_scheme(new))
+                    continue
+                new.pop("gtk_follow", None)
+            if key in resetting and value == defaults[key]:
+                changes[key] = (original[key], None)
+            elif value != initial[key]:
+                changes[key] = (original[key], value)
+        return changes
+
+    def saved(changes):
+        for key, (_, value) in changes.items():
+            original[key] = defaults[key] if value is None else value
+            initial[key] = controls[key][1]()
+        resetting.clear()
+
+    return collect, saved
+
+
 def preferences():
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
@@ -553,6 +698,7 @@ def preferences():
                 button:hover, entry:focus-within, spinbutton:focus-within {{
                     box-shadow: inset 0 0 0 1px {accent};
                 }}
+                entry selection, spinbutton selection {{ background: {accent}; color: {base}; text-shadow: none; }}
                 button:checked, button.suggested-action, switch:checked, check:checked, radio:checked,
                 popover listview row:selected {{
                     background: {accent}; color: {base}; border-color: {accent};
@@ -684,6 +830,10 @@ def preferences():
         delete.connect("clicked", delete_theme)
         use.connect("clicked", use_theme)
         cancel.connect("clicked", lambda _: editing(False))
+        hint = ("These settings stay inside the preview." if preview
+                else "Apply changes the GNOME settings shared by this account. Some apps need a restart.")
+        gtk = page("GTK & GNOME", "Application appearance", hint)
+        collect_gtk, saved_gtk = gtk_preferences(gtk, row, opts)
         indicators = {}
         if state.get("hidden_modules") is not None:
             panel = page("Panel", "Waybar indicators", "Keep the system tray visible for applet icons.")
@@ -780,7 +930,9 @@ def preferences():
                     new.pop("theme", None)
                 else:
                     new["theme"] = selected_theme()
-                apply_options(opts, new)
+                changes = collect_gtk(new)
+                apply_options(opts, new, changes)
+                saved_gtk(changes)
                 opts.clear()
                 opts.update(new)
                 status.set_text("Applied to this preview." if preview else "Saved. Startup changes take effect at next login.")

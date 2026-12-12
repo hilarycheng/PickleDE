@@ -534,6 +534,46 @@ mod tests {
     }
 
     #[test]
+    fn headless_workload_large_clipboard_search() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let mut bytes = vec![b'X'; ITEM_LIMIT];
+        let needle = b"late-NEEDLE";
+        let offset = 64 * 1024 - 4;
+        bytes[offset..offset + needle.len()].copy_from_slice(needle);
+        let tail = ITEM_LIMIT - needle.len();
+        bytes[tail..].copy_from_slice(b"last-NEEDLE");
+        state
+            .clipboard
+            .insert(Item::from_transfer(1, "text/plain".into(), bytes));
+        let high_water = || {
+            std::fs::read_to_string("/proc/self/status")
+                .ok()?
+                .lines()
+                .find(|line| line.starts_with("VmHWM:"))?
+                .split_whitespace()
+                .nth(1)?
+                .parse::<u64>()
+                .ok()
+        };
+        let before = high_water();
+        let start = Instant::now();
+        for (query, matches) in [("LATE-neEDle", 1), ("Last-NEEDLE", 1), ("absent", 0)] {
+            let result: serde_json::Value =
+                serde_json::from_str(&state.clipboard.search(query)).unwrap();
+            assert_eq!(result.as_array().unwrap().len(), matches);
+        }
+        let elapsed = start.elapsed();
+        if let (Some(before), Some(after)) = (before, high_water()) {
+            println!(
+                "headless 4 MiB clipboard: three searches in {:.1} ms, resident peak increase {} KiB",
+                elapsed.as_secs_f64() * 1000.,
+                after.saturating_sub(before)
+            );
+        }
+    }
+
+    #[test]
     fn history_limits_item_size_count_and_total_bytes() {
         let d = Display::<ServerState>::new().unwrap();
         let mut s = ServerState::new(&d.handle()).unwrap();

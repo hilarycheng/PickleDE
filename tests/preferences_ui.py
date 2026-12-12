@@ -134,7 +134,7 @@ def exercise():
                 click("Customize")
                 entries = list(widgets(themes, Gtk.Entry))
                 title, base, text, accent, surface = entries
-                assert title.get_text() == ("Harbour copy" if action == "custom" else name)
+                assert title.get_text() == ("Cinder copy" if action == "custom" else name)
                 title.set_text("Paper")
                 click("Use theme")
                 assert any(l.get_text() == "Choose a unique theme name" for l in widgets(win, Gtk.Label))

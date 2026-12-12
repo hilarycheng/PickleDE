@@ -278,8 +278,8 @@ def panel_labels(panel):
 
 
 def panel_palette(opts):
-    name = opts.get("panel", {}).get("theme") or opts.get("theme") or "Harbour"
-    return (THEMES | opts.get("custom_themes", {})).get(name, THEMES["Harbour"])
+    name = opts.get("panel", {}).get("theme") or opts.get("theme") or "Cinder"
+    return (THEMES | opts.get("custom_themes", {})).get(name, THEMES["Cinder"])
 
 
 def generate_panel(hidden, opts=None):
@@ -321,8 +321,8 @@ def generate_panel(hidden, opts=None):
 
 def panel_css(palette):
     # Substitute the original colors in one pass, even if a new value matches another old color.
-    replacements = dict(zip(("122330", "ffffff", "65cabe"), palette))
-    return re.sub(r"#(122330|ffffff|65cabe)\b", lambda m: "#" + replacements[m[1]],
+    replacements = dict(zip(THEMES["Cinder"], palette))
+    return re.sub(r"#(" + "|".join(replacements) + r")\b", lambda m: "#" + replacements[m[1]],
                   (ASSETS / "style.css").read_text())
 
 
@@ -743,7 +743,8 @@ def preferences():
         appearance = page("Themes", "Desktop colors",
                           "Preview colors here. Apply to tabs, Waybar, Fuzzel and standard notifications.")
         custom = dict(opts.get("custom_themes", {}))
-        palettes = THEMES | custom
+        featured = {name: THEMES[name] for name in ("Cinder", "Paper", "Juniper", "Linen", "Ember", "Olive")}
+        palettes = featured | THEMES | custom
         actions = Gtk.Box(spacing=8)
         reset = Gtk.CheckButton(label=PROFILE, hexpand=True)
         actions.append(reset)
@@ -787,18 +788,21 @@ def preferences():
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), palette_css,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
+        def profile_palette():
+            gtk = interface_settings()
+            scheme = (gtk.get_string("color-scheme") if gtk and gtk.props.settings_schema.has_key("color-scheme")
+                      else "default")
+            return "Cinder" if scheme == "prefer-dark" or (preview and scheme == "default") else "Paper"
+
         def preview_theme(button, name):
             if not button.get_active():
                 return
             delete.set_visible(name in custom)
             if name == PROFILE:
-                gtk = interface_settings()
-                dark = (gtk and gtk.props.settings_schema.has_key("color-scheme")
-                        and gtk.get_string("color-scheme") == "prefer-dark")
-                name = "Midnight" if dark else "Porcelain"
+                name = profile_palette()
             base, ink, accent, surface = ("#" + value for value in palettes[name])
             dark = dark_palette(palettes[name])
-            canvas = f"mix({base}, #141517, 0.58)" if dark else f"mix({base}, #f9f9fa, 0.55)"
+            canvas = f"mix({base}, #161514, 0.58)" if dark else f"mix({base}, #faf9f6, 0.55)"
             card = f"mix({canvas}, {ink}, 0.055)" if dark else "#ffffff"
             rail_color = f"shade({canvas}, 0.8)" if dark else f"mix({canvas}, {surface}, 0.55)"
             line = f"alpha({ink}, 0.10)"
@@ -950,7 +954,7 @@ def preferences():
 
         def edit_theme(_):
             name = selected_theme()
-            source = "Harbour" if name == PROFILE else name
+            source = profile_palette() if name == PROFILE else name
             theme_name.set_text(name if name in custom else source + " copy")
             for entry, value in zip(color_entries, palettes[source]):
                 entry.set_text("#" + value)
@@ -1181,6 +1185,8 @@ def preferences():
                 changes = collect_gtk(new)
                 apply_options(opts, new, changes)
                 saved_gtk(changes)
+                if reset.get_active() and "color-scheme" in changes:
+                    preview_theme(reset, PROFILE)
                 opts.clear()
                 opts.update(new)
                 status.set_text("Applied to this preview." if preview else "Saved. Startup changes take effect at next login.")

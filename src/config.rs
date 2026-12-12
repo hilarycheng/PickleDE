@@ -501,8 +501,11 @@ impl Config {
             }
         }
         if let Some(notifications) = self.plugins.get_mut("notifications")
-            && notifications
-                == "mako --background-color '#122330' --text-color '#ffffff' --border-color '#65cabe'"
+            && matches!(
+                notifications.as_str(),
+                "mako --background-color '#122330' --text-color '#ffffff' --border-color '#65cabe'"
+                    | "mako --background-color '#1c1a19' --text-color '#f6f1e9' --border-color '#e6b786'"
+            )
         {
             *notifications = format!(
                 "mako --background-color '#{base}' --text-color '#{text}' --border-color '#{accent}'"
@@ -902,7 +905,7 @@ mod tests {
         assert!(
             super::argv(&config.plugins["notifications"])
                 .unwrap()
-                .contains(&"#65cabe".to_string())
+                .contains(&"#e6b786".to_string())
         );
     }
 

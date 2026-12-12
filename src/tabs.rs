@@ -61,7 +61,7 @@ impl ServerState {
         self.tab_labels
             .retain(|&(index, id), _| self.headers.get(index).is_some_and(|header| header.0 == id));
         let light = self.preferences.as_ref().is_some_and(|p| p.light);
-        for (index, &(id, rect, active)) in self.headers.iter().enumerate() {
+        for (index, &(id, rect, _)) in self.headers.iter().enumerate() {
             let key = (index, id);
             let size = (rect.size.w - 1, rect.size.h - 1);
             if size.0 < 32 || size.1 < 14 {
@@ -69,11 +69,11 @@ impl ServerState {
                 continue;
             }
             let ink = if let Some(theme) = &self.config.theme {
-                if active { theme.base } else { theme.text }
-            } else if light && !active {
-                [26; 3]
+                theme.text
+            } else if light {
+                [45, 39, 34]
             } else {
-                [255; 3]
+                [246, 241, 233]
             };
             if self
                 .tab_labels

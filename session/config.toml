@@ -32,7 +32,7 @@ floating_size = [980, 680]
 
 [plugins]
 bar = "waybar -c /usr/share/picklede/waybar.json -s /usr/share/picklede/style.css"
-notifications = "mako --background-color '#122330' --text-color '#ffffff' --border-color '#65cabe'"
+notifications = "mako --background-color '#1c1a19' --text-color '#f6f1e9' --border-color '#e6b786'"
 authentication = "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1"
 settings = "picklede-settings"
 rfkill = "/usr/libexec/gsd-rfkill"

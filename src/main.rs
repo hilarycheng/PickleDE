@@ -288,23 +288,31 @@ impl ServerState {
                 break;
             }
             let light = self.preferences.as_ref().is_some_and(|p| p.light);
-            let color = if let Some(theme) = &self.config.theme {
-                let [r, g, b] = if *active { theme.accent } else { theme.base };
-                [r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.]
-            } else if light && *active {
-                [0.06, 0.36, 0.42, 1.0]
+            let (base, accent) = if let Some(theme) = &self.config.theme {
+                (theme.base, theme.accent)
             } else if light {
-                [0.83, 0.88, 0.90, 1.0]
-            } else if *active {
-                [0.12, 0.48, 0.59, 1.0]
+                ([246, 242, 233], [145, 67, 43])
             } else {
-                [0.14, 0.17, 0.20, 1.0]
+                ([28, 26, 25], [230, 183, 134])
             };
+            let rgb = |[r, g, b]: [u8; 3]| [r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.];
+            let mut color = rgb(base);
+            if *active {
+                for (channel, highlight) in color[..3].iter_mut().zip(rgb(accent)) {
+                    *channel = *channel * 0.86 + highlight * 0.14;
+                }
+            }
             let mut bar = rect.to_physical(1);
             bar.size.w -= 1;
             bar.size.h -= 1;
             if bar.size.w > 0 && bar.size.h > 0 {
                 frame.clear(color.into(), &[bar])?;
+                if *active && bar.size.h >= 12 {
+                    let mut mark = bar;
+                    mark.loc.y += mark.size.h - 2;
+                    mark.size.h = 2;
+                    frame.clear(rgb(accent).into(), &[mark])?;
+                }
                 if let Some(label) = self.tab_labels.get(&(index, *id)) {
                     frame.render_texture_at(
                         &label.texture,

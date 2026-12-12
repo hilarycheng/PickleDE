@@ -131,7 +131,8 @@ def output_strips(png):
 
 def session_menu_visible(strips):
     # Match a solid section of a packaged Fuzzel row. An output repaint alone is insufficient.
-    return any(color * 16 in row for row in strips for color in (b"\x12\x23\x30", b"\x24\x40\x4f"))
+    colors = preferences.THEMES["Cinder"]
+    return any(bytes.fromhex(colors[i]) * 16 in row for row in strips for i in (0, 3))
 
 
 def drive_selection(token, started, changed_outputs, reply, send):
@@ -409,9 +410,9 @@ class Session(unittest.TestCase):
                 self.assertIn("terminal=private-terminal -e", launcher)
                 self.assertEqual(preferences.read_options(), settings)
             self.assertEqual((root / "fuzzel.ini").read_text(), original)
-            swapped = preferences.panel_css(["ffffff", "65cabe", "122330"])
-            self.assertIn("background: #ffffff; color: #65cabe", swapped)
-            self.assertIn("background: #122330; color: #ffffff", swapped)
+            swapped = preferences.panel_css(["f6f1e9", "e6b786", "1c1a19"])
+            self.assertIn("background: #f6f1e9; color: #e6b786", swapped)
+            self.assertIn("background: #1c1a19; color: #f6f1e9", swapped)
             self.assertEqual(options.stat().st_mode & 0o777, 0o600)
             with patch.object(sp, "run", return_value=Mock(returncode=1, stdout="")), \
                     patch.object(preferences, "ctl") as ctl:
@@ -492,9 +493,9 @@ class Session(unittest.TestCase):
             loader.write(data)
             loader.close()
             pixels = loader.get_pixbuf().get_pixels()
-            color = bytes.fromhex("122330" if visible else "f6f2e9")
+            color = bytes.fromhex("1c1a19" if visible else "f6f2e9")
             return pixels.startswith(color * 16) and (pixels == color * (200 * 26)) != visible
-        await_ready(lambda end: has_color(8, "122330", end), "Missing initial bar")
+        await_ready(lambda end: has_color(8, "1c1a19", end), "Missing initial bar")
         await_ready(lambda end: clock_matches(True, end), "Missing initial clock")
         os.write(0, b"i")
         await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
@@ -503,11 +504,11 @@ class Session(unittest.TestCase):
         await_ready(lambda _: preferences.OPTIONS.is_file(), "Settings did not save")
         self.assertEqual(preferences.read_options()["default_layout"], "tabbed")
         os.write(0, b"T")
-        await_ready(lambda end: has_color(360, "122330", end, "65cabe"), "Theme menu did not open")
+        await_ready(lambda end: has_color(360, "1c1a19", end, "e6b786"), "Theme menu did not open")
         os.write(0, b"2")
         await_ready(lambda _: preferences.read_options().get("theme") == "Midnight", "Theme not saved")
         await_ready(lambda end: has_color(8, "121827", end), "Bar theme did not update")
-        await_ready(lambda end: has_color(36, "95b7ff", end), "Tab highlight did not update")
+        await_ready(lambda end: has_color(55, "95b7ff", end), "Tab underline did not update")
         os.write(0, b"T")
         await_ready(lambda end: has_color(360, "121827", end, "95b7ff"), "Launcher theme did not update")
         os.write(0, b"e")
@@ -524,7 +525,7 @@ class Session(unittest.TestCase):
         await_ready(lambda end: has_color(360, "121827", end, "95b7ff"), "Missing quick theme chooser")
         os.write(0, b"0")
         await_ready(lambda _: "theme" not in preferences.read_options(), "Profile colors not restored")
-        await_ready(lambda end: has_color(8, "122330", end), "Original bar color not restored")
+        await_ready(lambda end: has_color(8, "1c1a19", end), "Original bar color not restored")
         os.write(0, b"e")
         await_ready(lambda end: not windows(end), "Settings window still open")
         # Expose only one mock applet and two mock desktop applications to GTK.
@@ -553,7 +554,7 @@ class Session(unittest.TestCase):
             for key in ("default_layout", "theme", "tab_height"):
                 self.assertEqual(live.get(key), expected.get(key))
             self.assertFalse((root / "unexpected-launch").exists())
-        for action, base in (("custom", "113355"), ("edit", "0a2e56"), ("delete", "122330"), ("gtk", "122330")):
+        for action, base in (("custom", "113355"), ("edit", "0a2e56"), ("delete", "1c1a19"), ("gtk", "1c1a19")):
             sp.run(["/usr/bin/python3", "-B", "tests/preferences_ui.py", action],
                    env=dict(env, PATH=f"{safe}:{ROOT / 'bin'}"), timeout=12, check=True)
             actual = preferences.read_options()
@@ -1092,10 +1093,10 @@ fi
             await_ready(lambda end: host_window(end)["rect"] == frame, "Preview window did not resize")
             # Sway reports the new rect before presenting it. Wait for the launcher at its new origin.
             def resized(end):
-                strip = sp.check_output(["grim", "-t", "ppm", "-g", "162,91 28x1", "-"],
+                strip = sp.check_output(["grim", "-t", "ppm", "-g", "162,93 28x1", "-"],
                                         env=dict(os.environ, WAYLAND_DISPLAY=host),
                                         timeout=stream_timeout(end))
-                return bytes.fromhex("65cabe") * 12 in strip
+                return bytes.fromhex("e6b786") * 12 in strip
             await_ready(resized, "Preview frame did not reach the resized window")
             self.assertTrue(mapped(None), "The parent resize changed the virtual desktop")
             actions = (b"[", b"]")
@@ -1175,7 +1176,7 @@ fi
             panel = root / "waybar.json"
             panel.write_text('{"layer":"top","height":30,"modules-left":["clock"]}')
             spawn("waybar", "-c", panel, "-s", SHARE / "style.css")
-            spawn("swaybg", "-c", "#122330")
+            spawn("swaybg", "-c", "#1c1a19")
             spawn("gedit", "--standalone")
             def editor_ready(end):
                 windows = snapshot(end)["windows"]
@@ -1709,7 +1710,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
             wait_for(lambda end: pixels(end) != first, "Notification did not update")
             daemon.CloseNotification(dbus.UInt32(notification), timeout=3)
             wait_for(lambda end: pixels(end) == initial, "Notification did not disappear")
-            for theme, colors in (("Midnight", ("121827", "95b7ff")), (None, ("122330", "65cabe"))):
+            for theme, colors in (("Midnight", ("121827", "95b7ff")), (None, ("1c1a19", "e6b786"))):
                 previous = daemon_bus.GetNameOwner(service, timeout=2)
                 options.write_text(json.dumps({"theme": theme} if theme else {}))
                 sp.check_output([binary, "--ctl", "reload"], env=env, timeout=4)
@@ -1759,7 +1760,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                 time.sleep(0.025)
             else:
                 self.fail(f"Incomplete plugin startup records: {logs!r}")
-            self.assertIn("--border-color #65cabe", logs["mako.started"])
+            self.assertIn("--border-color #e6b786", logs["mako.started"])
             self.assertIn("polkit-gnome-authentication-agent-1.started", logs)
             self.assertTrue(all(line.startswith("picklede-0 ") for line in logs.values()))
             self.assertIsNone(server.poll())
@@ -1936,7 +1937,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
         self.assertIn("tray", panel["modules-right"])
         self.assertIn("picklede-tools status", panel["custom/workspace"]["exec"])
         for name in ["fuzzel.ini", "style.css", "config.toml"]:
-            self.assertIn("65cabe", (SHARE / name).read_text())
+            self.assertIn("e6b786", (SHARE / name).read_text())
         # The session entry can only see stand-ins from the private directory.
         fake = ROOT / "fake"
         fake.mkdir()

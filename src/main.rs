@@ -449,11 +449,11 @@ impl ServerState {
         }
         #[cfg(all(feature = "native-drm", target_os = "linux"))]
         if let Some(output) = self.native_output.as_mut()
-            && let Some(changed) = regions.bounds()
+            && !damage.is_empty()
         {
             output.present(
                 Self::framebuffer_bytes(&mut self.framebuffer, output_size())?,
-                changed,
+                damage,
             )?;
         }
         self.frame_damage = tracker;

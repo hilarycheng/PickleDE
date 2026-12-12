@@ -19,7 +19,7 @@ use smithay::reexports::{
     },
 };
 
-use crate::output_size;
+use crate::{damage::Damage, output_size};
 use smithay::utils::{Physical, Rectangle};
 
 struct Card(OwnedFd);
@@ -133,7 +133,7 @@ impl NativeOutput {
             output.buffers.push(ScanoutBuffer {
                 buffer,
                 framebuffer,
-                stale: Some(Rectangle::from_size((width, height).into())),
+                stale: Damage::full((width, height)),
             });
         }
         Ok(Self {
@@ -145,12 +145,14 @@ impl NativeOutput {
     pub(super) fn present(
         &mut self,
         pixels: &[u8],
-        changed: Rectangle<i32, Physical>,
+        changed: &[Rectangle<i32, Physical>],
     ) -> io::Result<()> {
         // The front buffer cannot be written until the next flip completes.
         // Remember everything each buffer missed since its last successful upload.
         for slot in &mut self.output.buffers {
-            slot.stale = Some(slot.stale.map_or(changed, |old| old.merge(changed)));
+            for &region in changed {
+                slot.stale.add(region);
+            }
         }
         self.presenter.present(&mut self.output, pixels)
     }
@@ -159,7 +161,7 @@ impl NativeOutput {
 struct ScanoutBuffer {
     buffer: DumbBuffer,
     framebuffer: framebuffer::Handle,
-    stale: Option<Rectangle<i32, Physical>>,
+    stale: Damage,
 }
 
 struct DrmOutput {
@@ -210,22 +212,24 @@ impl Presenter {
 impl Scanout for DrmOutput {
     fn upload(&mut self, index: usize, pixels: &[u8]) -> io::Result<()> {
         let slot = &mut self.buffers[index];
-        let Some(dirty) = slot.stale else {
+        if slot.stale.as_slice().is_empty() {
             return Ok(());
-        };
+        }
         let buffer = &mut slot.buffer;
         let pitch = buffer.pitch() as usize;
         let mut mapping = self.card.map_dumb_buffer(buffer)?;
         let (width, height) = output_size();
-        copy_rows(
-            pixels,
-            width as usize,
-            height as usize,
-            pitch,
-            &mut mapping,
-            dirty,
-        )?;
-        slot.stale = None;
+        for &dirty in slot.stale.as_slice() {
+            copy_rows(
+                pixels,
+                width as usize,
+                height as usize,
+                pitch,
+                &mut mapping,
+                dirty,
+            )?;
+        }
+        slot.stale = Damage::default();
         Ok(())
     }
 
@@ -414,6 +418,26 @@ mod tests {
         }
         fn wait_for_flip(&mut self) -> io::Result<()> {
             self.call(Call::Wait)
+        }
+    }
+
+    #[test]
+    fn separated_updates_leave_intervening_scanout_pixels_and_padding_intact() {
+        let size = (8, 8);
+        let pixels = [0xee; 256];
+        for pitch in [32, 40] {
+            let mut target = vec![0x11; pitch * 8];
+            let mut stale = Damage::default();
+            for origin in [(0, 1), (7, 6), (0, 1)] {
+                stale.add(Rectangle::new(origin.into(), (1, 1).into()));
+            }
+            for &area in stale.as_slice() {
+                copy_rows(&pixels, size.0, size.1, pitch, &mut target, area).unwrap();
+            }
+            let mut expected = vec![0x11; pitch * 8];
+            expected[pitch..pitch + 4].fill(0xee);
+            expected[6 * pitch + 28..6 * pitch + 32].fill(0xee);
+            assert_eq!(target, expected);
         }
     }
 

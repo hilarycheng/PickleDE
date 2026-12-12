@@ -103,6 +103,8 @@ Overlapping regions merge so translucent content blends once. Heavily fragmented
 The nested output tracks missed scanlines separately for each shared buffer.
 For the same corner patches at 1920×1080, two row writes cover 276,480 bytes instead of 8,048,640.
 These are byte counts from the region test. Initial frames, deferred updates and locking still use a full upload.
+Native scanout tracks up to eight rectangles per buffer. It copies only their columns, respecting the hardware row pitch.
+The virtual KMS test reads both scanout buffers after four individual pixel changes and two separated pairs.
 
 The debug subscription test at `edbf750` ran 1,024 unchanged checks without windows.
 A full subscriber used 98.0 ms of thread CPU. A desktop subscriber used 0.55 ms.

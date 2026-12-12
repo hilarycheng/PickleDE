@@ -226,6 +226,9 @@ The PNG matched the original pixels after the selection overlay closed.
 Escape returned no coordinates. Both paths released the pointer and restored keyboard focus.
 An application menu kept its grab below the selector and accepted pointer input again after selection.
 Clicking outside the menu then dismissed it.
+The private Sway suite also sends the packaged Print and Shift+Print shortcuts through the nested seat.
+Dragging from (600, 100) to (700, 180) in the parent saved a 201×81 region across two virtual screens.
+The region and full-screen PNG files matched direct captures. Escape produced no file or notification.
 Cancellation and invalid regions produced no files or success notices.
 Simulated disk exhaustion left the previous screenshot intact and removed the partial file.
 Display settings tests cover failed writes, rejected configurations and failure to replace the saved layout.

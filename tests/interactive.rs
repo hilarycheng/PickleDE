@@ -208,6 +208,28 @@ fn run_case(test: &str, expected: &[u8]) {
                             t += 2;
                         }
                     }
+                    b'p' | b'r' => {
+                        // Print, with Shift for region selection.
+                        if byte[0] == b'r' {
+                            keyboard.key(time, 42, 1);
+                        }
+                        keyboard.key(time + 1, 99, 1);
+                        keyboard.key(time + 2, 99, 0);
+                        if byte[0] == b'r' {
+                            keyboard.key(time + 3, 42, 0);
+                        }
+                    }
+                    b'd' => {
+                        // Drag across the midpoint of the 1280-pixel parent.
+                        pointer.motion_absolute(time, 600, 100, 1280, 720);
+                        pointer.frame();
+                        pointer.button(time + 1, 0x110, ButtonState::Pressed);
+                        pointer.frame();
+                        pointer.motion_absolute(time + 2, 700, 180, 1280, 720);
+                        pointer.frame();
+                        pointer.button(time + 3, 0x110, ButtonState::Released);
+                        pointer.frame();
+                    }
                     // Select a menu row using Down followed by Return.
                     row @ b'0'..=b'9' => {
                         let mut t = time;
@@ -255,4 +277,9 @@ fn fuzzel_tracks_a_detached_wayland_application() {
 #[test]
 fn fuzzel_searches_text_beyond_the_clipboard_preview() {
     run_case("Session.test_wayland_clipboard_tools", b"2e2n0");
+}
+
+#[test]
+fn print_shortcuts_capture_only_the_selected_pixels() {
+    run_case("Session.check_screenshot_shortcuts", b"rerdp");
 }

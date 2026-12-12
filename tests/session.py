@@ -48,6 +48,8 @@ tools = load("picklede-tools")
 
 SELECTION_TIMEOUT = 4
 APPLY_MONITORS = "uua(iiduba(ssa{sv}))a{sv}"
+# A killed Python driver cannot run addCleanup. Tie its long-lived children to its lifetime.
+WITH_DRIVER = ("/usr/bin/setpriv", "--pdeathsig", "TERM", "--")
 
 
 def stream_timeout(deadline, limit=4):
@@ -394,10 +396,10 @@ fi
                 child.kill()
                 child.wait(timeout=2)
         if host:
-            server = sp.Popen([binary, "--serve", "--nested"], env=dict(env, WAYLAND_DISPLAY=host),
+            server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--nested"], env=dict(env, WAYLAND_DISPLAY=host),
                               stdin=sp.DEVNULL, stdout=sp.DEVNULL)
         else:
-            server = sp.Popen([binary, "--serve"], stdout=sp.DEVNULL)
+            server = sp.Popen([*WITH_DRIVER, binary, "--serve"], stdout=sp.DEVNULL)
         self.addCleanup(stop, server)
         def pixels(y, x=0, width=1280, deadline=None):
             return sp.check_output([binary, "--ctl", "screenshot", str(x), str(y), str(width), "48"],
@@ -412,7 +414,7 @@ fi
         for y, args in [(0, ["/usr/bin/waybar", "-c", str(path), "-s", str(SHARE / "style.css")]),
                         (330, ["/usr/bin/fuzzel", "--config=" + str(SHARE / "fuzzel.ini"), "--dmenu"])]:
             initial = pixels(y)
-            proc = sp.Popen(args, env=env, stdin=sp.PIPE)
+            proc = sp.Popen([*WITH_DRIVER, *args], env=env, stdin=sp.PIPE)
             self.addCleanup(stop, proc)
             proc.stdin.write(b"Headless test\n")
             proc.stdin.close()
@@ -542,7 +544,7 @@ fi
         env = dict(os.environ, PIPEWIRE_RUNTIME_DIR=str(Path.home()), PIPEWIRE_REMOTE="picklede-test",
                    XDG_CURRENT_DESKTOP="PickleDE", LIBGL_ALWAYS_SOFTWARE="1")
         def spawn(*cmd):
-            proc = sp.Popen(cmd, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+            proc = sp.Popen([*WITH_DRIVER, *cmd], env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
             def stop():
                 proc.terminate()
                 try:
@@ -858,7 +860,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
         self.assertFalse(has_owner(bus, name))
         log = Path.home() / "private-seat.log"
         with log.open("wb") as errors:
-            proc = sp.Popen(["/usr/bin/sway", "--config", host], env=env, stderr=errors)
+            proc = sp.Popen([*WITH_DRIVER, "/usr/bin/sway", "--config", host], env=env, stderr=errors)
         try:
             def display_ready(end):
                 self.assertIsNone(proc.poll(), "Private Sway exited before DisplayConfig startup")
@@ -928,7 +930,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
         path = Path.home() / "notification.toml"
         path.write_text("[plugins]\nnotifications=" + json.dumps(command) + "\n")
         binary = ROOT / "bin/picklede"
-        server = sp.Popen([binary, "--serve", "--config", path], stdout=sp.DEVNULL)
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", path], stdout=sp.DEVNULL)
         env = dict(os.environ, WAYLAND_DISPLAY="picklede-0")
         def wait_for(condition, message):
             def ready(deadline):
@@ -979,7 +981,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
             config.append(f'{name}="{script} {options}"')
         path = Path.home() / "services.toml"
         path.write_text("\n".join(config))
-        server = sp.Popen([ROOT / "bin/picklede", "--serve", "--config", path])
+        server = sp.Popen([*WITH_DRIVER, ROOT / "bin/picklede", "--serve", "--config", path])
         try:
             for _ in range(100):
                 # Redirection creates the file before the shell writes the ready line.
@@ -1014,7 +1016,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                     for i in range(2)]
         for first in (True, False):
             self.assertFalse(has_owner(bus, settings.MUTTER))
-            server = sp.Popen([ROOT / "bin/picklede", "--serve", "--config", config],
+            server = sp.Popen([*WITH_DRIVER, ROOT / "bin/picklede", "--serve", "--config", config],
                               env=env, stdout=sp.DEVNULL)
             try:
                 def ready(end):
@@ -1051,7 +1053,7 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
         config = runtime / "config.toml"
         config.write_text("[regions]\nnotes = [0, 0, 640, 720]\n")
         endpoint = runtime / "picklede-0.ctl"
-        server = sp.Popen([binary, "--serve", "--config", config],
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", config],
                           env=dict(os.environ, XDG_RUNTIME_DIR=str(runtime)), stdout=sp.DEVNULL)
         try:
             deadline = time.monotonic() + 5
@@ -1230,7 +1232,7 @@ sys.exit(1)
             runtime = Path.home() / name
             runtime.mkdir(mode=0o700)
             env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
-            args = [binary, "--serve"]
+            args = [*WITH_DRIVER, binary, "--serve"]
             if display:
                 env["WAYLAND_DISPLAY"] = display
                 args.append("--nested")
@@ -1301,13 +1303,55 @@ sys.exit(1)
         self.assertEqual(result.stdout, "")
         self.assertIn("control connection timed out", result.stderr)
 
+    @unittest.skipUnless(hasattr(os, "pidfd_open") and hasattr(signal, "pidfd_send_signal"), "Linux pidfd")
+    def test_lost_driver_does_not_orphan_the_layer_compositor(self):
+        runtime = Path.home() / "lost-driver"
+        runtime.mkdir(mode=0o700)
+        endpoint = runtime / "picklede-0.ctl"
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime))
+        script = """import subprocess as sp, sys
+child = sp.Popen(sys.argv[1:], stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+print(child.pid, flush=True)
+sys.stdin.buffer.read(1)
+"""
+        command = [*WITH_DRIVER, ROOT / "bin/picklede", "--serve"]
+        with sp.Popen(["/usr/bin/python3", "-B", "-c", script, *command], env=env,
+                      stdin=sp.PIPE, stdout=sp.PIPE) as driver:
+            server_fd = None
+            try:
+                self.assertTrue(select.select([driver.stdout], [], [], 3)[0])
+                server_fd = os.pidfd_open(int(driver.stdout.readline()))
+                await_ready(lambda _: endpoint.is_socket(), "Missing private layer compositor")
+                with socket.socket(socket.AF_UNIX) as watch:
+                    watch.settimeout(3)
+                    watch.connect(str(endpoint))
+                    watch.sendall(b"watch\n")
+                    with watch.makefile("rb") as events:
+                        self.assertEqual(json.loads(events.readline())["active"], 1)
+                        # Bypass unittest cleanup and leave the test process group intact.
+                        driver.kill()
+                        driver.wait(timeout=2)
+                        self.assertTrue(select.select([server_fd], [], [], 2)[0],
+                                        "Compositor survived its private test driver")
+                        self.assertEqual(events.readline(), b"")
+                self.assertFalse(endpoint.exists())
+            finally:
+                if driver.poll() is None:
+                    driver.kill()
+                if server_fd is not None:
+                    if not select.select([server_fd], [], [], 0)[0]:
+                        signal.pidfd_send_signal(server_fd, signal.SIGTERM)
+                        if not select.select([server_fd], [], [], 2)[0]:
+                            signal.pidfd_send_signal(server_fd, signal.SIGKILL)
+                    os.close(server_fd)
+
     def test_closed_watches_release_slots_without_another_desktop_event(self):
         runtime = Path.home() / "watch-slots"
         runtime.mkdir(mode=0o700)
         env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0")
         binary = ROOT / "bin/picklede"
         endpoint = runtime / "picklede-0.ctl"
-        server = sp.Popen([binary, "--serve"], env=env, stdout=sp.DEVNULL)
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve"], env=env, stdout=sp.DEVNULL)
         try:
             await_ready(lambda _: endpoint.is_socket(), "Missing private control socket")
             with socket.socket(socket.AF_UNIX) as live:
@@ -1435,7 +1479,7 @@ sys.exit(1)
         notify.write_text('#!/bin/sh\nprintf "%s\\n" "$2" >> "$HOME/saved"\n')
         notify.chmod(0o700)
         binary = ROOT / "bin/picklede"
-        server = sp.Popen([binary, "--serve"], stdout=sp.DEVNULL)
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve"], stdout=sp.DEVNULL)
         env = dict(os.environ, WAYLAND_DISPLAY="picklede-0", PATH=f"{fixture}:{ROOT / 'bin'}")
         folder = Path.home() / "Pictures/Screenshots"
         saved = Path.home() / "saved"
@@ -1495,7 +1539,7 @@ sys.exit(1)
         binary = ROOT / "bin/picklede"
 
         def spawn(*args):
-            child = sp.Popen(args, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+            child = sp.Popen([*WITH_DRIVER, *args], env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
             def stop():
                 child.terminate()
                 try:
@@ -1603,10 +1647,11 @@ sys.exit(1)
             self.assertEqual(shortcut, "exec picklede-tools clipboard")
             path = config / "config.toml"
             path.write_text(f'[bindings]\n"Super+c"={json.dumps(shortcut)}\n')
-            server = sp.Popen([binary, "--serve", "--nested", "--config", path], env=dict(env, WAYLAND_DISPLAY=host),
+            server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--nested", "--config", path],
+                              env=dict(env, WAYLAND_DISPLAY=host),
                               stdin=sp.DEVNULL, stdout=sp.DEVNULL)
         else:
-            server = sp.Popen([binary, "--serve"], env=env, stdout=sp.DEVNULL)
+            server = sp.Popen([*WITH_DRIVER, binary, "--serve"], env=env, stdout=sp.DEVNULL)
         def stop(proc):
             proc.terminate()
             try:
@@ -1768,7 +1813,7 @@ os.execl("/usr/bin/timeout", "timeout", "-k", "2s", "12s", "/usr/bin/weston-simp
         binary = ROOT / "bin/picklede"
 
         def spawn(*args):
-            proc = sp.Popen(args, env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+            proc = sp.Popen([*WITH_DRIVER, *args], env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
             def stop():
                 proc.terminate()
                 try:
@@ -2045,7 +2090,7 @@ fi""")]:
             silent.bind(str(address))
             silent.listen()
             silent.settimeout(4)
-            proc = sp.Popen([ROOT / "bin/picklede-settings"], env=env, stderr=sp.PIPE)
+            proc = sp.Popen([*WITH_DRIVER, ROOT / "bin/picklede-settings"], env=env, stderr=sp.PIPE)
             try:
                 with silent.accept()[0] as peer:
                     peer.settimeout(2)
@@ -2081,7 +2126,7 @@ fi""")]:
             silent.bind(str(address))
             silent.listen()
             silent.settimeout(4)
-            server = sp.Popen([ROOT / "bin/picklede", "--serve", "--config", config],
+            server = sp.Popen([*WITH_DRIVER, ROOT / "bin/picklede", "--serve", "--config", config],
                               env=env, stdout=sp.DEVNULL, stderr=errors)
             try:
                 with silent.accept()[0] as peer:
@@ -2143,7 +2188,7 @@ manager = Manager(bus, "/org/freedesktop/login1")
 name = dbus.service.BusName("org.freedesktop.login1", bus, do_not_queue=True)
 GLib.MainLoop().run()
 """)
-        child = sp.Popen(["/usr/bin/python3", "-B", service])
+        child = sp.Popen([*WITH_DRIVER, "/usr/bin/python3", "-B", service])
         try:
             def ready(end):
                 self.assertIsNone(child.poll())

@@ -772,3 +772,47 @@ fn added_outputs_fail_atomically_without_enough_unlocked_workspaces() {
     state.command("outputs 2").unwrap();
     assert_eq!(state.desktop.visible, [0, 9]);
 }
+
+#[test]
+fn group_lock_keeps_a_transferred_scratchpad_hidden_until_recalled() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut launcher = Window::new(&mut display, &mut state);
+    launcher.role.set_app_id("Steam".into());
+    launcher.paint(&mut display, &mut state, 0xff332255, 0);
+    let mut game = Window::new(&mut display, &mut state);
+    game.role.set_app_id("steam_app_19".into());
+    game.paint(&mut display, &mut state, 0xff668822, 0);
+    for action in [
+        "move workspace 2",
+        "workspace 2",
+        "floating",
+        "move 21 19",
+        "scratchpad hide",
+        "workspace 1",
+        "lock workspace",
+    ] {
+        state.command(action).unwrap();
+        state.render_if_needed().unwrap();
+    }
+    assert!(state.desktop.current().hidden(2));
+    assert_eq!(state.desktop.locate(2), Some(0));
+    assert_eq!(state.tiles.len(), 1);
+    assert_eq!(
+        state.keyboard.current_focus(),
+        Some(state.tiles[0].toplevel.wl_surface().clone())
+    );
+    state.command("scratchpad show").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles.len(), 2);
+    assert_eq!(
+        state.tiles[1].rect,
+        Rectangle::new((341, 199).into(), (640, 360).into())
+    );
+    assert_eq!(
+        state.keyboard.current_focus(),
+        Some(state.tiles[1].toplevel.wl_surface().clone())
+    );
+    assert!(state.command("move workspace 3").is_err());
+    assert!(state.command("scratchpad show").is_err());
+}

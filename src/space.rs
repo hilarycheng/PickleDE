@@ -76,12 +76,22 @@ impl Space {
     }
 
     pub fn transfer(&mut self, id: Id, target: &mut Space) {
+        let hidden = self.hidden(id);
+        let previous_focus = target.focus;
         let float = self.floats.iter().find(|(i, _)| *i == id).copied();
         let fullscreen = self.fullscreen == Some(id);
         self.remove(id);
         target.insert(id);
         if let Some(pair) = float {
             target.floats.push(pair)
+        }
+        if hidden {
+            target.scratch.push(id);
+            if let Some(previous) = previous_focus {
+                target.select(previous);
+            } else {
+                target.focus = None;
+            }
         }
         if fullscreen {
             target.set_fullscreen(id, true);

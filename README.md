@@ -487,6 +487,9 @@ Use `picklede --ctl preferences` in scripts or bind `preferences` directly in th
 Run `picklede-preferences --new-window` to open another copy explicitly.
 Right-click Settings for GNOME Control Center.
 Use **Layout** to choose a default for empty workspaces. The header switches to a menu in narrow windows.
+**Layout → Login resolution** sets the virtual desktop size for the next login.
+The memory estimate covers one compositor buffer and two nested presentation buffers per output.
+The 1080p preview keeps its own size. Fixed window regions must fit the chosen size.
 Press Apply or Ctrl + Enter to save. Escape closes the window.
 The session stores choices in `$XDG_CONFIG_HOME/picklede/desktop.json` (normally `~/.config/picklede/desktop.json`).
 These override the corresponding profile defaults. Existing TOML files remain intact.

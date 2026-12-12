@@ -9,12 +9,18 @@ The release samples used all Cargo features. Measurements within a section share
 | Control | Effect |
 | --- | --- |
 | Wallpaper → Solid theme color | Releases the built-in wallpaper texture. Lock and blank frames still hide desktop content. |
+| Layout → Login resolution | Adjusts the virtual output size at the next login. The 1080p preview keeps its fixed size. |
 | Startup apps → X11 compatibility | Turning this off skips XWayland at the next login. Keep it on for legacy clients. |
 | Applets and Startup apps | Empty lists skip the login helper. Each selected application can add a resident process. |
 | Panel → Usage | CPU, RAM and Disk run inside Waybar. They start disabled and report system usage. |
 | Panel → Desktop shortcuts | The optional lower row runs in the existing Waybar process. |
 | Clipboard | Set a 0–16 MiB limit or keep only text. A zero limit skips history reads. |
 | Settings | Reopening Settings brings back the existing window. Use `--new-window` only when you need another copy. |
+
+The resolution picker estimates the size of three 32-bit buffers per output.
+The nested session can use one offscreen image and two shared presentation buffers.
+At 1280×720 these hold 10.5 MiB. At 1920×1080 they hold 23.7 MiB. At 3840×2160 they hold 94.9 MiB.
+The estimate excludes applications, wallpaper and parent compositor memory. Actual resident and shared memory vary.
 
 ## Reproduce the samples
 

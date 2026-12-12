@@ -67,6 +67,18 @@ def exercise():
         if action == "quick":
             previous = app["read_options"]()
             assert previous["applications"] == ["Demo.desktop"]
+            area = page("Layout")
+            mode = next(w for w in widgets(area, Gtk.DropDown) if w.get_name() == "login-resolution")
+            assert mode.get_selected() == 0
+            before = json.loads(app["ctl"]("query"))["outputs"]
+            for size, amount in [((3840, 2160), "94.9"), ((1920, 1080), "23.7"), ((1280, 720), "10.5")]:
+                mode.set_selected(app["LOGIN_SIZES"].index(size))
+                assert any(amount + " MiB per output" in label.get_text() for label in widgets(area, Gtk.Label))
+                click("Apply")
+                live = json.loads(app["ctl"]("query"))
+                assert live["outputs"] == before
+                assert live["login_size"] == (None if size == (1280, 720) else list(size))
+                assert app["read_options"]().get("login_size") == live["login_size"]
             click("Apply")
             assert any(label.get_text() == "Applied to this preview." for label in widgets(win, Gtk.Label))
             assert app["read_options"]() == previous

@@ -225,3 +225,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Restore an existing Settings window without importing the GTK bindings in the launcher.
 - [x] Focus existing Settings windows directly from the panel and keyboard across workspaces and the scratchpad.
 - [x] Validate the next login resolution against fixed regions and preserve live output geometry on reload.
+- [x] Choose among 13 login sizes in GTK and compare per-output buffer sizes before applying.

@@ -35,6 +35,9 @@ THEMES = json.loads((ASSETS / "themes.json").read_text())
 PROFILE = "Profile default"
 WALLPAPERS = ("nightfall", "daybreak")
 LAYOUTS = ("tabbed", "stacked", "horizontal", "vertical")
+LOGIN_SIZES = ((1280, 720), (1024, 768), (1280, 800), (1366, 768), (1440, 900), (1600, 900),
+               (1920, 1080), (1920, 1200), (2560, 1080), (2560, 1440), (2560, 1600),
+               (3440, 1440), (3840, 2160))
 MODULES = {
     "clock": ("Clock", "Date and time"),
     "tray": ("System tray", "Show icons from running applets"),
@@ -249,6 +252,14 @@ def validate_clipboard(opts):
         raise ValueError("Invalid clipboard format preference")
 
 
+def validate_login_size(opts):
+    size = opts.get("login_size")
+    if size is not None and (not isinstance(size, list) or len(size) != 2
+                             or not all(type(value) is int for value in size)
+                             or not 800 <= size[0] <= 3840 or not 600 <= size[1] <= 2160):
+        raise ValueError("Invalid login resolution")
+
+
 def read_options():
     data = preferences_bytes()
     if data is None:
@@ -265,6 +276,7 @@ def read_options():
     validate_panel(opts)
     validate_startup(opts)
     validate_clipboard(opts)
+    validate_login_size(opts)
     for key in ("applets", "applications", "hidden_modules"):
         items = opts.get(key, [])
         if not isinstance(items, list) or len(items) > 64 or not all(
@@ -460,6 +472,7 @@ def write_options(opts):
     validate_panel(opts)
     validate_startup(opts)
     validate_clipboard(opts)
+    validate_login_size(opts)
     if opts.get("theme") and opts["theme"] not in THEMES and opts["theme"] not in opts.get("custom_themes", {}):
         raise ValueError("Unknown theme")
     opts = opts.copy()
@@ -1125,6 +1138,38 @@ def preferences(state=None):
         height = Gtk.SpinButton.new_with_range(18, 48, 1)
         height.set_value(opts.get("tab_height", state.get("tab_height", 18)))
         row(desktop, "Tab height", "Tab and stack rows use 18 to 48 pixels. Changes apply immediately.", height)
+        modes = list(LOGIN_SIZES)
+        selected_mode = tuple(opts.get("login_size") or modes[0])
+        if selected_mode not in modes:
+            modes.append(selected_mode)
+        labels = [f"{w} × {h}" for w, h in modes]
+        labels[0] += " (Default)"
+        resolution = Gtk.DropDown.new_from_strings(labels)
+        resolution.set_name("login-resolution")
+        resolution.set_selected(modes.index(selected_mode))
+        output = state["outputs"][0]
+        current = f"{output['width']} × {output['height']}"
+        if preview:
+            detail = f"This preview stays at {current}."
+        elif os.getenv("PICKLEDE_OUTPUT_SIZE"):
+            detail = f"PICKLEDE_OUTPUT_SIZE sets this session to {current}."
+        else:
+            detail = f"Currently {current}. Changes take effect at the next login."
+        row(desktop, "Login resolution", detail, resolution)
+        estimate = Gtk.Label(xalign=0, wrap=True)
+        estimate.add_css_class("dim-label")
+        desktop.append(estimate)
+
+        def show_size(*_):
+            w, h = modes[resolution.get_selected()]
+            min_w, min_h = state.get("region_extent", (0, 0))
+            if w < min_w or h < min_h:
+                estimate.set_text(f"Fixed window regions need at least {min_w} × {min_h}.")
+            else:
+                estimate.set_text(f"Three desktop buffers use {w*h*12 / 1024**2:.1f} MiB per output.")
+
+        resolution.connect("notify::selected", show_size)
+        show_size()
         shortcuts = Gtk.Label(label="Keyboard shortcuts", xalign=0, margin_top=8)
         shortcuts.add_css_class("heading")
         desktop.append(shortcuts)
@@ -1724,6 +1769,12 @@ def preferences(state=None):
                            applets=[k for k, switch in switches.items() if switch.get_active()],
                            applications=(opts.get("applications", []) if entries is None else
                                          [key for key, _, check in entries if check.get_active()]))
+                chosen = modes[resolution.get_selected()]
+                if chosen != tuple(opts.get("login_size") or modes[0]):
+                    if chosen == modes[0]:
+                        new.pop("login_size", None)
+                    else:
+                        new["login_size"] = list(chosen)
                 if extra:
                     new["applet_apps"] = extra.copy()
                 else:

@@ -2234,6 +2234,21 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
                     self.assertEqual("--no-run" in call, call[1] == "600s")
                     self.assertEqual("--test-threads=1" in call, call[1] != "600s")
 
+    def test_preferences_save_only_valid_login_resolutions(self):
+        root = Path.home() / "saved-mode"
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", root / "desktop.json"):
+            for mode in [*preferences.LOGIN_SIZES, (1001, 653), (800, 600)]:
+                preferences.write_options({"login_size": list(mode)})
+                self.assertEqual(preferences.read_options()["login_size"], list(mode))
+            previous = preferences.preferences_bytes()
+            for invalid in ("1280x720", [1024], [True, 900], [1024, 768.0], [1000, 599], [3841, 2160]):
+                with self.assertRaises(ValueError):
+                    preferences.write_options({"login_size": invalid})
+                self.assertEqual(preferences.preferences_bytes(), previous)
+            preferences.OPTIONS.write_text('{"login_size":[800,0]}')
+            with self.assertRaisesRegex(ValueError, "Invalid login resolution"):
+                preferences.read_options()
+
     def test_login_resolution_precedence_reload_and_fixed_regions(self):
         root = Path.home() / "login-size"
         config = root / "picklede"

@@ -1013,7 +1013,7 @@ fn added_outputs_fail_atomically_without_enough_unlocked_workspaces() {
     state.outputs(1, false).unwrap();
     for workspace in 2..=9 {
         state.desktop.switch(workspace - 1);
-        state.place_app(workspace as u64, "locked".into(), None, None, None);
+        state.place_app(workspace as u64, "locked".into(), None, None, None, None);
         state.command("lock output").unwrap();
     }
     state.desktop.switch(0);

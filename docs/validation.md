@@ -186,6 +186,7 @@ It uses synthetic data and has no timing threshold.
 - Four concurrent IPC searches can share stored bytes. Each snapshot stays alive only during its search.
 - A lock cancels pending history results and compositor clipboard transfers. Previously delivered bytes cannot be recalled.
 - Configuration limits plugins to 16. The compositor tracks at most 256 direct application children and 256 launch groups.
+- Linux keeps up to 256 empty stdin pipes for 30 seconds to match Wayland clients after launcher exit.
 - Output count is bounded at four. These limits do not cap memory allocated by client applications.
 
 ## What the tests establish
@@ -262,7 +263,11 @@ It exposes no DMA-BUF allocator. Only the configured portal process sees screenc
 
 XWayland tests exercise a synthetic Steam launcher, transient dialog and game identifier.
 XKB may warn about unavailable multimedia key names. The child can report a closed connection during compositor shutdown.
-Actual Steam, GPU-accelerated games and detached launchers remain unverified.
+A temporary launcher started a separate process session and exited before the Wayland client connected.
+Originally the window appeared unlocked on workspace 1. The updated build restored the lock on workspace 3.
+The fullscreen client stayed within its 610×480 region until explicitly unlocked.
+Regression tests cover output removal while waiting and a second client after unlocking and moving the group.
+Actual Steam, GPU-accelerated games and detached clients that replace stdin remain unverified.
 See [settings integration](settings.md) for GNOME panel coverage and limitations.
 
 All 27 panel launch entries on the Ubuntu 24.04 test host matched the packaged inventory.

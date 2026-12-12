@@ -12,6 +12,13 @@ use smithay::{
     },
 };
 use std::collections::{BTreeMap, HashMap};
+#[cfg(target_os = "linux")]
+use std::{
+    collections::VecDeque,
+    io::PipeReader,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 #[derive(Default, Clone, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -85,10 +92,44 @@ pub struct Placement {
     pub members: BTreeMap<Id, Id>,
     pub groups: BTreeMap<Id, Group>,
     pub launches: HashMap<u32, Id>,
+    #[cfg(target_os = "linux")]
+    inputs: VecDeque<LaunchInput>,
     next: Id,
 }
 
-#[derive(Debug)]
+#[cfg(target_os = "linux")]
+struct LaunchInput {
+    // Pin the pipe inode so it cannot be reused during the matching window.
+    _reader: PipeReader,
+    name: PathBuf,
+    group: Id,
+    pending: Option<Group>,
+    expires: Instant,
+}
+
+#[cfg(target_os = "linux")]
+impl LaunchInput {
+    fn new(group: Id) -> std::io::Result<(Self, std::process::Stdio)> {
+        use std::os::fd::AsRawFd;
+        // A pipe without a writer returns immediate EOF and survives fork, exec and setsid.
+        let (reader, writer) = std::io::pipe()?;
+        drop(writer);
+        let name = std::fs::read_link(format!("/proc/self/fd/{}", reader.as_raw_fd()))?;
+        let input = reader.try_clone()?.into();
+        Ok((
+            Self {
+                _reader: reader,
+                name,
+                group,
+                pending: None,
+                expires: Instant::now() + Duration::from_secs(30),
+            },
+            input,
+        ))
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct Group {
     pub workspace: usize,
     pub region: Option<Rect>,
@@ -99,6 +140,24 @@ pub struct Group {
 }
 
 impl Placement {
+    #[cfg(target_os = "linux")]
+    fn inherited_launch(&mut self, pid: u32) -> Option<Id> {
+        if self.inputs.is_empty() {
+            return None;
+        }
+        // Only check the link of a Wayland peer identified by the server.
+        let name = std::fs::read_link(format!("/proc/{pid}/fd/0")).ok()?;
+        let entry = self
+            .inputs
+            .iter_mut()
+            .find(|e| e.name == name && e.expires > Instant::now())?;
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.groups.entry(entry.group) {
+            // A departed launcher must not reserve an output while waiting for its first window.
+            slot.insert(entry.pending.take()?);
+        }
+        Some(entry.group)
+    }
+
     pub fn group(&self, id: Id) -> Option<&Group> {
         self.groups.get(self.members.get(&id)?)
     }
@@ -108,11 +167,21 @@ impl Placement {
         self.next
     }
     pub fn prune(&mut self) {
-        self.groups.retain(|g, _| {
-            self.members
+        self.groups.retain(|g, _group| {
+            let active = self
+                .members
                 .values()
                 .chain(self.launches.values())
-                .any(|id| id == g)
+                .any(|id| id == g);
+            // Save only an unused launch choice. Never replay an old lock after a window closes.
+            #[cfg(target_os = "linux")]
+            if !active
+                && _group.launch.is_some()
+                && let Some(entry) = self.inputs.iter_mut().find(|entry| entry.group == *g)
+            {
+                entry.pending = Some(_group.clone());
+            }
+            active
         });
     }
 
@@ -187,6 +256,15 @@ fn process_chain(mut pid: u32) -> Vec<u32> {
 impl ServerState {
     pub fn prune_launches(&mut self) {
         use smithay::reexports::rustix::process::{Pid, test_kill_process_group};
+        #[cfg(target_os = "linux")]
+        while self
+            .placement
+            .inputs
+            .front()
+            .is_some_and(|e| e.expires <= Instant::now())
+        {
+            self.placement.inputs.pop_front();
+        }
         let before = self.placement.launches.len();
         self.placement.launches.retain(|&leader, _| {
             // Each launch creates a private process group. Signal zero only checks existence.
@@ -242,7 +320,13 @@ impl ServerState {
             .client()
             .and_then(|c| c.get_credentials(&self.handle).ok())
             .map(|c| c.pid as u32);
-        self.place_app(id, app, parent, parent.or(same_client), pid);
+        #[cfg(target_os = "linux")]
+        let inherited = pid
+            .filter(|_| parent.is_none() && same_client.is_none())
+            .and_then(|pid| self.placement.inherited_launch(pid));
+        #[cfg(not(target_os = "linux"))]
+        let inherited = None;
+        self.place_app(id, app, parent, parent.or(same_client), pid, inherited);
     }
     pub fn place_app(
         &mut self,
@@ -251,9 +335,10 @@ impl ServerState {
         parent: Option<Id>,
         related: Option<Id>,
         pid: Option<u32>,
+        inherited: Option<Id>,
     ) {
         let process = pid
-            .filter(|_| !self.placement.launches.is_empty())
+            .filter(|_| inherited.is_none() && !self.placement.launches.is_empty())
             .map(process_chain)
             .unwrap_or_default();
         let mut rule = self
@@ -263,9 +348,8 @@ impl ServerState {
             .find(|r| r.matches(&app))
             .cloned()
             .unwrap_or_default();
-        let group = self
-            .placement
-            .related(&app, related, &process)
+        let group = inherited
+            .or_else(|| self.placement.related(&app, related, &process))
             .unwrap_or_else(|| self.make_group(&rule, app.clone(), false));
         let g = self.placement.groups.get_mut(&group).unwrap();
         if g.app.is_empty() {
@@ -337,7 +421,23 @@ impl ServerState {
                     }
                     self.make_group(&rule, String::new(), true)
                 };
-                let child = self.launch(&args).inspect_err(|_| self.placement.prune())?;
+                #[cfg(target_os = "linux")]
+                let (marker, input) = match LaunchInput::new(group) {
+                    Ok((marker, input)) => (Some(marker), input),
+                    Err(_) => (None, std::process::Stdio::null()),
+                };
+                #[cfg(not(target_os = "linux"))]
+                let input = std::process::Stdio::null();
+                let child = self
+                    .launch_with_input(&args, input)
+                    .inspect_err(|_| self.placement.prune())?;
+                #[cfg(target_os = "linux")]
+                if let Some(marker) = marker {
+                    if self.placement.inputs.len() == 256 {
+                        self.placement.inputs.pop_front();
+                    }
+                    self.placement.inputs.push_back(marker);
+                }
                 self.placement.launches.insert(child.id(), group);
                 self.children.push(child);
             }
@@ -401,6 +501,55 @@ mod tests {
     };
 
     #[test]
+    fn detached_client_matches_only_its_launch_and_follows_unlock() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        state.socket_name = Some("picklede-test".into());
+        state.outputs(2, false).unwrap();
+        state
+            .command("launch workspace=6 output=2 lock floating -- /bin/cat")
+            .unwrap();
+        // Cat sees EOF. Retain the same input in a separate process group to model setsid.
+        let input = state.placement.inputs[0]._reader.try_clone().unwrap();
+        let mut game = Command::new("/bin/sleep")
+            .arg("10")
+            .stdin(input)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        assert!(state.children[0].wait().unwrap().success());
+        state.reap();
+        assert!(state.placement.launches.is_empty());
+        assert!(state.placement.groups.is_empty());
+        assert!(state.can_exchange(5, 0));
+        state.outputs(1, false).unwrap();
+        assert_eq!(state.placement.inherited_launch(std::process::id()), None);
+        let id = state.placement.inherited_launch(game.id()).unwrap();
+        state.place_app(7, "game".into(), None, None, Some(game.id()), Some(id));
+        assert_eq!(state.desktop.locate(7), Some(5));
+        assert_eq!(state.desktop.assigned[5], 0);
+        assert!(state.desktop.spaces[5].floating(7));
+        assert!(state.placement.group(7).unwrap().locked);
+        state.desktop.select(7);
+        assert!(state.move_unlocked(2).is_err());
+        state.command("unlock").unwrap();
+        state.move_unlocked(2).unwrap();
+        let inherited = state.placement.inherited_launch(game.id());
+        state.place_app(8, "dialog".into(), None, None, Some(game.id()), inherited);
+        assert_eq!(state.desktop.locate(8), Some(2));
+        assert!(!state.placement.group(8).unwrap().locked);
+        state.placement.members.clear();
+        state.placement.prune();
+        assert_eq!(state.placement.inherited_launch(game.id()), None);
+        game.kill().unwrap();
+        game.wait().unwrap();
+        state.placement.inputs[0].expires = Instant::now();
+        state.idle();
+        assert!(state.placement.inputs.is_empty());
+        assert!(state.placement.groups.is_empty());
+    }
+
+    #[test]
     fn launch_group_outlives_its_leader_until_the_last_process_exits() {
         let display = Display::<ServerState>::new().unwrap();
         let mut state = ServerState::new(&display.handle()).unwrap();
@@ -424,7 +573,7 @@ mod tests {
         state.reap();
         assert!(state.children.is_empty());
         state.idle();
-        state.place_app(7, "test-game".into(), None, None, Some(game.id()));
+        state.place_app(7, "test-game".into(), None, None, Some(game.id()), None);
         game.wait().unwrap();
         assert_eq!(state.desktop.locate(7), Some(5));
         assert!(state.desktop.spaces[5].floating(7));

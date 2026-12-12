@@ -205,7 +205,7 @@ impl XwmHandler for ServerState {
                 .find(|(_, w)| w.window_id() == wid)
                 .map(|(i, _)| *i)
         });
-        self.place_app(id, window.class(), parent, parent, window.pid());
+        self.place_app(id, window.class(), parent, parent, window.pid(), None);
         if let Some(ws) = self.desktop.locate(id)
             && window.is_fullscreen()
         {

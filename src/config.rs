@@ -197,6 +197,10 @@ impl ServerState {
     }
 
     pub fn launch(&self, args: &[String]) -> Result<Child, String> {
+        self.launch_with_input(args, Stdio::null())
+    }
+
+    pub fn launch_with_input(&self, args: &[String], input: Stdio) -> Result<Child, String> {
         use nix::sys::signal::{SigSet, Signal};
         use std::os::unix::process::CommandExt;
         let name = self
@@ -226,7 +230,7 @@ impl ServerState {
             .args(&args[1..])
             .env("WAYLAND_DISPLAY", name)
             .env_remove("WAYLAND_SOCKET")
-            .stdin(Stdio::null())
+            .stdin(input)
             .stdout(Stdio::null())
             .spawn()
             .map_err(|e| format!("cannot launch {}: {e}", args[0]))

@@ -203,8 +203,12 @@ Related windows follow their group's placement. A launch choice takes priority o
 New unrelated windows use the first matching rule or the active workspace.
 Groups follow xdg parents, shared Wayland connections and the process ancestry of tracked launches.
 On Linux, placement survives launcher exit while a descendant remains in the original process group.
+For Wayland clients, `launch` also supplies an empty stdin pipe that returns immediate EOF.
+A detached client can inherit placement if it keeps that stdin and maps within 30 seconds of launch.
+PickleDE checks the verified peer's descriptor link without reading its input or environment.
+It retains at most 256 recent pipe identities. A closed or replaced stdin loses this fallback.
 An unambiguous Steam group also accepts Wayland clients named `steam_app_*` and `steamwebhelper`.
-Programs that start new sessions, reused external services and X11 games may require separate handling.
+Reused external services and detached X11 games may require separate handling.
 
 Use `lock workspace`, `lock output` or `lock region NAME` on the focused group.
 Super + Shift + L locks the workspace. Super + Shift + U or `unlock` removes the group lock and region.

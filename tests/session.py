@@ -712,11 +712,13 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         server = sp.Popen([ROOT / "bin/picklede", "--serve", "--config", path])
         try:
             for _ in range(100):
-                if len(list(fixture.glob("*.started"))) == len(plugins):
+                # Redirection creates the file before the shell writes the ready line.
+                logs = {p.name: p.read_text() for p in fixture.glob("*.started")}
+                if len(logs) == len(plugins) and all(line.endswith("\n") for line in logs.values()):
                     break
                 time.sleep(0.025)
-            logs = {p.name:p.read_text() for p in fixture.glob("*.started")}
-            self.assertEqual(len(logs), len(plugins))
+            else:
+                self.fail(f"Incomplete plugin startup records: {logs!r}")
             self.assertIn("--border-color #65cabe", logs["mako.started"])
             self.assertIn("polkit-gnome-authentication-agent-1.started", logs)
             self.assertTrue(all(line.startswith("picklede-0 ") for line in logs.values()))

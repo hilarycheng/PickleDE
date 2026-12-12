@@ -3,6 +3,7 @@ import atexit
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import struct
 import subprocess as sp
@@ -172,16 +173,24 @@ try:
         report("settings", server, dict(run=n + 1, mapped_ms=round(1000 * (shown - start))))
         if reuse:
             first, = state()["windows"]
-            ctl("workspace", "2")
-            start = time.monotonic()
-            sp.run(["picklede-preferences"], env=env, check=True, timeout=5)
-            elapsed = round(1000 * (time.monotonic() - start))
-            session = state()
-            if (session["active"] != 1 or [w["id"] for w in session["windows"]] != [first["id"]]
-                    or session["workspaces"][0]["focus"] != first["id"]):
-                raise RuntimeError("Settings did not recover the original window")
+            elapsed, cpu = [], []
+            def child_cpu():
+                usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+                return usage.ru_utime + usage.ru_stime
+            for _ in range(5):
+                ctl("workspace", "2")
+                before = child_cpu()
+                start = time.monotonic()
+                sp.run(["picklede-preferences"], env=env, check=True, timeout=5, capture_output=True)
+                elapsed.append(round(1000 * (time.monotonic() - start), 1))
+                cpu.append(round(1000 * (child_cpu() - before), 1))
+                session = state()
+                if (session["active"] != 1 or [w["id"] for w in session["windows"]] != [first["id"]]
+                        or session["workspaces"][0]["focus"] != first["id"]):
+                    raise RuntimeError("Settings did not recover the original window")
             time.sleep(0.4)
-            report("settings_reused", server, dict(elapsed_ms=elapsed))
+            report("settings_reused", server, dict(elapsed_ms=sorted(elapsed)[2], reopen_ms=elapsed,
+                                                    child_cpu_ms=cpu))
             ctl("exec", "picklede-preferences", "--new-window")
             wait(lambda: len(state()["windows"]) == 2, "explicit second Settings window")
             time.sleep(0.4)

@@ -225,6 +225,81 @@ class Session(unittest.TestCase):
                 preferences.write_options({"hidden_modules": ["custom/power"]})
             self.assertEqual(preferences.read_options(), {"hidden_modules": hidden})
 
+    def test_gtk_edits_wait_for_reload_and_respect_other_gnome_edits(self):
+        root = Path.home() / "gtk-session"
+        with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", root / "desktop.json"), \
+                patch.dict(os.environ, PICKLEDE_SESSION="1"), patch.object(preferences, "ctl") as ctl:
+            self.assertEqual(os.environ["GSETTINGS_BACKEND"], "memory")
+            interface = preferences.interface_settings()
+            original = interface.get_string("color-scheme")
+            old_size = interface.get_int("cursor-size")
+            self.addCleanup(interface.reset, "color-scheme")
+            self.addCleanup(interface.reset, "cursor-size")
+            preferences.apply_options({}, {"theme": "Midnight"})
+            self.assertEqual(interface.get_string("color-scheme"), original)
+            first = preferences.read_options()
+            updated = dict(first, gtk_follow=True)
+            changes = {"cursor-size": (old_size, 40)}
+            ctl.side_effect = sp.TimeoutExpired("reload", 4)
+            with self.assertRaisesRegex(ValueError, "could not be applied"):
+                preferences.apply_options(first, updated, changes)
+            self.assertEqual(interface.get_string("color-scheme"), original)
+            self.assertEqual(interface.get_int("cursor-size"), old_size)
+            self.assertEqual(preferences.read_options(), first)
+            ctl.side_effect = None
+            preferences.apply_options(first, updated, changes)
+            self.assertEqual(interface.get_string("color-scheme"), "prefer-dark")
+            self.assertEqual(interface.get_int("cursor-size"), 40)
+            interface.set_int("cursor-size", 32)
+            with self.assertRaisesRegex(ValueError, "changed elsewhere"):
+                preferences.apply_options(updated, dict(updated, theme="Paper"), {"cursor-size": (40, 28)})
+            self.assertEqual(preferences.read_options(), updated)
+            self.assertEqual(interface.get_int("cursor-size"), 32)
+            with self.assertRaisesRegex(ValueError, "Invalid value"):
+                preferences.apply_options(updated, updated.copy(), {"text-scaling-factor": (None, 42.0)})
+            with patch.object(sp, "run", return_value=Mock(returncode=0, stdout="    Paper\n")):
+                preferences.select_theme()
+            self.assertEqual(interface.get_string("color-scheme"), "prefer-light")
+            with patch.object(sp, "run", return_value=Mock(returncode=0, stdout="    Profile default\n")):
+                preferences.select_theme()
+            self.assertEqual(interface.get_string("color-scheme"), "default")
+            preferences.apply_options(preferences.read_options(), {}, {"cursor-size": (32, None)})
+            self.assertIsNone(interface.get_user_value("cursor-size"))
+            with self.assertRaises(ValueError):
+                preferences.write_options({"gtk_follow": "false"})
+
+    def test_gtk_preview_scopes_themes_and_never_falls_back_to_the_user_backend(self):
+        root = Path.home() / "gtk-preview"
+        with patch.dict(os.environ, PICKLEDE_SESSION="0", PICKLEDE_PREVIEW_DIR=""):
+            self.assertIsNone(preferences.interface_settings())
+            os.environ.update(PICKLEDE_PREVIEW_DIR=str(root), PICKLEDE_SESSION="1", GSETTINGS_BACKEND="dconf")
+            self.assertIsNone(preferences.interface_settings())
+            os.environ["GSETTINGS_BACKEND"] = "keyfile"
+            self.assertIsNone(preferences.interface_settings())
+            os.environ["XDG_CONFIG_HOME"] = str(root / "home/config")
+            os.environ["HOME"] = str(root / "home")
+            for path in (".themes/Fog/gtk-3.0/gtk.css", ".themes/Night/gtk-4.0/gtk.css",
+                         ".themes/Shell/gnome-shell/gnome-shell.css", ".icons/Bird/index.theme",
+                         ".icons/Pointer/cursors/left_ptr"):
+                location = Path.home() / path
+                location.parent.mkdir(parents=True, exist_ok=True)
+                location.touch()
+            found = preferences.installed_themes()
+            self.assertTrue({"Fog", "Night", "Adwaita"} <= found["gtk-theme"])
+            self.assertNotIn("Shell", found["gtk-theme"])
+            self.assertIn("Bird", found["icon-theme"])
+            self.assertIn("Pointer", found["cursor-theme"])
+            self.assertNotIn("Pointer", found["icon-theme"])
+            # GLib chooses a backend once per process. Use separate clients to prove persistence.
+            code = ("import runpy; p=runpy.run_path(" + repr(str(ROOT / "bin/picklede-preferences")) + "); "
+                    "s=p['stage_interface']({}, {'theme':'Denim','gtk_follow':True}, {}); "
+                    "s.apply(); p['Gio'].Settings.sync()")
+            sp.run(["/usr/bin/python3", "-B", "-c", code], timeout=4, check=True)
+            actual = sp.check_output(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                                     timeout=4, text=True)
+            self.assertEqual(actual.strip(), "'prefer-dark'")
+            self.assertTrue((root / "home/config/glib-2.0/settings/keyfile").is_file())
+
     def test_custom_palettes_keep_active_files_until_reload_succeeds(self):
         root = Path.home() / "custom-colors"
         path = root / "desktop.json"

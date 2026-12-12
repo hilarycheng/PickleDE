@@ -191,11 +191,12 @@ export XDG_CURRENT_DESKTOP=PickleDE XDG_SESSION_TYPE=wayland
 export WAYLAND_DISPLAY="$parent_display"
 unset DISPLAY WAYLAND_SOCKET SWAYSOCK PICKLEDE_AUTOSTART PICKLEDE_FUZZEL_CONFIG
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$live/no-system-bus"
-export GDK_BACKEND=wayland GDK_DEBUG=no-portals GSETTINGS_BACKEND=memory
+unset GTK_THEME XCURSOR_THEME XCURSOR_SIZE
+export GDK_BACKEND=wayland GDK_DEBUG=no-portals GSETTINGS_BACKEND=keyfile
 export GIO_USE_VFS=local GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1
 export GIO_USE_VOLUME_MONITOR=unix
-export QT_QPA_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1 GTK_THEME=Yaru-dark
-export XCURSOR_THEME=Adwaita LANG=C.UTF-8 TZ=Asia/Hong_Kong
+export QT_QPA_PLATFORM=wayland LIBGL_ALWAYS_SOFTWARE=1
+export LANG=C.UTF-8 TZ=Asia/Hong_Kong
 export PICKLEDE_OUTPUT_SIZE=1920x1080
 export PATH="$bin:/usr/local/bin:/usr/bin:/bin"
 cd -- "$HOME"

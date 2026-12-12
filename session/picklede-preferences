@@ -39,9 +39,14 @@ APPLETS = {
     "storage": ("Removable drives", "Tray only, without automatic mounting", ["udiskie", "--tray", "--no-automount"]),
 }
 ERRORS = (OSError, ValueError, GLib.Error, sp.SubprocessError, configparser.Error)
+INTERFACE_KEYS = ("color-scheme", "accent-color", "gtk-theme", "icon-theme", "cursor-theme",
+                  "cursor-size", "font-name", "monospace-font-name", "document-font-name",
+                  "text-scaling-factor", "enable-animations")
 
 
 def validate_palettes(opts):
+    if type(opts.get("gtk_follow", False)) is not bool:
+        raise ValueError("Invalid GNOME color preference")
     custom = opts.get("custom_themes", {})
     if not isinstance(custom, dict) or len(custom) > 32:
         raise ValueError("Keep up to 32 custom themes")
@@ -64,6 +69,94 @@ def validate_palettes(opts):
 def dark_palette(colors):
     r, g, b = bytes.fromhex(colors[0])
     return 299 * r + 587 * g + 114 * b < 128000
+
+
+def interface_settings():
+    preview = os.getenv("PICKLEDE_PREVIEW_DIR")
+    if preview:
+        backend = os.getenv("GSETTINGS_BACKEND")
+        config = Path(os.getenv("XDG_CONFIG_HOME", ""))
+        if backend != "memory" and not (backend == "keyfile" and config.is_absolute()
+                                        and config.resolve() == Path(preview).resolve() / "home/config"):
+            return None
+    elif os.getenv("PICKLEDE_SESSION") != "1":
+        return None
+    source = Gio.SettingsSchemaSource.get_default()
+    schema = source.lookup("org.gnome.desktop.interface", True) if source else None
+    return Gio.Settings.new_full(schema, None, None) if schema else None
+
+
+def installed_themes():
+    found = {"gtk-theme": {"Adwaita", "Adwaita-dark", "HighContrast"}, "icon-theme": set(), "cursor-theme": set()}
+    data = [Path(GLib.get_user_data_dir()), *map(Path, GLib.get_system_data_dirs())]
+    for kind in ("themes", "icons"):
+        for root in [Path.home() / ("." + kind), *(d / kind for d in data)]:
+            try:
+                for path in root.iterdir():
+                    if path.name.startswith(".") or not path.is_dir():
+                        continue
+                    try:
+                        path.name.encode("utf-8")
+                    except UnicodeEncodeError:
+                        continue
+                    if kind == "themes":
+                        if any((path / version / "gtk.css").is_file() for version in ("gtk-3.0", "gtk-4.0")):
+                            found["gtk-theme"].add(path.name)
+                    else:
+                        if (path / "cursors").is_dir():
+                            found["cursor-theme"].add(path.name)
+                        if (path / "index.theme").is_file() and (
+                                not (path / "cursors").is_dir() or (path / "scalable").is_dir()
+                                or (path / "16x16").is_dir()):
+                            found["icon-theme"].add(path.name)
+            except OSError:
+                continue
+    return found
+
+
+def desktop_scheme(opts):
+    name = opts.get("theme")
+    if not name:
+        return "default"
+    palette = (THEMES | opts.get("custom_themes", {})).get(name)
+    if not palette:
+        raise ValueError("Unknown theme")
+    return "prefer-dark" if dark_palette(palette) else "prefer-light"
+
+
+def stage_interface(previous, updated, changes):
+    # Only explicit edits and opted-in palette changes may affect the shared account.
+    changes = dict(changes)
+    if updated.get("gtk_follow") and (not previous.get("gtk_follow")
+                                      or previous.get("theme") != updated.get("theme")
+                                      or desktop_scheme(previous) != desktop_scheme(updated)):
+        changes["color-scheme"] = (changes.get("color-scheme", (None,))[0], desktop_scheme(updated))
+    if not changes:
+        return None
+    settings = interface_settings()
+    if settings is None:
+        raise ValueError("GTK settings require a PickleDE login or an isolated preview")
+    settings.delay()
+    try:
+        for key, (original, value) in changes.items():
+            if key not in INTERFACE_KEYS or not settings.props.settings_schema.has_key(key):
+                raise ValueError(f"GNOME setting unavailable: {key}")
+            if not settings.is_writable(key):
+                raise ValueError(f"GNOME setting is read-only: {key}")
+            current = settings.get_value(key)
+            if original is not None and current.unpack() != original:
+                raise ValueError(f"GNOME setting changed elsewhere: {key}. Reopen this window.")
+            if value is None:
+                settings.reset(key)
+            else:
+                variant = GLib.Variant(current.get_type_string(), value)
+                if (not settings.props.settings_schema.get_key(key).range_check(variant)
+                        or not settings.set_value(key, variant)):
+                    raise ValueError(f"Invalid value for {key}")
+    except ERRORS:
+        settings.revert()
+        raise
+    return settings
 
 
 def preferences_bytes():
@@ -186,7 +279,7 @@ def write_options(opts):
     return payload
 
 
-def apply_options(previous, updated):
+def apply_options(previous, updated, interface_changes=()):
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory = os.open(ROOT, os.O_DIRECTORY | os.O_RDONLY)
     try:
@@ -198,17 +291,26 @@ def apply_options(previous, updated):
         original = preferences_bytes()
         if (json.loads(original) if original is not None else {}) != previous:
             raise ValueError("Settings changed elsewhere. Reopen this window.")
-        payload = write_options(updated)
+        pending = stage_interface(previous, updated, interface_changes)
         try:
-            ctl("reload")
-        except ERRORS as error:
-            if preferences_bytes() == payload:
-                if original is None:
-                    OPTIONS.unlink()
-                else:
-                    atomic_write(OPTIONS, original)
-            reason = getattr(error, "stderr", None) or str(error)
-            raise ValueError(f"Settings could not be applied. {reason.strip()}") from error
+            payload = write_options(updated)
+            try:
+                ctl("reload")
+            except ERRORS as error:
+                if preferences_bytes() == payload:
+                    if original is None:
+                        OPTIONS.unlink()
+                    else:
+                        atomic_write(OPTIONS, original)
+                reason = getattr(error, "stderr", None) or str(error)
+                raise ValueError(f"Settings could not be applied. {reason.strip()}") from error
+        except ERRORS:
+            if pending:
+                pending.revert()
+            raise
+        if pending:
+            pending.apply()
+            Gio.Settings.sync()
         updated.clear()
         updated.update(json.loads(payload))
     finally:

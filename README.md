@@ -367,7 +367,8 @@ Each session extracts its own copy of the executable, helpers and configuration 
 The command prints the archive checksum, skipped client checks and session test counts.
 For other distributions, package the staged `usr` tree for the target system.
 Running `sudo scripts/install-session` without DESTDIR installs directly under `/usr`.
-Select PickleDE from a fresh display manager login. The entry refuses an existing display.
+Select PickleDE from a fresh display manager login.
+The entry refuses an existing display, including a connection inherited through `WAYLAND_SOCKET`.
 No host installation is needed for headless tests.
 
 The login default is [session/config.toml](session/config.toml).

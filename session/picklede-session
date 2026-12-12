@@ -37,7 +37,7 @@ if [ "${1:-}" = --desktop ]; then
     picklede --serve --nested --config "$config"
     exit
 fi
-if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${SWAYSOCK:-}" ]; then
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}${SWAYSOCK:-}" ]; then
     echo "Use the PickleDE login entry from a new session." >&2
     exit 1
 fi

@@ -1113,6 +1113,15 @@ owned = bus.name_has_owner({settings.MUTTER!r})
             path.chmod(0o700)
         env = dict(os.environ, PATH=str(fake))
         entry = str(ROOT / "bin/picklede-session")
+        display, parent = socket.socketpair()
+        with display, parent:
+            for key in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "SWAYSOCK"):
+                with self.subTest(existing=key):
+                    refused = sp.run([entry], env=dict(env, **{key: str(display.fileno())}),
+                                     pass_fds=(display.fileno(),), capture_output=True, timeout=3)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertIn(b"new session", refused.stderr)
+        self.assertFalse((Path.home() / "log").exists())
         sp.run([entry], env=env, timeout=3, check=True)
         ipc = fake / "seat.sock"
         desktop = dict(env, SWAYSOCK=str(ipc))

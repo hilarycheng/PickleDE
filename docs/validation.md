@@ -196,6 +196,9 @@ Service doubles cover radio, audio, authentication, suspend sequencing and missi
 The notification test ran with Ubuntu's Mako 1.8.0 extracted under a temporary directory.
 It checked the shipped plugin command, replacement by notification ID and removal from the virtual display.
 The private notification bus name disappeared when the test desktop exited.
+The screenshot helper saved a 2560×720 desktop and a 4×1 selection spanning the two outputs.
+The test validates PNG dimensions and private file permissions with scripted selection and notification helpers.
+Cancellation and invalid regions produced no files or success notices.
 Interactive authentication, actual suspend, physical power management and a login-manager installation require separate testing.
 A lock inside a nested window only protects PickleDE content.
 

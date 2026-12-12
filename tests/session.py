@@ -4,6 +4,7 @@ import os
 import shlex
 import shutil
 import socket
+import struct
 from pathlib import Path
 import subprocess as sp
 import time
@@ -627,6 +628,56 @@ fi
         self.assertIn("Depends: libc6", fields)
         self.assertIn("Recommends: accountsservice", fields)
         self.assertIn("Suggests: gnome-shell", fields)
+
+    def test_screenshot_tools_on_two_private_outputs(self):
+        fixture = Path.home() / "capture-tools"
+        fixture.mkdir()
+        selection = fixture / "slurp"
+        selection.write_text('#!/bin/sh\n[ -n "$SELECTION" ] || exit 1\nprintf "%s\\n" "$SELECTION"\n')
+        selection.chmod(0o700)
+        notify = fixture / "notify-send"
+        notify.write_text('#!/bin/sh\nprintf "%s\\n" "$2" >> "$HOME/saved"\n')
+        notify.chmod(0o700)
+        binary = ROOT / "bin/picklede"
+        server = sp.Popen([binary, "--serve"], stdout=sp.DEVNULL)
+        env = dict(os.environ, WAYLAND_DISPLAY="picklede-0", PATH=f"{fixture}:{ROOT / 'bin'}")
+        folder = Path.home() / "Pictures/Screenshots"
+        saved = Path.home() / "saved"
+        def capture(action, choice=""):
+            return sp.run([ROOT / "bin/picklede-tools", action], env=dict(env, SELECTION=choice),
+                          timeout=12, capture_output=True, text=True)
+        try:
+            for _ in range(120):
+                self.assertIsNone(server.poll())
+                if (Path.home() / "picklede-0.ctl").is_socket():
+                    break
+                time.sleep(0.025)
+            sp.run([binary, "--ctl", "outputs", "2", "horizontal"], env=env, check=True, timeout=4)
+            capture("region").check_returncode()
+            for invalid in ("1 2 invalid 4", "0 0 0 8", "2559 0 2 1"):
+                self.assertNotEqual(capture("region", invalid).returncode, 0)
+            self.assertFalse(folder.exists())
+            self.assertFalse(saved.exists())
+            capture("screen").check_returncode()
+            capture("region", "1278 719 4 1").check_returncode()
+            files = [Path(name) for name in saved.read_text().splitlines()]
+            self.assertEqual(len(files), 2)
+            self.assertNotEqual(*files)
+            self.assertCountEqual(folder.iterdir(), files)
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+            for image, size in zip(files, [(2560, 720), (4, 1)]):
+                self.assertEqual(image.stat().st_mode & 0o777, 0o600)
+                with image.open("rb") as png:
+                    self.assertEqual(png.read(8), b"\x89PNG\r\n\x1a\n")
+                    png.seek(16)
+                    self.assertEqual(struct.unpack(">II", png.read(8)), size)
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=4)
+            except sp.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=2)
 
     def test_launcher_and_clipboard(self):
         with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}],"regions":{"right":[640,0,640,720]}}'), \

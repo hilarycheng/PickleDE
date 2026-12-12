@@ -135,6 +135,40 @@ Private socket tests truncated a screenshot before its final chunk and again bef
 The CLI now returns an error with empty stdout. The screenshot tool creates no file and sends no notification.
 Incomplete query and watch lines also fail. Complete images still pass unchanged.
 
+## Timeout probes through `8a1bdda`
+
+These Linux checks used private sockets, test processes and isolated buses at idle priority.
+They reproduce individual stalls. The original login and portal timeouts lack enough evidence to identify their causes.
+
+| Probe | Earlier result | Result after correction |
+| --- | --- | --- |
+| Full Unix socket queue | The control connection still waited after four seconds. | Control and nested parent connections have separate two-second limits. |
+| Fragmented control command | The server accepted the command after 2.46 seconds. | It closed the stream after 2.05 seconds. |
+| Slow screenshot fragments | The CLI accepted a transfer lasting 5.62 seconds. | It rejected the transfer after about five seconds with empty stdout. |
+| Stalled reader of a 2 MiB snapshot | A partial write restarted the timer. The worker waited 4.08 seconds. | The three IPC tests finished together in 2.05 seconds. |
+| Idle status reader closed | The watch still waited after three seconds. | It exited in under 10 ms without another event. |
+| Parent registry bookkeeping | Eight consecutive nested launches failed after a display ID deletion. | All 16 reruns passed after handling transient reads. |
+| Inherited logout error pipe | Session exit took 4.21 seconds. | It took 0.23 seconds and preserved exit status 7. |
+| Silent system bus | Startup still waited after 4.2 seconds. | The power watch started in 2.11 seconds. The handshake socket closed. |
+| Session bus paused after connection | DisplayConfig registration still waited after 4.42 seconds. | It failed in 2.01 seconds. The resumed bus had no late owner. |
+
+The current partial-write regression uses a small socket buffer and a 30 ms budget.
+It drains the peer after the first partial write. The expired message stops and a fresh message succeeds.
+An idle watch remained connected for 5.5 seconds without measurable CPU ticks and then reported a workspace change.
+The release compositor opened and closed 320 watches in 68 ms and returned to one thread and 15 descriptors.
+With 32 simultaneous watches it rejected a further query. Closing those watches restored normal queries.
+Replacing the control socket ended the settings subscription even without another notification.
+
+Two simultaneous silent buses still produced all 27 panel reports in 2.14 seconds with a warning for each bus.
+The login fixture also checked a delayed session bus connection. The power watch continued without DisplayConfig.
+When the bus resumed, the background attempt finished without advertising a service.
+Private login and portal tests passed together in eight consecutive fresh environments.
+
+The Linux drivers request a termination signal for private helpers if their spawning thread exits.
+A test killed a sacrificial Python driver with a live compositor and watch connection.
+The parent observed EOF and socket removal. A second test ended only the Rust thread that spawned the compositor.
+The compositor previously survived the five-second check. It exited cleanly in 0.03 seconds after the change.
+
 ## Clean build on 2026-12-12
 
 The following command used a fresh temporary target directory and the local dependency cache.

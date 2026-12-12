@@ -9,7 +9,10 @@ if [ "${1:-}" = --desktop ]; then
     stop_host() {
         [ -S "$SWAYSOCK" ] || return 0
         # Sway may close the IPC connection just before unlinking its socket.
-        message=$(swaymsg -q -s "$SWAYSOCK" exit 2>&1) && return 0
+        message=$(timeout --kill-after=1s 2s swaymsg -q -s "$SWAYSOCK" exit 2>&1) && return 0
+        case $? in
+            124|137) message="Host exit request timed out" ;;
+        esac
         for attempt in 1 2 3 4; do
             [ -S "$SWAYSOCK" ] || return 0
             sleep 0.05

@@ -959,6 +959,7 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         # The session entry can only see stand-ins from the private directory.
         fake = ROOT / "fake"
         fake.mkdir()
+        (fake / "timeout").symlink_to("/usr/bin/timeout")
         pause = fake / "sleep"
         pause.write_text('#!/bin/sh\nif [ "$CLOSING" = 1 ]; then /usr/bin/unlink "$SWAYSOCK"; fi\n')
         pause.chmod(0o700)
@@ -988,6 +989,25 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         self.assertIn("picklede --serve --nested --config /usr/share/picklede/config.toml", log)
         self.assertEqual(log.count("swaymsg "), 3)
         self.assertIn(f"swaymsg -q -s {ipc} exit", log)
+
+    def test_session_shutdown_bounds_an_unresponsive_host_request(self):
+        fake = ROOT / "stalled-host"
+        fake.mkdir()
+        (fake / "timeout").symlink_to("/usr/bin/timeout")
+        (fake / "sleep").symlink_to("/usr/bin/sleep")
+        for cmd, body in [("picklede", "exit 7"),
+                          ("swaymsg", "trap '' TERM\nexec /usr/bin/sleep 5")]:
+            path = fake / cmd
+            path.write_text("#!/bin/sh\n" + body + "\n")
+            path.chmod(0o700)
+        ipc = fake / "seat.sock"
+        with socket.socket(socket.AF_UNIX) as seat:
+            seat.bind(str(ipc))
+            result = sp.run([ROOT / "bin/picklede-session", "--desktop"],
+                            env=dict(os.environ, PATH=str(fake), SWAYSOCK=str(ipc)),
+                            capture_output=True, text=True, timeout=6)
+        self.assertEqual(result.returncode, 7)
+        self.assertIn("Host exit request timed out", result.stderr)
 
     def test_package_resolves_the_panel_inventory(self):
         package = PACKAGE or Path.home() / "picklede.deb"

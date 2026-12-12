@@ -7,8 +7,8 @@ The separate virtual seat command and prerequisites are in the [README](../READM
 
 ## Latest release checks on 2026-12-12
 
-The headless suite passed at `1c3c5d4` with idle CPU and I/O scheduling.
-All 232 Cargo test executions passed. Counts include repeated tests across configurations.
+The headless suite passed at `8c82458` with idle CPU and I/O scheduling.
+All 244 Cargo test executions passed. Counts include repeated tests across configurations.
 
 ```bash
 CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=900s bash scripts/headless suite
@@ -18,10 +18,10 @@ bash scripts/low-priority cargo clippy --offline --locked --all-features --all-t
 
 | Cargo features | Passed | Failed | Ignored |
 | --- | ---: | ---: | ---: |
-| Default | 56 | 0 | 0 |
-| native-drm | 59 | 0 | 0 |
-| native-input | 57 | 0 | 0 |
-| All features | 60 | 0 | 0 |
+| Default | 59 | 0 | 0 |
+| native-drm | 62 | 0 | 0 |
+| native-input | 60 | 0 | 0 |
+| All features | 63 | 0 | 0 |
 
 A separate probe checked the scheduling policy of rustc and a Rust test thread.
 Both reported `SCHED_IDLE` and idle I/O priority. The parent shell kept its original policy and CPU affinity.
@@ -34,7 +34,7 @@ The session scripts passed shell syntax checks. The packaged desktop entry passe
 The extracted package matched the stripped all-features release executable and its eleven accompanying files.
 The comparison checked SHA-256 and permission bits for all twelve files.
 All 45 dependency names were present in the local APT index. The host received no package installation.
-The local amd64 package SHA-256 was `ab9f7db941f44079ce935fbae68cfdfc59a19dc6e4073ed3d9874c6ee28e32ba`.
+The local amd64 package SHA-256 was `c16915934daed331b1457f154a60f68222eb0ef4df30492f4626b70e1905a6da`.
 
 The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
 The package command extracted the archive separately for each private session and checked its dependency metadata.
@@ -45,7 +45,7 @@ A temporary package missing `picklede-tools` failed before the session tests, as
 Each Cargo run counts the Python session harness as one test.
 Its system-only PATH lacks Mako on this host. The harness reported one skipped notification check.
 A separate archive run included a temporary copy of Mako on its private PATH.
-All 26 Python session tests passed without skips in that run.
+All 31 Python session tests passed without skips in that run.
 Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
 The private Sway test closed the nested desktop before host shutdown and verified socket and bus name cleanup.
 Tests cover incomplete pointer schemas and invalid saved output layouts, including a private login with a malformed file.
@@ -82,10 +82,16 @@ All fullscreen tree queries during login share one three-second mapping deadline
 Precreated empty plugin records also reproduced a test failure. The harness now waits for complete lines.
 A separate regression test reproduced a delayed monitor event invalidating the current display serial.
 The settings bridge now rechecks changed geometry against the compositor and ignores obsolete events.
+The private login service also tests the inhibitor request without implicit introspection.
+A simulated 3.1-second lock confirmation used to release the sleep inhibitor.
+The initial query, lock request and confirmation now share a three-second deadline.
+The bridge retains the inhibitor on a late reply. No host suspend occurred.
 
 Regression checks include delayed duplicate clipboard reads, large text previews and cancellation during lock.
 They cover PNG revocation during encoding and settings bridge reconnection without losing the sleep inhibitor.
 The bridge stops retrying if a new session replaces the original control socket.
+The regression test queues another lock and output event before changing the socket.
+The bridge now discards those buffered changes. A four-second timer stops the test loop even without EOF.
 
 ## Clean build on 2026-12-12
 
@@ -313,7 +319,20 @@ It uses the packaged Super+Shift+P binding during active capture.
 The test waits for the permission flag to clear, the stream node to disappear and the backend to restart.
 It cancels the session menu once and verifies that sharing stays disabled.
 It opens the menu again and selects Allow sharing before the next request.
-It submits the backend request asynchronously and checks a strip on each output before sending input.
+
+At `83b4cee`, the native-input run failed during private Sway startup and again during session menu dismissal.
+The first failure lacked a child status. The second followed Escape, before the next SelectSources request.
+All five interactive checks passed on an isolated rerun before further changes.
+These failures did not establish the cause of the earlier selection timeouts.
+The host check now probes the socket on waking and distinguishes child exit from socket timeout.
+On failure, the harness reports the longest poll gap or the timing of each input round trip.
+The menu check rejects transient blank frames and requires a row from the packaged Fuzzel palette.
+The test confirms both original backgrounds before opening the menu and after dismissal.
+Each readiness poll passes the remaining time to its commands and rejects late success.
+A simulated 4.1-second response previously passed the four-second check.
+After the full suite, two more native-input runs passed all five interactive tests each.
+
+The test submits the backend request asynchronously and checks a strip on each output before sending input.
 Both halves now come from a single 2560-pixel scanline to prevent combining different frames.
 Alternating one-sided changes do not trigger input. Five consecutive private chooser runs passed with this check.
 The test checks that both strips return to their original pixels after the chooser closes.
@@ -321,6 +340,8 @@ It also removes and restores the second output without moving the pointer.
 Before the fix, the pointer stayed at x=1279 and selected the first output after restoration.
 The nested host now retains the original pointer position and scales it to the current desktop.
 This wrong-output regression was reproducible. The earlier timeouts did not include enough information to attribute them to it.
+Two Wayland clients also reproduced a lost first click after pointer leave without a button release.
+The nested compositor now cancels the stale grab and keeps keyboard focus until a new click.
 Browser prompts remain unverified.
 The SHM-only backend supplies both format identifiers for [the xdpw 0.7.1 startup check](https://github.com/emersion/xdg-desktop-portal-wlr/blob/v0.7.1/src/screencast/screencast.c#L176-L193).
 It exposes no DMA-BUF allocator. Only the configured portal process sees screencopy.
@@ -333,6 +354,8 @@ Escape dismisses each menu without starting the test application.
 Originally the window appeared unlocked on workspace 1. The updated build restored the lock on workspace 3.
 The fullscreen client stayed within its 610×480 region until explicitly unlocked.
 Regression tests cover output removal while waiting and a second client after unlocking and moving the group.
+One check keeps the output lock between windows from a running launch despite a conflicting rule.
+Another follows a live launcher above a nested process group without stopping at its leader.
 Actual Steam, GPU-accelerated games and detached clients that replace stdin remain unverified.
 See [settings integration](settings.md) for GNOME panel coverage and limitations.
 

@@ -9,6 +9,11 @@ idle_blank = 600
 # Explicit left or right entries under [regions] override the automatic halves.
 half_screen_regions = true
 
+[[rules]]
+app_id = "org.picklede.Preferences"
+floating = true
+floating_size = [980, 680]
+
 [bindings]
 "Super+Return" = "exec alacritty"
 "Super+d" = "exec picklede-tools launch"

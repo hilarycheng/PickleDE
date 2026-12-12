@@ -30,6 +30,7 @@ pub struct Rule {
     pub region: Option<String>,
     #[serde(default)]
     pub floating: bool,
+    pub floating_size: Option<[i32; 2]>,
     #[serde(default)]
     pub fullscreen: bool,
     #[serde(default)]
@@ -43,6 +44,9 @@ impl Rule {
     }
     pub fn validate(&self, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String> {
         if self.app_id.is_empty()
+            || self
+                .floating_size
+                .is_some_and(|size| !self.floating || size.iter().any(|v| !(1..=8192).contains(v)))
             || self.workspace.is_some_and(|w| !(1..=10).contains(&w))
             || self.output.is_some_and(|i| !(1..=MAX_OUTPUTS).contains(&i))
             || self
@@ -385,9 +389,15 @@ impl ServerState {
                 self.desktop.move_workspace(ws, output)
             }
         }
+        let centered = rule
+            .floating_size
+            .filter(|_| parent.is_none())
+            .map(|size| (self.work_area(self.desktop.assigned[ws]), size));
         let space = &mut self.desktop.spaces[ws];
         space.insert(id);
-        if rule.floating || parent.is_some() {
+        if let Some((area, size)) = centered {
+            space.float_centered(id, area, size);
+        } else if rule.floating || parent.is_some() {
             space.float_window(id, Rect::from_size(output_size().into()))
         }
         if rule.fullscreen {

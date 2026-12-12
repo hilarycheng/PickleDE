@@ -56,6 +56,16 @@ impl Space {
             ));
         }
     }
+    pub fn float_centered(&mut self, id: Id, area: Rect, [width, height]: [i32; 2]) {
+        if !self.floating(id) {
+            let w = width.clamp(1, (area.size.w - 40).max(area.size.w.min(480)));
+            let h = height.clamp(1, (area.size.h - 40).max(area.size.h.min(480)));
+            let x = area.loc.x + (area.size.w - w) / 2;
+            let y = area.loc.y + (area.size.h - h) / 2;
+            self.floats
+                .push((id, Rect::new((x, y).into(), (w, h).into())));
+        }
+    }
     pub fn hidden(&self, id: Id) -> bool {
         self.scratch.contains(&id)
     }

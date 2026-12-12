@@ -1108,6 +1108,9 @@ fi
         os.write(0, b"i")
         await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in query(end)["windows"]),
                     "Preview Settings did not open", timeout=10)
+        prefs = next(w for w in query()["windows"] if w["title"] == "PickleDE Settings")
+        self.assertTrue(prefs["floating"], prefs)
+        self.assertEqual(prefs["rect"][2:], [980, 680])
         os.write(0, b"k")
         await_ready(lambda _: (live / "home/config/picklede/desktop.json").exists(),
                     "Settings escaped the preview profile")

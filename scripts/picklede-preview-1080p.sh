@@ -152,7 +152,8 @@ chmod 700 "$bin/picklede-preview-power"
 import json, pathlib, shlex, sys
 config, stop, bin_dir = map(pathlib.Path, sys.argv[1:4])
 waybar_bin = pathlib.Path(sys.argv[4])
-text = 'default_layout = "tabbed"\ntab_height = 28\nfocus_on_map = true\nxwayland = false\nhalf_screen_regions = true\n\n[bindings]\n'
+text = 'default_layout = "tabbed"\ntab_height = 28\nfocus_on_map = true\nxwayland = false\nhalf_screen_regions = true\n'
+text += '\n[[rules]]\napp_id = "org.picklede.Preferences"\nfloating = true\nfloating_size = [980, 680]\n\n[bindings]\n'
 bindings = {
     "Super+Return": f"exec {bin_dir / 'picklede-terminal'}",
     "Super+d": "exec picklede-tools launch",

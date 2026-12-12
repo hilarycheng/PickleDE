@@ -810,6 +810,38 @@ mod tests {
     }
 
     #[test]
+    fn settings_float_at_a_bounded_size_on_the_current_workspace() {
+        let config = Config::parse(include_str!("../session/config.toml")).unwrap();
+        let rule = config
+            .rules
+            .iter()
+            .find(|r| r.matches("org.picklede.Preferences"))
+            .unwrap();
+        assert!(rule.floating);
+        let size = rule.floating_size.unwrap();
+        assert_eq!(size, [980, 680]);
+        for (area, expected) in [
+            ((1920, 1050), (470, 215, 980, 680)),
+            ((1280, 690), (150, 50, 980, 650)),
+            ((360, 400), (0, 30, 360, 400)),
+        ] {
+            let mut space = space::Space::default();
+            let area = crate::tree::Rect::new((0, 30).into(), area.into());
+            space.insert(7);
+            space.float_centered(7, area, size);
+            let rect = space.scene(area).windows[0].1;
+            assert_eq!((rect.loc.x, rect.loc.y, rect.size.w, rect.size.h), expected);
+        }
+        for spec in [
+            "floating_size=[900,650]",
+            "floating=true\nfloating_size=[0,650]",
+            "floating=true\nfloating_size=[700,9000]",
+        ] {
+            assert!(Config::parse(&format!("[[rules]]\napp_id='test'\n{spec}")).is_err());
+        }
+    }
+
+    #[test]
     fn packaged_config_contains_valid_shortcuts_and_services() {
         let config = super::Config::parse(include_str!("../session/config.toml")).unwrap();
         assert!(config.xwayland);

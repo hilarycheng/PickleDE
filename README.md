@@ -6,7 +6,7 @@ See [DESIGN.md](DESIGN.md) for goals and [TASKS.md](TASKS.md) for progress.
 ## Try the tabbed desktop
 
 Use the [1080p preview](#nested-presentation) from a Wayland session after building the release binary.
-The preview needs Weston Terminal, gedit, swaybg, Waybar, Fuzzel and the GTK 4 Python bindings.
+The preview needs Weston Terminal, gedit, Waybar, Fuzzel and the GTK 4 Python bindings.
 
 ```bash
 bash scripts/low-priority cargo build --locked --release --all-features
@@ -16,6 +16,11 @@ bash scripts/picklede-preview-1080p.sh
 1. Type in the focused terminal. Click **Welcome.md** for shortcuts, then click the terminal tab to return.
 2. Click **Settings** on Waybar to [choose a layout, theme, indicators and startup programs](#picklede-settings).
 3. Click **Session** and choose **Close this preview**. This also works when the parent desktop reserves Super shortcuts.
+
+Run `bash scripts/picklede-preview-1080p.sh --desktop` for an empty workspace with the Cinder palette and Nightfall wallpaper.
+The bottom row opens Applications, Terminal, Text Editor, Themes and Settings.
+Use **Settings → Panel → Desktop shortcuts** to switch icons or hide the row.
+Add `--fullscreen` to either preview command to fill the parent display.
 
 The preview discards its settings on exit. It skips [login applets and startup applications](docs/settings.md#login-services-and-applets).
 For a persistent desktop, see [Install a login session](#install-a-login-session) and [validation limits](docs/validation.md#what-the-tests-establish).
@@ -384,9 +389,10 @@ Run `bash scripts/picklede-preview-1080p.sh` from a Wayland session to open a 19
 The parent controls its outer size. The virtual desktop stays at 1920×1080 as you resize the window.
 Add `--fullscreen` to request the entire display. Regular nested sessions still request fullscreen.
 Build `target/release/picklede` first. The launcher uses a temporary HOME, runtime directory and D-Bus session.
-Install Weston Terminal, gedit, swaybg, Waybar, Fuzzel and the GTK 4 Python bindings for this preview.
+Install Weston Terminal, gedit, Waybar, Fuzzel and the GTK 4 Python bindings for this preview.
 Click Settings on Waybar to try preferences. The preview discards them on exit and skips login applications.
-The launcher waits up to eight seconds for the Welcome tab before opening the focused terminal.
+By default the launcher waits up to eight seconds for the Welcome tab before opening the focused terminal.
+The `--desktop` option skips both initial windows and displays shortcuts behind applications.
 The shell starts in the temporary home. This isolates preferences but does not sandbox arbitrary programs or file access.
 It exits when you press Super+Shift+Q or close the parent surface.
 

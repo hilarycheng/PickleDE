@@ -1105,9 +1105,9 @@ fi
     def check_preview_tabs(self):
         self.terminal_focus(True)
 
-    @unittest.skipUnless(all(shutil.which(app) for app in ("weston-terminal", "gedit", "swaybg", "waybar", "fuzzel")),
+    @unittest.skipUnless(all(shutil.which(app) for app in ("weston-terminal", "gedit", "waybar", "fuzzel")),
                          "Preview applications unavailable")
-    def check_private_preview(self, fullscreen=False):
+    def check_private_preview(self, fullscreen=False, desktop=False):
         """Run the launcher only inside the headless harness with its own staged programs."""
         host = os.environ["PICKLEDE_TEST_HOST"]
         self.assertRegex(host, r"^wayland-[0-7]$")
@@ -1134,6 +1134,8 @@ fi
         temp.chmod(0o700)
         env = dict(os.environ, PATH=f"{repo}:/usr/bin:/bin", WAYLAND_DISPLAY=host)
         args = ["--fullscreen"] if fullscreen else []
+        if desktop:
+            args.append("--desktop")
         proc = sp.Popen([*WITH_DRIVER, "bash", repo / "scripts/picklede-preview-1080p.sh", *args],
                         cwd=root, env=env, stdin=sp.DEVNULL)
         self.addCleanup(proc.wait, timeout=5)
@@ -1151,7 +1153,22 @@ fi
         def mapped(end):
             windows = query(end)["windows"]
             return len(windows) == 2 and any(w["rect"] == [0, 58, 1920, 1022] for w in windows)
-        await_ready(mapped, "Missing preview tools or 1080p output", timeout=16)
+        if desktop:
+            import gi
+            gi.require_version("GdkPixbuf", "2.0")
+            from gi.repository import GdkPixbuf
+            def strip(x, y, width, end):
+                data = sp.check_output([binary, "--ctl", "screenshot", str(x), str(y), str(width), "1"],
+                                       env=env, timeout=stream_timeout(end))
+                loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+                loader.write(data)
+                loader.close()
+                return loader.get_pixbuf().get_pixels()
+            def shortcuts_visible(end):
+                return bytes.fromhex("4d2f20") * 4 in strip(820, 1023, 48, end)
+            await_ready(shortcuts_visible, "Missing preview icons", timeout=12)
+        else:
+            await_ready(mapped, "Missing preview tools or 1080p output", timeout=16)
         # Query the test seat explicitly. The preview has its own private runtime.
         ipc, = root.glob("sway-ipc.*.sock")
         self.assertTrue(ipc.is_socket())
@@ -1173,6 +1190,43 @@ fi
         self.assertEqual(state["regions"], {"left": [0, 0, 960, 1080], "right": [960, 0, 960, 1080]})
         self.assertFalse(state["xwayland"])
         windows = state["windows"]
+        if desktop:
+            self.assertEqual(windows, [])
+            self.assertEqual(state["panel"]["shortcuts"], "color")
+            self.assertEqual(state["wallpaper"], "nightfall")
+            def menu(end):
+                return session_menu_visible([strip(690, 540, 540, end)])
+            for action in (b"H", b"Z"):
+                os.write(0, action)
+                await_ready(menu, f"Missing desktop menu for {action}", timeout=8)
+                os.write(0, b"e")
+                await_ready(lambda end: not menu(end), "Desktop menu did not close")
+            os.write(0, b"Y")
+            await_ready(lambda end: any(w["title"] == "PickleDE Settings" and w["floating"]
+                                        for w in query(end)["windows"]), "Settings shortcut failed", timeout=10)
+            os.write(0, b"e")
+            await_ready(lambda end: not query(end)["windows"], "Settings did not close")
+            os.write(0, b"U")
+            await_ready(lambda end: any("gedit" in w["app_id"].lower() and w["rect"]
+                                        for w in query(end)["windows"]), "Editor shortcut failed", timeout=10)
+            sp.run([binary, "--ctl", "close"], env=env, check=True, timeout=4)
+            await_ready(lambda end: not query(end)["windows"] and shortcuts_visible(end), "Missing desktop after close")
+            os.write(0, b"V")
+            await_ready(lambda end: any("terminal" in w["app_id"].lower() and w["rect"] == [0, 68, 1920, 1012]
+                                        for w in query(end)["windows"]), "Terminal shortcut or work area failed", timeout=10)
+            self.assertFalse(shortcuts_visible(None))
+            marker = live / "home/ready"
+            os.write(0, b"j")
+            await_ready(lambda _: marker.exists(), "Shortcut-launched terminal did not receive keys")
+            marker.unlink()
+            os.write(0, b"Y")
+            os.write(0, b"j")
+            await_ready(lambda _: marker.exists(), "Covered shortcut intercepted the terminal click")
+            self.assertEqual(len(query()["windows"]), 1)
+            os.write(0, b"Q")
+            self.assertEqual(proc.wait(timeout=8), 0)
+            self.assertFalse(live.exists(), "Desktop preview survived session exit")
+            return
         self.assertIn("Welcome.md", windows[0]["title"], windows)
         self.assertIn("terminal", windows[1]["app_id"].lower(), windows)
         self.assertEqual(state["workspaces"][0]["focus"], windows[1]["id"])
@@ -1244,6 +1298,9 @@ fi
 
     def check_private_fullscreen_preview(self):
         self.check_private_preview(fullscreen=True)
+
+    def check_private_desktop_preview(self):
+        self.check_private_preview(fullscreen=True, desktop=True)
 
     def terminal_focus(self, tabbed):
         host = os.environ["PICKLEDE_TEST_HOST"]

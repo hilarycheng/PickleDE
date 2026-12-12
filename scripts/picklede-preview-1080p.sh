@@ -13,21 +13,26 @@ case "$parent_display" in
 esac
 [ -S "$parent_display" ] || { printf 'Parent Wayland socket unavailable\n' >&2; exit 1; }
 [ -x "$binary" ] || { printf 'Build the release binary first: cargo build --release --locked\n' >&2; exit 1; }
-for command in dbus-run-session waybar fuzzel swaybg weston-terminal gedit python3 setpriv timeout; do
+for command in dbus-run-session waybar fuzzel weston-terminal gedit python3 setpriv timeout; do
   command -v "$command" >/dev/null || { printf 'Required command unavailable: %s\n' "$command" >&2; exit 1; }
 done
 waybar_bin=$(command -v waybar)
+private=0
+if [[ ${1:-} == --private-session ]]; then private=1; shift; fi
+fullscreen=0
+desktop=0
+for option in "$@"; do
+  case "$option" in
+    --fullscreen) fullscreen=1 ;;
+    --desktop) desktop=1 ;;
+    *) printf 'Usage: %s [--desktop] [--fullscreen]\n' "$0" >&2; exit 2 ;;
+  esac
+done
 # Keep the initial clients and programs launched from Waybar on one private bus.
-if [[ ${1:-} != --private-session ]]; then
-  if (( $# > 1 )) || [[ $# == 1 && $1 != --fullscreen ]]; then
-    printf 'Usage: %s [--fullscreen]\n' "$0" >&2
-    exit 2
-  fi
+if (( !private )); then
   exec dbus-run-session --config-file="$repo/tests/session-bus.conf" -- \
     bash "$repo/scripts/picklede-preview-1080p.sh" --private-session "$@"
 fi
-fullscreen=0
-if [[ ${2:-} == --fullscreen ]]; then fullscreen=1; fi
 
 live=$(mktemp -d /tmp/picklede-interactive.XXXXXXXX)
 chmod 700 "$live"
@@ -203,6 +208,17 @@ export PICKLEDE_OUTPUT_SIZE=1920x1080
 export PATH="$bin:/usr/local/bin:/usr/bin:/bin"
 cd -- "$HOME"
 
+if (( desktop )); then
+  bash "$repo/scripts/low-priority" /usr/bin/python3 -B - "$bin/picklede-preferences" <<'PY'
+import os, pathlib, runpy, sys
+prefs = runpy.run_path(sys.argv[1])
+if prefs["ROOT"].resolve() != pathlib.Path(os.environ["PICKLEDE_PREVIEW_DIR"]) / "home/config/picklede":
+    raise SystemExit("Expected a private preview profile")
+prefs["write_options"]({"theme": "Cinder", "panel": {"height": 40, "font_size": 14, "icon_size": 18,
+                        "icons": "both", "launcher_icon": "diamond", "shortcuts": "color"}})
+PY
+fi
+
 printf 'Starting PickleDE on the current Wayland display. Press Super+Shift+Q to exit.\n'
 export PICKLEDE_SESSION=0
 (
@@ -225,6 +241,11 @@ socket_name=${control##*/}
 socket_name=${socket_name%.ctl}
 
 export WAYLAND_DISPLAY="$socket_name"
+if (( desktop )); then
+  wait "$session_pid"
+  session_pid=
+  exit 0
+fi
 spawn() {
   bash "$repo/scripts/low-priority" /usr/bin/setpriv --pdeathsig TERM -- "$@" &
   children+=("$!")

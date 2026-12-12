@@ -371,8 +371,15 @@ fn run_case(test: &str, expected: &[u8]) {
                         keyboard.key(t, 28, 1);
                         keyboard.key(t + 1, 28, 0);
                     }
-                    b'a' | b'b' | b'A' | b'B' | b'[' | b']' | b'X' => {
+                    b'a' | b'b' | b'A' | b'B' | b'[' | b']' | b'X' | b'H' | b'V' | b'U' | b'Z'
+                    | b'Y' => {
                         let (x, y) = match byte[0] {
+                            // Desktop shortcuts on the 1920x1080 preview, scaled to 1280x720.
+                            b'H' => (563, 686),
+                            b'V' => (601, 686),
+                            b'U' => (640, 686),
+                            b'Z' => (679, 686),
+                            b'Y' => (717, 686),
                             b'a' => (320, 360),
                             b'b' => (960, 360),
                             // Open Session on the preview's Waybar without a Super shortcut.
@@ -484,6 +491,11 @@ fn preview_script_focuses_terminal_and_cleans_up_on_a_private_seat() {
         b"jABjikeQ"
     };
     run_case("Session.check_private_preview", expected);
+}
+
+#[test]
+fn preview_script_routes_all_desktop_shortcuts_on_a_private_seat() {
+    run_case("Session.check_private_desktop_preview", b"HeZeYeUVjYjQ");
 }
 
 #[test]

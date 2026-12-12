@@ -207,6 +207,8 @@ The bus rejected the duplicate replies. The successful calls returned a working 
 The backend sends its output list to a scripted chooser. A declined request leaves the private graph unchanged.
 The next request checks the selected output's position, dimensions and pixels.
 After the receiver exits, the test verifies that only the original nodes remain.
+A new stream survives an unchanged output configuration and a rejected output count.
+Changing the display dimensions removes the stream, replaces the backend and clears the sharing indicator.
 When installed, the real desktop portal then takes over the frontend name on the same isolated bus.
 It reads the packaged ScreenCast selection and uses the wlr backend for a new request.
 The test checks the public response signals and the peer of the file descriptor returned by `OpenPipeWireRemote`.

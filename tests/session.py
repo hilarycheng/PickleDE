@@ -314,6 +314,30 @@ fi
             consumer.terminate()
             consumer.wait(timeout=3)
         await_ready(lambda: nodes() == initial)
+
+        # Keep a second session open while reapplying, rejecting and changing the layout.
+        owner = bus.get_name_owner(service)
+        portal = bus.get_object(service, "/org/freedesktop/portal/desktop", introspect=False)
+        cast = dbus.Interface(portal, "org.freedesktop.impl.portal.ScreenCast")
+        share("start")
+        call("resize", "CreateSession")
+        call("resize", "SelectSources", options=options)
+        resized_node = call("resize", "Start", "")["streams"][0][0]
+        count = "2" if backgrounds else "1"
+        def configure(n):
+            return sp.run([binary, "--ctl", "outputs", n, "horizontal"], env=env,
+                          capture_output=True, timeout=4)
+        configure(count).check_returncode()
+        self.assertNotEqual(configure("0").returncode, 0)
+        self.assertEqual(bus.get_name_owner(service), owner)
+        self.assertIn(resized_node, nodes())
+        configure("1" if backgrounds else "2").check_returncode()
+        await_ready(lambda: nodes() == initial)
+        await_ready(lambda: bus.name_has_owner(service) and bus.get_name_owner(service) != owner)
+        snapshot = json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=4))
+        self.assertFalse(snapshot["sharing"])
+        configure(count).check_returncode()
+
         frontend_path = Path("/usr/libexec/xdg-desktop-portal")
         descriptor = Path("/usr/share/xdg-desktop-portal/portals/wlr.portal")
         if frontend_path.is_file() and descriptor.is_file():

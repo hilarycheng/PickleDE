@@ -5,6 +5,7 @@ use smithay::{
     backend::input::{Axis, ButtonState, KeyState},
     input::{keyboard::Keycode, pointer::AxisFrame},
     reexports::wayland_server::Display,
+    utils::{Physical, Rectangle},
 };
 use std::{
     fs::File,
@@ -12,7 +13,7 @@ use std::{
     os::{fd::AsFd, unix::fs::FileExt},
 };
 use wayland_client::{
-    Connection, Dispatch, EventQueue, QueueHandle, WEnum,
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
     backend::WaylandError,
     delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
@@ -71,6 +72,7 @@ struct Buffer {
     file: File,
     buffer: wl_buffer::WlBuffer,
     size: (i32, i32),
+    stale: Option<Rectangle<i32, Physical>>,
 }
 
 pub struct Host {
@@ -97,7 +99,34 @@ fn buffer(
     let pool = shm.create_pool(file.as_fd(), w * h * 4, q, ());
     let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, q, index);
     pool.destroy();
-    Ok(Buffer { file, buffer, size })
+    Ok(Buffer {
+        file,
+        buffer,
+        size,
+        stale: Some(Rectangle::from_size(size.into())),
+    })
+}
+
+// A single contiguous write covers the affected rows, including any pixels
+// between them. This avoids a syscall per scanline for tall windows.
+fn write_damage(
+    file: &File,
+    bytes: &[u8],
+    size: (i32, i32),
+    stale: Option<Rectangle<i32, Physical>>,
+    changed: Rectangle<i32, Physical>,
+) -> io::Result<()> {
+    let dirty = stale.map_or(changed, |old| old.merge(changed));
+    let Some(area) = dirty.intersection(Rectangle::from_size(size.into())) else {
+        return Ok(());
+    };
+    let stride = size.0 as usize * 4;
+    let offset = area.loc.y as usize * stride;
+    let end = offset + area.size.h as usize * stride;
+    let rows = bytes
+        .get(offset..end)
+        .ok_or_else(|| std::io::Error::other("short framebuffer"))?;
+    file.write_all_at(rows, offset as u64)
 }
 
 impl Host {
@@ -112,8 +141,27 @@ impl Host {
         self.events.configured && self.events.busy.contains(&false)
     }
 
-    pub fn present(&mut self, size: (i32, i32), bytes: &[u8], locking: bool) -> io::Result<()> {
+    pub fn present(
+        &mut self,
+        size: (i32, i32),
+        bytes: &[u8],
+        locking: bool,
+        damage: Rectangle<i32, Physical>,
+    ) -> io::Result<()> {
         let i = self.events.busy.iter().position(|busy| !busy).unwrap();
+        let changed = if self.deferred || locking {
+            Rectangle::from_size(size.into())
+        } else {
+            damage
+        };
+        // The other slot can still be on screen. Accumulate damage until its release.
+        if let Some(other) = &mut self.buffers[1 - i] {
+            other.stale = Some(if other.size == size {
+                other.stale.map_or(changed, |old| old.merge(changed))
+            } else {
+                Rectangle::from_size(other.size.into())
+            });
+        }
         let slot = &mut self.buffers[i];
         if slot.as_ref().is_none_or(|b| b.size != size) {
             if let Some(old) = slot.take() {
@@ -121,12 +169,22 @@ impl Host {
             }
             *slot = Some(buffer(&self.shm, &self.queue.handle(), size, i)?);
         }
-        let b = slot.as_ref().unwrap();
-        b.file.write_all_at(bytes, 0)?;
+        let b = slot.as_mut().unwrap();
+        write_damage(&b.file, bytes, size, b.stale, changed)?;
+        b.stale = None;
         let (w, h) = self.events.size;
         self.viewport.set_destination(w, h);
         self.surface.attach(Some(&b.buffer), 0, 0);
-        self.surface.damage(0, 0, w, h);
+        if self.surface.version() >= 4 {
+            self.surface.damage_buffer(
+                changed.loc.x,
+                changed.loc.y,
+                changed.size.w,
+                changed.size.h,
+            );
+        } else {
+            self.surface.damage(0, 0, w, h);
+        }
         if locking && self.events.lock_frame == LockFrame::Idle {
             self.surface.frame(&self.queue.handle(), ());
             self.events.lock_frame = LockFrame::Waiting;
@@ -560,5 +618,33 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Events {
             )),
             _ => (),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_buffer_updates_include_rows_missed_while_busy() {
+        let size = (8, 8);
+        let file = tempfile::tempfile().unwrap();
+        let mut bytes = [1; 256];
+        let full = Rectangle::from_size(size.into());
+        let small = |y| Rectangle::new((1, y).into(), (2, 1).into());
+        write_damage(&file, &bytes, size, Some(full), small(5)).unwrap();
+        let mut actual = [0; 256];
+        file.read_exact_at(&mut actual, 0).unwrap();
+        assert_eq!(bytes, actual);
+        bytes[36..44].fill(2);
+        bytes[196..204].fill(3);
+        write_damage(&file, &bytes, size, Some(small(1)), small(6)).unwrap();
+        file.read_exact_at(&mut actual, 0).unwrap();
+        assert_eq!(bytes, actual);
+        write_damage(&file, &[4; 256], size, None, small(3)).unwrap();
+        file.read_exact_at(&mut actual, 0).unwrap();
+        bytes[96..128].fill(4);
+        assert_eq!(bytes, actual);
+        assert!(write_damage(&file, &[0; 32], size, None, small(1)).is_err());
     }
 }

@@ -193,6 +193,31 @@ try:
             time.sleep(0.2)
             if n in (0, 2):
                 report(name, server, dict(run=n + 1))
+    if nested and shutil.which("grim"):
+        # Check the actual pixels on the virtual parent after reusing both slots.
+        def rgba(data):
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(data)
+            loader.close()
+            return loader.get_pixbuf().add_alpha(False, 0, 0, 0).get_pixels()
+
+        def panel_pixels():
+            return rgba(ctl("screenshot", "0", "0", "480", "48"))
+
+        def matches_parent():
+            image = panel_pixels()
+            if image == previous:
+                return False
+            parent_frame = sp.check_output(
+                ["grim", "-g", "0,0 480x48", "-"], timeout=5,
+                env=dict(host_env, WAYLAND_DISPLAY=parent_socket()))
+            return image == rgba(parent_frame)
+
+        for number in ("2", "3", "1"):
+            previous = panel_pixels()
+            ctl("workspace", number)
+            wait(matches_parent, f"matching Waybar pixels on private output {number}")
+        print(json.dumps(dict(stage="presented", matched=3)), flush=True)
 finally:
     server.terminate()
     server.wait(timeout=4)

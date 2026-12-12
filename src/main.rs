@@ -420,6 +420,7 @@ impl ServerState {
                     screen_size,
                     Self::framebuffer_bytes(&mut self.framebuffer, screen_size)?,
                     self.shell.pending.is_some(),
+                    damage.first().copied().unwrap_or(whole),
                 )?;
             } else {
                 host.deferred = true;

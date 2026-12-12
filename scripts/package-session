@@ -25,7 +25,7 @@ required = set("""
 """.split())
 suggested = set(panels["ubuntu"]["providers"])
 applets = {"network-manager-gnome", "blueman", "pasystray", "udiskie"}
-recommended = providers - required - suggested - {"picklede"}
+recommended = (providers | {"gir1.2-adw-1"}) - required - suggested - {"picklede"}
 with tempfile.TemporaryDirectory(prefix="picklede-package-") as tmp:
     sp.run([repo / "scripts/install-session"], env=dict(os.environ, DESTDIR=tmp), check=True)
     root = Path(tmp)

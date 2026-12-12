@@ -270,8 +270,9 @@ class Session(unittest.TestCase):
         shutil.copy(SHARE / "fuzzel.ini", preferences.ROOT)
         bindings = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]
         panel = preferences.ROOT / "waybar.json"
+        settings_button = json.loads((SHARE / "waybar.json").read_text())["custom/settings"]
         original = {"layer": "top", "height": 30, "modules-center": ["clock"],
-                    "modules-right": ["custom/settings"], "custom/settings": {"format": "Settings"}}
+                    "modules-left": ["custom/settings"], "custom/settings": settings_button}
         panel.write_text(json.dumps(original))
         command = f'waybar -c {panel} -s {SHARE / "style.css"}'
         cfg = root / "window.toml"
@@ -363,6 +364,11 @@ class Session(unittest.TestCase):
             for key in ("default_layout", "theme"):
                 self.assertEqual(live.get(key), expected.get(key))
             self.assertFalse((root / "unexpected-launch").exists())
+        os.write(0, b"w")
+        await_ready(lambda end: any(w["title"] == "PickleDE Settings" for w in windows(end)),
+                    "Waybar click did not launch Settings", timeout=12)
+        os.write(0, b"e")
+        await_ready(lambda end: not windows(end), "Waybar-launched Settings did not close")
 
     def test_desktop_startup_runs_selected_entries_once_per_login(self):
         runtime = Path.home() / "startup"

@@ -367,6 +367,7 @@ Use a disposable test login until hardware, session locking and service behavior
 Build with a stable Rust toolchain supporting edition 2024, pkg-config, Pixman, PangoCairo, libxkbcommon and XKB data.
 Install Sway, swaylock with ext-session-lock support, Xwayland, Alacritty, Fuzzel, Waybar, Slurp, Mako and notify-send.
 Install Python 3.11 or newer with PyGObject, GTK 4 introspection and dbus-python under `/usr/bin/python3`.
+The optional Adw 1 bindings keep Settings controls together on wide screens.
 Install GNOME Control Center, GNOME settings schemas, gsd-rfkill and a polkit prompt agent.
 The defaults use Ubuntu paths for polkit-gnome and xdg-desktop-portal-wlr.
 Provide NetworkManager, BlueZ, logind, PipeWire, pipewire-pulse, WirePlumber, xdg-desktop-portal and its GTK and wlr backends.
@@ -403,7 +404,8 @@ The settings helper uses swaybg for local wallpaper files and switches images wi
 
 Click **Settings** in Waybar, search for **PickleDE Settings** in Fuzzel or press Super + Alt + Space.
 Right-click Settings for GNOME Control Center.
-Use **Layout** to choose a default for empty workspaces. Press Apply or Ctrl + Enter to save.
+Use **Layout** to choose a default for empty workspaces. The header switches to a menu in narrow windows.
+Press Apply or Ctrl + Enter to save. Escape closes the window.
 The session stores choices in `$XDG_CONFIG_HOME/picklede/desktop.json` (normally `~/.config/picklede/desktop.json`).
 These override the corresponding profile defaults. Existing TOML files remain intact.
 **Themes** shows a color sample for each of ten palettes. Select **Profile default** to restore the profile colors.

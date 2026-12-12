@@ -381,7 +381,7 @@ fn run_case(test: &str, expected: &[u8]) {
                         pointer.frame();
                     }
                     b'w' => {
-                        // The workspace label is the only left-hand module on the test bar.
+                        // Click the first module of the private Waybar fixture.
                         pointer.motion_absolute(time, 14, 14, 1280, 720);
                         pointer.frame();
                         pointer.button(time + 1, 0x110, ButtonState::Pressed);
@@ -451,7 +451,7 @@ fn run_case(test: &str, expected: &[u8]) {
 
 #[test]
 fn desktop_preferences_open_and_save_on_a_private_seat() {
-    run_case("Session.check_preferences_window", b"ikT2TeelfT0e");
+    run_case("Session.check_preferences_window", b"ikT2TeelfT0ewe");
 }
 
 #[test]

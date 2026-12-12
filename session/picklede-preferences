@@ -205,30 +205,41 @@ def preferences():
 
     def build(application):
         win = Gtk.ApplicationWindow(application=application, title="PickleDE Settings",
-                                    default_width=740, default_height=620)
+                                    default_width=860, default_height=660)
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=20,
-                         margin_bottom=20, margin_start=24, margin_end=24)
-        win.set_child(column)
-        heading = Gtk.Label(label="PickleDE Settings", xalign=0)
-        heading.add_css_class("title-1")
-        column.append(heading)
+                         margin_bottom=20, margin_start=20, margin_end=20)
+        try:
+            gi.require_version("Adw", "1")
+            from gi.repository import Adw
+            win.set_child(Adw.Clamp(child=column, maximum_size=820, tightening_threshold=680))
+        except (ValueError, ImportError):
+            win.set_child(column)
         stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
-        column.append(Gtk.StackSwitcher(stack=stack, halign=Gtk.Align.START))
-        if preview:
-            column.append(Gtk.Label(label="Preview only. Closing the preview discards these changes.",
-                                    xalign=0, wrap=True))
+        header = Gtk.HeaderBar(show_title_buttons=False)
+        win.set_titlebar(header)
+        switcher = Gtk.StackSwitcher(stack=stack)
+        sections = []
+        status = Gtk.Label(label="Preview only. Changes are discarded on exit." if preview else "",
+                           xalign=0, wrap=True, visible=preview)
+        status.connect("notify::label", lambda label, _: label.set_visible(bool(label.get_text())))
+        column.append(status)
         column.append(stack)
 
-        def page(title, hint):
-            area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        def page(title, caption, hint):
+            area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            heading = Gtk.Label(label=caption, xalign=0, wrap=True)
+            heading.add_css_class("title-1")
+            area.append(heading)
             area.append(Gtk.Label(label=hint, xalign=0, wrap=True))
             scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, vexpand=True)
             scroll.set_child(area)
+            sections.append(title)
             stack.add_titled(scroll, title, title)
             return area
 
         def row(parent, title, detail, control):
-            box = Gtk.Box(spacing=12, margin_top=7, margin_bottom=7, margin_end=12)
+            box = Gtk.Box(spacing=12)
+            box.add_css_class("pref-row")
             labels = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
             name = Gtk.Label(label=title, xalign=0, wrap=True)
             name.add_css_class("heading")
@@ -242,21 +253,27 @@ def preferences():
             box.append(control)
             parent.append(box)
 
-        desktop = page("Layout", "Choose how windows share an empty workspace. Occupied workspaces keep their layout.")
+        desktop = page("Layout", "Window layout", "Choose how new windows share an empty workspace.")
         layout = Gtk.DropDown.new_from_strings([name.title() for name in LAYOUTS])
         layout.set_selected(LAYOUTS.index(opts.get("default_layout", state.get("default_layout", "tabbed"))))
-        row(desktop, "Default layout", "Applies when the workspace is empty.", layout)
-        for key, label in [("Super + W", "Tabs"), ("Super + S", "Stack"),
-                           ("Super + E", "Horizontal tiles"), ("Super + Shift + E", "Vertical tiles"),
-                           ("Super + Space", "Next window")]:
-            desktop.append(Gtk.Label(label=f"{key}    ·    {label}", xalign=0))
-        appearance = page("Themes", "Choose a palette for the tab strip, Waybar, Fuzzel and standard notifications.")
+        row(desktop, "Default layout", "Occupied workspaces keep their current layout.", layout)
+        shortcuts = Gtk.Label(label="Keyboard shortcuts", xalign=0, margin_top=8)
+        shortcuts.add_css_class("heading")
+        desktop.append(shortcuts)
+        for key, label in [("w", "Tabs"), ("s", "Stack"), ("e", "Horizontal tiles"),
+                           ("<Shift>e", "Vertical tiles"), ("space", "Next window")]:
+            shortcut = Gtk.Box(spacing=8)
+            shortcut.append(Gtk.Label(label=label, xalign=0, hexpand=True, wrap=True))
+            shortcut.append(Gtk.ShortcutLabel(accelerator="<Super>" + key))
+            desktop.append(shortcut)
+        appearance = page("Themes", "Desktop colors", "Apply a palette to tabs, Waybar, Fuzzel and standard notifications.")
         reset = Gtk.CheckButton(label=PROFILE)
         appearance.append(reset)
-        grid = Gtk.Grid(column_spacing=14, row_spacing=10, column_homogeneous=True)
+        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=12, row_spacing=4,
+                           min_children_per_line=1, max_children_per_line=2, homogeneous=True)
         appearance.append(grid)
         buttons = {}
-        css = []
+        css = [".pref-row {padding: 11px 14px; border-radius: 10px; background: alpha(currentColor, 0.05);}"]
         for index, (name, (base, text, accent, selection)) in enumerate(THEMES.items()):
             button = Gtk.CheckButton(group=reset)
             palette = Gtk.Box(spacing=8, hexpand=True)
@@ -270,7 +287,7 @@ def preferences():
                        f".sample{index} label:last-child {{background: #{accent}; color: #{base};"
                        "padding: 3px; border-radius: 4px; font-weight: bold;}")
             buttons[name] = button
-            grid.attach(button, index % 2, index // 2, 1, 1)
+            grid.append(button)
         provider = Gtk.CssProvider()
         provider.load_from_data("\n".join(css).encode())
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
@@ -278,7 +295,7 @@ def preferences():
         buttons.get(opts.get("theme"), reset).set_active(True)
         indicators = {}
         if state.get("hidden_modules") is not None:
-            panel = page("Panel", "Choose what appears in Waybar. Keep the system tray visible for applet icons.")
+            panel = page("Panel", "Waybar indicators", "Keep the system tray visible for applet icons.")
             profile = panel_profile()
             visible = {key for section in SECTIONS for key in profile.get(section, [])}
             for key, (title, detail) in MODULES.items():
@@ -286,7 +303,7 @@ def preferences():
                     control = Gtk.Switch(active=key not in opts.get("hidden_modules", []))
                     row(panel, title, detail, control)
                     indicators[key] = control
-        tray = page("Applets", "Start these optional tray applets at your next PickleDE login. Waybar indicators are separate.")
+        tray = page("Applets", "Tray applets", "Choose which applets to start at your next PickleDE login.")
         switches = {}
         for key, (title, description, args) in APPLETS.items():
             switch = Gtk.Switch(active=key in opts.get("applets", []))
@@ -297,7 +314,7 @@ def preferences():
             switches[key] = switch
             row(tray, title, description, switch)
 
-        programs = page("Startup apps", "Select applications to open once at login. Reloading settings will not launch them.")
+        programs = page("Startup apps", "Startup applications", "Choose up to 64 applications to open once at login.")
         search = Gtk.SearchEntry(placeholder_text="Find an application")
         programs.append(search)
         selected = set(opts.get("applications", []))
@@ -308,22 +325,37 @@ def preferences():
             check = Gtk.CheckButton(label=label, active=key in selected)
             programs.append(check)
             entries.append((key, label.casefold(), check))
+        empty = Gtk.Label(label="No matching applications." if entries else "No applications available.",
+                          margin_top=20, visible=not entries)
+        empty.add_css_class("dim-label")
+        programs.append(empty)
         def filter_apps(entry):
             text = entry.get_text().casefold()
             for key, label, check in entries:
                 check.set_visible(text in label or text in key.casefold())
+            empty.set_visible(not any(check.get_visible() for _, _, check in entries))
         search.connect("search-changed", filter_apps)
 
-        footer = Gtk.Box(spacing=12)
-        status = Gtk.Label(xalign=0, wrap=True, hexpand=True)
-        footer.append(status)
+        compact = Gtk.DropDown.new_from_strings(sections)
+        compact.update_property([Gtk.AccessibleProperty.LABEL], ["Settings section"])
+        header.set_title_widget(compact)
+
+        def navigation(surface, width, height):
+            control = switcher if width >= switcher.get_preferred_size().natural_size.width + 200 else compact
+            if header.get_title_widget() != control:
+                header.set_title_widget(control)
+        win.connect("realize", lambda w: w.get_surface().connect("layout", navigation))
+        compact.connect("notify::selected", lambda dropdown, _: stack.set_visible_child_name(
+            sections[dropdown.get_selected()]))
+        stack.connect("notify::visible-child-name", lambda obj, _: compact.set_selected(
+            sections.index(obj.get_visible_child_name())))
+
         close = Gtk.Button(label="Close")
         close.connect("clicked", lambda *_: win.close())
-        footer.append(close)
+        header.pack_start(close)
         apply = Gtk.Button(label="Apply", tooltip_text="Ctrl + Enter")
         apply.add_css_class("suggested-action")
-        footer.append(apply)
-        column.append(footer)
+        header.pack_end(apply)
 
         def save(_):
             try:

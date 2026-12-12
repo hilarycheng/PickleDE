@@ -167,6 +167,8 @@ Reconnect with `watch` to receive the current state.
 ## Placement and locks
 
 Add named regions as output-local rectangles in pixels. Rules match the first exact app ID or prefix ending in `*`.
+The placement menu reads `regions` from the latest unlocked IPC snapshot whenever it opens.
+The default half-screen regions keep their short labels. Custom rectangles appear under their configured names.
 
 ```toml
 [regions]

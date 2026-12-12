@@ -2,6 +2,7 @@
 """Session actions for shortcuts and status bar clicks."""
 import json
 import os
+import shlex
 import shutil
 from pathlib import Path
 import subprocess as sp
@@ -38,11 +39,17 @@ def launch(place):
         outputs = {"Keep assignment": ""}
         outputs.update({f"Output {o['id']}": f"output={o['id']}" for o in state["outputs"]})
         output = menu("Output", outputs)
-        region = menu("Placement", {"Workspace": "", "Left half": "region=left",
-                                    "Right half": "region=right", "Floating": "floating",
-                                    "Fullscreen": "fullscreen"})
+        halves = {"left": [0, 0, 640, 720], "right": [640, 0, 640, 720]}
+        placements = {"Workspace": ""}
+        for name, rect in state.get("regions", halves).items():
+            if not name.isprintable() or any(c.isspace() for c in name):
+                continue
+            label = name.title() + " half" if halves.get(name) == rect else "Region " + name
+            placements[label] = "region=" + name
+        placements.update({"Floating": "floating", "Fullscreen": "fullscreen"})
+        region = menu("Placement", placements)
         lock = menu("Group", {"Keep together": "lock", "Allow moves": ""})
-        opts = " ".join(filter(None, [f"workspace={workspace}", output, region, lock]))
+        opts = shlex.join(filter(None, [f"workspace={workspace}", output, region, lock]))
         prefix = "picklede --ctl launch " + opts + " --"
     sp.run(["fuzzel", "--config=" + str(theme("fuzzel.ini")), "--launch-prefix=" + prefix], check=False)
 

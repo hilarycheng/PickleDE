@@ -281,7 +281,7 @@ impl ServerState {
         }
         Arc::new(
             json!({"active":d.active+1,"sharing":self.access.enabled,"x11_display":self.x11.display,"windows":windows,"outputs":outputs,
-            "workspaces":workspaces,"plugins":self.plugins.keys().collect::<Vec<_>>()})
+            "workspaces":workspaces,"regions":self.config.regions,"plugins":self.plugins.keys().collect::<Vec<_>>()})
             .to_string(),
         )
     }

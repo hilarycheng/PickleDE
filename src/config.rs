@@ -347,6 +347,11 @@ listener = "/bin/sleep 30"
         .unwrap();
         state.command("reload").unwrap();
         let pid = state.plugins["listener"].child.id();
+        let snapshot: serde_json::Value = serde_json::from_str(&state.snapshot()).unwrap();
+        assert_eq!(
+            snapshot["regions"],
+            serde_json::json!({"notes":[30,40,400,300]})
+        );
         for cmd in ["lock region notes", "launch region=notes -- /usr/bin/true"] {
             fs::write(&path, format!("[bindings]\na = '{cmd}'")).unwrap();
             let error = state.command("reload").unwrap_err();

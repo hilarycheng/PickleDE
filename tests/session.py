@@ -1,6 +1,7 @@
 """Headless session tests. The Rust harness supplies an empty home and a private bus."""
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess as sp
 import time
@@ -285,7 +286,7 @@ class Session(unittest.TestCase):
         self.assertIn("Suggests: gnome-shell", fields)
 
     def test_launcher_and_clipboard(self):
-        with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}]}'), \
+        with patch.object(tools, "ctl", return_value='{"outputs":[{"id":1}],"regions":{"right":[640,0,640,720]}}'), \
              patch.object(sp, "run") as run:
             run.side_effect = [Mock(returncode=0, stdout=x) for x in
                                ["3", "Output 1", "Right half", "Keep together", ""]]
@@ -300,6 +301,23 @@ class Session(unittest.TestCase):
              patch.object(sp, "run", return_value=Mock(returncode=1)):
             tools.main("region")
             ctl.assert_not_called()
+
+    def test_launcher_uses_current_named_regions(self):
+        state = {"outputs": [{"id": 1}], "regions": {"left": [30, 0, 240, 720], "notes&docs": [270, 0, 480, 720]}}
+        with patch.object(tools, "ctl", side_effect=[json.dumps(state), '{"outputs":[],"regions":{}}']), \
+             patch.object(sp, "run") as run:
+            run.side_effect = [Mock(returncode=0, stdout=x) for x in
+                               ["6", "Keep assignment", "Region notes&docs", "Allow moves", "",
+                                "4", "Keep assignment", "Floating", "Keep together", ""]]
+            tools.main("place")
+            self.assertEqual(run.call_args_list[2].kwargs["input"].splitlines(),
+                             ["Workspace", "Region left", "Region notes&docs", "Floating", "Fullscreen"])
+            prefix = run.call_args.args[0][-1].removeprefix("--launch-prefix=")
+            self.assertEqual(shlex.split(prefix),
+                             ["picklede", "--ctl", "launch", "workspace=6", "region=notes&docs", "--"])
+            tools.main("place")
+            self.assertEqual(run.call_args_list[7].kwargs["input"].splitlines(),
+                             ["Workspace", "Floating", "Fullscreen"])
 
     def test_gsettings_changes_and_missing_helpers(self):
         with patch.object(tools,"theme",return_value=SHARE / "panels.json"), patch("builtins.print") as output:

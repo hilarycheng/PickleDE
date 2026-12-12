@@ -315,6 +315,8 @@ impl ServerState {
             .as_ref()
             .ok_or("server socket is not ready")?;
         let mut command = Command::new(&args[0]);
+        // Clients can start nested compositors without repeating login actions.
+        command.env_remove("PICKLEDE_AUTOSTART");
         command.env_remove("PICKLEDE_FUZZEL_CONFIG");
         if let Some(theme) = &self.config.theme {
             command.env("PICKLEDE_FUZZEL_CONFIG", &theme.fuzzel);

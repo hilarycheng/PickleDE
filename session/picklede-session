@@ -34,7 +34,7 @@ if [ "${1:-}" = --desktop ]; then
         fi
     }
     trap stop_host EXIT
-    picklede --serve --nested --config "$config"
+    PICKLEDE_AUTOSTART=1 picklede --serve --nested --config "$config"
     exit
 fi
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}${SWAYSOCK:-}" ]; then

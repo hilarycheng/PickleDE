@@ -181,7 +181,7 @@ export XDG_STATE_HOME="$live/home/.local/state"
 export XDG_DATA_DIRS="$live/share:/usr/local/share:/usr/share"
 export XDG_CURRENT_DESKTOP=PickleDE XDG_SESSION_TYPE=wayland
 export WAYLAND_DISPLAY="$parent_display"
-unset DISPLAY WAYLAND_SOCKET SWAYSOCK
+unset DISPLAY WAYLAND_SOCKET SWAYSOCK PICKLEDE_AUTOSTART PICKLEDE_FUZZEL_CONFIG
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$live/no-system-bus"
 export GDK_BACKEND=wayland GDK_DEBUG=no-portals GSETTINGS_BACKEND=memory
 export GIO_USE_VFS=local GSK_RENDERER=cairo GTK_A11Y=none NO_AT_BRIDGE=1

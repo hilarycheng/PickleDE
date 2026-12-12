@@ -295,13 +295,13 @@ class Session(unittest.TestCase):
                                     "applications": ["example.desktop", "example.desktop"]}))
         for script in ("nm-applet", "blueman-applet", "example"):
             path = runtime / script
-            path.write_text('#!/bin/sh\necho "$WAYLAND_DISPLAY $*" >> "$0.log"\n')
+            path.write_text('#!/bin/sh\n[ -z "$PICKLEDE_AUTOSTART" ] || exit 1\necho "$WAYLAND_DISPLAY $*" >> "$0.log"\n')
             path.chmod(0o700)
         (apps / "example.desktop").write_text(
             f"[Desktop Entry]\nType=Application\nName=Example\nExec={runtime}/example hello\n")
         env = dict(os.environ, PATH=f"{runtime}:{ROOT / 'bin'}:/usr/bin:/bin",
                    XDG_CONFIG_HOME=str(runtime), XDG_RUNTIME_DIR=str(runtime), XDG_DATA_HOME=str(apps.parent),
-                   XDG_DATA_DIRS=str(apps.parent), PICKLEDE_SESSION="1")
+                   XDG_DATA_DIRS=str(apps.parent), PICKLEDE_SESSION="1", PICKLEDE_AUTOSTART="1")
         binary = ROOT / "bin/picklede"
         def start():
             server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", cfg],
@@ -1337,7 +1337,8 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
         pause.chmod(0o700)
         for cmd in ["sway", "picklede", "swaymsg"]:
             path = fake / cmd
-            path.write_text('#!/bin/sh\necho "$0 $*" >> "$HOME/log"\n')
+            flag = "1" if cmd == "picklede" else ""
+            path.write_text(f'#!/bin/sh\n[ "$PICKLEDE_AUTOSTART" = "{flag}" ] || exit 2\necho "$0 $*" >> "$HOME/log"\n')
             path.chmod(0o700)
         env = dict(os.environ, PATH=str(fake))
         entry = str(ROOT / "bin/picklede-session")

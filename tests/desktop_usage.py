@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess as sp
 import sys
 import time
@@ -160,6 +161,23 @@ try:
         wait(lambda: not state()["windows"], "Settings close")
     time.sleep(0.5)
     report("closed", server)
+    if sys.argv[1:] == ["desktop-capture"]:
+        def high_water_kib():
+            status = Path("/proc", str(server.pid), "status").read_text()
+            return int(next(line.split()[1] for line in status.splitlines() if line.startswith("VmHWM:")))
+
+        peak = high_water_kib()
+        for n in range(3):
+            start = time.monotonic()
+            data = sp.check_output(["picklede", "--ctl", "screenshot"], env=env, timeout=10)
+            elapsed = round((time.monotonic() - start) * 1000)
+            if (not data.startswith(b"\x89PNG\r\n\x1a\n") or struct.unpack(">II", data[16:24]) != (1920, 1080)
+                    or not data.endswith(b"\0\0\0\0IEND\xaeB\x60\x82")):
+                raise RuntimeError("Expected a complete 1080p PNG")
+            time.sleep(0.15)
+            report("capture", server, dict(run=n + 1, elapsed_ms=elapsed, bytes=len(data),
+                                           initial_hwm_kib=peak, hwm_kib=high_water_kib()))
+        del data
     if nested:
         # Include Waybar's follow-up updates. Give the virtual display time to recycle its buffers.
         def cpu_ns():

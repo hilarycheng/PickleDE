@@ -61,7 +61,7 @@ case "${1:-suite}" in
         run_headless --test session --test interactive
         ;;
     measure) report=(--show-output); run_headless headless_workload ;;
-    desktop|desktop-nested)
+    desktop|desktop-nested|desktop-capture)
         binary=$(realpath -e -- "${2:-target/release/picklede}")
         bash scripts/low-priority timeout --kill-after=5s 75s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
             HOME="$TMPDIR" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR/config" \

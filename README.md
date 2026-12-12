@@ -518,6 +518,8 @@ Use `bash scripts/headless desktop-nested` to include presentation to a private 
 The nested test measures 48 workspace switches and reports the parent separately.
 The `switches` record includes compositor main thread CPU time and CLI round trips in microseconds.
 CLI latency includes process startup and scheduling. It excludes physical input and display refresh.
+Use `bash scripts/headless desktop-capture` to measure three full-size PNG captures.
+Each record lists the compositor's resident high-water mark before the series and after that capture.
 Scheduler contention affects elapsed times. Compare several runs under similar load.
 Linux reports thread CPU time alongside elapsed time for the same 256 input pairs.
 The slowest 13 pairs also show the fraction of elapsed time spent off CPU.

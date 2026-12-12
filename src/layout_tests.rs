@@ -281,6 +281,74 @@ fn headless_workload_tabbed_cursor() {
 }
 
 #[test]
+fn headless_workload_distant_damage() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    let base = 0xff302724;
+    let ink = 0xffe6b786;
+    window.paint(&mut display, &mut state, base, 0);
+    let (w, h) = OUTPUT_SIZE;
+    let corners = [(16, 16), (w - 24, h - 34)];
+    let mut pixels = vec![base; (w * h) as usize];
+    for (x, y) in corners {
+        for row in y..y + 18 {
+            pixels[(row * w + x) as usize..(row * w + x + 8) as usize].fill(ink);
+        }
+    }
+    let on = window.client.create_pixels_buffer(OUTPUT_SIZE, &pixels);
+    let off = window.buffer.as_ref().unwrap();
+    let frames = window.client.frames();
+    let released = window.client.released_buffers();
+    #[cfg(target_os = "linux")]
+    let cpu = || {
+        use smithay::reexports::rustix::time::{ClockId, clock_gettime};
+        std::time::Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).unwrap()
+    };
+    #[cfg(target_os = "linux")]
+    let mut samples = Vec::with_capacity(64);
+    for i in 0..73 {
+        let (buffer, color) = if i % 2 == 0 { (&on, ink) } else { (off, base) };
+        #[cfg(target_os = "linux")]
+        let start = cpu();
+        window.surface.attach(Some(buffer), 0, 0);
+        for (x, y) in corners {
+            window.surface.damage_buffer(x, y, 8, 18);
+        }
+        window.client.request_frame(&window.surface);
+        window.surface.commit();
+        roundtrip(&mut window.client, &mut display, &mut state);
+        #[cfg(target_os = "linux")]
+        if i >= 9 {
+            samples.push(cpu() - start);
+        }
+        assert_eq!(window.client.frames(), frames + i + 1);
+        assert_eq!(window.client.released_buffers(), released + i + 1);
+        let bytes = ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap();
+        for (x, y) in corners {
+            let offset = (y * w + x) as usize * 4;
+            assert_eq!(bytes[offset..offset + 4], color.to_ne_bytes());
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        samples.sort_unstable();
+        println!(
+            "headless distant damage: 64 updates, thread CPU median {:.1} us, p95 {:.1} us",
+            samples[31].as_secs_f64() * 1e6,
+            samples[60].as_secs_f64() * 1e6
+        );
+    }
+    let result = ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap();
+    assert!(
+        result
+            .chunks_exact(4)
+            .zip(pixels)
+            .all(|(p, v)| p == v.to_ne_bytes())
+    );
+}
+
+#[test]
 fn headless_workload_stacked_title_textures() {
     use smithay::backend::renderer::Texture;
     use std::hash::{DefaultHasher, Hasher};

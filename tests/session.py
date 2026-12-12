@@ -54,7 +54,7 @@ def stream_timeout(deadline, limit=4):
         return limit
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise AssertionError("Private stream deadline expired before the next probe")
+        raise AssertionError("Private session deadline expired before the next probe")
     return min(remaining, limit)
 
 
@@ -833,28 +833,30 @@ owned = bus.name_has_owner({settings.MUTTER!r})
         server = sp.Popen([binary, "--serve", "--config", path], stdout=sp.DEVNULL)
         env = dict(os.environ, WAYLAND_DISPLAY="picklede-0")
         def wait_for(condition, message):
-            for _ in range(80):
-                self.assertIsNone(server.poll())
-                if condition():
-                    return
-                time.sleep(0.05)
-            self.fail(message)
-        def pixels():
+            def ready(deadline):
+                self.assertIsNone(server.poll(), "Notification compositor exited")
+                return condition(deadline)
+            await_ready(ready, message)
+        def pixels(deadline=None):
             return sp.check_output([binary, "--ctl", "screenshot", "900", "0", "380", "160"],
-                                   env=env, timeout=4)
+                                   env=env, timeout=stream_timeout(deadline))
         def notify(title, *args):
             return int(sp.check_output(["notify-send", "-p", "-t", "0", *args, title], env=env, timeout=4))
         try:
-            wait_for(lambda: bus.name_has_owner(service), "Mako did not acquire its private bus name")
-            daemon = dbus.Interface(bus.get_object(service, "/org/freedesktop/Notifications"), service)
+            daemon_bus = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                      introspect=False), "org.freedesktop.DBus")
+            wait_for(lambda end: daemon_bus.NameHasOwner(service, timeout=stream_timeout(end)),
+                     "Mako did not acquire its private bus name")
+            daemon = dbus.Interface(bus.get_object(service, "/org/freedesktop/Notifications",
+                                                   introspect=False), service)
             initial = pixels()
             notification = notify("First")
-            wait_for(lambda: pixels() != initial, "Missing notification")
+            wait_for(lambda end: pixels(end) != initial, "Missing notification")
             first = pixels()
             self.assertEqual(notify("Updated notification", "-r", str(notification)), notification)
-            wait_for(lambda: pixels() != first, "Notification did not update")
+            wait_for(lambda end: pixels(end) != first, "Notification did not update")
             daemon.CloseNotification(dbus.UInt32(notification), timeout=3)
-            wait_for(lambda: pixels() == initial, "Notification did not disappear")
+            wait_for(lambda end: pixels(end) == initial, "Notification did not disappear")
         finally:
             server.terminate()
             try:

@@ -58,8 +58,8 @@ def stream_timeout(deadline, limit=4):
     return min(remaining, limit)
 
 
-def await_ready(condition, message=None):
-    deadline = time.monotonic() + 4
+def await_ready(condition, message=None, timeout=4):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         ready = condition(deadline)
         remaining = deadline - time.monotonic()
@@ -331,10 +331,13 @@ fi
         def pixels(y, x=0, width=1280, deadline=None):
             return sp.check_output([binary, "--ctl", "screenshot", str(x), str(y), str(width), "48"],
                                    timeout=stream_timeout(deadline), env=env)
-        for _ in range(100):
-            if (Path.home() / "picklede-0.ctl").exists():
-                break
-            time.sleep(0.025)
+        def control_ready(_):
+            self.assertIsNone(server.poll(), "Layer compositor exited")
+            return (Path.home() / "picklede-0.ctl").is_socket()
+        await_ready(control_ready, "Layer compositor did not start")
+        dbus = settings.dbus
+        daemon = dbus.Interface(dbus.SessionBus().get_object(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", introspect=False), "org.freedesktop.DBus")
         for y, args in [(0, ["/usr/bin/waybar", "-c", str(path), "-s", str(SHARE / "style.css")]),
                         (330, ["/usr/bin/fuzzel", "--config=" + str(SHARE / "fuzzel.ini"), "--dmenu"])]:
             initial = pixels(y)
@@ -342,52 +345,55 @@ fi
             self.addCleanup(stop, proc)
             proc.stdin.write(b"Headless test\n")
             proc.stdin.close()
-            for _ in range(65):
+            if y == 0:
+                # GTK can still be starting. Avoid requesting screenshots until the tray exists.
+                def tray_ready(deadline):
+                    self.assertIsNone(proc.poll(), "Waybar exited before registering its tray")
+                    return daemon.NameHasOwner("org.kde.StatusNotifierWatcher", timeout=stream_timeout(deadline))
+                await_ready(tray_ready, "Waybar did not register its private tray", timeout=8)
+            def visible(deadline):
                 self.assertIsNone(proc.poll(), args[0])
-                time.sleep(0.07)
-                if pixels(y) != initial:
-                    break
-            else:
-                self.fail("No visible layer from " + args[0])
+                return pixels(y, deadline=deadline) != initial
+            await_ready(visible, "No visible layer from " + args[0])
             if y == 0:
                 if host:
-                    def active():
-                        return json.loads(sp.check_output([binary, "--ctl", "query"], env=env, timeout=4))["active"]
+                    def active(deadline=None):
+                        data = sp.check_output([binary, "--ctl", "query"], env=env, timeout=stream_timeout(deadline))
+                        return json.loads(data)["active"]
                     def wait_for(check, message):
-                        for _ in range(100):
+                        def ready(deadline):
                             self.assertIsNone(proc.poll(), "Waybar exited")
-                            if check():
-                                return
-                            time.sleep(0.04)
-                        self.fail(message)
+                            return check(deadline)
+                        await_ready(ready, message)
                     self.assertEqual(active(), 1)
                     self.check_tray(lambda end: pixels(0, 1180, 100, end))
                     label = pixels(0, 0, 64)
                     blank = pixels(330)
                     os.write(0, b"w")
-                    wait_for(lambda: pixels(330) != blank, "Waybar did not open the workspace menu")
+                    wait_for(lambda end: pixels(330, deadline=end) != blank, "Waybar did not open the workspace menu")
                     os.write(0, b"2")
-                    wait_for(lambda: active() == 3 and pixels(330) == blank, "Workspace selection failed")
-                    wait_for(lambda: pixels(0, 0, 64) != label, "Workspace label did not change")
+                    wait_for(lambda end: active(end) == 3 and pixels(330, deadline=end) == blank, "Workspace selection failed")
+                    wait_for(lambda end: pixels(0, 0, 64, end) != label, "Workspace label did not change")
                     os.write(0, b"t")
-                    wait_for(lambda: active() == 10, "Super+0 did not select workspace 10")
+                    wait_for(lambda end: active(end) == 10, "Super+0 did not select workspace 10")
                     os.write(0, b"h")
-                    wait_for(lambda: active() == 1 and pixels(0, 0, 64) == label, "Super+1 did not restore the label")
+                    wait_for(lambda end: active(end) == 1 and pixels(0, 0, 64, end) == label,
+                             "Super+1 did not restore the label")
                     return
                 def transition(command, x, width, previous, restore=False):
                     sp.run([binary, "--ctl", *command.split()], env=env, timeout=4,
                            stdout=sp.DEVNULL, check=True)
                     # Ignore intermediate GTK repaints while the label changes size.
                     last = None
-                    for _ in range(65):
+                    def stable(deadline):
+                        nonlocal last
                         self.assertIsNone(proc.poll())
-                        time.sleep(0.07)
-                        current = pixels(0, x, width)
+                        current = pixels(0, x, width, deadline)
                         matches_previous = current == previous
-                        if current == last and matches_previous == restore:
-                            return
+                        complete = current == last and matches_previous == restore
                         last = current
-                    self.fail("Waybar did not update after " + command)
+                        return complete
+                    await_ready(stable, "Waybar did not update after " + command)
                 # The sharing label extends beyond the single workspace number.
                 plain = pixels(0, 175, 125)
                 transition("share start", 175, 125, plain)

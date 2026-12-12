@@ -7,21 +7,22 @@ The separate virtual seat command and prerequisites are in the [README](../READM
 
 ## Latest release checks on 2026-12-12
 
-The headless suite passed at `907b79c` with idle CPU and I/O scheduling.
-All 252 Cargo test executions passed. Counts include repeated tests across configurations.
+The headless suite passed at `7329dc7` with idle CPU and I/O scheduling.
+All 276 Cargo test executions passed. Counts include repeated tests across configurations.
+The suite used a fresh temporary target directory. The first build took 2 minutes and 27 seconds.
 
 ```bash
-CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=900s bash scripts/headless suite
+env -u CARGO_TARGET_DIR CARGO_PROFILE_TEST_DEBUG=0 PICKLEDE_TEST_TIMEOUT=900s bash scripts/headless suite
 CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=900s bash scripts/headless package target/picklede_0.1.0_amd64.deb
 bash scripts/low-priority cargo clippy --offline --locked --all-features --all-targets -j 1 -- -D warnings
 ```
 
 | Cargo features | Passed | Failed | Ignored |
 | --- | ---: | ---: | ---: |
-| Default | 61 | 0 | 0 |
-| native-drm | 64 | 0 | 0 |
-| native-input | 62 | 0 | 0 |
-| All features | 65 | 0 | 0 |
+| Default | 67 | 0 | 0 |
+| native-drm | 70 | 0 | 0 |
+| native-input | 68 | 0 | 0 |
+| All features | 71 | 0 | 0 |
 
 A separate probe checked the scheduling policy of rustc and a Rust test thread.
 Both reported `SCHED_IDLE` and idle I/O priority. The parent shell kept its original policy and CPU affinity.
@@ -34,7 +35,7 @@ The session scripts passed shell syntax checks. The packaged desktop entry passe
 The extracted package matched the stripped all-features release executable and its eleven accompanying files.
 The comparison checked SHA-256 and permission bits for all twelve files.
 All 45 dependency names were present in the local APT index. The host received no package installation.
-The local amd64 package SHA-256 was `bd4adb3cfbc708514f0bdaa28e00e095b1d21d584dfdb481ff51cc44e07f5a91`.
+The local amd64 package SHA-256 was `0b5ae9b75c1867a7f27f50cd7f4897063f45c0c8ff0f8473e22c02a41274920d`.
 
 The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
 The package command extracted the archive separately for each private session and checked its dependency metadata.
@@ -48,8 +49,10 @@ A temporary package missing `picklede-tools` failed before the session tests, as
 Each Cargo run counts the Python session harness as one test.
 Its system-only PATH lacks Mako on this host. The harness reported one skipped notification check.
 A separate archive run included a temporary copy of Mako on its private PATH.
-All 36 Python session tests passed without skips in that run.
+All 53 Python session tests passed without skips in that run.
 Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
+Ten fresh archive extractions passed both private login and portal streaming in succession.
+Five further archive runs passed interactive portal selection on private Sway seats.
 The private Sway test closed the nested desktop before host shutdown and verified socket and bus name cleanup.
 The session exit trap previously waited for a stalled host command before starting its cleanup timer.
 A private helper ignored termination and delayed the old entry by five seconds.
@@ -59,6 +62,10 @@ The test checked the timeout warning and preserved the compositor's exit status 
 The silent parent fixture accepted a Wayland connection and read the registry request without replying.
 The old nested process still waited after ten seconds. The updated process reported a registry timeout in 8.021 seconds.
 It left no compositor sockets behind. The interactive harness also bounds registry, keymap and input round trips.
+Another parent answered registry discovery but never configured the initial surface.
+The previous release still waited after 10.55 seconds. The new release exited with an error after 8.001 seconds.
+Its socket and lock files disappeared. A configured session stayed responsive while hidden for 9.16 seconds.
+The test restored its workspace and captured a screenshot.
 These fixtures establish independent failure modes. They cannot identify the original login timeout.
 
 The tray fixture kept a GLib callback ready continuously. The test now checks pixels between dispatches.
@@ -135,7 +142,7 @@ Private socket tests truncated a screenshot before its final chunk and again bef
 The CLI now returns an error with empty stdout. The screenshot tool creates no file and sends no notification.
 Incomplete query and watch lines also fail. Complete images still pass unchanged.
 
-## Timeout probes through `8a1bdda`
+## Timeout probes through `7329dc7`
 
 These Linux checks used private sockets, test processes and isolated buses at idle priority.
 They reproduce individual stalls. The original login and portal timeouts lack enough evidence to identify their causes.
@@ -163,6 +170,12 @@ Two simultaneous silent buses still produced all 27 panel reports in 2.14 second
 The login fixture also checked a delayed session bus connection. The power watch continued without DisplayConfig.
 When the bus resumed, the background attempt finished without advertising a service.
 Private login and portal tests passed together in eight consecutive fresh environments.
+
+The first clean run at `8a1bdda` stopped with status 1 when GLib dispatched an earlier bus disconnection.
+Running the display name conflict test immediately before the GSettings test reproduced the exit.
+A minimal dbus-python client reproduced the same exit after closing its private connection.
+The bridge now disables automatic exit on disconnect. Both tests passed in the same order.
+After the private session daemon stopped, the bridge delivered another power event and exited cleanly on socket removal.
 
 The Linux drivers request a termination signal for private helpers if their spawning thread exits.
 A test killed a sacrificial Python driver with a live compositor and watch connection.
@@ -273,6 +286,18 @@ Thread CPU time stayed relatively stable across these three runs.
 Time off CPU accounted for most of the slowest samples in runs 2 and 3.
 The clocks cannot distinguish scheduler delays from blocking I/O or explain earlier runs without paired clocks.
 The test keeps its low priority and has no timing threshold.
+
+### Repeat measurements on `7329dc7`
+
+Three serial runs used `bash scripts/headless measure` with the default debug profile and a cached target directory.
+Each idle sample lasted 2.001 seconds. RSS stayed constant within each sample, with 16 descriptors and zero measured CPU ticks.
+Each input run measured 256 pairs. The slowest 13 pairs spent 82.6% to 84.2% of their elapsed time off CPU.
+
+| Run | RSS (KiB) | Wall median (µs) | Wall p95 (µs) | Thread p95 (µs) | Clipboard list (µs) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 15,260 | 150.3 | 1,212.4 | 211.4 | 250.8 |
+| 2 | 15,448 | 113.5 | 1,185.5 | 190.8 | 1,291.4 |
+| 3 | 15,496 | 139.7 | 1,187.9 | 200.7 | 254.5 |
 
 ### Clipboard preview workload
 

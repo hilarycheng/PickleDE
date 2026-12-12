@@ -310,6 +310,9 @@ impl ServerState {
         self.shell.locked = true;
         self.shell.lock_confirmed = false;
         self.shell.views.clear();
+        if let Some(clock) = &mut self.frames {
+            clock.visible.clear();
+        }
         self.keyboard.clone().unset_grab(self);
         self.keyboard
             .clone()

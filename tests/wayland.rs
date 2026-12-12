@@ -1082,6 +1082,10 @@ fn headless_workload_continuous_frame_requests() {
     let elapsed = start.elapsed();
     let cost = cpu_ns().saturating_sub(before);
     assert_eq!(client.frames(), commits + 1);
+    assert!(
+        commits > 0 && commits as f64 <= elapsed.as_secs_f64() * 60.0 + 1.0,
+        "{commits} callbacks in {elapsed:?}"
+    );
     println!(
         "headless frame requests: {commits} callbacks in {:.1} ms, {:.1} Hz, server CPU {:.2} ms",
         elapsed.as_secs_f64() * 1000.,

@@ -6,6 +6,7 @@ mod clipboard;
 mod config;
 mod damage;
 mod desktop;
+mod frames;
 mod host;
 mod input;
 mod input_grab;
@@ -161,6 +162,7 @@ struct ServerState {
     renderer: PixmanRenderer,
     framebuffer: Image<'static, 'static>,
     frame_damage: Option<OutputDamageTracker>,
+    frames: Option<frames::FrameClock>,
     #[cfg(all(feature = "native-drm", target_os = "linux"))]
     native_output: Option<native::NativeOutput>,
     repaint: bool,
@@ -227,6 +229,7 @@ impl ServerState {
             renderer,
             framebuffer,
             frame_damage: None,
+            frames: None,
             #[cfg(all(feature = "native-drm", target_os = "linux"))]
             native_output: None,
             repaint: true,
@@ -462,7 +465,10 @@ impl ServerState {
             self.confirm_lock()
         }
 
-        let timestamp = self.started.elapsed().as_millis() as u32;
+        // Rebuild the visible set before a pending timer can reach a hidden surface.
+        if let Some(clock) = &mut self.frames {
+            clock.visible.clear();
+        }
         let view = |states: &SurfaceData| {
             states
                 .data_map
@@ -499,14 +505,18 @@ impl ServerState {
                             }
                         }
                     }
-                    for callback in states
-                        .cached_state
-                        .get::<SurfaceAttributes>()
-                        .current()
-                        .frame_callbacks
-                        .drain(..)
-                    {
-                        callback.done(timestamp);
+                    let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                    let callbacks = &mut attributes.current().frame_callbacks;
+                    if !callbacks.is_empty() {
+                        if let Some(clock) = &mut self.frames {
+                            clock.visible.push(surface.clone());
+                        } else {
+                            // Standalone in-process renderers have no event loop to drive a timer.
+                            let timestamp = self.started.elapsed().as_millis() as u32;
+                            for callback in callbacks.drain(..) {
+                                callback.done(timestamp);
+                            }
+                        }
                     }
                 },
                 |_, _, _| true,
@@ -521,6 +531,9 @@ impl ServerState {
             surface.enter(output);
         }
         self.surface_outputs = memberships;
+        if let Some(clock) = &mut self.frames {
+            clock.submit(self.started);
+        }
         self.refresh_input_focus(layout_changed);
         self.publish();
         Ok(())
@@ -718,7 +731,7 @@ impl GlobalDispatch<wl_output::WlOutput, usize> for ServerState {
             wl_output::Mode::Current | wl_output::Mode::Preferred,
             output_size().0,
             output_size().1,
-            60_000,
+            frames::REFRESH_MHZ,
         );
         if output.version() >= 4 {
             output.name(if *native {
@@ -878,6 +891,7 @@ fn run_server(
     state.outputs(1, false)?;
     let mut event_loop = EventLoop::<(Display<ServerState>, ServerState)>::try_new()?;
     let handle = event_loop.handle();
+    state.frames = Some(frames::FrameClock::new(handle.clone()));
     if nested {
         state.host = Some(host::attach(&handle, event_loop.get_signal())?);
         state.pointer_outside = true;

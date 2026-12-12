@@ -106,6 +106,9 @@ Clients receive four tiled-edge states and redraw at the suggested size.
 Existing buffers remain unscaled and clipped to their tiles while clients respond.
 Window geometry offsets apply equally to rendering and pointer coordinates.
 Rendering runs after surface changes, without a continuous refresh loop.
+The server paces consecutive frame callbacks at the advertised 60 Hz. Waiting surfaces share a one-shot timer.
+Hidden tabs and workspaces keep their requests until they become visible again.
+Pointer and keyboard dispatch do not wait for a frame timer.
 The compositor clips drawing to the assigned rectangle. It does not negotiate client size constraints.
 This foundation has no GPU rendering.
 Run `picklede --ctl screenshot > screen.png` to capture the desktop.
@@ -357,7 +360,7 @@ The caller must supply a trusted lease, never a descriptor controlling the activ
 The backend rejects active outputs and requires one connector and one compatible CRTC.
 The configured resolution must support a progressive mode at exactly 60 Hz. The default is 1280×720.
 It advertises `LEASE-1`, copies rendered pixels into two dumb buffers, and waits for page flip completion before reuse.
-Each buffer receives a full first frame. Subsequent uploads copy the bounding rectangle of changes since its last use.
+Each buffer receives a full first frame. Later uploads track up to eight regions changed since its last use.
 Shutdown disables its activated CRTC and releases its buffers.
 
 The headless command checks feature builds, safe startup rejection, row copying, and mocked submission behavior.

@@ -64,6 +64,20 @@ Reopening it from another workspace took 223 and 171 ms across two runs.
 An explicit second window increased desktop PSS by 43.1 and 43.2 MiB respectively.
 The test also closed both windows and opened a fresh one.
 
+## Frame requests on an unchanged surface
+
+One private Wayland client requests a new frame immediately after each callback for half a second.
+It keeps the same pixels. The release test checks the callback count and three requests made on one commit.
+Linux `schedstat` records compositor main-thread CPU time. The reported rate counts callbacks, not physical display refreshes.
+
+| Scheduling | Callbacks per second in three runs | Main-thread CPU time |
+| --- | --- | --- |
+| Immediate reply (`9269fa9`) | 24,992, 26,152, 24,756 | 331.86, 332.22, 330.44 ms |
+| One shared timer when needed | 59.8, 59.6, 59.8 | 4.82, 4.89, 4.80 ms |
+
+Ordinary idle desktops do not generate this workload. An application can also commit pixels without waiting for a callback.
+The server handles those commits and incoming input immediately.
+
 ## Workspace switches and small updates
 
 The nested sample alternates between two empty workspaces 48 times.

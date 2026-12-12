@@ -91,6 +91,25 @@ The same workload ran three times after the regression suite. Each row includes 
 The p95 timings increased relative to the first sample. These runs did not control for background load.
 They cannot identify the cause of the difference.
 
+### Paired clocks on Linux
+
+The follow-up used `CLOCK_THREAD_CPUTIME_ID` and a monotonic wall clock around each client round trip.
+Both the client and server dispatch on the measured thread. Clock calls add some measurement overhead.
+Each run uses 32 warmup pairs and 256 timed pairs on CPU 2 at nice 19.
+The final column covers the 13 slowest elapsed times in each run.
+It divides the sum of elapsed time outside the thread CPU clock by the sum of those elapsed times.
+
+| Run | Wall median (µs) | Wall p95 (µs) | Thread median (µs) | Thread p95 (µs) | Off CPU in slowest pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 108.7 | 151.4 | 107.5 | 145.8 | 35.5% |
+| 2 | 105.2 | 1,140.6 | 104.0 | 155.4 | 86.4% |
+| 3 | 106.9 | 1,131.7 | 105.8 | 152.0 | 85.1% |
+
+Thread CPU time stayed relatively stable across these three runs.
+Time off CPU accounted for most of the slowest samples in runs 2 and 3.
+The clocks cannot distinguish scheduler delays from blocking I/O or explain earlier runs without paired clocks.
+The test keeps its low priority and has no timing threshold.
+
 ## Capacity limits
 
 - The nested presenter reuses two SHM buffers. It defers another submission if both are busy.

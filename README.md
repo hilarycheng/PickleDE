@@ -359,4 +359,6 @@ The test uses no host input events. It does not establish physical driver compat
 ## Measurements and coverage
 
 Use `bash scripts/headless measure` for an isolated idle sample and Wayland input round trips.
+Linux reports thread CPU time alongside elapsed time for the same 256 input pairs.
+The slowest 13 pairs also show the fraction of elapsed time spent off CPU.
 See [validation results](docs/validation.md) for tested conditions, service doubles, limits and remaining integration checks.

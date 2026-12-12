@@ -497,16 +497,29 @@ fn native_records_route_through_headless_wayland_clients() {
 #[test]
 fn headless_workload_input_roundtrip() {
     use std::time::Instant;
+    #[cfg(target_os = "linux")]
+    let thread_ns = || {
+        use smithay::reexports::rustix::time::{ClockId, clock_gettime};
+        std::time::Duration::try_from(clock_gettime(ClockId::ThreadCPUTime))
+            .unwrap()
+            .as_nanos()
+    };
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();
     let mut client = Window::new(&mut display, &mut state, false);
     click(&mut state);
     client.events(&mut display, &mut state);
     let mut samples = Vec::with_capacity(256);
+    #[cfg(target_os = "linux")]
+    let mut costs = Vec::with_capacity(256);
     for i in 0..288 {
         let start = Instant::now();
+        #[cfg(target_os = "linux")]
+        let cpu_start = thread_ns();
         key_pair(&mut state, 30);
         let events = client.events(&mut display, &mut state);
+        #[cfg(target_os = "linux")]
+        let cpu = thread_ns() - cpu_start;
         let elapsed = start.elapsed().as_nanos();
         assert_eq!(
             events,
@@ -517,6 +530,8 @@ fn headless_workload_input_roundtrip() {
         );
         if i >= 32 {
             samples.push(elapsed);
+            #[cfg(target_os = "linux")]
+            costs.push((elapsed, cpu));
         }
         assert!(state.pressed_buttons.is_empty());
         assert!(state.intercepted.is_empty());
@@ -530,6 +545,25 @@ fn headless_workload_input_roundtrip() {
         samples[243] as f64 / 1000.,
         samples[255] as f64 / 1000.
     );
+    #[cfg(target_os = "linux")]
+    {
+        // Keep the two clocks paired when examining the slowest round trips.
+        costs.sort_unstable();
+        let tail = &costs[243..];
+        let off_cpu: u128 = tail
+            .iter()
+            .map(|(wall, cpu)| wall.saturating_sub(*cpu))
+            .sum();
+        let total: u128 = tail.iter().map(|(wall, _)| wall).sum();
+        let count = tail.len();
+        costs.sort_unstable_by_key(|&(_, cpu)| cpu);
+        println!(
+            "headless thread CPU: median {:.1} us, p95 {:.1} us, slowest {count} pairs {:.1}% off CPU",
+            costs[127].1 as f64 / 1000.,
+            costs[243].1 as f64 / 1000.,
+            100. * off_cpu as f64 / total.max(1) as f64
+        );
+    }
     client.destroy(&mut display, &mut state);
     assert!(state.placement.groups.is_empty());
     assert!(state.windows.is_empty());

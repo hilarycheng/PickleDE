@@ -1,5 +1,5 @@
 //! Wayland presentation on a dedicated seat or in a preview window.
-use crate::{ServerState, output_size};
+use crate::{ServerState, damage::Damage, output_size};
 use calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic};
 use smithay::{
     backend::input::{Axis, ButtonState, KeyState},
@@ -72,7 +72,7 @@ struct Buffer {
     file: File,
     buffer: wl_buffer::WlBuffer,
     size: (i32, i32),
-    stale: Option<Rectangle<i32, Physical>>,
+    stale: Damage,
 }
 
 pub struct Host {
@@ -103,30 +103,36 @@ fn buffer(
         file,
         buffer,
         size,
-        stale: Some(Rectangle::from_size(size.into())),
+        stale: Damage::full(size),
     })
 }
 
-// A single contiguous write covers the affected rows, including any pixels
-// between them. This avoids a syscall per scanline for tall windows.
-fn write_damage(
-    file: &File,
-    bytes: &[u8],
-    size: (i32, i32),
-    stale: Option<Rectangle<i32, Physical>>,
-    changed: Rectangle<i32, Physical>,
-) -> io::Result<()> {
-    let dirty = stale.map_or(changed, |old| old.merge(changed));
-    let Some(area) = dirty.intersection(Rectangle::from_size(size.into())) else {
-        return Ok(());
-    };
+// Merge overlapping scanlines even when two changes are horizontally far apart.
+fn remember_rows(stale: &mut Damage, size: (i32, i32), changed: &[Rectangle<i32, Physical>]) {
+    for area in changed {
+        stale.add(Rectangle::new(
+            (0, area.loc.y).into(),
+            (size.0, area.size.h).into(),
+        ));
+    }
+}
+
+// Write once per contiguous run of rows, skipping unchanged gaps.
+fn write_damage(file: &File, bytes: &[u8], size: (i32, i32), stale: &Damage) -> io::Result<()> {
     let stride = size.0 as usize * 4;
-    let offset = area.loc.y as usize * stride;
-    let end = offset + area.size.h as usize * stride;
-    let rows = bytes
-        .get(offset..end)
-        .ok_or_else(|| std::io::Error::other("short framebuffer"))?;
-    file.write_all_at(rows, offset as u64)
+    for area in stale
+        .as_slice()
+        .iter()
+        .filter_map(|dirty| dirty.intersection(Rectangle::from_size(size.into())))
+    {
+        let offset = area.loc.y as usize * stride;
+        let end = offset + area.size.h as usize * stride;
+        let rows = bytes
+            .get(offset..end)
+            .ok_or_else(|| std::io::Error::other("short framebuffer"))?;
+        file.write_all_at(rows, offset as u64)?;
+    }
+    Ok(())
 }
 
 impl Host {
@@ -146,21 +152,22 @@ impl Host {
         size: (i32, i32),
         bytes: &[u8],
         locking: bool,
-        damage: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>],
     ) -> io::Result<()> {
         let i = self.events.busy.iter().position(|busy| !busy).unwrap();
+        let whole = [Rectangle::from_size(size.into())];
         let changed = if self.deferred || locking {
-            Rectangle::from_size(size.into())
+            &whole[..]
         } else {
             damage
         };
         // The other slot can still be on screen. Accumulate damage until its release.
         if let Some(other) = &mut self.buffers[1 - i] {
-            other.stale = Some(if other.size == size {
-                other.stale.map_or(changed, |old| old.merge(changed))
+            if other.size == size {
+                remember_rows(&mut other.stale, size, changed);
             } else {
-                Rectangle::from_size(other.size.into())
-            });
+                other.stale = Damage::full(other.size);
+            }
         }
         let slot = &mut self.buffers[i];
         if slot.as_ref().is_none_or(|b| b.size != size) {
@@ -170,18 +177,21 @@ impl Host {
             *slot = Some(buffer(&self.shm, &self.queue.handle(), size, i)?);
         }
         let b = slot.as_mut().unwrap();
-        write_damage(&b.file, bytes, size, b.stale, changed)?;
-        b.stale = None;
+        remember_rows(&mut b.stale, size, changed);
+        write_damage(&b.file, bytes, size, &b.stale)?;
+        b.stale = Damage::default();
         let (w, h) = self.events.size;
         self.viewport.set_destination(w, h);
         self.surface.attach(Some(&b.buffer), 0, 0);
         if self.surface.version() >= 4 {
-            self.surface.damage_buffer(
-                changed.loc.x,
-                changed.loc.y,
-                changed.size.w,
-                changed.size.h,
-            );
+            for changed in changed {
+                self.surface.damage_buffer(
+                    changed.loc.x,
+                    changed.loc.y,
+                    changed.size.w,
+                    changed.size.h,
+                );
+            }
         } else {
             self.surface.damage(0, 0, w, h);
         }
@@ -630,21 +640,53 @@ mod tests {
         let size = (8, 8);
         let file = tempfile::tempfile().unwrap();
         let mut bytes = [1; 256];
-        let full = Rectangle::from_size(size.into());
+        let mut rows = Damage::full(size);
         let small = |y| Rectangle::new((1, y).into(), (2, 1).into());
-        write_damage(&file, &bytes, size, Some(full), small(5)).unwrap();
+        remember_rows(&mut rows, size, &[small(5)]);
+        write_damage(&file, &bytes, size, &rows).unwrap();
         let mut actual = [0; 256];
         file.read_exact_at(&mut actual, 0).unwrap();
         assert_eq!(bytes, actual);
         bytes[36..44].fill(2);
         bytes[196..204].fill(3);
-        write_damage(&file, &bytes, size, Some(small(1)), small(6)).unwrap();
+        let mut rows = Damage::default();
+        remember_rows(&mut rows, size, &[small(1)]);
+        remember_rows(
+            &mut rows,
+            size,
+            &[small(6), Rectangle::new((5, 1).into(), (2, 1).into())],
+        );
+        assert_eq!(rows.as_slice().len(), 2);
+        // Deliberately poison the source gap. Copying the bounding box would corrupt row 3.
+        let mut source = bytes;
+        source[96..128].fill(9);
+        write_damage(&file, &source, size, &rows).unwrap();
         file.read_exact_at(&mut actual, 0).unwrap();
         assert_eq!(bytes, actual);
-        write_damage(&file, &[4; 256], size, None, small(3)).unwrap();
+        let mut rows = Damage::default();
+        remember_rows(&mut rows, size, &[small(3)]);
+        write_damage(&file, &[4; 256], size, &rows).unwrap();
         file.read_exact_at(&mut actual, 0).unwrap();
         bytes[96..128].fill(4);
         assert_eq!(bytes, actual);
-        assert!(write_damage(&file, &[0; 32], size, None, small(1)).is_err());
+        assert!(write_damage(&file, &[0; 32], size, &rows).is_err());
+    }
+
+    #[test]
+    fn distant_1080p_updates_skip_the_middle_rows_of_both_buffers() {
+        let size = (1920, 1080);
+        let mut stale = Damage::default();
+        let top = Rectangle::new((16, 16).into(), (8, 18).into());
+        let bottom = Rectangle::new((1896, 1046).into(), (8, 18).into());
+        remember_rows(&mut stale, size, &[top, bottom]);
+        // Repeating the frame on the other buffer must not double the writes.
+        remember_rows(&mut stale, size, &[top, bottom]);
+        let bytes: i32 = stale
+            .as_slice()
+            .iter()
+            .map(|r| r.size.w * r.size.h * 4)
+            .sum();
+        assert_eq!(bytes, 276480);
+        assert_eq!(stale.bounds().unwrap().size.h * size.0 * 4, 8048640);
     }
 }

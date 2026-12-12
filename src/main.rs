@@ -441,7 +441,7 @@ impl ServerState {
                     screen_size,
                     Self::framebuffer_bytes(&mut self.framebuffer, screen_size)?,
                     self.shell.pending.is_some(),
-                    regions.bounds().unwrap_or(whole),
+                    damage,
                 )?;
             } else {
                 host.deferred = true;

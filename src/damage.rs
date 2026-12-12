@@ -10,6 +10,12 @@ pub(crate) struct Damage {
 }
 
 impl Damage {
+    pub fn full(size: (i32, i32)) -> Self {
+        let mut damage = Self::default();
+        damage.add(Area::from_size(size.into()));
+        damage
+    }
+
     pub fn as_slice(&self) -> &[Area] {
         &self.areas[..self.len]
     }

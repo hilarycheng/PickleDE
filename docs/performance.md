@@ -72,6 +72,25 @@ One 1920×1080 texture now uses 6,220,800 bytes, down from 8,294,400 bytes at `d
 All six framebuffer checksums matched across three release runs with each format.
 The test covers both wallpapers at 1920×1080, 1280×720 and 900×1080.
 
+For smaller screens the worker now crops and scales the source once before sending it to the compositor.
+This path runs only when both dimensions fit and the native texture needs less memory than the RGB source.
+The worker briefly holds both images. It releases the original mapping before delivery.
+Switching wallpapers also keeps the previous image visible until its replacement arrives.
+Larger outputs and allocation failures retain the packed source.
+
+The following samples use Nightfall. Each value is the median of three release runs with 12 redraws per run.
+The workload clears the target and draws the entire wallpaper. It excludes other surfaces and display transfers.
+
+| Output | Retained bytes | CPU per redraw at `e0c49a7` | CPU per redraw after preparation | One-time worker CPU |
+| --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | 6,220,800 | 3.43 ms | 3.25 ms | 12.0 ms |
+| 1280×720 | 3,686,400 | 24.41 ms | 0.49 ms | 37.2 ms |
+| 900×1080 | 3,888,000 | 1.59 ms | 0.59 ms | 14.8 ms |
+
+The 1080p path stayed unchanged. Its small timing difference illustrates run-to-run variation.
+Daybreak at 720p also dropped from 24.45 ms to 0.50 ms.
+The test compares each frame against a render from the original image, including an odd 841×713 crop.
+
 ## Frame requests on an unchanged surface
 
 One private Wayland client requests a new frame immediately after each callback for half a second.

@@ -7,8 +7,8 @@ The separate virtual seat command and prerequisites are in the [README](../READM
 
 ## Latest release checks on 2026-12-12
 
-The headless suite passed at `8c82458` with idle CPU and I/O scheduling.
-All 244 Cargo test executions passed. Counts include repeated tests across configurations.
+The headless suite passed at `907b79c` with idle CPU and I/O scheduling.
+All 252 Cargo test executions passed. Counts include repeated tests across configurations.
 
 ```bash
 CARGO_TARGET_DIR="$PWD/target" PICKLEDE_TEST_TIMEOUT=900s bash scripts/headless suite
@@ -18,10 +18,10 @@ bash scripts/low-priority cargo clippy --offline --locked --all-features --all-t
 
 | Cargo features | Passed | Failed | Ignored |
 | --- | ---: | ---: | ---: |
-| Default | 59 | 0 | 0 |
-| native-drm | 62 | 0 | 0 |
-| native-input | 60 | 0 | 0 |
-| All features | 63 | 0 | 0 |
+| Default | 61 | 0 | 0 |
+| native-drm | 64 | 0 | 0 |
+| native-input | 62 | 0 | 0 |
+| All features | 65 | 0 | 0 |
 
 A separate probe checked the scheduling policy of rustc and a Rust test thread.
 Both reported `SCHED_IDLE` and idle I/O priority. The parent shell kept its original policy and CPU affinity.
@@ -34,20 +34,55 @@ The session scripts passed shell syntax checks. The packaged desktop entry passe
 The extracted package matched the stripped all-features release executable and its eleven accompanying files.
 The comparison checked SHA-256 and permission bits for all twelve files.
 All 45 dependency names were present in the local APT index. The host received no package installation.
-The local amd64 package SHA-256 was `c16915934daed331b1457f154a60f68222eb0ef4df30492f4626b70e1905a6da`.
+The local amd64 package SHA-256 was `bd4adb3cfbc708514f0bdaa28e00e095b1d21d584dfdb481ff51cc44e07f5a91`.
 
 The packaged release passed the virtual KMS lease, page flip, input and shutdown checks in QEMU.
 The package command extracted the archive separately for each private session and checked its dependency metadata.
-All five interactive tests passed with the packaged programs and configuration.
+All six interactive checks passed. Five use the packaged programs and configuration.
+The sixth verifies cleanup after aborting the private test driver.
+Previously a helper retained its socket after the driver stopped.
+The harness now stops the private process group.
 The tests covered portal selection, detached launches, clipboard search, screenshot shortcuts and Waybar workspace switching.
 The portal test also exercised revocation and renewed permission through the packaged shortcuts.
 A temporary package missing `picklede-tools` failed before the session tests, as expected.
 Each Cargo run counts the Python session harness as one test.
 Its system-only PATH lacks Mako on this host. The harness reported one skipped notification check.
 A separate archive run included a temporary copy of Mako on its private PATH.
-All 31 Python session tests passed without skips in that run.
+All 36 Python session tests passed without skips in that run.
 Python treated deprecation warnings as errors. The shortcut test also checked captured warnings.
 The private Sway test closed the nested desktop before host shutdown and verified socket and bus name cleanup.
+The session exit trap previously waited for a stalled host command before starting its cleanup timer.
+A private helper ignored termination and delayed the old entry by five seconds.
+The entry now allows two seconds for the command and one more before forced termination.
+The test checked the timeout warning and preserved the compositor's exit status of 7.
+
+The silent parent fixture accepted a Wayland connection and read the registry request without replying.
+The old nested process still waited after ten seconds. The updated process reported a registry timeout in 8.021 seconds.
+It left no compositor sockets behind. The interactive harness also bounds registry, keymap and input round trips.
+These fixtures establish independent failure modes. They cannot identify the original login timeout.
+
+The tray fixture kept a GLib callback ready continuously. The test now checks pixels between dispatches.
+A temporary Mako probe delayed the first notification sample by 4.1 seconds.
+The previous check accepted that frame. The current check rejects it under a shared four-second deadline.
+
+At `48a277e`, the native-drm portal check failed after all nine input actions completed.
+During cleanup, `pw-dump` returned two consecutive JSON arrays. The second started at byte 43.
+A separate private PipeWire client disconnected during each of 40 probes.
+Nine replies contained multiple arrays. The updated reader found the driver node in all 40 replies.
+It applies removals in order, requires the core object and rejects truncated JSON.
+
+The same run missed a full screenshot within the five-second shortcut deadline.
+The Cargo test profile now optimizes PNG filtering and DEFLATE without changing the encoder settings.
+Three captures per build used two solid-color 1280×720 outputs in the native-drm test profile.
+Median server CPU time fell from 0.72 to 0.38 seconds. Median elapsed time fell from 0.729 to 0.402 seconds.
+All six files measured 7,118 bytes. The check compared every decoded pixel against the expected red and blue rows.
+The shortcut deadline stayed at five seconds. These timings do not identify why the original request timed out.
+
+One further native-drm run failed before Waybar showed its first frame.
+A separate six-second startup delay reproduced the same failure. The previous check stopped after 5.826 seconds.
+The new check allows eight seconds for tray registration before spending four seconds on the first visible frame.
+The delayed fixture passed. The original run did not record how long registration took.
+
 Tests cover incomplete pointer schemas and invalid saved output layouts, including a private login with a malformed file.
 Waybar 0.9.24 logged `basic_string::_M_create` with the original XDG description, even with an empty configuration.
 Appending the connector in parentheses restored its output identifier and cleared the error.
@@ -92,6 +127,13 @@ They cover PNG revocation during encoding and settings bridge reconnection witho
 The bridge stops retrying if a new session replaces the original control socket.
 The regression test queues another lock and output event before changing the socket.
 The bridge now discards those buffered changes. A four-second timer stops the test loop even without EOF.
+
+A reload from a named pipe without a writer exceeded a three-second test deadline.
+The compositor now rejects that file without blocking. The previous region remains available through IPC.
+The same watcher received the following successful reload.
+Private socket tests truncated a screenshot before its final chunk and again before its last byte.
+The CLI now returns an error with empty stdout. The screenshot tool creates no file and sends no notification.
+Incomplete query and watch lines also fail. Complete images still pass unchanged.
 
 ## Clean build on 2026-12-12
 

@@ -51,6 +51,11 @@ impl ServerState {
         })
     }
 
+    pub(super) fn pointer_leave(&mut self) {
+        self.pointer_outside = true;
+        self.refresh_input_focus(false);
+    }
+
     pub(super) fn refresh_input_focus(&mut self, layout_changed: bool) {
         let keyboard = self.keyboard.clone();
         if keyboard
@@ -61,12 +66,22 @@ impl ServerState {
         }
         let pointer = self.pointer.clone();
         let time = self.started.elapsed().as_millis() as u32;
-        if pointer
-            .grab_start_data()
-            .and_then(|grab| grab.focus)
-            .is_some_and(|(surface, _)| self.mapped_root(&surface).is_none())
+        if self.pointer_outside
+            && !pointer.is_grabbed()
+            && self.pressed_buttons.is_empty()
+            && pointer.current_focus().is_none()
         {
-            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+            return;
+        }
+        if self.pointer_outside
+            || pointer
+                .grab_start_data()
+                .and_then(|grab| grab.focus)
+                .is_some_and(|(surface, _)| self.mapped_root(&surface).is_none())
+        {
+            if pointer.is_grabbed() {
+                pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+            }
             pointer.motion(
                 self,
                 None,
@@ -89,6 +104,9 @@ impl ServerState {
                 );
             }
             pointer.frame(self);
+            if self.pointer_outside {
+                return;
+            }
         }
         let location = pointer.current_location();
         if layout_changed
@@ -138,6 +156,9 @@ impl ServerState {
     }
 
     pub(super) fn pointer_motion(&mut self, location: Point<f64, Logical>, time: u32) {
+        if self.pointer_outside {
+            return;
+        }
         let pointer = self.pointer.clone();
         let focus = self.surface_under(location);
         pointer.motion(
@@ -154,6 +175,9 @@ impl ServerState {
 
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn pointer_button(&mut self, button: u32, state: ButtonState, time: u32) {
+        if self.pointer_outside {
+            return;
+        }
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         let was_grabbed = pointer.is_grabbed();

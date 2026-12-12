@@ -418,6 +418,47 @@ fn input_routes_to_the_focused_client_and_clears_on_unmap() {
 }
 
 #[test]
+fn pointer_reentry_delivers_the_first_click_after_a_lost_release() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut first = Window::new(&mut display, &mut state, false);
+    let mut second = Window::new(&mut display, &mut state, true);
+    state.pointer_motion((2., 1.).into(), 0);
+    state.pointer_button(LEFT, ButtonState::Pressed, 1);
+    first.events(&mut display, &mut state);
+    second.events(&mut display, &mut state);
+
+    // The parent loses pointer focus without a release or a keyboard leave.
+    state.pointer_leave();
+    state.refresh_input_focus(true);
+    assert!(state.pointer.current_focus().is_none());
+    let keyboard = state.keyboard.current_focus().unwrap();
+    let mut previous = first.events(&mut display, &mut state);
+    assert_eq!(
+        previous.last(),
+        Some(&InputEvent::PointerLeave(first.surface.clone()))
+    );
+    state.pointer_outside = false;
+    state.pointer_motion((640.25, 0.25).into(), 2);
+    state.pointer_button(LEFT, ButtonState::Pressed, 3);
+    state.pointer_button(LEFT, ButtonState::Released, 4);
+    let events = second.events(&mut display, &mut state);
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Released)));
+    assert_ne!(keyboard, state.keyboard.current_focus().unwrap());
+    previous.extend(first.events(&mut display, &mut state));
+    assert!(
+        !previous
+            .iter()
+            .any(|event| matches!(event, InputEvent::Button(..)))
+    );
+    assert!(!state.pointer.is_grabbed());
+    assert!(state.pressed_buttons.is_empty());
+    first.destroy(&mut display, &mut state);
+    second.destroy(&mut display, &mut state);
+}
+
+#[test]
 fn pointer_grab_keeps_release_on_its_original_client() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

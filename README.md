@@ -317,6 +317,8 @@ They do not run Steam or verify accelerated games.
 The parent supplies pointer coordinates, scrolling, button events and keyboard keys.
 The compositor scales its virtual desktop to the host window and holds at most two presentation buffers.
 Changing the host or virtual desktop size also updates the coordinates of a stationary pointer.
+Leaving the host surface cancels pointer grabs without changing keyboard focus.
+Re-entry accepts the next click even if the parent dropped the previous release.
 Closing the parent window stops this instance. Nested mode excludes inherited device descriptors.
 Use a dedicated host for a login session. A nested window cannot secure or lock a general-purpose parent desktop.
 

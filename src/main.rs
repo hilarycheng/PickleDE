@@ -82,6 +82,7 @@ struct ServerState {
     seats: SeatState<Self>,
     keyboard: KeyboardHandle<Self>,
     pointer: PointerHandle<Self>,
+    pointer_outside: bool,
     pressed_buttons: Vec<u32>,
     tiles: Vec<layout::Tile>,
     windows: Vec<(tree::Id, ToplevelSurface)>,
@@ -143,6 +144,7 @@ impl ServerState {
             seats,
             keyboard,
             pointer,
+            pointer_outside: false,
             pressed_buttons: Vec::new(),
             tiles: Vec::new(),
             windows: Vec::new(),
@@ -669,6 +671,7 @@ fn run_server(
     let handle = event_loop.handle();
     if nested {
         state.host = Some(host::attach(&handle, event_loop.get_signal())?);
+        state.pointer_outside = true;
         state.repaint = true;
     }
 

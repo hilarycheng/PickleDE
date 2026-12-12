@@ -235,8 +235,12 @@ pub fn attach(
                             state.pointer_button(button, ButtonState::Released, t)
                         }
                     }
-                    Input::PointerLeave => state.host.as_mut().unwrap().pointer_position = None,
+                    Input::PointerLeave => {
+                        state.host.as_mut().unwrap().pointer_position = None;
+                        state.pointer_leave();
+                    }
                     Input::Motion(x, y, t) => {
+                        state.pointer_outside = false;
                         let host = state.host.as_mut().unwrap();
                         host.pointer_position = Some((x, y));
                         let position = host.pointer_on(state.desktop.size()).unwrap();

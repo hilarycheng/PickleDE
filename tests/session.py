@@ -226,6 +226,31 @@ class Session(unittest.TestCase):
                 preferences.write_options({"hidden_modules": ["custom/power"]})
             self.assertEqual(preferences.read_options(), {"hidden_modules": hidden})
 
+    def test_locker_receives_only_the_solid_palette_background(self):
+        runtime = Path.home() / "lock-palette"
+        profile = runtime / "picklede"
+        profile.mkdir(parents=True)
+        (profile / "config.toml").write_text("")
+        palette = ["050a11", "f6f1e9", "e6b786", "39322e"]
+        (profile / "desktop.json").write_text(json.dumps({
+            "theme": "Dusk", "custom_themes": {"Dusk": palette}, "wallpaper": "nightfall"}))
+        stub = runtime / "swaylock"
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$XDG_RUNTIME_DIR/args"\n')
+        stub.chmod(0o700)
+        binary = ROOT / "bin/picklede"
+        env = dict(os.environ, XDG_CONFIG_HOME=str(runtime), XDG_RUNTIME_DIR=str(runtime),
+                   PICKLEDE_PREVIEW_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0", PATH=str(runtime))
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve"], env=env, stdout=sp.DEVNULL)
+        try:
+            await_ready(lambda _: (runtime / "picklede-0.ctl").is_socket(), "Missing lock test display")
+            sp.run([binary, "--ctl", "lock-session"], env=env, check=True, timeout=3)
+            await_ready(lambda _: (runtime / "args").exists() and (runtime / "args").stat().st_size >= 10,
+                        "Missing lock color")
+            self.assertEqual((runtime / "args").read_text().splitlines(), ["-c", "050a11"])
+        finally:
+            server.terminate()
+            server.wait(timeout=3)
+
     def test_gtk_edits_wait_for_reload_and_respect_other_gnome_edits(self):
         root = Path.home() / "gtk-session"
         with patch.object(preferences, "ROOT", root), patch.object(preferences, "OPTIONS", root / "desktop.json"), \

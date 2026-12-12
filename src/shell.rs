@@ -331,8 +331,14 @@ impl ServerState {
         {
             return Err("locker is already active".into());
         }
-        self.shell.locker =
-            Some(self.launch(&["swaylock".into(), "-c".into(), "122330".into()])?);
+        // Keep the lock surface opaque. Only pass the validated palette background.
+        let [r, g, b] = self
+            .config
+            .theme
+            .as_ref()
+            .map_or([28, 26, 25], |theme| theme.base);
+        let color = format!("{r:02x}{g:02x}{b:02x}");
+        self.shell.locker = Some(self.launch(&["swaylock".into(), "-c".into(), color])?);
         Ok(())
     }
 

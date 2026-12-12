@@ -906,7 +906,10 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = dir.path();
     let locker = runtime.join("swaylock");
-    fs::write(&locker, "#!/bin/sh\nexec \"$PICKLEDE_TEST_LOCKER\" --exact nested_frame_reaches_a_private_parent_and_closes_cleanly\n").unwrap();
+    fs::write(
+        &locker,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$XDG_RUNTIME_DIR/lock-args\"\nexec \"$PICKLEDE_TEST_LOCKER\" --exact nested_frame_reaches_a_private_parent_and_closes_cleanly\n",
+    ).unwrap();
     fs::set_permissions(&locker, fs::Permissions::from_mode(0o700)).unwrap();
     let mut parent = Server::start(Some(runtime));
     let _connection = parent.connect(&runtime.join("picklede-0"));
@@ -985,6 +988,10 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     control("picklede-0", &["workspace", "2"]);
     control("picklede-1", &["lock-session"]);
     wait_for_lock(false);
+    assert_eq!(
+        fs::read_to_string(runtime.join("lock-args")).unwrap(),
+        "-c\n1c1a19\n"
+    );
     let denied = ctl(runtime, &["clipboard", "search", "example"])
         .env("WAYLAND_DISPLAY", "picklede-1")
         .output()

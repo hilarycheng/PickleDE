@@ -117,6 +117,7 @@ It rejects interrupted transfers and screenshots above 16 MiB.
 
 Layer shell clients such as status bars can reserve an edge. Overlay clients can request keyboard focus.
 Super + L or `picklede --ctl lock-session` starts swaylock. Only the launched locker can bind the session lock protocol.
+The lock screen uses a solid desktop palette background. The default is Cinder.
 While locked, the compositor hides normal surfaces, disables shortcuts, redacts IPC snapshots and rejects capture.
 The redacted snapshot reports `locked` immediately and `lock_confirmed` after the protected frame.
 Nested sessions wait for the parent compositor's frame callback. This does not certify physical scanout.

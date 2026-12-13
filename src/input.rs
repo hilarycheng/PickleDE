@@ -132,6 +132,9 @@ impl ServerState {
             SERIAL_COUNTER.next_serial(),
             time,
             |data, mods, sym| {
+                if state == KeyState::Released && !mods.alt {
+                    data.desktop.current_mut().finish_switch();
+                }
                 if let Some(i) = data.intercepted.iter().position(|k| *k == key) {
                     if state == KeyState::Released {
                         data.intercepted.swap_remove(i);

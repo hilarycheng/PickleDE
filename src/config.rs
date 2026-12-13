@@ -358,6 +358,7 @@ pub fn argv(text: &str) -> Result<Vec<String>, String> {
 fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String> {
     let words: Vec<_> = text.split_whitespace().collect();
     match words.as_slice() {
+        ["switch", "next" | "previous"] => {}
         ["share", "start" | "stop"] => {}
         ["lock", "workspace" | "output"] | ["unlock"] => {}
         ["lock", "region", name] => {

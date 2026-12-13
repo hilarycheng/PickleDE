@@ -6,6 +6,8 @@ pub struct Space {
     default_layout: Mode,
     pub tab_height: Option<i32>,
     order: Vec<Id>,
+    recent: Vec<Id>,
+    switching: Option<Id>,
     floats: Vec<(Id, Rect)>,
     scratch: Vec<Id>,
     pub focus: Option<Id>,
@@ -78,6 +80,8 @@ impl Space {
         self.order.push(id);
         if self.fullscreen.is_none() {
             self.select(id);
+        } else {
+            self.recent.insert(0, id);
         }
     }
 
@@ -91,6 +95,10 @@ impl Space {
     pub fn remove(&mut self, id: Id) {
         self.tree.remove(id);
         self.order.retain(|i| *i != id);
+        self.recent.retain(|i| *i != id);
+        if self.switching == Some(id) {
+            self.switching = None;
+        }
         if self.order.is_empty() {
             self.tree = Tree::with_mode(self.default_layout);
         }
@@ -132,11 +140,54 @@ impl Space {
             return;
         }
         self.focus = Some(id);
+        if self.switching != Some(id) {
+            self.switching = None;
+            self.promote(id);
+        }
         if let Some(i) = self.floats.iter().position(|(i, _)| *i == id) {
             let pair = self.floats.remove(i);
             self.floats.push(pair);
         } else {
             self.tree.select(id);
+        }
+    }
+
+    fn promote(&mut self, id: Id) {
+        if self.recent.last() != Some(&id) {
+            self.recent.retain(|item| *item != id);
+            self.recent.push(id);
+        }
+    }
+
+    // Keep one entry per live window. While Alt is held, do not reorder the
+    // traversal by promoting every intermediate selection.
+    pub fn switch_recent(&mut self, reverse: bool, held: bool) -> Result<(), &'static str> {
+        let id = self.focus.ok_or("no focused window")?;
+        let start = self
+            .recent
+            .iter()
+            .position(|&item| item == id)
+            .ok_or("unknown window")?;
+        let count = self.recent.len();
+        for step in 1..count {
+            let offset = if reverse { step } else { count - step };
+            let next = self.recent[(start + offset) % count];
+            if self.hidden(next) {
+                continue;
+            }
+            self.fullscreen = None;
+            self.switching = held.then_some(next);
+            self.select(next);
+            break;
+        }
+        Ok(())
+    }
+
+    pub fn finish_switch(&mut self) {
+        if let Some(id) = self.switching.take()
+            && self.focus == Some(id)
+        {
+            self.promote(id);
         }
     }
 

@@ -92,6 +92,82 @@ fn key_pair(state: &mut ServerState, evdev_key: u32) {
 }
 
 #[test]
+fn alt_tab_switches_recent_windows_without_forwarding_tab_or_starting_a_menu() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let profile = tempfile::NamedTempFile::new().unwrap();
+    let defaults = include_str!("../session/config.toml");
+    let mut config = String::from("default_layout='tabbed'\nfocus_on_map=true\n[bindings]\n");
+    for line in defaults.lines().filter(|line| line.starts_with("\"Alt+")) {
+        config.push_str(line);
+        config.push('\n');
+    }
+    std::fs::write(profile.path(), config).unwrap();
+    state.config_path = Some(profile.path().to_owned());
+    state.reload(true).unwrap();
+    let mut clients: Vec<_> = (0..4)
+        .map(|_| Window::new(&mut display, &mut state, false))
+        .collect();
+    state.command("scratchpad hide").unwrap();
+    state.command("focus window 1").unwrap();
+    let modifier = |state: &mut ServerState, code: u32, pressed| {
+        state.keyboard_key(
+            Keycode::from(code + 8),
+            if pressed {
+                KeyState::Pressed
+            } else {
+                KeyState::Released
+            },
+            10,
+        );
+    };
+    let tab = |state: &mut ServerState, id| {
+        key_pair(state, 15);
+        state.render_if_needed().unwrap();
+        assert_eq!(state.desktop.current().focus, Some(id));
+        assert_eq!(
+            state.keyboard.current_focus().as_ref(),
+            Some(state.windows[id as usize - 1].1.wl_surface())
+        );
+    };
+    modifier(&mut state, 56, true);
+    tab(&mut state, 3);
+    tab(&mut state, 2);
+    tab(&mut state, 1);
+    modifier(&mut state, 42, true);
+    tab(&mut state, 2);
+    modifier(&mut state, 42, false);
+    modifier(&mut state, 56, false);
+    // Only the final choice moves to the front of the history.
+    modifier(&mut state, 56, true);
+    tab(&mut state, 1);
+    modifier(&mut state, 56, false);
+    for client in &mut clients {
+        assert!(
+            !client
+                .events(&mut display, &mut state)
+                .iter()
+                .any(|event| matches!(event, InputEvent::Key(15, _)))
+        );
+    }
+    assert!(state.desktop.current().hidden(4));
+    assert!(state.children.is_empty());
+    state.command("fullscreen").unwrap();
+    state.command("switch next").unwrap();
+    assert_eq!(state.desktop.current().focus, Some(2));
+    assert!(state.desktop.current().fullscreen.is_none());
+    state.command("move workspace 2").unwrap();
+    clients[2].destroy(&mut display, &mut state);
+    state.command("switch next").unwrap();
+    assert_eq!(state.desktop.current().focus, Some(1));
+    state.command("workspace 2").unwrap();
+    state.command("switch previous").unwrap();
+    assert_eq!(state.desktop.current().focus, Some(2));
+    state.isolate();
+    assert!(state.command("switch next").is_err());
+}
+
+#[test]
 fn desktop_protocols_slurp_selects_across_outputs_and_cancels() {
     use smithay::reexports::wayland_server::ListeningSocket;
     use std::{

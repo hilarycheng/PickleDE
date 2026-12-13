@@ -228,3 +228,4 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Choose among 13 login sizes in GTK and compare per-output buffer sizes before applying.
 - [x] Copy narrow nested updates into size-sealed shared buffers and verify the resulting parent pixels.
 - [x] Launch Fuzzel directly from the panel and shortcut while preserving terminal and placement choices.
+- [x] Switch between recent windows on the current workspace with Alt+Tab and Alt+Shift+Tab.

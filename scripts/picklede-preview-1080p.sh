@@ -164,6 +164,8 @@ bindings = {
     "Super+Return": f"exec {bin_dir / 'picklede-terminal'}",
     "Super+d": "launcher",
     "Super+Tab": "exec picklede-tools windows",
+    "Alt+Tab": "switch next",
+    "Alt+Shift+Tab": "switch previous",
     "Super+Shift+d": "exec picklede-tools place",
     "Super+c": "exec picklede-tools clipboard",
     "Super+comma": "exec picklede-tools settings",

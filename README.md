@@ -194,6 +194,7 @@ Escape cancels without changing focus. The chooser runs only while open.
 | Super + Shift + arrows | Move a tile |
 | Super + Ctrl + arrows | Grow toward a neighbor by 20 pixels. Add Shift to shrink. |
 | Super + Space | Cycle focus |
+| Alt + Tab or Alt + Shift + Tab | Switch between recent windows on this workspace in either direction |
 | Super + Tab | Find an open window by title, application or workspace |
 | Super + Shift + Space | Toggle floating |
 | Super + Alt + arrows | Move a floating window. Add Shift to resize it. |
@@ -261,6 +262,7 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 | `focus output N`, `move output N`, `workspace output N` | Focus an output, send a window, or move the active workspace |
 | `focus window ID` | Switch to a window from `query`, including a hidden tab or scratchpad window |
 | `preferences` | Focus the current workspace's Settings window, restore one elsewhere or open Settings |
+| `switch next` or `switch previous` | Switch between recent windows on the current workspace |
 | `split MODE` or `layout MODE` | Use horizontal, vertical, tabbed or stacked layout |
 | `focus DIR`, `move DIR`, `resize DIR PX` | Use left, right, up or down with a signed resize amount |
 | `move DX DY`, `resize DW DH` | Adjust the floating window in pixels |

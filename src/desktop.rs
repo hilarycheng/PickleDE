@@ -48,6 +48,9 @@ impl Desktop {
         }
     }
     pub fn switch(&mut self, ws: usize) {
+        if self.active != ws {
+            self.current_mut().finish_switch();
+        }
         self.visible[self.assigned[ws]] = ws;
         self.active = ws;
     }
@@ -252,6 +255,12 @@ impl ServerState {
     pub fn desktop_command(&mut self, words: &[&str]) -> Result<bool, String> {
         let n = self.desktop.visible.len();
         match words {
+            ["switch", direction @ ("next" | "previous")] => {
+                let held = self.keyboard.modifier_state().alt;
+                self.desktop
+                    .current_mut()
+                    .switch_recent(*direction == "previous", held)?;
+            }
             ["workspace", w] => self.desktop.switch(number(w, 10)?),
             ["move", "workspace", w] => self.move_unlocked(number(w, 10)?)?,
             ["move", "output", i] => self.move_unlocked(self.desktop.visible[number(i, n)?])?,

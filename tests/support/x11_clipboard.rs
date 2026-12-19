@@ -701,6 +701,41 @@ fn private_xwayland_keeps_a_wayland_copy_after_the_source_disconnects() {
 }
 
 #[test]
+fn private_xwayland_withdraws_uncached_offers_on_wayland_disconnect() {
+    let mut desktop = Desktop::start();
+    desktop.policy(0, false);
+    desktop.focus("1");
+    desktop.client.copy("text/plain", b"live source", None);
+    desktop.client.roundtrip(|| {});
+    desktop.focus("2");
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), b"live source");
+
+    let socket = display_socket::probe(&desktop.dir.path().join("picklede-0")).unwrap();
+    desktop.client = xdg_client::XdgClient::new(Connection::from_socket(socket).unwrap());
+    desktop.wait_for(&["query"], |v| v["windows"].as_array().unwrap().len() == 1);
+    let selection = desktop.atom("CLIPBOARD");
+    let deadline = Instant::now() + TIMEOUT;
+    while desktop
+        .x
+        .get_selection_owner(selection)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .owner
+        != x11rb::NONE
+    {
+        assert!(
+            Instant::now() < deadline,
+            "disconnected source still owns CLIPBOARD"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(desktop.paste("TARGETS"), None);
+    assert_eq!(desktop.paste("UTF8_STRING"), None);
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 0);
+}
+
+#[test]
 fn private_xwayland_rejects_partial_oversized_and_superseded_copies() {
     let mut desktop = Desktop::start();
     desktop.focus("2");

@@ -253,10 +253,17 @@ impl Clipboard {
 
     // Smithay installs the new offer after the new_selection callback returns.
     pub fn fetch(&mut self, display: &DisplayHandle) {
+        let closed = self.x11.source_closed();
+        // Check before draining. A finishing reader queues its result before dropping the socket.
+        let reading = closed && self.readers.iter().any(|reader| reader.strong_count() != 0);
         if self.history_limit != 0 {
             self.drain();
         }
-        self.x11.keep_completed_copy(display, &self.seat);
+        if closed {
+            self.pending = None;
+            self.x11.keep_completed_copy(display, &self.seat, reading);
+            return;
+        }
         if self.history_limit == 0 {
             return;
         }

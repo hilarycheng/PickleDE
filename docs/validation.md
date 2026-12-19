@@ -464,6 +464,9 @@ It uses synthetic data and has no timing threshold.
 - The X11 manager waits for the final chunk before acknowledging a save. Canceled transfers and unsupported targets fail.
 - The UTF-8 test checks both charset capitalizations with and without a space after the semicolon.
 - Restoring identical text from those X11 targets offers all four spellings and keeps one history entry.
+- With history disabled, disconnecting the Wayland source releases the X11 selection after pending pastes finish.
+- A private Xlib check paused a 4 MiB paste at the first chunk and stopped `wl-copy`.
+  The receiver got every byte. Later `xclip` requests for `TARGETS` and `UTF8_STRING` failed as expected.
 - Four concurrent IPC searches can share stored bytes. Each snapshot stays alive only during its search.
 - A lock cancels pending history results and compositor clipboard transfers. Previously delivered bytes cannot be recalled.
 - Configuration limits plugins to 16. The compositor tracks at most 256 direct application children and 256 launch groups.

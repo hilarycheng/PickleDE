@@ -211,22 +211,43 @@ impl Selection {
         self.publish();
     }
 
+    pub fn source_closed(&self) -> bool {
+        self.wayland_closed
+            .as_ref()
+            .is_some_and(|closed| closed.load(Ordering::Acquire))
+    }
+
     pub(super) fn keep_completed_copy(
         &mut self,
         display: &DisplayHandle,
         seat: &Seat<ServerState>,
+        reading: bool,
     ) {
-        let Some(closed) = &self.wayland_closed else {
-            return;
-        };
-        if !closed.load(Ordering::Acquire) {
-            return;
-        }
         if let Some(item) = &self.cached {
             self.wayland_closed = None;
             self.formats = vec![item.mime.clone()];
             set_data_device_selection(display, seat, item.offers(), item.clone());
+            return;
         }
+        if (self.capture.is_some() && reading)
+            || self
+                .bridge
+                .as_ref()
+                .is_some_and(|bridge| bridge.pending_claim.is_some() || !bridge.outgoing.is_empty())
+        {
+            return;
+        }
+        // Release only our own offer. A newer X11 owner may already have taken over.
+        if let Some(bridge) = &mut self.bridge
+            && bridge.owner == bridge.window
+        {
+            bridge.claim(x11rb::NONE, bridge.timestamp);
+        }
+        self.wayland_closed = None;
+        self.republish_on_focus = false;
+        self.capture = None;
+        self.formats.clear();
+        clear_data_device_selection(display, seat);
     }
 
     pub(super) fn restore(&mut self, item: &Item) {
@@ -296,6 +317,7 @@ impl Selection {
     fn dispatch(state: &mut ServerState) -> Result<(), ConnectionError> {
         let clipboard = &mut state.clipboard;
         clipboard.drain();
+        let unavailable = clipboard.x11.source_closed() && clipboard.x11.cached.is_none();
         clipboard.x11.expire();
         let mut remaining = EVENTS_PER_DISPATCH;
         loop {
@@ -449,6 +471,8 @@ impl Selection {
                     let valid_time = request.time == x11rb::CURRENT_TIME
                         || request.time.wrapping_sub(bridge.timestamp) < (1 << 31);
                     if !selection.focused
+                        || state.shell.locked
+                        || unavailable
                         || !valid_time
                         || selection.formats.is_empty()
                         || bridge.pending_claim.is_some()

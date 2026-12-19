@@ -999,7 +999,7 @@ fn run_server(
         |_, _, (display, state)| {
             state.idle();
             state.clipboard.x11.expire();
-            if state.repaint {
+            if state.repaint || (!state.shell.locked && state.clipboard.x11.source_closed()) {
                 if let Err(e) = state.render_if_needed() {
                     eprintln!("idle: {e}")
                 }

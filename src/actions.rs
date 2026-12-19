@@ -55,8 +55,16 @@ impl ServerState {
                 }
                 self.repaint = true;
             }
-        } else if top.is_initial_configure_sent() {
-            top.send_configure();
+        } else {
+            // A client can request or cancel fullscreen before its first buffer.
+            if enabled {
+                self.initial_fullscreen.insert(top.wl_surface().clone());
+            } else {
+                self.initial_fullscreen.remove(top.wl_surface());
+            }
+            if top.is_initial_configure_sent() {
+                self.configure_new_toplevel(top);
+            }
         }
     }
 

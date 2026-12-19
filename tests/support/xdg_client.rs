@@ -66,6 +66,7 @@ struct State {
     toplevel_configures: usize,
     toplevel_sizes: Vec<(i32, i32)>,
     toplevel_states: Vec<u32>,
+    wm_capabilities: Vec<u32>,
     close_requested: bool,
     requested_frames: usize,
     frames: usize,
@@ -141,6 +142,10 @@ impl XdgClient {
 
     pub fn toplevel_states(&self) -> &[u32] {
         &self.state.toplevel_states
+    }
+
+    pub fn wm_capabilities(&self) -> &[u32] {
+        &self.state.wm_capabilities
     }
 
     pub fn close_requested(&self) -> bool {
@@ -481,6 +486,12 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for State {
     ) {
         if matches!(event, xdg_toplevel::Event::Close) {
             state.close_requested = true;
+        }
+        if let xdg_toplevel::Event::WmCapabilities { ref capabilities } = event {
+            state.wm_capabilities = capabilities
+                .chunks_exact(4)
+                .map(|word| u32::from_ne_bytes(word.try_into().unwrap()))
+                .collect();
         }
         if let xdg_toplevel::Event::Configure {
             width,

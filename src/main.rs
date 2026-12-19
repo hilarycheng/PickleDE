@@ -59,7 +59,9 @@ use smithay::{
         keyboard::{KeyboardHandle, XkbConfig},
         pointer::PointerHandle,
     },
-    reexports::pixman::Image,
+    reexports::{
+        pixman::Image, wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities,
+    },
     utils::{Rectangle, Serial, Transform},
     wayland::{
         buffer::BufferHandler,
@@ -131,6 +133,7 @@ struct ServerState {
     clipboard: clipboard::Clipboard,
     x11: x11::X11,
     xdg_shell: XdgShellState,
+    initial_fullscreen: std::collections::HashSet<wl_surface::WlSurface>,
     seats: SeatState<Self>,
     keyboard: KeyboardHandle<Self>,
     pointer: PointerHandle<Self>,
@@ -198,7 +201,11 @@ impl ServerState {
             access: Default::default(),
             clipboard: clipboard::Clipboard::new(display, seat),
             x11: x11::X11::new(display),
-            xdg_shell: XdgShellState::new_with_capabilities::<Self>(display, []),
+            xdg_shell: XdgShellState::new_with_capabilities::<Self>(
+                display,
+                [WmCapabilities::Fullscreen],
+            ),
+            initial_fullscreen: Default::default(),
             seats,
             keyboard,
             pointer,
@@ -671,7 +678,8 @@ impl XdgShellHandler for ServerState {
         self.title_changed(toplevel);
     }
 
-    fn toplevel_destroyed(&mut self, _: ToplevelSurface) {
+    fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
+        self.initial_fullscreen.remove(top.wl_surface());
         self.repaint = true;
     }
 

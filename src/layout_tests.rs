@@ -636,6 +636,83 @@ fn split_commands_resize_move_and_restore_focus() {
 }
 
 #[test]
+fn fullscreen_before_mapping_respects_regions_and_resets_on_unmap() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(2, false).unwrap();
+    state.config = toml::from_str(
+        r#"
+[regions]
+movie = [400,25,620,490]
+[[rules]]
+app_id = "Player"
+workspace = 2
+output = 2
+region = "movie"
+lock = true
+"#,
+    )
+    .unwrap();
+    let (server, socket) = UnixStream::pair().unwrap();
+    display
+        .handle()
+        .insert_client(server, Arc::new(ClientState::default()))
+        .unwrap();
+    let mut client = XdgClient::new(Connection::from_socket(socket).unwrap());
+    client.discover_globals();
+    roundtrip(&mut client, &mut display, &mut state);
+    let surface = client.create_surface();
+    let (shell, role) = client.create_toplevel(&surface);
+    let fullscreen = xdg_toplevel::State::Fullscreen as u32;
+    role.set_app_id("Player".into());
+    role.set_fullscreen(None);
+    roundtrip(&mut client, &mut display, &mut state);
+    assert!(client.configure_serials().is_empty());
+    surface.commit();
+    roundtrip(&mut client, &mut display, &mut state);
+    assert_eq!(client.toplevel_states(), [fullscreen]);
+    assert!(
+        client
+            .wm_capabilities()
+            .contains(&(xdg_toplevel::WmCapabilities::Fullscreen as u32))
+    );
+    assert_eq!(client.latest_size(), (620, 490));
+    assert!(state.windows.is_empty());
+    assert!(state.placement.members.is_empty());
+    shell.ack_configure(client.configure_serials()[0]);
+    let buffer = client.create_solid_buffer((620, 490), 0xff223344);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    roundtrip(&mut client, &mut display, &mut state);
+    assert_eq!(state.desktop.active, 0);
+    assert_eq!(state.desktop.spaces[1].fullscreen, Some(1));
+    assert_eq!(
+        state.tiles[0].rect,
+        Rectangle::new((1680, 25).into(), (620, 490).into())
+    );
+
+    surface.attach(None, 0, 0);
+    surface.commit();
+    roundtrip(&mut client, &mut display, &mut state);
+    assert_eq!(state.desktop.spaces[1].fullscreen, None);
+    surface.commit();
+    roundtrip(&mut client, &mut display, &mut state);
+    assert!(!client.toplevel_states().contains(&fullscreen));
+    role.set_fullscreen(None);
+    roundtrip(&mut client, &mut display, &mut state);
+    assert!(client.toplevel_states().contains(&fullscreen));
+    role.unset_fullscreen();
+    roundtrip(&mut client, &mut display, &mut state);
+    assert!(!client.toplevel_states().contains(&fullscreen));
+    shell.ack_configure(*client.configure_serials().last().unwrap());
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    roundtrip(&mut client, &mut display, &mut state);
+    assert_eq!(state.desktop.spaces[1].fullscreen, None);
+    assert_eq!(state.tiles.len(), 1);
+}
+
+#[test]
 fn client_receives_resize_focus_fullscreen_and_close() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

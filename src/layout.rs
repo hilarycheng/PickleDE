@@ -94,6 +94,21 @@ impl ServerState {
     }
 
     pub(super) fn configure_new_toplevel(&self, toplevel: &ToplevelSurface) {
+        if self.initial_fullscreen.contains(toplevel.wl_surface()) {
+            // Suggest the configured region without reserving a workspace before map.
+            let (app, _) = crate::placement::metadata(toplevel);
+            let rect = self
+                .config
+                .rules
+                .iter()
+                .find(|rule| rule.matches(&app))
+                .and_then(|rule| rule.region.as_ref())
+                .and_then(|name| self.config.regions.get(name))
+                .and_then(|rect| crate::placement::region(*rect).ok())
+                .unwrap_or_else(|| Rectangle::from_size(output_size().into()));
+            configure(toplevel, rect, false, true);
+            return;
+        }
         // Unmapped clients receive a suggested size without reserving space from mapped windows.
         let candidates: Vec<_> = self
             .xdg_shell
@@ -141,6 +156,12 @@ impl ServerState {
                 let id = self.next_id;
                 self.next_id += 1;
                 self.place(id, &surface);
+                // Launch choices and inherited locks determine the actual destination.
+                if self.initial_fullscreen.remove(surface.wl_surface())
+                    && let Some(ws) = self.desktop.locate(id)
+                {
+                    self.desktop.spaces[ws].set_fullscreen(id, true);
+                }
                 self.windows.push((id, surface));
             }
         }

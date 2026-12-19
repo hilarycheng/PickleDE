@@ -494,8 +494,11 @@ impl Selection {
                     bridge.advance(e.window, e.atom)?;
                 }
                 Event::DestroyNotify(e) if e.response_type & 0x80 == 0 => {
-                    if let Some(index) = bridge.find(e.window) {
-                        bridge.abort(index);
+                    // The requestor is gone. Drop its transfer without sending to a dead window.
+                    if let Some(index) = bridge.find(e.window)
+                        && let Data::Waiting(token) = bridge.outgoing.swap_remove(index).data
+                    {
+                        bridge.handle.remove(token);
                     }
                 }
                 _ => {}
@@ -526,6 +529,7 @@ impl Bridge {
         match transfer.data {
             Data::Waiting(token) => {
                 self.handle.remove(token);
+                self.unwatch(transfer.request.requestor);
                 let _ = self.notify(transfer.request, false);
             }
             Data::Incremental { .. } => {
@@ -668,8 +672,12 @@ impl Bridge {
             return self.notify(request, false);
         };
         if rx.set_nonblocking(true).is_err()
-            || request_data_device_client_selection(seat, mime.clone(), tx.into()).is_err()
+            || !self.watch(request.requestor, EventMask::NO_EVENT)?
         {
+            return self.notify(request, false);
+        }
+        if request_data_device_client_selection(seat, mime.clone(), tx.into()).is_err() {
+            self.unwatch(request.requestor);
             return self.notify(request, false);
         }
         let slot = jobs.clone();
@@ -689,6 +697,7 @@ impl Bridge {
                         Ok(0) => {
                             if let Some(i) = bridge.find(request.requestor) {
                                 bridge.outgoing.swap_remove(i);
+                                bridge.unwatch(request.requestor);
                                 let item = Item::from_transfer(
                                     0,
                                     mime.clone(),
@@ -715,6 +724,7 @@ impl Bridge {
                 }
                 if let Some(i) = bridge.find(request.requestor) {
                     bridge.outgoing.swap_remove(i);
+                    bridge.unwatch(request.requestor);
                     let _ = bridge.notify(request, false);
                     let _ = bridge.conn.flush();
                 }
@@ -722,6 +732,7 @@ impl Bridge {
             },
         );
         let Ok(token) = token else {
+            self.unwatch(request.requestor);
             return self.notify(request, false);
         };
         self.outgoing.push(Transfer {
@@ -751,11 +762,9 @@ impl Bridge {
         if item.bytes.len() <= CHUNK {
             self.write(request, &item.bytes)?;
         } else {
-            self.conn.change_window_attributes(
-                request.requestor,
-                &ChangeWindowAttributesAux::new()
-                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
-            )?;
+            if !self.watch(request.requestor, EventMask::PROPERTY_CHANGE)? {
+                return self.notify(request, false);
+            }
             self.conn.change_property32(
                 PropMode::REPLACE,
                 request.requestor,
@@ -801,6 +810,18 @@ impl Bridge {
             bytes,
         )?;
         Ok(())
+    }
+
+    fn watch(&self, window: Window, extra: EventMask) -> Result<bool, ConnectionError> {
+        // A window destroyed before this subscription will never send DestroyNotify.
+        Ok(self
+            .conn
+            .change_window_attributes(
+                window,
+                &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY | extra),
+            )?
+            .check()
+            .is_ok())
     }
 
     fn unwatch(&self, window: Window) {

@@ -591,6 +591,49 @@ fn private_xwayland_save_refuses_canceled_and_unsupported_targets() {
 }
 
 #[test]
+fn private_xwayland_times_out_a_stalled_save_and_accepts_the_next_copy() {
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    let request = desktop.request_copy(desktop.atom("UTF8_STRING"));
+    let manager = desktop.atom("CLIPBOARD_MANAGER");
+    let save = desktop.atom("SAVE_TARGETS");
+    desktop
+        .x
+        .convert_selection(
+            desktop.window,
+            manager,
+            save,
+            x11rb::NONE,
+            x11rb::CURRENT_TIME,
+        )
+        .unwrap();
+    desktop.x.flush().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    loop {
+        assert!(Instant::now() < deadline, "stalled save never expired");
+        if let Some(Event::SelectionNotify(e)) = desktop.x.poll_for_event().unwrap()
+            && e.selection == manager
+            && e.target == save
+        {
+            assert_eq!(e.property, x11rb::NONE);
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        desktop
+            .x
+            .get_window_attributes(request.requestor)
+            .unwrap()
+            .reply()
+            .is_err()
+    );
+    assert_eq!(desktop.control(&["clipboard"]), b"[]\n");
+    desktop.copy_x11("UTF8_STRING", b"recovered", None);
+    assert_eq!(desktop.paste_wayland("text/plain"), b"recovered");
+}
+
+#[test]
 fn private_xwayland_retains_completed_copies_on_exit_but_respects_explicit_clear() {
     let mut desktop = Desktop::start();
     desktop.focus("2");
@@ -1007,6 +1050,80 @@ fn private_xwayland_lock_cancels_an_unfinished_import() {
     desktop.focus("2");
     desktop.copy_x11("UTF8_STRING", b"after unlock", None);
     assert_eq!(desktop.paste_wayland("text/plain"), b"after unlock");
+}
+
+#[test]
+fn private_xwayland_releases_stalled_pastes_when_requestors_disappear() {
+    let mut desktop = Desktop::start();
+    desktop.policy(0, false);
+    desktop.focus("1");
+    desktop.client.hold_copy_writers();
+    desktop.client.copy("text/plain", b"live paste", None);
+    desktop.client.roundtrip(|| {});
+    desktop.focus("2");
+    let selection = desktop.atom("CLIPBOARD");
+    let target = desktop.atom("UTF8_STRING");
+    let property = desktop.atom("_PICKLEDE_TEST");
+    let mut windows = Vec::new();
+    for _ in 0..4 {
+        let window = desktop.x.generate_id().unwrap();
+        desktop
+            .x
+            .create_window(
+                0,
+                window,
+                desktop.window,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                0,
+                &CreateWindowAux::new(),
+            )
+            .unwrap();
+        desktop
+            .x
+            .convert_selection(window, selection, target, property, x11rb::CURRENT_TIME)
+            .unwrap();
+        windows.push(window);
+    }
+    desktop.x.flush().unwrap();
+    let mut writers = Vec::new();
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        desktop.client.roundtrip(|| {});
+        writers.extend(desktop.client.take_copy_writers());
+        if writers.len() == windows.len() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "missing Wayland copy request");
+        desktop.client.hold_copy_writers();
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        desktop.paste("UTF8_STRING"),
+        None,
+        "fifth transfer accepted"
+    );
+    for window in windows {
+        desktop.x.destroy_window(window).unwrap();
+    }
+    desktop.x.flush().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(1);
+    for writer in &writers {
+        let mut fds = [PollFd::new(writer, PollFlags::empty())];
+        let wait = Timespec::try_from(deadline.saturating_duration_since(Instant::now())).unwrap();
+        assert_eq!(
+            poll(&mut fds, Some(&wait)).unwrap(),
+            1,
+            "paste still waiting after window destruction"
+        );
+        assert!(fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR));
+    }
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), b"live paste");
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 0);
 }
 
 #[test]

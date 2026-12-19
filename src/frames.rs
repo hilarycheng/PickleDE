@@ -18,6 +18,7 @@ pub struct FrameClock {
     next: Instant,
     armed: bool,
     pub visible: Vec<WlSurface>,
+    pub cursor: Option<WlSurface>,
 }
 
 impl FrameClock {
@@ -27,11 +28,12 @@ impl FrameClock {
             next: Instant::now(),
             armed: false,
             visible: Vec::new(),
+            cursor: None,
         }
     }
 
     pub fn submit(&mut self, started: Instant) {
-        if self.armed || self.visible.is_empty() {
+        if self.armed || (self.visible.is_empty() && self.cursor.is_none()) {
             return;
         }
         if Instant::now() >= self.next {
@@ -61,7 +63,12 @@ impl FrameClock {
     fn deliver(&mut self, started: Instant) {
         let now = Instant::now();
         let timestamp = now.duration_since(started).as_millis() as u32;
-        for surface in self.visible.drain(..).filter(Resource::is_alive) {
+        for surface in self
+            .visible
+            .drain(..)
+            .chain(self.cursor.take())
+            .filter(Resource::is_alive)
+        {
             with_states(&surface, |states| {
                 for callback in states
                     .cached_state

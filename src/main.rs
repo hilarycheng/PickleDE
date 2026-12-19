@@ -57,7 +57,7 @@ use smithay::{
     input::{
         SeatHandler, SeatState,
         keyboard::{KeyboardHandle, XkbConfig},
-        pointer::PointerHandle,
+        pointer::{CursorImageStatus, PointerHandle},
     },
     reexports::{
         pixman::Image, wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities,
@@ -274,6 +274,7 @@ impl ServerState {
             self.clipboard.fetch(&self.handle)
         }
         if !self.repaint {
+            self.update_cursor()?;
             return Ok(false);
         }
 
@@ -559,10 +560,11 @@ impl ServerState {
             surface.enter(output);
         }
         self.surface_outputs = memberships;
+        self.refresh_input_focus(layout_changed);
+        self.update_cursor()?;
         if let Some(clock) = &mut self.frames {
             clock.submit(self.started);
         }
-        self.refresh_input_focus(layout_changed);
         self.publish();
         Ok(true)
     }
@@ -603,6 +605,13 @@ impl SeatHandler for ServerState {
     fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seats
     }
+    fn cursor_image(&mut self, _: &smithay::input::Seat<Self>, image: CursorImageStatus) {
+        if !self.shell.locked
+            && let Some(host) = &mut self.host
+        {
+            host.set_cursor(image);
+        }
+    }
     fn focus_changed(
         &mut self,
         _seat: &smithay::input::Seat<Self>,
@@ -632,6 +641,14 @@ impl CompositorHandler for ServerState {
 
     fn commit(&mut self, surface: &wl_surface::WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        if smithay::wayland::compositor::get_role(surface)
+            == Some(smithay::wayland::seat::CURSOR_IMAGE_ROLE)
+        {
+            if let Some(host) = &mut self.host {
+                host.cursor_changed(surface, false);
+            }
+            return;
+        }
         self.configure_panel(surface);
         if let Some(popup) = self
             .xdg_shell
@@ -655,7 +672,10 @@ impl CompositorHandler for ServerState {
         }
     }
 
-    fn destroyed(&mut self, _: &wl_surface::WlSurface) {
+    fn destroyed(&mut self, surface: &wl_surface::WlSurface) {
+        if let Some(host) = &mut self.host {
+            host.cursor_changed(surface, true);
+        }
         self.repaint = true;
     }
 }

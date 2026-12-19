@@ -1539,6 +1539,89 @@ exec /usr/bin/touch "$@"
         os.write(0, b"0")
         await_ready(lambda _: (root / "received").exists(), "Recalled terminal did not receive keyboard focus")
 
+    @unittest.skipUnless(shutil.which("grim"), "Grim unavailable")
+    def check_pointer_cursor(self):
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Gdk", "4.0")
+            gi.require_version("GdkPixbuf", "2.0")
+        except (ImportError, ValueError):
+            self.skipTest("GTK 4 unavailable")
+        host = os.environ["PICKLEDE_TEST_HOST"]
+        self.assertRegex(host, r"^wayland-[0-7]$")
+        root = Path.home()
+        self.assertTrue((root / host).is_socket())
+        binary = ROOT / "bin/picklede"
+        parent = dict(os.environ, WAYLAND_DISPLAY=host)
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--nested"], env=parent)
+        self.addCleanup(server.wait, timeout=4)
+        self.addCleanup(server.terminate)
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing nested compositor")
+        os.environ.update(WAYLAND_DISPLAY="picklede-0", GDK_BACKEND="wayland", GSK_RENDERER="cairo",
+                          GDK_DEBUG="no-portals", GTK_A11Y="none")
+        from gi.repository import Gtk, Gdk, GLib, GdkPixbuf
+        window = Gtk.Window()
+        self.addCleanup(window.destroy)
+        color = bytes.fromhex("a14273")
+        texture = Gdk.MemoryTexture.new(12, 9, Gdk.MemoryFormat.R8G8B8A8,
+                                        GLib.Bytes.new((color + bytes([255])) * 108), 48)
+        cursor = Gdk.Cursor.new_from_texture(texture, 4, 3, None)
+        window.set_cursor(cursor)
+        window.present()
+        context = GLib.MainContext.default()
+
+        def pump():
+            self.assertIsNone(server.poll())
+            for _ in range(32):
+                if not context.iteration(False):
+                    break
+            window.get_display().flush()
+
+        def read(deadline):
+            pump()
+            data = sp.check_output(["grim", "-c", "-t", "ppm", "-g", "300,340 40x40", "-"],
+                                   env=parent, timeout=stream_timeout(deadline))
+            pixels = data.split(b"\n", 3)[-1]
+            self.assertEqual(len(pixels), 40 * 40 * 3)
+            return pixels
+
+        def desktop():
+            data = sp.check_output([binary, "--ctl", "screenshot", "300", "340", "40", "40"], timeout=3)
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(data)
+            loader.close()
+            pixels = loader.get_pixbuf().get_pixels()
+            self.assertEqual(len(pixels), 40 * 40 * 3)
+            return pixels
+
+        def mapped(_):
+            pump()
+            return window.get_mapped()
+
+        await_ready(mapped, "Missing GTK window")
+        os.write(0, b"a")
+        await_ready(lambda end: read(end).count(color) == 108, "Missing client cursor")
+        pixels = read(None)
+        self.assertEqual(pixels.index(color) // 3, 17 * 40 + 16, "Wrong cursor hotspot")
+        background = desktop()
+        self.assertEqual(background.count(color), 0, "Cursor leaked into the desktop framebuffer")
+        window.set_cursor_from_name("none")
+        await_ready(lambda end: read(end) == background, "Cursor still visible")
+        window.set_cursor(cursor)
+        await_ready(lambda end: read(end).count(color) == 108, "Client cursor did not return")
+        oversized = Gdk.MemoryTexture.new(257, 9, Gdk.MemoryFormat.R8G8B8A8,
+                                          GLib.Bytes.new((color + bytes([255])) * (257 * 9)), 257 * 4)
+        window.set_cursor(Gdk.Cursor.new_from_texture(oversized, 0, 0, None))
+        arrow = bytes.fromhex("101010")
+        await_ready(lambda end: arrow in read(end), "Oversized cursor did not fall back")
+        window.set_cursor(cursor)
+        await_ready(lambda end: read(end).count(color) == 108, "Cursor did not recover")
+        sp.run([binary, "--ctl", "workspace", "2"], check=True, timeout=3)
+        await_ready(lambda end: arrow in read(end), "Default cursor did not return")
+        sp.run([binary, "--ctl", "workspace", "1"], check=True, timeout=3)
+        await_ready(lambda end: read(end).count(color) == 108, "Cursor did not follow the focused window")
+
     @unittest.skipUnless(shutil.which("weston-eventdemo"), "Weston event client unavailable")
     def check_pointer_scroll(self):
         host = os.environ["PICKLEDE_TEST_HOST"]

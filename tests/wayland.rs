@@ -1005,6 +1005,21 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
             thread::sleep(Duration::from_millis(10));
         }
     }
+    // Cursor-only commits should deliver animation frames without a desktop redraw.
+    let cursor = c.create_surface();
+    c.set_cursor(Some(&cursor));
+    for frame in 1..=6 {
+        let buffer = c.create_solid_buffer((12, 9), 0xff112200 + frame);
+        cursor.attach(Some(&buffer), 0, 0);
+        cursor.damage(0, 0, 12, 9);
+        c.request_frame(&cursor);
+        cursor.commit();
+        c.roundtrip(|| {});
+        assert_eq!(c.frames(), frame as usize);
+    }
+    c.set_cursor(None);
+    cursor.destroy();
+    c.roundtrip(|| {});
     // A hidden parent surface cannot acknowledge the child's lock frame.
     let control = |socket: &str, args: &[&str]| {
         let out = ctl(runtime, args)

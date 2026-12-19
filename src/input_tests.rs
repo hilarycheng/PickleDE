@@ -543,6 +543,30 @@ fn input_routes_to_the_focused_client_and_clears_on_unmap() {
 }
 
 #[test]
+fn cursor_commits_do_not_repaint_the_desktop() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    window.events(&mut display, &mut state);
+    let cursor = window.client.create_surface();
+    window.client.set_cursor(Some(&cursor));
+    let image = window.client.create_solid_buffer((18, 18), 0xff123456);
+    for buffer in [Some(&image), None, Some(&image)] {
+        cursor.attach(buffer, 0, 0);
+        cursor.damage(0, 0, 18, 18);
+        cursor.commit();
+        window.client.roundtrip(|| {
+            display.dispatch_clients(&mut state).unwrap();
+            assert!(!state.render_if_needed().unwrap());
+            display.flush_clients().unwrap();
+        });
+    }
+    cursor.destroy();
+    window.destroy(&mut display, &mut state);
+}
+
+#[test]
 fn pointer_reentry_delivers_the_first_click_after_a_lost_release() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

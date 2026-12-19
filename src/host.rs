@@ -1,4 +1,5 @@
 //! Wayland presentation on a dedicated seat or in a preview window.
+mod cursor;
 use crate::{ServerState, damage::Damage, output_size};
 use calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic};
 use smithay::{
@@ -129,6 +130,7 @@ struct Events {
     busy: [bool; 2],
     input: Vec<Input>,
     scroll: Option<AxisFrame>,
+    cursor_state: cursor::Cursor,
     cursor: wl_surface::WlSurface,
     arrow: wl_buffer::WlBuffer,
     pointer: Option<wl_pointer::WlPointer>,
@@ -139,6 +141,7 @@ impl Events {
     fn push(&mut self, event: Input) {
         if matches!(event, Input::PointerLeave) {
             self.scroll = None;
+            self.cursor_state.serial = None;
         }
         if self.input.len() == 1024 {
             // Stop on an overflowing parent stream. Dropping releases could leave keys held.
@@ -444,6 +447,7 @@ pub fn attach(
         busy: [false; 2],
         input: vec![],
         scroll: None,
+        cursor_state: Default::default(),
         cursor,
         arrow: arrow.buffer,
         pointer: None,
@@ -621,6 +625,8 @@ impl Dispatch<wl_buffer::WlBuffer, usize> for Events {
     ) {
         if *i < 2 {
             s.busy[*i] = false
+        } else if (3..=4).contains(i) {
+            s.cursor_state.busy[*i - 3] = false;
         }
     }
 }
@@ -748,10 +754,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Events {
                 surface_y,
                 ..
             } => {
-                p.set_cursor(serial, Some(&s.cursor), 0, 0);
-                s.cursor.attach(Some(&s.arrow), 0, 0);
-                s.cursor.damage(0, 0, 16, 22);
-                s.cursor.commit();
+                s.cursor_state.serial = Some(serial);
+                s.cursor_state.dirty = true;
                 s.push(Input::Motion(surface_x, surface_y, 0))
             }
             Event::Motion {

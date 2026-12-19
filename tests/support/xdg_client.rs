@@ -59,6 +59,7 @@ struct State {
     seat_capabilities: Option<wl_seat::Capability>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    pointer_serial: Option<u32>,
     keymap_received: bool,
     enter_keys: Option<Vec<u8>>,
     input_events: Vec<InputEvent>,
@@ -168,6 +169,15 @@ impl XdgClient {
 
     pub fn enter_keys(&self) -> Option<&[u8]> {
         self.state.enter_keys.as_deref()
+    }
+
+    pub fn set_cursor(&self, surface: Option<&wl_surface::WlSurface>) {
+        self.state.pointer.as_ref().unwrap().set_cursor(
+            self.state.pointer_serial.expect("pointer focus"),
+            surface,
+            0,
+            0,
+        );
     }
 
     pub fn set_input_region(&self, surface: &wl_surface::WlSurface, width: i32, height: i32) {
@@ -362,16 +372,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
     ) {
         match event {
             wl_pointer::Event::Enter {
+                serial,
                 surface,
                 surface_x,
                 surface_y,
                 ..
             } => {
+                state.pointer_serial = Some(serial);
                 state
                     .input_events
                     .push(InputEvent::PointerEnter(surface, surface_x, surface_y));
             }
             wl_pointer::Event::Leave { surface, .. } => {
+                state.pointer_serial = None;
                 state.input_events.push(InputEvent::PointerLeave(surface));
             }
             wl_pointer::Event::Motion {

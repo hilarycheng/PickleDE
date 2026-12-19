@@ -170,6 +170,7 @@ impl SessionLockHandler for ServerState {
         self.reset_lock_keyboard();
         if let Some(host) = &mut self.host {
             host.discard_scroll();
+            host.set_cursor(smithay::input::pointer::CursorImageStatus::default_named());
         }
         self.shell.locked = false;
         self.shell.recovery = LockerRecovery::Available;
@@ -314,10 +315,12 @@ impl ServerState {
         self.shell.views.clear();
         if let Some(clock) = &mut self.frames {
             clock.visible.clear();
+            clock.cursor = None;
         }
         self.reset_lock_keyboard();
         if let Some(host) = &mut self.host {
             host.discard_scroll();
+            host.set_cursor(smithay::input::pointer::CursorImageStatus::Hidden);
         }
         self.refresh_input_focus(true);
         self.repaint = true;

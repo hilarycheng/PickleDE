@@ -493,6 +493,11 @@ fn desktop_preferences_open_and_save_on_a_private_seat() {
 }
 
 #[test]
+fn nested_cursor_matches_the_focused_client_on_the_private_host() {
+    run_case("Session.check_pointer_cursor", b"a");
+}
+
+#[test]
 fn nested_wheel_and_finger_scroll_reach_a_wayland_client() {
     run_case("Session.check_pointer_scroll", b"g");
 }

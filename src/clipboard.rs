@@ -123,6 +123,8 @@ pub struct Clipboard {
     pending: Option<String>,
     history: VecDeque<Item>,
     history_limit: usize,
+    #[cfg(test)]
+    heap_trim_requests: usize,
     text_only: bool,
     generation: Arc<()>,
     next: u64,
@@ -153,6 +155,8 @@ impl Clipboard {
             pending: None,
             history: VecDeque::new(),
             history_limit: usize::from(MAX_MIB) * MIB,
+            #[cfg(test)]
+            heap_trim_requests: 0,
             text_only: false,
             generation: Arc::new(()),
             next: 1,
@@ -218,14 +222,18 @@ impl Clipboard {
     }
 
     pub fn clear_history(&mut self) {
+        let previous = self.history_bytes();
         self.invalidate_history_jobs();
         self.history.clear();
+        self.release_history_pages(previous);
     }
 
     pub fn set_policy(&mut self, mib: Option<u8>, text_only: bool) {
         let limit = usize::from(mib.unwrap_or(MAX_MIB).min(MAX_MIB)) * MIB;
+        let mut previous = 0;
         if limit < self.history_limit || (text_only && !self.text_only) {
             self.drain();
+            previous = self.history_bytes();
             self.invalidate_history_jobs();
             self.history
                 .retain(|item| item.bytes.len() <= limit && (!text_only || text_type(&item.mime)));
@@ -233,6 +241,23 @@ impl Clipboard {
         self.history_limit = limit;
         self.text_only = text_only;
         self.trim_history();
+        self.release_history_pages(previous);
+    }
+
+    fn release_history_pages(&mut self, previous: usize) {
+        // Trimming scans all glibc arenas. Only explicit history changes may request it.
+        if previous.saturating_sub(self.history_bytes()) < ITEM_LIMIT {
+            return;
+        }
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        // SAFETY: malloc_trim is thread-safe and accepts only a padding size.
+        unsafe {
+            nix::libc::malloc_trim(0);
+        }
+        #[cfg(test)]
+        {
+            self.heap_trim_requests += 1;
+        }
     }
 
     fn history_bytes(&self) -> usize {
@@ -646,6 +671,41 @@ mod tests {
         );
         assert_ne!(serial, state.clipboard.offer_serial);
         assert!(bytes.upgrade().is_none());
+    }
+
+    #[test]
+    fn only_large_explicit_clipboard_history_removals_request_heap_trimming() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let clipboard = &mut state.clipboard;
+        let image = |id, len| Item::from_transfer(id, "image/png".into(), vec![id as u8; len]);
+        clipboard.insert(image(1, ITEM_LIMIT - 1));
+        clipboard.clear_history();
+        for id in 2..=6 {
+            clipboard.insert(image(id, ITEM_LIMIT));
+        }
+        assert_eq!(clipboard.history_bytes(), 4 * ITEM_LIMIT);
+        assert_eq!(clipboard.heap_trim_requests, 0);
+
+        let oldest = Arc::downgrade(&clipboard.history.back().unwrap().bytes);
+        let current = clipboard.history.front().unwrap().clone();
+        clipboard.offer_item(&display.handle(), current);
+        clipboard.set_policy(Some(12), false);
+        assert_eq!(clipboard.history_bytes(), 3 * ITEM_LIMIT);
+        assert!(oldest.upgrade().is_none());
+        assert_eq!(clipboard.heap_trim_requests, 1);
+        clipboard.set_policy(Some(16), false);
+        clipboard.set_policy(Some(12), false);
+        assert_eq!(clipboard.heap_trim_requests, 1);
+
+        clipboard.clear_history();
+        clipboard.clear_history();
+        assert_eq!(clipboard.heap_trim_requests, 2);
+        assert_eq!(clipboard.active.as_ref().unwrap().bytes.len(), ITEM_LIMIT);
+        clipboard.insert(image(7, ITEM_LIMIT));
+        clipboard.set_policy(Some(12), true);
+        assert_eq!(clipboard.heap_trim_requests, 3);
+        assert_eq!(clipboard.history_bytes(), 0);
     }
 
     #[test]

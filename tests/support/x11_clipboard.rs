@@ -1143,16 +1143,28 @@ fn private_xwayland_finishes_buffered_requests_after_yielding() {
 
 #[test]
 fn headless_workload_private_xwayland_pastes_a_full_item_without_history() {
+    const SIZE: usize = 4 * 1024 * 1024;
     let mut desktop = Desktop::start();
     desktop.policy(0, false);
     desktop.focus("1");
-    let bytes: Vec<u8> = (0..4 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
-    desktop.client.copy("image/png", &bytes, None);
+    let bytes: Vec<u8> = (0..=SIZE).map(|i| (i % 251) as u8).collect();
+    desktop.client.copy("image/png", &bytes[..SIZE], None);
     desktop.client.roundtrip(|| {});
     desktop.focus("2");
     let start = Instant::now();
-    assert!(desktop.paste("image/png").as_ref() == Some(&bytes));
+    assert!(desktop.paste("image/png").as_deref() == Some(&bytes[..SIZE]));
     println!("Live 4 MiB Wayland paste to X11 took {:?}", start.elapsed());
+    // One extra byte must reject the whole request and leave the next paste usable.
+    desktop.focus("1");
+    desktop.client.copy("image/png", &bytes, None);
+    desktop.client.roundtrip(|| {});
+    desktop.focus("2");
+    assert!(desktop.paste("image/png").is_none());
+    desktop.focus("1");
+    desktop.client.copy("text/plain", b"next", None);
+    desktop.client.roundtrip(|| {});
+    desktop.focus("2");
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), b"next");
     desktop.wait_for(&["clipboard", "usage"], |v| {
         v["count"] == 0 && v["bytes"] == 0
     });

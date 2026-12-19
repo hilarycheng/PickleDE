@@ -742,8 +742,14 @@ impl XdgShellHandler for ServerState {
         surface.send_repositioned(token);
     }
 
-    // Unsupported state requests must not configure a toplevel before its first commit.
-    fn maximize_request(&mut self, _: ToplevelSurface) {}
+    // Keep the tiling policy and tell the client which state to draw.
+    fn maximize_request(&mut self, surface: ToplevelSurface) {
+        layout::reply_to_state_request(&surface, None);
+    }
+
+    fn unmaximize_request(&mut self, surface: ToplevelSurface) {
+        layout::reply_to_state_request(&surface, None);
+    }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<wl_output::WlOutput>) {
         self.client_fullscreen(&surface, true);
@@ -1162,6 +1168,7 @@ mod tests {
 
         let (xdg_surface, toplevel) = client.create_toplevel(&surface);
         toplevel.set_maximized();
+        toplevel.unset_maximized();
         toplevel.set_fullscreen(None);
         roundtrip(&mut client, &mut display, &mut state);
         assert_eq!(state.xdg_shell.toplevel_surfaces().len(), 1);

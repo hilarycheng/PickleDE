@@ -423,6 +423,9 @@ fn passive_panels_receive_clicks_without_taking_keyboard_focus() {
     roundtrip(&mut window.client, &mut display, &mut state);
     click(&mut state);
     assert_eq!(state.keyboard.current_focus().as_ref(), Some(&bar));
+    window.role.unset_fullscreen();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(state.keyboard.current_focus().as_ref(), Some(&bar));
     panel.set_keyboard_interactivity(KeyboardInteractivity::None);
     surface.commit();
     roundtrip(&mut window.client, &mut display, &mut state);

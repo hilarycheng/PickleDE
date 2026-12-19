@@ -8,7 +8,7 @@ use smithay::{
     utils::{Logical, Point, Rectangle},
     wayland::{
         compositor::with_states,
-        shell::xdg::{SurfaceCachedState, ToplevelSurface},
+        shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
     },
 };
 
@@ -35,6 +35,30 @@ fn column(index: usize, count: usize) -> Rectangle<i32, Logical> {
         (left as i32, 0).into(),
         ((right - left) as i32, height).into(),
     )
+}
+
+// XDG clients also wait for a configure when policy keeps their current state.
+// A pending reply or a real layout change already supplies that configure.
+pub(super) fn reply_to_state_request(top: &ToplevelSurface, fullscreen: Option<bool>) {
+    let reply = with_states(top.wl_surface(), |states| {
+        let data = states
+            .data_map
+            .get::<XdgToplevelSurfaceData>()
+            .unwrap()
+            .lock()
+            .unwrap();
+        data.initial_configure_sent
+            && data.pending_configures().is_empty()
+            && fullscreen.is_none_or(|enabled| {
+                data.current_server_state()
+                    .states
+                    .contains(xdg_toplevel::State::Fullscreen)
+                    == enabled
+            })
+    });
+    if reply {
+        top.send_configure();
+    }
 }
 
 fn configure(

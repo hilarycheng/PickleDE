@@ -713,6 +713,86 @@ lock = true
 }
 
 #[test]
+fn state_requests_receive_configures_without_repeating_unacknowledged_replies() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff448899, 0);
+    state.select_window(1);
+    window.paint(&mut display, &mut state, 0xff448899, 0);
+    let fullscreen = xdg_toplevel::State::Fullscreen as u32;
+    let maximized = xdg_toplevel::State::Maximized as u32;
+    for (step, expected) in [false, false, false, true, true, false, false]
+        .into_iter()
+        .enumerate()
+    {
+        let before = window.client.toplevel_configures();
+        for _ in 0..128 {
+            match step {
+                0 => window.role.set_maximized(),
+                1 => window.role.unset_maximized(),
+                3 | 4 => window.role.set_fullscreen(None),
+                _ => window.role.unset_fullscreen(),
+            }
+        }
+        roundtrip(&mut window.client, &mut display, &mut state);
+        assert_eq!(
+            window.client.toplevel_configures(),
+            before + 1,
+            "step {step}"
+        );
+        assert_eq!(
+            window.client.toplevel_states().contains(&fullscreen),
+            expected
+        );
+        assert!(!window.client.toplevel_states().contains(&maximized));
+        window.paint(&mut display, &mut state, 0xff448899, 0);
+    }
+    let before = window.client.toplevel_configures();
+    window.role.set_fullscreen(None);
+    window.role.unset_fullscreen();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(window.client.toplevel_configures(), before + 1);
+    assert!(!window.client.toplevel_states().contains(&fullscreen));
+}
+
+#[test]
+fn state_requests_cannot_raise_hidden_windows_or_change_the_locked_desktop() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff3388cc, 0);
+    state.command("scratchpad hide").unwrap();
+    state.render_if_needed().unwrap();
+    for locked in [false, true] {
+        if locked {
+            state.command("scratchpad show").unwrap();
+            state.isolate();
+            state.render_if_needed().unwrap();
+        }
+        roundtrip(&mut window.client, &mut display, &mut state);
+        let before = window.client.toplevel_configures();
+        if before > window.acknowledged {
+            window
+                .shell
+                .ack_configure(*window.client.configure_serials().last().unwrap());
+            window.acknowledged = before;
+        }
+        window.role.set_fullscreen(None);
+        roundtrip(&mut window.client, &mut display, &mut state);
+        assert_eq!(state.desktop.current().fullscreen, None);
+        assert!(state.keyboard.current_focus().is_none());
+        assert_eq!(window.client.toplevel_configures(), before + 1);
+        assert!(
+            !window
+                .client
+                .toplevel_states()
+                .contains(&(xdg_toplevel::State::Fullscreen as u32))
+        );
+    }
+}
+
+#[test]
 fn client_receives_resize_focus_fullscreen_and_close() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

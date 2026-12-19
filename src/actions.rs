@@ -48,22 +48,37 @@ impl ServerState {
 
     pub fn client_fullscreen(&mut self, top: &ToplevelSurface, enabled: bool) {
         if let Some(&(id, _)) = self.windows.iter().find(|(_, w)| w == top) {
-            if let Some(ws) = self.desktop.locate(id) {
-                self.desktop.spaces[ws].set_fullscreen(id, enabled);
-                if ws == self.desktop.active {
-                    self.focus_window();
+            let mut expected = None;
+            if !self.shell.locked
+                && let Some(ws) = self.desktop.locate(id)
+                && !self.desktop.spaces[ws].hidden(id)
+            {
+                let space = &mut self.desktop.spaces[ws];
+                if (space.fullscreen == Some(id)) != enabled {
+                    let select = enabled && space.focus != Some(id);
+                    space.set_fullscreen(id, enabled);
+                    if select && ws == self.desktop.active {
+                        self.focus_window();
+                    }
+                    self.repaint = true;
                 }
-                self.repaint = true;
+                if self.desktop.visible.contains(&ws) && self.desktop.spaces[ws].focus == Some(id) {
+                    expected = Some(enabled);
+                }
             }
+            crate::layout::reply_to_state_request(top, expected);
         } else {
             // A client can request or cancel fullscreen before its first buffer.
-            if enabled {
-                self.initial_fullscreen.insert(top.wl_surface().clone());
+            let changed = if enabled {
+                self.initial_fullscreen.insert(top.wl_surface().clone())
             } else {
-                self.initial_fullscreen.remove(top.wl_surface());
-            }
+                self.initial_fullscreen.remove(top.wl_surface())
+            };
             if top.is_initial_configure_sent() {
-                self.configure_new_toplevel(top);
+                if changed {
+                    self.configure_new_toplevel(top);
+                }
+                crate::layout::reply_to_state_request(top, None);
             }
         }
     }

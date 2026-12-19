@@ -300,6 +300,25 @@ Yielding between batches improved IPC latency and increased total time for this 
 The bridge wakes its private window when x11rb may still have buffered events.
 This wakeup adds no timer, thread or file descriptor.
 
+### Live Wayland pastes into X11
+
+Six paired release runs alternated versions on one idle-priority CPU with history disabled.
+One Xlib window requested 64 pastes of 4 MiB from a live `wl-copy` source per run.
+The client verified every chunk and timed each request through the final empty chunk.
+A second client queried history usage five milliseconds after each IPC reply.
+The table shows medians across runs, including total compositor main-thread CPU time for all 64 pastes.
+
+| Read per dispatch | Median paste | Paste p95 | Main-thread CPU | IPC p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 8 KiB (`1ec6709`) | 19.22 ms | 24.32 ms | 545 ms | 0.98 ms |
+| 64 KiB (`b781063`) | 15.84 ms | 20.21 ms | 341 ms | 0.93 ms |
+
+Each dispatch still performs one nonblocking read. The temporary stack buffer grows by 56 KiB.
+The 4 MiB limit and four transfer slots stay unchanged.
+The same runs checked 256 small pastes of 128 bytes and 128 pastes of 65,537 bytes.
+Run `bash scripts/headless measure` for a separate full-size integrity check using the Rust test client.
+That client waits between property requests, so its elapsed time includes polling delays.
+
 ## X11 clipboard memory
 
 Run `bash scripts/headless measure` on Linux for six 4 MiB copies with identical prefixes.

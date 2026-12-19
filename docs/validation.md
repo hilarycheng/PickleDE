@@ -472,6 +472,9 @@ It uses synthetic data and has no timing threshold.
 - The UTF-8 test checks both charset capitalizations with and without a space after the semicolon.
 - Restoring identical text from those X11 targets offers all four spellings and keeps one history entry.
 - With history disabled, disconnecting the Wayland source releases the X11 selection after pending pastes finish.
+- A live 4 MiB Wayland paste into X11 matches every byte and leaves history empty.
+- Private `wl-copy` and `xclip` checks covered one byte below, at and above 64 KiB and 4 MiB.
+  Both 4 MiB plus one byte attempts failed without delivering partial data. The next valid paste succeeded each time.
 - A private Xlib check paused a 4 MiB paste at the first chunk and stopped `wl-copy`.
   The receiver got every byte. Later `xclip` requests for `TARGETS` and `UTF8_STRING` failed as expected.
 - Four concurrent IPC searches can share stored bytes. Each snapshot stays alive only during its search.
@@ -536,6 +539,10 @@ Separate GTK 3 and Qt 5 clients exchanged text and PNG images with wl-clipboard.
 GTK stored text and images immediately before exiting. Both remained available after exit.
 An additional 538,655-byte JPEG matched in both directions and after restoration.
 Stopping the private XWayland server removed its windows. Wayland could paste the imported text and make another copy.
+
+GTK 4 and Qt 6 X11 clients also exchanged text and PNG images with wl-clipboard at `b781063`.
+The GTK 4 client offered a `GdkTexture` so X11 clients could request `image/png`.
+The test verified text and three images after the client completed `store_async` and exited.
 
 The wl-clipboard test uses a separate runtime directory. It explicitly focuses each temporary helper window via IPC.
 It copies, searches, restores and pastes multiline UTF-8 text and a PNG from the test compositor.

@@ -428,6 +428,75 @@ fn headless_workload_private_xwayland_full_clipboard_entries() {
 }
 
 #[test]
+fn private_xwayland_auto_focus_allows_clipboard_on_the_first_frame() {
+    let mut desktop = Desktop::start();
+    desktop.focus("1");
+    desktop.client.copy("text/plain", b"new window", None);
+    desktop.client.roundtrip(|| {});
+    desktop.client.roundtrip(|| {});
+    desktop.wait_for(&["clipboard"], |v| v[0]["preview"] == "new window");
+    fs::write(
+        desktop.dir.path().join("test.toml"),
+        "xwayland=true\nfocus_on_map=true\n",
+    )
+    .unwrap();
+    desktop.control(&["reload"]);
+    let gc = desktop.x.generate_id().unwrap();
+    desktop
+        .x
+        .create_gc(gc, desktop.window, &CreateGCAux::new().foreground(0x557799))
+        .unwrap();
+    // A newly associated X11 surface can precede its first Wayland buffer.
+    for width in 1..=3 {
+        desktop.x.unmap_window(desktop.window).unwrap();
+        desktop.x.flush().unwrap();
+        desktop.wait_for(&["query"], |v| v["windows"].as_array().unwrap().len() == 1);
+        desktop.x.map_window(desktop.window).unwrap();
+        desktop.x.flush().unwrap();
+        desktop.wait_for(&["query"], |v| v["windows"][1]["rect"].is_array());
+        if width == 2 {
+            desktop.focus("1");
+        }
+        // XWayland can leave a remapped window without a buffer until it draws again.
+        desktop
+            .x
+            .poly_fill_rectangle(
+                desktop.window,
+                gc,
+                &[Rectangle {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height: 2,
+                }],
+            )
+            .unwrap();
+        desktop.x.flush().unwrap();
+        if width == 2 {
+            // The first frame cannot reclaim focus after the user selected another window.
+            assert_eq!(desktop.paste("UTF8_STRING"), None);
+            assert_eq!(desktop.paste_wayland("text/plain"), b"new window");
+            continue;
+        }
+        let deadline = Instant::now() + TIMEOUT;
+        while desktop.x.get_input_focus().unwrap().reply().unwrap().focus != desktop.window {
+            assert!(
+                Instant::now() < deadline,
+                "new X11 window never gained focus"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            desktop.paste("UTF8_STRING").as_deref(),
+            Some(&b"new window"[..])
+        );
+    }
+    desktop.x.free_gc(gc).unwrap();
+    desktop.copy_x11("UTF8_STRING", b"return copy", None);
+    assert_eq!(desktop.paste_wayland("text/plain"), b"return copy");
+}
+
+#[test]
 fn private_xwayland_revokes_wayland_offers_on_focus_change_restore_and_lock() {
     use std::os::{fd::AsFd, unix::net::UnixStream};
     use wayland_client::protocol::wl_data_offer::WlDataOffer;

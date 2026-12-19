@@ -12,6 +12,7 @@ use smithay::{
 impl ServerState {
     pub fn focus_window(&mut self) {
         self.repaint = true;
+        self.x11.pending_focus = None;
         if self.shell.locked || self.shell.exclusive().is_some() {
             return;
         }
@@ -20,7 +21,19 @@ impl ServerState {
             .iter()
             .find(|(i, _)| Some(*i) == self.desktop.current().focus)
             .map(|(_, top)| top.wl_surface().clone())
-            .or_else(|| self.x11.window(self.desktop.current().focus?)?.wl_surface());
+            .or_else(|| {
+                let id = self.desktop.current().focus?;
+                let surface = self.x11.window(id)?.wl_surface();
+                // XWayland can associate a surface before it commits the first visible buffer.
+                if surface
+                    .as_ref()
+                    .is_none_or(|s| self.mapped_root(s).is_none())
+                {
+                    self.x11.pending_focus = Some(id);
+                    return None;
+                }
+                surface
+            });
         self.keyboard
             .clone()
             .set_focus(self, focus, SERIAL_COUNTER.next_serial());

@@ -273,6 +273,21 @@ impl ServerState {
         let layout_changed = self.update_tiles() | self.update_views();
         if self.config.focus_on_map && selected != self.desktop.current().focus {
             self.focus_window();
+        } else if let Some(id) = self.x11.pending_focus {
+            if self.shell.locked
+                || self.desktop.current().focus != Some(id)
+                || self.keyboard.current_focus().is_some()
+                || self.x11.window(id).is_none()
+            {
+                self.x11.pending_focus = None;
+            } else if self
+                .x11
+                .views
+                .iter()
+                .any(|(window, view)| *window == id && self.mapped_root(&view.surface).is_some())
+            {
+                self.focus_window();
+            }
         }
         let tabs_changed = self.prepare_tab_labels() || self.headers != old_headers;
         // Without headers the renderer can cull the wallpaper under opaque windows.

@@ -306,6 +306,7 @@ impl ServerState {
             menu.send_popup_done()
         }
         self.clipboard.cancel_transfers(&self.handle);
+        self.x11.pending_focus = None;
         self.revoke_sharing();
         self.shell.locked = true;
         self.shell.lock_confirmed = false;

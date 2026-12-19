@@ -16,7 +16,7 @@ use smithay::{
 use crate::ServerState;
 
 impl ServerState {
-    fn mapped_root(&self, surface: &WlSurface) -> Option<WlSurface> {
+    pub(super) fn mapped_root(&self, surface: &WlSurface) -> Option<WlSurface> {
         let mut root = surface.clone();
         loop {
             if !root.is_alive()
@@ -245,6 +245,7 @@ impl ServerState {
                 self.repaint = true;
             }
             if !focus.as_ref().is_some_and(|s| self.shell.passive_panel(s)) {
+                self.x11.pending_focus = None;
                 self.keyboard.clone().set_focus(self, focus, serial);
                 self.clear_unfocused_clipboard();
             }

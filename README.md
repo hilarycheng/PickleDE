@@ -52,6 +52,8 @@ bash scripts/headless
 
 Tests require Python 3.11+, GNOME settings schemas, PyGObject, dbus-python, dpkg-deb, binutils and Xwayland.
 Install wl-clipboard for the private copy, search, restore and paste test.
+With Sway, Fuzzel, XTerm and xclip installed, run `bash scripts/headless interactive fuzzel_restores_an_x11`.
+These applications only drive this test. PickleDE handles clipboard transfers internally.
 Install slurp to test cross-output selection and Escape cancellation on an isolated Wayland socket.
 Install GdkPixbuf introspection data for the interactive two-output checks (`gir1.2-gdkpixbuf-2.0` on Ubuntu).
 With Waybar and Fuzzel installed, the suite checks pixels on a private virtual desktop.

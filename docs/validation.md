@@ -513,6 +513,11 @@ The region and full-screen PNG files matched direct captures. Escape produced no
 Cancellation and invalid regions produced no files or success notices.
 Simulated disk exhaustion left the previous screenshot intact and removed the partial file.
 Display settings tests cover failed writes, rejected configurations and failure to replace the saved layout.
+
+The X11 shortcut test focuses XTerm on a private XWayland display and copies UTF-8 text followed by a PNG.
+It sends Super+C through the virtual seat and waits for Fuzzel to appear.
+Selecting the older entry replaces the image owner. An independent xclip request verifies the original text bytes.
+
 The wl-clipboard test uses a separate runtime directory. It explicitly focuses each temporary helper window via IPC.
 It copies, searches, restores and pastes multiline UTF-8 text and a PNG from the test compositor.
 After restoration it requests the original UTF-8 type, plain text and `UTF8_STRING` and compares the bytes.

@@ -526,6 +526,11 @@ fn fuzzel_searches_text_beyond_the_clipboard_preview() {
 }
 
 #[test]
+fn fuzzel_restores_an_x11_copy_from_the_clipboard_shortcut() {
+    run_case("Session.check_x11_clipboard_menu", b"v1");
+}
+
+#[test]
 fn print_shortcuts_capture_only_the_selected_pixels() {
     run_case("Session.check_screenshot_shortcuts", b"rerdp");
 }

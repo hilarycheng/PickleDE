@@ -3177,6 +3177,83 @@ sys.stdin.buffer.read(1)
         self.assertGreater(copy(mime, b"back on"), image)
         self.assertEqual(usage()["count"], 1)
 
+    @unittest.skipUnless(all(Path("/usr/bin", app).is_file() for app in ("Xwayland", "xterm", "xclip", "fuzzel")),
+                         "XWayland clipboard test applications unavailable")
+    def check_x11_clipboard_menu(self):
+        """Use the private seat to restore text while an X11 image owns CLIPBOARD."""
+        root = Path.home()
+        host = os.environ["PICKLEDE_TEST_HOST"]
+        self.assertRegex(host, r"^wayland-[0-7]$")
+        self.assertEqual(root, Path(os.environ["XDG_RUNTIME_DIR"]))
+        self.assertTrue((root / host).is_socket())
+        config = root / "config/picklede"
+        config.mkdir(parents=True, exist_ok=True)
+        shortcut = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]["Super+c"]
+        (config / "config.toml").write_text(f'xwayland=true\n[bindings]\n"Super+c"={json.dumps(shortcut)}\n')
+        (config / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
+        shim = ROOT / "bin/Xwayland"
+        shim.write_text('#!/bin/sh\nexec /usr/bin/Xwayland "$@" -shm -extension GLX\n')
+        shim.chmod(0o700)
+        env = dict(os.environ, WAYLAND_DISPLAY=host, LANG="C.UTF-8", XDG_CONFIG_HOME=str(config.parent),
+                   PATH=f"{ROOT / 'bin'}:/usr/bin:/bin")
+        binary = ROOT / "bin/picklede"
+
+        def stop(proc):
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except sp.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+
+        def start(*args, stdin=sp.DEVNULL):
+            proc = sp.Popen([*WITH_DRIVER, *args], env=env, stdin=stdin, stdout=sp.DEVNULL)
+            self.addCleanup(stop, proc)
+            return proc
+
+        def ctl(*args, deadline=None):
+            return sp.check_output([binary, "--ctl", *args], env=env, timeout=stream_timeout(deadline))
+
+        server = start(binary, "--serve", "--nested")
+        env["WAYLAND_DISPLAY"] = "picklede-0"
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing private compositor")
+        await_ready(lambda end: json.loads(ctl("query", deadline=end)).get("x11_display"),
+                    "Missing private XWayland", timeout=10)
+        display = json.loads(ctl("query"))["x11_display"]
+        self.assertRegex(display, r"^:[1-9][0-9]{3,4}$")
+        env["DISPLAY"] = display
+        terminal = start("xterm", "-class", "PickleX11", "-e", "/usr/bin/cat")
+
+        def mapped(end):
+            self.assertIsNone(terminal.poll(), "Private XTerm exited before mapping")
+            return json.loads(ctl("query", deadline=end))["windows"]
+
+        await_ready(mapped, "XTerm did not map", timeout=10)
+        window = json.loads(ctl("query"))["windows"][0]
+        self.assertEqual(window["app_id"], "PickleX11")
+        ctl("focus", "window", str(window["id"]))
+
+        def copy(target, data, count):
+            proc = start("xclip", "-selection", "clipboard", "-i", "-quiet", "-target", target, stdin=sp.PIPE)
+            proc.stdin.write(data)
+            proc.stdin.close()
+            await_ready(lambda end: len(json.loads(ctl("clipboard", deadline=end))) == count,
+                        "Missing X11 history entry")
+            return proc
+
+        text = "PickleDE 剪貼簿 🍐".encode()
+        copy("UTF8_STRING", text, 1)
+        owner = copy("image/png", ctl("screenshot", "0", "0", "12", "8"), 2)
+        region = ("screenshot", "330", "260", "620", "180")
+        before = ctl(*region)
+        os.write(0, b"v")
+        await_ready(lambda end: ctl(*region, deadline=end) != before, "Super+C did not open the X11 history")
+        os.write(0, b"1")
+        await_ready(lambda _: owner.poll() is not None, "X11 selection was not restored")
+        self.assertEqual(sp.check_output(["xclip", "-selection", "clipboard", "-o"], env=env, timeout=4), text)
+        self.assertIsNone(terminal.poll())
+        self.assertIsNone(server.poll())
+
     @unittest.skipUnless(all(Path("/usr/bin", app).is_file() for app in ("fuzzel", "weston-simple-shm")),
                          "Fuzzel or weston-simple-shm unavailable")
     def check_detached_launcher(self):

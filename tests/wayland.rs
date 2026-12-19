@@ -23,6 +23,8 @@ mod attached_child;
 #[path = "support/display_socket.rs"]
 mod display_socket;
 
+#[path = "support/x11_clipboard.rs"]
+mod x11_clipboard;
 #[path = "support/xdg_client.rs"]
 #[allow(dead_code)]
 mod xdg_client;

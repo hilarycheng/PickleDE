@@ -581,7 +581,8 @@ impl SeatHandler for ServerState {
             .filter(|_| !self.shell.locked)
             .and_then(Resource::client);
         self.activate_toplevel(focused);
-        self.x11.activate(focused);
+        let x11_focus = self.x11.activate(focused);
+        self.clipboard.x11.focus(x11_focus && !self.shell.locked);
         smithay::wayland::selection::data_device::set_data_device_focus(&self.handle, seat, client);
     }
 }
@@ -990,6 +991,7 @@ fn run_server(
         calloop::timer::Timer::from_duration(std::time::Duration::from_secs(1)),
         |_, _, (display, state)| {
             state.idle();
+            state.clipboard.x11.expire();
             if state.repaint {
                 if let Err(e) = state.render_if_needed() {
                     eprintln!("idle: {e}")

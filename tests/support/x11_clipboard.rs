@@ -1,0 +1,314 @@
+use super::*;
+use smithay::reexports::x11rb::{
+    self,
+    connection::Connection as XConnection,
+    protocol::{Event, xproto::*},
+    rust_connection::RustConnection,
+};
+
+struct Desktop {
+    _server: Server,
+    dir: tempfile::TempDir,
+    client: xdg_client::XdgClient,
+    x: RustConnection,
+    window: Window,
+}
+
+impl Desktop {
+    fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let config = path.join("test.toml");
+        fs::write(&config, "xwayland=true\n").unwrap();
+        let mut server = Server(
+            attached_child::command(env!("CARGO_BIN_EXE_picklede"))
+                .arg("--serve")
+                .arg("--config")
+                .arg(&config)
+                .env("XDG_RUNTIME_DIR", path)
+                .env("XDG_CONFIG_HOME", path)
+                .env("PICKLEDE_PREVIEW_DIR", path)
+                .env_remove("DISPLAY")
+                .env_remove("XAUTHORITY")
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("WAYLAND_SOCKET")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let mut client = xdg_client::XdgClient::new(server.connect(&path.join("picklede-0")));
+        client.discover_globals();
+        client.roundtrip(|| {});
+        client.transfers(false);
+        let surface = client.create_surface();
+        let (shell, role) = client.create_toplevel(&surface);
+        role.set_app_id("picklede.wayland".into());
+        surface.commit();
+        client.roundtrip(|| {});
+        shell.ack_configure(client.configure_serials()[0]);
+        surface.attach(Some(&client.create_buffer()), 0, 0);
+        surface.commit();
+        client.roundtrip(|| {});
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let name = loop {
+            let query = ctl(path, &["query"]).output().unwrap();
+            let state: serde_json::Value = serde_json::from_slice(&query.stdout).unwrap();
+            if let Some(name) = state["x11_display"].as_str() {
+                break name.to_owned();
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert!(name.strip_prefix(':').unwrap().parse::<u32>().unwrap() >= 1000);
+        let (x, screen) = RustConnection::connect(Some(&name)).unwrap();
+        let window = x.generate_id().unwrap();
+        x.create_window(
+            x11rb::COPY_DEPTH_FROM_PARENT,
+            window,
+            x.setup().roots[screen].root,
+            0,
+            0,
+            160,
+            120,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            0,
+            &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+        x.map_window(window).unwrap();
+        x.flush().unwrap();
+        let desktop = Self {
+            _server: server,
+            dir,
+            client,
+            x,
+            window,
+        };
+        desktop.wait_for(&["query"], |q| q["windows"][1]["rect"][2] == 640);
+        desktop
+    }
+
+    fn control(&self, args: &[&str]) -> Vec<u8> {
+        let output = ctl(self.dir.path(), args).output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        output.stdout
+    }
+
+    fn wait_for(
+        &self,
+        args: &[&str],
+        ready: impl Fn(&serde_json::Value) -> bool,
+    ) -> serde_json::Value {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let value = serde_json::from_slice(&self.control(args)).unwrap();
+            if ready(&value) {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "timeout waiting for {args:?}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn focus(&mut self, id: &str) {
+        self.control(&["focus", "window", id]);
+        self.client.roundtrip(|| {});
+    }
+
+    fn policy(&self, mib: u8, text_only: bool) {
+        let config = self.dir.path().join("picklede");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("desktop.json"),
+            serde_json::json!({"clipboard_mib": mib, "clipboard_text_only": text_only}).to_string(),
+        )
+        .unwrap();
+        self.control(&["reload"]);
+    }
+
+    fn atom(&self, name: &str) -> Atom {
+        self.x
+            .intern_atom(false, name.as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom
+    }
+
+    fn paste(&mut self, mime: &str) -> Option<Vec<u8>> {
+        let selection = self.atom("CLIPBOARD");
+        let target = self.atom(mime);
+        let property = self.atom("_PICKLEDE_TEST");
+        let incr = self.atom("INCR");
+        self.x
+            .convert_selection(
+                self.window,
+                selection,
+                target,
+                property,
+                x11rb::CURRENT_TIME,
+            )
+            .unwrap();
+        self.x.flush().unwrap();
+        let deadline = Instant::now() + TIMEOUT;
+        let mut bytes = Vec::new();
+        let mut incremental = false;
+        loop {
+            assert!(Instant::now() < deadline, "timeout pasting {mime}");
+            match self.x.poll_for_event().unwrap() {
+                Some(Event::SelectionNotify(e))
+                    if e.target == target && e.selection == selection =>
+                {
+                    if e.property == x11rb::NONE {
+                        return None;
+                    }
+                    assert_eq!(e.property, property);
+                }
+                Some(Event::PropertyNotify(e))
+                    if incremental && e.atom == property && e.state == Property::NEW_VALUE => {}
+                Some(_) => continue,
+                None => {
+                    self.client.roundtrip(|| {});
+                    thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+            }
+            let reply = self
+                .x
+                .get_property(true, self.window, property, AtomEnum::ANY, 0, 1024 * 1024)
+                .unwrap()
+                .reply()
+                .unwrap();
+            assert_eq!(reply.bytes_after, 0);
+            if reply.type_ == incr {
+                assert!(!incremental);
+                incremental = true;
+                continue;
+            }
+            assert_ne!(reply.type_, x11rb::NONE);
+            bytes.extend_from_slice(&reply.value);
+            if !incremental || reply.value.is_empty() {
+                return Some(bytes);
+            }
+        }
+    }
+}
+
+#[test]
+fn private_xwayland_pastes_wayland_and_restored_selections_only_with_focus() {
+    let mut desktop = Desktop::start();
+    desktop
+        .x
+        .set_selection_owner(
+            desktop.window,
+            AtomEnum::PRIMARY.into(),
+            x11rb::CURRENT_TIME,
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    desktop.focus("1");
+    let text = "PickleDE 剪貼簿 🍐".as_bytes();
+    desktop.client.copy("text/plain; charset=utf-8", text, None);
+    for _ in 0..3 {
+        desktop.client.roundtrip(|| {});
+    }
+    let history = desktop.wait_for(&["clipboard"], |v| v[0]["id"].is_number());
+    let id = history[0]["id"].to_string();
+    assert_eq!(desktop.paste("UTF8_STRING"), None);
+    desktop.focus("2");
+    let targets = desktop.paste("TARGETS").unwrap();
+    assert!(
+        targets
+            .chunks_exact(4)
+            .any(|atom| atom == desktop.atom("UTF8_STRING").to_ne_bytes())
+    );
+    assert_eq!(desktop.paste("UTF8_STRING").as_deref(), Some(text));
+    assert_eq!(desktop.paste("text/plain").as_deref(), Some(text));
+    assert_eq!(desktop.paste("image/png"), None);
+
+    desktop.focus("1");
+    let image = vec![31; 1024 * 1024];
+    desktop.client.copy("image/png", &image, None);
+    for _ in 0..3 {
+        desktop.client.roundtrip(|| {});
+    }
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 2);
+    desktop.focus("2");
+    assert!(desktop.paste("image/png").as_ref() == Some(&image));
+    assert_eq!(desktop.paste("UTF8_STRING"), None);
+    desktop.control(&["clipboard", "restore", &id]);
+    desktop.control(&["clipboard", "clear"]);
+    assert_eq!(desktop.paste("UTF8_STRING").as_deref(), Some(text));
+    desktop.focus("1");
+    assert_eq!(desktop.paste("UTF8_STRING"), None);
+    assert_eq!(
+        desktop
+            .x
+            .get_selection_owner(AtomEnum::PRIMARY.into())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner,
+        desktop.window
+    );
+}
+
+#[test]
+fn private_xwayland_paste_does_not_require_history() {
+    let mut desktop = Desktop::start();
+    for (mib, text_only, mime) in [(0, false, "text/plain"), (1, true, "image/jpeg")] {
+        desktop.policy(mib, text_only);
+        desktop.focus("1");
+        let payload = vec![42; 96 * 1024];
+        desktop.client.copy(mime, &payload, None);
+        desktop.client.roundtrip(|| {});
+        desktop.focus("2");
+        assert!(desktop.paste(mime).as_ref() == Some(&payload));
+        desktop.wait_for(&["clipboard", "usage"], |v| {
+            v["count"] == 0 && v["bytes"] == 0
+        });
+    }
+}
+
+#[test]
+fn private_xwayland_cancels_a_stalled_paste_on_focus_loss() {
+    let mut desktop = Desktop::start();
+    desktop.policy(0, false);
+    desktop.focus("1");
+    desktop.client.hold_copy_writers();
+    desktop.client.copy("text/plain", b"partial", None);
+    desktop.client.roundtrip(|| {});
+    desktop.focus("2");
+    desktop
+        .x
+        .convert_selection(
+            desktop.window,
+            desktop.atom("CLIPBOARD"),
+            desktop.atom("UTF8_STRING"),
+            desktop.atom("_PICKLEDE_TEST"),
+            x11rb::CURRENT_TIME,
+        )
+        .unwrap();
+    desktop.x.flush().unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    let writer = loop {
+        desktop.client.roundtrip(|| {});
+        if let Some(writer) = desktop.client.take_copy_writers().pop() {
+            break writer;
+        }
+        assert!(Instant::now() < deadline);
+        desktop.client.hold_copy_writers();
+        thread::sleep(Duration::from_millis(1));
+    };
+    desktop.focus("1");
+    let mut fds = [PollFd::new(&writer, PollFlags::empty())];
+    let wait = Timespec::try_from(Duration::from_secs(1)).unwrap();
+    assert_eq!(poll(&mut fds, Some(&wait)).unwrap(), 1);
+    assert!(fds[0].revents().intersects(PollFlags::HUP | PollFlags::ERR));
+    assert_eq!(desktop.paste("UTF8_STRING"), None);
+}

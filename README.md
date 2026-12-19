@@ -169,6 +169,12 @@ Clients using temporary Wayland windows for clipboard access still need keyboard
 Locking cancels pending compositor clipboard transfers and rejects new clipboard commands.
 Completed history stays available after unlock and disappears when the session exits.
 
+With XWayland enabled, X11 applications can paste Wayland selections and restored entries up to 4 MiB.
+PickleDE supports UTF-8 text, PNG and JPEG on `CLIPBOARD`. Mouse selection (`PRIMARY`) stays separate.
+PickleDE serves requests only while an X11 window has keyboard focus. X11 clients share one display.
+Switching to Wayland or locking cancels pending exports. Data already delivered cannot be revoked.
+Disabling history still allows live pastes. The compositor uses its existing XWayland connection.
+
 For text input v3, configure a foreground input method v2 process under the plugin name `input-method`.
 Only this process receives access to the input method manager.
 

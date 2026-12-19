@@ -21,13 +21,13 @@ use smithay::{
         xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId},
     },
 };
-use std::{os::fd::AsFd, process::Stdio, time::Duration};
+use std::{os::fd::AsFd, process::Stdio, sync::Arc, time::Duration};
 
 pub struct X11 {
     pub enabled: Option<bool>,
     shell: XWaylandShellState,
     wm: Option<X11Wm>,
-    focus: Option<RustConnection>,
+    focus: Option<Arc<RustConnection>>,
     pub display: Option<String>,
     pub windows: Vec<(Id, X11Surface)>,
     pub views: Vec<(Id, View)>,
@@ -49,9 +49,11 @@ impl X11 {
     pub fn window(&self, id: Id) -> Option<&X11Surface> {
         self.windows.iter().find(|(i, _)| *i == id).map(|(_, w)| w)
     }
-    pub fn activate(&self, focused: Option<&WlSurface>) {
+    pub fn activate(&self, focused: Option<&WlSurface>) -> bool {
+        let mut x11_focus = false;
         for (_, window) in &self.windows {
             let active = focused.is_some() && window.wl_surface().as_ref() == focused;
+            x11_focus |= active;
             if window.is_activated() != active {
                 let _ = window.set_activated(active);
             }
@@ -61,6 +63,7 @@ impl X11 {
                 let _ = conn.flush();
             }
         }
+        x11_focus
     }
     pub fn layout(&mut self, id: Id, rect: Rect, fullscreen: bool) {
         let Some(w) = self.window(id) else { return };
@@ -116,13 +119,17 @@ pub fn attach(
             display_number,
         } => {
             let Some(inner) = inner.upgrade() else { return };
-            match X11Wm::start_wm(inner, x11_socket, client.clone()) {
+            match X11Wm::start_wm(inner.clone(), x11_socket, client.clone()) {
                 Ok(wm) => {
                     let name = format!(":{display_number}");
                     state.x11.wm = Some(wm);
-                    state.x11.focus = RustConnection::connect(Some(&name))
-                        .ok()
-                        .map(|(conn, _)| conn);
+                    if let Ok((conn, screen)) = RustConnection::connect(Some(&name)) {
+                        let conn = Arc::new(conn);
+                        state.x11.focus = Some(conn.clone());
+                        if let Err(error) = state.clipboard.x11.attach(inner, conn, screen) {
+                            eprintln!("X11 clipboard: {error}");
+                        }
+                    }
                     state.x11.display = Some(name);
                     state.publish();
                 }

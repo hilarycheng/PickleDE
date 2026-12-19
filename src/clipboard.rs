@@ -36,6 +36,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod x11;
+
 const ITEM_LIMIT: usize = 4 * 1024 * 1024;
 pub const MAX_MIB: u8 = 16;
 const MIB: usize = 1024 * 1024;
@@ -92,6 +94,7 @@ impl Item {
 pub struct Clipboard {
     device: DataDeviceState,
     seat: Seat<ServerState>,
+    pub x11: x11::Selection,
     pending: Option<String>,
     history: VecDeque<Item>,
     history_limit: usize,
@@ -118,6 +121,7 @@ impl Clipboard {
         Self {
             device: DataDeviceState::new::<ServerState>(display),
             seat,
+            x11: x11::Selection::default(),
             pending: None,
             history: VecDeque::new(),
             history_limit: usize::from(MAX_MIB) * MIB,
@@ -136,6 +140,7 @@ impl Clipboard {
 
     pub fn cancel_transfers(&mut self) {
         // Invalidate worker tokens and discard any later replies from the old selection.
+        self.x11.focus(false);
         self.session = Arc::new(());
         self.drain();
         self.cancel_readers();
@@ -221,6 +226,7 @@ impl Clipboard {
 
     fn drain(&mut self) {
         while let Ok(item) = self.receiver.try_recv() {
+            self.x11.captured(&item);
             self.insert(item)
         }
     }
@@ -253,6 +259,7 @@ impl Clipboard {
         let sender = self.sender.clone();
         let id = self.next;
         self.next += 1;
+        self.x11.reading(id);
         let _ = thread::Builder::new()
             .name("clipboard-read".into())
             .spawn(move || {
@@ -404,6 +411,10 @@ impl ServerState {
             .find(|i| i.id == id)
             .ok_or("clipboard item unavailable")?
             .clone();
+        self.clipboard.pending = None;
+        if self.x11.enabled == Some(true) {
+            self.clipboard.x11.restore(&item);
+        }
         set_data_device_selection(&self.handle, &self.clipboard.seat, item.offers(), item);
         Ok(())
     }
@@ -419,11 +430,17 @@ impl SelectionHandler for ServerState {
     ) {
         if self.shell.locked
             || target != SelectionTarget::Clipboard
-            || self.clipboard.history_limit == 0
+            || (self.clipboard.history_limit == 0 && self.x11.enabled != Some(true))
         {
             return;
         }
         let types = source.map(|s| s.mime_types()).unwrap_or_default();
+        if self.x11.enabled == Some(true) {
+            self.clipboard.x11.offer(&types);
+        }
+        if self.clipboard.history_limit == 0 {
+            return;
+        }
         self.clipboard.pending = ["image/png", "image/jpeg"]
             .into_iter()
             .filter(|_| !self.clipboard.text_only)

@@ -1,0 +1,523 @@
+//! X11 CLIPBOARD on the compositor's private XWayland connection.
+use super::{ITEM_LIMIT, Item, ServerState, TEXT_TYPES, text_type};
+use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken, generic::Generic};
+use smithay::{
+    input::Seat,
+    reexports::x11rb::{
+        self,
+        connection::Connection,
+        errors::ConnectionError,
+        protocol::{
+            Event,
+            xfixes::{self, ConnectionExt as _},
+            xproto::*,
+        },
+        rust_connection::RustConnection,
+        wrapper::ConnectionExt as _,
+    },
+    wayland::selection::data_device::request_data_device_client_selection,
+};
+use std::{
+    io::{ErrorKind, Read},
+    os::{fd::AsFd, unix::net::UnixStream},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const CHUNK: usize = 64 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(3);
+
+x11rb::atom_manager! {
+    Atoms: Cookies {
+        CLIPBOARD, TARGETS, TIMESTAMP, INCR, UTF8_STRING, TEXT,
+        PLAIN: b"text/plain", UTF8: b"text/plain;charset=utf-8",
+        PNG: b"image/png", JPEG: b"image/jpeg",
+    }
+}
+
+#[derive(Default)]
+pub struct Selection {
+    bridge: Option<Bridge>,
+    formats: Vec<String>,
+    capture: Option<u64>,
+    cached: Option<Item>,
+    focused: bool,
+}
+
+struct Bridge {
+    conn: Arc<RustConnection>,
+    handle: LoopHandle<'static, ServerState>,
+    atoms: Atoms,
+    window: Window,
+    timestamp: Timestamp,
+    outgoing: Vec<Transfer>,
+}
+
+struct Transfer {
+    request: SelectionRequestEvent,
+    deadline: Instant,
+    data: Data,
+}
+
+enum Data {
+    Waiting(RegistrationToken),
+    Incremental { bytes: Arc<Vec<u8>>, offset: usize },
+}
+
+impl Selection {
+    pub fn attach(
+        &mut self,
+        handle: LoopHandle<'static, ServerState>,
+        conn: Arc<RustConnection>,
+        screen: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let atoms = Atoms::new(&*conn)?.reply()?;
+        conn.xfixes_query_version(1, 0)?.reply()?;
+        let window = conn.generate_id()?;
+        conn.create_window(
+            0,
+            window,
+            conn.setup().roots[screen].root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            0,
+            &CreateWindowAux::new(),
+        )?;
+        conn.xfixes_select_selection_input(
+            window,
+            atoms.CLIPBOARD,
+            xfixes::SelectionEventMask::SET_SELECTION_OWNER
+                | xfixes::SelectionEventMask::SELECTION_WINDOW_DESTROY
+                | xfixes::SelectionEventMask::SELECTION_CLIENT_CLOSE,
+        )?;
+        conn.flush()?;
+        handle.insert_source(
+            Generic::new(
+                conn.stream().as_fd().try_clone_to_owned()?,
+                Interest::READ,
+                Mode::Level,
+            ),
+            |_, _, state| {
+                let clipboard = &mut state.clipboard;
+                clipboard.drain();
+                if let Err(error) = clipboard.x11.dispatch(&clipboard.seat, &clipboard.jobs) {
+                    eprintln!("X11 clipboard disconnected: {error}");
+                    clipboard.x11.focus(false);
+                    clipboard.x11.bridge = None;
+                    return Ok(PostAction::Remove);
+                }
+                Ok(PostAction::Continue)
+            },
+        )?;
+        self.bridge = Some(Bridge {
+            conn,
+            handle,
+            atoms,
+            window,
+            timestamp: 0,
+            outgoing: Vec::new(),
+        });
+        if !self.formats.is_empty() {
+            self.publish();
+        }
+        Ok(())
+    }
+
+    pub(super) fn offer(&mut self, types: &[String]) {
+        self.capture = None;
+        self.cached = None;
+        self.formats.clear();
+        for expected in ["image/png", "image/jpeg"].into_iter().chain(TEXT_TYPES) {
+            if let Some(mime) = types.iter().find(|ty| ty.eq_ignore_ascii_case(expected)) {
+                self.formats.push(mime.clone());
+                if text_type(mime) {
+                    break;
+                }
+            }
+        }
+        self.publish();
+    }
+
+    pub(super) fn restore(&mut self, item: &Item) {
+        self.capture = None;
+        self.cached = Some(item.clone());
+        self.formats = vec![item.mime.clone()];
+        self.publish();
+    }
+
+    pub(super) fn reading(&mut self, id: u64) {
+        if !self.formats.is_empty() {
+            self.capture = Some(id)
+        }
+    }
+
+    pub(super) fn captured(&mut self, item: &Item) {
+        if self.capture == Some(item.id) && !item.bytes.is_empty() {
+            self.capture = None;
+            self.cached = Some(item.clone());
+        }
+    }
+
+    fn publish(&mut self) {
+        let Some(bridge) = &mut self.bridge else {
+            return;
+        };
+        bridge.abort_all();
+        let owner = if self.formats.is_empty() {
+            x11rb::NONE
+        } else {
+            bridge.window
+        };
+        let _ = bridge
+            .conn
+            .set_selection_owner(owner, bridge.atoms.CLIPBOARD, x11rb::CURRENT_TIME);
+        let _ = bridge.conn.flush();
+    }
+
+    pub fn focus(&mut self, focused: bool) {
+        self.focused = focused;
+        if !focused && let Some(bridge) = &mut self.bridge {
+            bridge.abort_all();
+        }
+    }
+
+    pub fn expire(&mut self) {
+        if let Some(bridge) = &mut self.bridge {
+            bridge.expire();
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        seat: &Seat<ServerState>,
+        jobs: &Arc<()>,
+    ) -> Result<(), ConnectionError> {
+        let Some(bridge) = &mut self.bridge else {
+            return Ok(());
+        };
+        bridge.expire();
+        while let Some(event) = bridge.conn.poll_for_event()? {
+            match event {
+                Event::XfixesSelectionNotify(event) if event.response_type & 0x80 == 0 => {
+                    if event.owner == bridge.window {
+                        bridge.timestamp = event.selection_timestamp;
+                    } else {
+                        bridge.abort_all();
+                    }
+                }
+                Event::SelectionRequest(mut request)
+                    if request.response_type & 0x80 == 0
+                        && request.owner == bridge.window
+                        && request.selection == bridge.atoms.CLIPBOARD =>
+                {
+                    if request.property == x11rb::NONE {
+                        request.property = request.target;
+                    }
+                    let valid_time = request.time == x11rb::CURRENT_TIME
+                        || request.time.wrapping_sub(bridge.timestamp) < (1 << 31);
+                    if !self.focused || !valid_time || self.formats.is_empty() {
+                        bridge.notify(request, false)?;
+                    } else {
+                        bridge.request(request, &self.formats, self.cached.as_ref(), seat, jobs)?;
+                    }
+                }
+                Event::PropertyNotify(e)
+                    if e.response_type & 0x80 == 0 && e.state == Property::DELETE =>
+                {
+                    bridge.advance(e.window, e.atom)?;
+                }
+                Event::DestroyNotify(e) if e.response_type & 0x80 == 0 => {
+                    if let Some(index) = bridge.find(e.window) {
+                        bridge.abort(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        bridge.conn.flush()
+    }
+}
+
+impl Bridge {
+    fn find(&self, window: Window) -> Option<usize> {
+        self.outgoing
+            .iter()
+            .position(|t| t.request.requestor == window)
+    }
+
+    fn abort(&mut self, index: usize) {
+        let transfer = self.outgoing.swap_remove(index);
+        match transfer.data {
+            Data::Waiting(token) => {
+                self.handle.remove(token);
+                let _ = self.notify(transfer.request, false);
+            }
+            Data::Incremental { .. } => {
+                // Let receivers finish waiting without releasing another chunk.
+                let _ = self.write(transfer.request, &[]);
+                self.unwatch(transfer.request.requestor);
+            }
+        }
+    }
+
+    fn abort_all(&mut self) {
+        if self.outgoing.is_empty() {
+            return;
+        }
+        while !self.outgoing.is_empty() {
+            self.abort(0);
+        }
+        let _ = self.conn.flush();
+    }
+
+    fn expire(&mut self) {
+        if self.outgoing.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        for i in (0..self.outgoing.len()).rev() {
+            if now >= self.outgoing[i].deadline {
+                self.abort(i);
+            }
+        }
+        let _ = self.conn.flush();
+    }
+
+    fn notify(&self, request: SelectionRequestEvent, success: bool) -> Result<(), ConnectionError> {
+        self.conn.send_event(
+            false,
+            request.requestor,
+            EventMask::NO_EVENT,
+            SelectionNotifyEvent {
+                response_type: SELECTION_NOTIFY_EVENT,
+                sequence: 0,
+                time: request.time,
+                requestor: request.requestor,
+                selection: request.selection,
+                target: request.target,
+                property: if success {
+                    request.property
+                } else {
+                    x11rb::NONE
+                },
+            },
+        )?;
+        Ok(())
+    }
+
+    fn request(
+        &mut self,
+        request: SelectionRequestEvent,
+        formats: &[String],
+        cached: Option<&Item>,
+        seat: &Seat<ServerState>,
+        jobs: &Arc<()>,
+    ) -> Result<(), ConnectionError> {
+        let a = &self.atoms;
+        let mut targets = Vec::new();
+        if request.target == a.TARGETS {
+            targets.extend([a.TARGETS, a.TIMESTAMP]);
+        }
+        let mut selected = None;
+        for mime in formats {
+            let aliases = if mime.eq_ignore_ascii_case("image/png") {
+                &[a.PNG][..]
+            } else if mime.eq_ignore_ascii_case("image/jpeg") {
+                &[a.JPEG][..]
+            } else if cached.is_some_and(|item| &item.mime == mime && !item.utf8) {
+                &[a.PLAIN][..]
+            } else {
+                &[a.UTF8_STRING, a.UTF8, a.PLAIN, a.TEXT][..]
+            };
+            if request.target == a.TARGETS {
+                targets.extend_from_slice(aliases);
+            } else if aliases.contains(&request.target) {
+                selected = Some(mime);
+            }
+        }
+        if request.target == a.TARGETS {
+            self.conn.change_property32(
+                PropMode::REPLACE,
+                request.requestor,
+                request.property,
+                AtomEnum::ATOM,
+                &targets,
+            )?;
+            return self.notify(request, true);
+        }
+        if request.target == a.TIMESTAMP {
+            self.conn.change_property32(
+                PropMode::REPLACE,
+                request.requestor,
+                request.property,
+                AtomEnum::INTEGER,
+                &[self.timestamp],
+            )?;
+            return self.notify(request, true);
+        }
+        let Some(mime) = selected else {
+            return self.notify(request, false);
+        };
+        if self.outgoing.len() >= 4 || self.find(request.requestor).is_some() {
+            return self.notify(request, false);
+        }
+        if let Some(item) = cached.filter(|item| &item.mime == mime) {
+            return self.deliver(request, item);
+        }
+        if Arc::strong_count(jobs) > 4 {
+            return self.notify(request, false);
+        }
+        // History may be disabled or hold a different format. Ask the live source only on paste.
+        let Ok((rx, tx)) = UnixStream::pair() else {
+            return self.notify(request, false);
+        };
+        if rx.set_nonblocking(true).is_err()
+            || request_data_device_client_selection(seat, mime.clone(), tx.into()).is_err()
+        {
+            return self.notify(request, false);
+        }
+        let slot = jobs.clone();
+        let mut bytes = Vec::new();
+        let mime = mime.clone();
+        let deadline = Instant::now() + TIMEOUT;
+        let token = self.handle.insert_source(
+            Generic::new(rx, Interest::READ, Mode::Level),
+            move |_, socket, state| {
+                let _guard = &slot;
+                let Some(bridge) = &mut state.clipboard.x11.bridge else {
+                    return Ok(PostAction::Remove);
+                };
+                let mut block = [0; 8192];
+                if Instant::now() < deadline {
+                    match (&**socket).read(&mut block) {
+                        Ok(0) => {
+                            if let Some(i) = bridge.find(request.requestor) {
+                                bridge.outgoing.swap_remove(i);
+                                let item = Item::from_transfer(
+                                    0,
+                                    mime.clone(),
+                                    std::mem::take(&mut bytes),
+                                );
+                                let _ = bridge.deliver(request, &item);
+                                let _ = bridge.conn.flush();
+                            }
+                            return Ok(PostAction::Remove);
+                        }
+                        Ok(n) if bytes.len() + n <= ITEM_LIMIT => {
+                            bytes.extend_from_slice(&block[..n]);
+                            return Ok(PostAction::Continue);
+                        }
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                ErrorKind::WouldBlock | ErrorKind::Interrupted
+                            ) =>
+                        {
+                            return Ok(PostAction::Continue);
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(i) = bridge.find(request.requestor) {
+                    bridge.outgoing.swap_remove(i);
+                    let _ = bridge.notify(request, false);
+                    let _ = bridge.conn.flush();
+                }
+                Ok(PostAction::Remove)
+            },
+        );
+        let Ok(token) = token else {
+            return self.notify(request, false);
+        };
+        self.outgoing.push(Transfer {
+            request,
+            deadline,
+            data: Data::Waiting(token),
+        });
+        Ok(())
+    }
+
+    fn deliver(
+        &mut self,
+        request: SelectionRequestEvent,
+        item: &Item,
+    ) -> Result<(), ConnectionError> {
+        if text_type(&item.mime) && !item.utf8 && request.target != self.atoms.PLAIN {
+            return self.notify(request, false);
+        }
+        if item.bytes.len() <= CHUNK {
+            self.write(request, &item.bytes)?;
+        } else {
+            self.conn.change_window_attributes(
+                request.requestor,
+                &ChangeWindowAttributesAux::new()
+                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+            )?;
+            self.conn.change_property32(
+                PropMode::REPLACE,
+                request.requestor,
+                request.property,
+                self.atoms.INCR,
+                &[item.bytes.len() as u32],
+            )?;
+            self.outgoing.push(Transfer {
+                request,
+                deadline: Instant::now() + TIMEOUT,
+                data: Data::Incremental {
+                    bytes: item.bytes.clone(),
+                    offset: 0,
+                },
+            });
+        }
+        self.notify(request, true)
+    }
+
+    fn write(&self, request: SelectionRequestEvent, bytes: &[u8]) -> Result<(), ConnectionError> {
+        let kind = if request.target == self.atoms.TEXT {
+            self.atoms.UTF8_STRING
+        } else {
+            request.target
+        };
+        self.conn.change_property8(
+            PropMode::REPLACE,
+            request.requestor,
+            request.property,
+            kind,
+            bytes,
+        )?;
+        Ok(())
+    }
+
+    fn unwatch(&self, window: Window) {
+        let _ = self.conn.change_window_attributes(
+            window,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT),
+        );
+    }
+
+    fn advance(&mut self, window: Window, property: Atom) -> Result<(), ConnectionError> {
+        let Some(index) = self.find(window) else {
+            return Ok(());
+        };
+        let transfer = &self.outgoing[index];
+        if property != transfer.request.property {
+            return Ok(());
+        }
+        let Data::Incremental { bytes, offset } = &transfer.data else {
+            return Ok(());
+        };
+        let end = (*offset + CHUNK).min(bytes.len());
+        self.write(transfer.request, &bytes[*offset..end])?;
+        if end == *offset {
+            self.outgoing.swap_remove(index);
+            self.unwatch(window);
+        } else if let Data::Incremental { offset, .. } = &mut self.outgoing[index].data {
+            *offset = end;
+        }
+        Ok(())
+    }
+}

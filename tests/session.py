@@ -3188,8 +3188,11 @@ sys.stdin.buffer.read(1)
         self.assertTrue((root / host).is_socket())
         config = root / "config/picklede"
         config.mkdir(parents=True, exist_ok=True)
-        shortcut = tomllib.loads((SHARE / "config.toml").read_text())["bindings"]["Super+c"]
-        (config / "config.toml").write_text(f'xwayland=true\n[bindings]\n"Super+c"={json.dumps(shortcut)}\n')
+        profile = tomllib.loads((SHARE / "config.toml").read_text())
+        shortcut = profile["bindings"]["Super+c"]
+        keys = ("xwayland", "focus_on_map", "default_layout", "tab_height")
+        defaults = "".join(f"{key}={json.dumps(profile[key])}\n" for key in keys)
+        (config / "config.toml").write_text(f'{defaults}[bindings]\n"Super+c"={json.dumps(shortcut)}\n')
         (config / "fuzzel.ini").write_bytes((SHARE / "fuzzel.ini").read_bytes())
         shim = ROOT / "bin/Xwayland"
         shim.write_text('#!/bin/sh\nexec /usr/bin/Xwayland "$@" -shm -extension GLX\n')
@@ -3226,12 +3229,11 @@ sys.stdin.buffer.read(1)
 
         def mapped(end):
             self.assertIsNone(terminal.poll(), "Private XTerm exited before mapping")
-            return json.loads(ctl("query", deadline=end))["windows"]
+            state = json.loads(ctl("query", deadline=end))
+            focused = state["workspaces"][0]["focus"]
+            return any(w["app_id"] == "PickleX11" and w["rect"] and w["id"] == focused for w in state["windows"])
 
-        await_ready(mapped, "XTerm did not map", timeout=10)
-        window = json.loads(ctl("query"))["windows"][0]
-        self.assertEqual(window["app_id"], "PickleX11")
-        ctl("focus", "window", str(window["id"]))
+        await_ready(mapped, "XTerm did not receive initial focus", timeout=10)
 
         def copy(target, data, count):
             proc = start("xclip", "-selection", "clipboard", "-i", "-quiet", "-target", target, stdin=sp.PIPE)
@@ -3251,6 +3253,10 @@ sys.stdin.buffer.read(1)
         os.write(0, b"1")
         await_ready(lambda _: owner.poll() is not None, "X11 selection was not restored")
         self.assertEqual(sp.check_output(["xclip", "-selection", "clipboard", "-o"], env=env, timeout=4), text)
+        if Path("/usr/bin/wl-paste").is_file():
+            # Let the Wayland helper acquire focus without an IPC override.
+            paste = ["wl-paste", "-n", "--type", "text/plain;charset=utf-8"]
+            self.assertEqual(sp.check_output(paste, env=env, timeout=4), text)
         self.assertIsNone(terminal.poll())
         self.assertIsNone(server.poll())
 

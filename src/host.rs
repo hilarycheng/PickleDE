@@ -2,7 +2,7 @@
 use crate::{ServerState, damage::Damage, output_size};
 use calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic};
 use smithay::{
-    backend::input::{Axis, ButtonState, KeyState},
+    backend::input::{Axis, AxisRelativeDirection, AxisSource, ButtonState, KeyState},
     input::{keyboard::Keycode, pointer::AxisFrame},
     reexports::wayland_server::Display,
     utils::{Physical, Rectangle},
@@ -33,7 +33,84 @@ enum Input {
     PointerLeave,
     Motion(f64, f64, u32),
     Button(u32, ButtonState, u32),
-    Scroll(Axis, f64, u32),
+    Scroll(AxisFrame),
+}
+
+// The parent may split a single scroll frame across socket reads.
+fn scroll_event(
+    pending: &mut Option<AxisFrame>,
+    event: wl_pointer::Event,
+    version: u32,
+) -> Option<AxisFrame> {
+    use wl_pointer::Event;
+    let axis = |value| match value {
+        WEnum::Value(wl_pointer::Axis::VerticalScroll) => Some(Axis::Vertical),
+        WEnum::Value(wl_pointer::Axis::HorizontalScroll) => Some(Axis::Horizontal),
+        _ => None,
+    };
+    let mut frame = pending.unwrap_or_else(|| AxisFrame::new(0));
+    // Older recipients accumulate up to 119 units before converting wheel steps.
+    const MAX_WHEEL: i32 = i32::MAX - 120;
+    match event {
+        Event::Axis {
+            axis: a,
+            value,
+            time,
+        } => {
+            frame.time = time;
+            frame = frame.value(axis(a)?, value);
+        }
+        Event::AxisStop { axis: a, time } => {
+            frame.time = time;
+            frame = frame.stop(axis(a)?);
+        }
+        Event::AxisSource {
+            axis_source: WEnum::Value(source),
+        } => {
+            frame = frame.source(match source {
+                wl_pointer::AxisSource::Wheel => AxisSource::Wheel,
+                wl_pointer::AxisSource::Finger => AxisSource::Finger,
+                wl_pointer::AxisSource::Continuous => AxisSource::Continuous,
+                wl_pointer::AxisSource::WheelTilt => AxisSource::WheelTilt,
+                _ => return None,
+            });
+        }
+        Event::AxisDiscrete { axis: a, discrete } => {
+            frame = frame.v120(
+                axis(a)?,
+                discrete.saturating_mul(120).clamp(-MAX_WHEEL, MAX_WHEEL),
+            );
+        }
+        Event::AxisValue120 { axis: a, value120 } => {
+            frame = frame.v120(axis(a)?, value120.clamp(-MAX_WHEEL, MAX_WHEEL));
+        }
+        Event::AxisRelativeDirection {
+            axis: a,
+            direction: WEnum::Value(direction),
+        } => {
+            frame = frame.relative_direction(
+                axis(a)?,
+                match direction {
+                    wl_pointer::AxisRelativeDirection::Identical => {
+                        AxisRelativeDirection::Identical
+                    }
+                    wl_pointer::AxisRelativeDirection::Inverted => AxisRelativeDirection::Inverted,
+                    _ => return None,
+                },
+            );
+        }
+        Event::Frame => {
+            return pending
+                .take()
+                .filter(|f| f.axis != (0., 0.) || f.stop != (false, false));
+        }
+        _ => return None,
+    }
+    if version < 5 {
+        return Some(frame);
+    }
+    *pending = Some(frame);
+    None
 }
 
 #[derive(PartialEq)]
@@ -51,6 +128,7 @@ struct Events {
     size: (i32, i32),
     busy: [bool; 2],
     input: Vec<Input>,
+    scroll: Option<AxisFrame>,
     cursor: wl_surface::WlSurface,
     arrow: wl_buffer::WlBuffer,
     pointer: Option<wl_pointer::WlPointer>,
@@ -59,6 +137,9 @@ struct Events {
 
 impl Events {
     fn push(&mut self, event: Input) {
+        if matches!(event, Input::PointerLeave) {
+            self.scroll = None;
+        }
         if self.input.len() == 1024 {
             // Stop on an overflowing parent stream. Dropping releases could leave keys held.
             self.closed = true;
@@ -211,6 +292,10 @@ fn write_damage(file: &File, bytes: &[u8], size: (i32, i32), stale: &Damage) -> 
 }
 
 impl Host {
+    pub fn discard_scroll(&mut self) {
+        self.events.scroll = None;
+    }
+
     // Keep the host coordinates intact across changes to either side of the viewport.
     pub fn pointer_on(&self, (dw, dh): (i32, i32)) -> Option<(f64, f64)> {
         let (x, y) = self.pointer_position?;
@@ -315,7 +400,7 @@ pub fn attach(
     let compositor: wl_compositor::WlCompositor = globals.bind(&q, 1..=4, ())?;
     let shm: wl_shm::WlShm = globals.bind(&q, 1..=1, ())?;
     let wm: xdg_wm_base::XdgWmBase = globals.bind(&q, 1..=3, ())?;
-    let _: wl_seat::WlSeat = globals.bind(&q, 3..=5, ())?;
+    let _: wl_seat::WlSeat = globals.bind(&q, 3..=9, ())?;
     let viewporter: wp_viewporter::WpViewporter = globals.bind(&q, 1..=1, ())?;
     let surface = compositor.create_surface(&q, ());
     let viewport = viewporter.get_viewport(&surface, &q, ());
@@ -358,6 +443,7 @@ pub fn attach(
         size: output_size(),
         busy: [false; 2],
         input: vec![],
+        scroll: None,
         cursor,
         arrow: arrow.buffer,
         pointer: None,
@@ -446,9 +532,9 @@ pub fn attach(
                         state.pointer_motion(position.into(), t)
                     }
                     Input::Button(b, s, t) => state.pointer_button(b, s, t),
-                    Input::Scroll(axis, value, t) => {
+                    Input::Scroll(frame) => {
                         let pointer = state.pointer.clone();
-                        pointer.axis(state, AxisFrame::new(t).value(axis, value));
+                        pointer.axis(state, frame);
                         pointer.frame(state);
                     }
                 }
@@ -688,20 +774,11 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Events {
                 },
                 time,
             )),
-            Event::Axis {
-                axis: WEnum::Value(axis),
-                value,
-                time,
-            } => s.push(Input::Scroll(
-                if axis == wl_pointer::Axis::VerticalScroll {
-                    Axis::Vertical
-                } else {
-                    Axis::Horizontal
-                },
-                value,
-                time,
-            )),
-            _ => (),
+            other => {
+                if let Some(frame) = scroll_event(&mut s.scroll, other, p.version()) {
+                    s.push(Input::Scroll(frame));
+                }
+            }
         }
     }
 }
@@ -709,6 +786,81 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Events {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_frames_keep_both_axes_and_end_at_the_parent_frame() {
+        use wl_pointer::{Axis as Direction, Event};
+        let x = WEnum::Value(Direction::HorizontalScroll);
+        let y = WEnum::Value(Direction::VerticalScroll);
+        let mut pending = None;
+        for event in [
+            Event::AxisValue120 {
+                axis: y,
+                value120: 30,
+            },
+            Event::AxisSource {
+                axis_source: WEnum::Value(wl_pointer::AxisSource::Wheel),
+            },
+            Event::AxisRelativeDirection {
+                axis: x,
+                direction: WEnum::Value(wl_pointer::AxisRelativeDirection::Inverted),
+            },
+            Event::Axis {
+                axis: x,
+                value: -2.5,
+                time: 8,
+            },
+            Event::Axis {
+                axis: y,
+                value: 3.75,
+                time: 8,
+            },
+        ] {
+            assert!(scroll_event(&mut pending, event, 9).is_none());
+        }
+        let frame = scroll_event(&mut pending, Event::Frame, 9).unwrap();
+        assert_eq!(frame.time, 8);
+        assert_eq!(frame.source, Some(AxisSource::Wheel));
+        assert_eq!(frame.axis, (-2.5, 3.75));
+        assert_eq!(frame.v120, Some((0, 30)));
+        assert_eq!(frame.relative_direction.0, AxisRelativeDirection::Inverted);
+        assert!(scroll_event(&mut pending, Event::Frame, 9).is_none());
+        assert!(scroll_event(&mut pending, Event::AxisStop { axis: x, time: 9 }, 9).is_none());
+        let stop = scroll_event(&mut pending, Event::Frame, 9).unwrap();
+        assert_eq!(stop.stop, (true, false));
+        assert_eq!(stop.time, 9);
+        assert!(stop.v120.is_none() && stop.source.is_none());
+    }
+
+    #[test]
+    fn legacy_scroll_does_not_wait_for_unavailable_frame_events() {
+        use wl_pointer::Event;
+        let mut pending = None;
+        let axis = WEnum::Value(wl_pointer::Axis::VerticalScroll);
+        let value = || Event::Axis {
+            axis,
+            time: 2,
+            value: -12.,
+        };
+        assert_eq!(
+            scroll_event(&mut pending, value(), 4).unwrap().axis,
+            (0., -12.)
+        );
+        assert!(pending.is_none());
+        for discrete in [-1, i32::MIN] {
+            assert!(
+                scroll_event(&mut pending, Event::AxisDiscrete { axis, discrete }, 5).is_none()
+            );
+            assert!(scroll_event(&mut pending, value(), 5).is_none());
+            let frame = scroll_event(&mut pending, Event::Frame, 5).unwrap();
+            let steps = frame.v120.unwrap().1;
+            if discrete == -1 {
+                assert_eq!(steps, -120);
+            } else {
+                assert!(steps < 0 && steps > i32::MIN + 119);
+            }
+        }
+    }
 
     #[test]
     fn headless_workload_nested_uploads() {

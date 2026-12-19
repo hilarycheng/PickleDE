@@ -1539,6 +1539,40 @@ exec /usr/bin/touch "$@"
         os.write(0, b"0")
         await_ready(lambda _: (root / "received").exists(), "Recalled terminal did not receive keyboard focus")
 
+    @unittest.skipUnless(shutil.which("weston-eventdemo"), "Weston event client unavailable")
+    def check_pointer_scroll(self):
+        host = os.environ["PICKLEDE_TEST_HOST"]
+        self.assertRegex(host, r"^wayland-[0-7]$")
+        root = Path.home()
+        self.assertTrue((root / host).is_socket())
+        binary = ROOT / "bin/picklede"
+        env = dict(os.environ, WAYLAND_DISPLAY=host)
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--nested"], env=env)
+        self.addCleanup(server.wait, timeout=4)
+        self.addCleanup(server.terminate)
+        await_ready(lambda _: (root / "picklede-0.ctl").is_socket(), "Missing nested compositor")
+        trace = root / "scroll.log"
+        with trace.open("wb") as log:
+            client = sp.Popen([*WITH_DRIVER, "weston-eventdemo"], stderr=log, stdout=sp.DEVNULL,
+                              env=dict(env, WAYLAND_DISPLAY="picklede-0", WAYLAND_DEBUG="client"))
+        self.addCleanup(client.wait, timeout=4)
+        self.addCleanup(client.terminate)
+
+        def events():
+            self.assertIsNone(server.poll())
+            self.assertIsNone(client.poll())
+            return [line for line in trace.read_text().splitlines() if "wl_pointer@" in line]
+
+        await_ready(lambda _: any(".enter(" in line for line in events()), "Client never received pointer focus")
+        os.write(0, b"g")
+        await_ready(lambda _: sum(".axis(" in line for line in events()) >= 2, "Missing scroll events")
+        data = "\n".join(events())
+        self.assertIn(".axis_source(0)", data)
+        self.assertTrue(".axis_discrete(0, 1)" in data or ".axis_value120(0, 120)" in data, data)
+        self.assertIn(".axis_source(1)", data)
+        await_ready(lambda _: any(".axis_stop(" in line and ", 1)" in line for line in events()),
+                    "Missing touchpad stop")
+
     def terminal_focus(self, tabbed):
         host = os.environ["PICKLEDE_TEST_HOST"]
         self.assertRegex(host, r"^wayland-[0-7]$")

@@ -17,7 +17,11 @@ use std::{
 use wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_pointer::ButtonState, wl_registry, wl_seat::WlSeat},
+    protocol::{
+        wl_pointer::{Axis, AxisSource, ButtonState},
+        wl_registry,
+        wl_seat::WlSeat,
+    },
 };
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
     zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
@@ -349,6 +353,19 @@ fn run_case(test: &str, expected: &[u8]) {
                             keyboard.key(time + 3, 42, 0);
                         }
                     }
+                    b'g' => {
+                        pointer.motion_absolute(time, 300, 200, 1280, 720);
+                        pointer.frame();
+                        pointer.axis_source(AxisSource::Wheel);
+                        pointer.axis_discrete(time + 1, Axis::VerticalScroll, 15.0, 1);
+                        pointer.frame();
+                        pointer.axis_source(AxisSource::Finger);
+                        pointer.axis(time + 2, Axis::HorizontalScroll, -5.0);
+                        pointer.frame();
+                        pointer.axis_source(AxisSource::Finger);
+                        pointer.axis_stop(time + 3, Axis::HorizontalScroll);
+                        pointer.frame();
+                    }
                     b'd' => {
                         // Drag across the midpoint of the 1280-pixel parent.
                         pointer.motion_absolute(time, 600, 100, 1280, 720);
@@ -473,6 +490,11 @@ fn run_case(test: &str, expected: &[u8]) {
 #[test]
 fn desktop_preferences_open_and_save_on_a_private_seat() {
     run_case("Session.check_preferences_window", b"ikT2TeelfT0ewewewe");
+}
+
+#[test]
+fn nested_wheel_and_finger_scroll_reach_a_wayland_client() {
+    run_case("Session.check_pointer_scroll", b"g");
 }
 
 #[test]

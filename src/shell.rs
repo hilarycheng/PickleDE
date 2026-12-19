@@ -168,6 +168,9 @@ impl SessionLockHandler for ServerState {
             return;
         }
         self.reset_lock_keyboard();
+        if let Some(host) = &mut self.host {
+            host.discard_scroll();
+        }
         self.shell.locked = false;
         self.shell.recovery = LockerRecovery::Available;
         self.shell.lock_confirmed = false;
@@ -313,6 +316,9 @@ impl ServerState {
             clock.visible.clear();
         }
         self.reset_lock_keyboard();
+        if let Some(host) = &mut self.host {
+            host.discard_scroll();
+        }
         self.refresh_input_focus(true);
         self.repaint = true;
     }

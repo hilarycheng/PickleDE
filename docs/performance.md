@@ -271,6 +271,12 @@ In one debug run, fixed sleeps between writes delivered 2,334,720 bytes before t
 Waiting for pipe readiness delivered all 4,194,304 bytes in five runs, taking 9.6–13.7 ms.
 These measurements exclude the Wayland roundtrip and any image decoding.
 
+The stalled-reader workload keeps four Wayland writers open after sending partial data.
+At `64e181b`, clearing history left the first writer connected beyond the one-second test deadline.
+The compositor now shuts down pending reads on clear, stricter limits, text-only mode and lock.
+Ten debug runs measured 116–306 µs per group of four across these actions.
+The timer stops when all four writers observe disconnection. Scheduling and system load affect these times.
+
 ## Clipboard search
 
 The release test searches one 4 MiB ASCII entry three times in a fresh test process.

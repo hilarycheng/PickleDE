@@ -19,6 +19,7 @@ pub(super) struct Transfer {
     manager: Option<dm::WlDataDeviceManager>,
     device: Option<dd::WlDataDevice>,
     selection: Option<offer::WlDataOffer>,
+    held_writers: Option<Vec<std::fs::File>>,
     dropped: bool,
     drag: Option<offer::WlDataOffer>,
     pub serial: u32,
@@ -79,6 +80,12 @@ impl XdgClient {
             device.set_selection(Some(&source), t.serial)
         }
     }
+    pub fn hold_copy_writers(&mut self) {
+        self.state.transfer.held_writers = Some(Vec::new());
+    }
+    pub fn take_copy_writers(&mut self) -> Vec<std::fs::File> {
+        self.state.transfer.held_writers.take().unwrap()
+    }
     pub fn receive(&self, mime: &str, drag: bool) -> UnixStream {
         let t = &self.state.transfer;
         let offer = if drag {
@@ -136,7 +143,7 @@ impl Dispatch<dd::WlDataDevice, ()> for State {
 }
 impl Dispatch<source::WlDataSource, Vec<u8>> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &source::WlDataSource,
         e: source::Event,
         bytes: &Vec<u8>,
@@ -144,7 +151,11 @@ impl Dispatch<source::WlDataSource, Vec<u8>> for State {
         _: &QueueHandle<Self>,
     ) {
         if let source::Event::Send { fd, .. } = e {
-            std::fs::File::from(fd).write_all(bytes).unwrap()
+            let mut writer = std::fs::File::from(fd);
+            writer.write_all(bytes).unwrap();
+            if let Some(held) = &mut state.transfer.held_writers {
+                held.push(writer);
+            }
         }
     }
 }

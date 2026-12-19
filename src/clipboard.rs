@@ -25,9 +25,10 @@ use smithay::{
 use std::{
     collections::VecDeque,
     io::{Read, Write},
+    net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::Ordering,
         mpsc::{self, Receiver, SyncSender},
     },
@@ -99,6 +100,7 @@ pub struct Clipboard {
     next: u64,
     sender: SyncSender<Item>,
     receiver: Receiver<Item>,
+    readers: Vec<Weak<UnixStream>>,
     jobs: Arc<()>,
     searches: Arc<()>,
     session: Arc<()>,
@@ -124,6 +126,7 @@ impl Clipboard {
             next: 1,
             sender,
             receiver,
+            readers: Vec::new(),
             jobs: Arc::new(()),
             searches: Arc::new(()),
             session: Arc::new(()),
@@ -134,16 +137,23 @@ impl Clipboard {
     pub fn cancel_transfers(&mut self) {
         // Invalidate worker tokens and discard any later replies from the old selection.
         self.session = Arc::new(());
-        self.pending = None;
         self.drain();
-        (self.sender, self.receiver) = mpsc::sync_channel(4);
+        self.cancel_readers();
     }
 
     fn invalidate_history_jobs(&mut self) {
         // A clear must revoke stale readers and searches without interrupting a paste.
         self.generation = Arc::new(());
+        self.cancel_readers();
+    }
+
+    fn cancel_readers(&mut self) {
         self.pending = None;
         (self.sender, self.receiver) = mpsc::sync_channel(4);
+        // Wake a blocked read without retaining completed transfers or duplicating descriptors.
+        for reader in self.readers.drain(..).filter_map(|weak| weak.upgrade()) {
+            let _ = reader.shutdown(Shutdown::Read);
+        }
     }
 
     pub fn clear_history(&mut self) {
@@ -227,12 +237,15 @@ impl Clipboard {
         if Arc::strong_count(&self.jobs) > 4 {
             return;
         }
-        let Ok((mut rx, tx)) = UnixStream::pair() else {
+        let Ok((rx, tx)) = UnixStream::pair() else {
             return;
         };
         if request_data_device_client_selection(&self.seat, mime.clone(), tx.into()).is_err() {
             return;
         }
+        let rx = Arc::new(rx);
+        self.readers.retain(|weak| weak.strong_count() != 0);
+        self.readers.push(Arc::downgrade(&rx));
         let slot = self.jobs.clone();
         let session = Arc::downgrade(&self.session);
         let generation = Arc::downgrade(&self.generation);
@@ -244,6 +257,7 @@ impl Clipboard {
             .name("clipboard-read".into())
             .spawn(move || {
                 let _guard = slot;
+                let mut rx = &*rx;
                 let deadline = Instant::now() + Duration::from_secs(3);
                 let mut bytes = Vec::new();
                 let mut block = [0u8; 8192];
@@ -259,10 +273,13 @@ impl Clipboard {
                     }
                     match rx.read(&mut block) {
                         Ok(0) => {
-                            let _ = sender.try_send(Item::from_transfer(id, mime, bytes));
+                            if session.strong_count() != 0 && generation.strong_count() != 0 {
+                                let _ = sender.try_send(Item::from_transfer(id, mime, bytes));
+                            }
                             return;
                         }
                         Ok(n) if bytes.len() + n <= limit => bytes.extend_from_slice(&block[..n]),
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                         _ => return,
                     }
                 }
@@ -583,6 +600,32 @@ mod tests {
             assert_eq!(search.run("sample"), Err("session locked"));
         }
         assert_eq!(Arc::strong_count(&bytes), 2);
+    }
+
+    #[test]
+    fn clearing_or_disabling_history_keeps_an_in_progress_paste() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let (mut reader, writer) = UnixStream::pair().unwrap();
+        reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let item = Item::from_transfer(1, "image/png".into(), vec![42; MIB]);
+        state.clipboard.insert(item.clone());
+        state.send_selection(
+            SelectionTarget::Clipboard,
+            item.mime.clone(),
+            writer.into(),
+            state.clipboard.seat.clone(),
+            &item,
+        );
+        let mut received = vec![0; MIB];
+        reader.read_exact(&mut received[..1]).unwrap();
+        state.clipboard.clear_history();
+        state.clipboard.set_policy(Some(0), true);
+        reader.read_exact(&mut received[1..]).unwrap();
+        assert!(received == *item.bytes);
+        assert_eq!(state.clipboard.search(""), "[]");
     }
 
     #[test]

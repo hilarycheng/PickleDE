@@ -867,6 +867,56 @@ fn lock_clears_input_and_revokes_pending_captures() {
 }
 
 #[test]
+fn headless_workload_clipboard_releases_stalled_wayland_readers() {
+    use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::time::{Duration, Instant};
+
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff443322, 0);
+    let client = &mut window.client;
+    client.transfers(false);
+    roundtrip(client, &mut display, &mut state);
+    state.pointer_motion((12., 12.).into(), 0);
+    state.pointer_button(0x110, ButtonState::Pressed, 1);
+    state.pointer_button(0x110, ButtonState::Released, 2);
+    roundtrip(client, &mut display, &mut state);
+    for action in ["clear", "lower limit", "text only", "lock"] {
+        client.hold_copy_writers();
+        for _ in 0..4 {
+            client.copy("text/plain", b"incomplete", None);
+            roundtrip(client, &mut display, &mut state);
+            roundtrip(client, &mut display, &mut state);
+        }
+        let writers = client.take_copy_writers();
+        assert_eq!(writers.len(), 4);
+        let start = Instant::now();
+        match action {
+            "clear" => state.command("clipboard clear").unwrap(),
+            "lower limit" => state.clipboard.set_policy(Some(2), false),
+            "text only" => state.clipboard.set_policy(Some(2), true),
+            _ => state.isolate(),
+        }
+        for writer in &writers {
+            let mut ready = [PollFd::new(writer, PollFlags::empty())];
+            let timeout = Timespec::try_from(Duration::from_secs(1)).unwrap();
+            assert_eq!(poll(&mut ready, Some(&timeout)).unwrap(), 1, "{action}");
+            assert!(
+                ready[0]
+                    .revents()
+                    .intersects(PollFlags::HUP | PollFlags::ERR)
+            );
+        }
+        eprintln!(
+            "Clipboard {action}: released four readers in {:?}",
+            start.elapsed()
+        );
+        assert_eq!(state.clipboard.search(""), "[]");
+    }
+}
+
+#[test]
 fn clipboard_drag_and_input_method_use_wayland_clients() {
     use std::io::Read;
     use std::time::{Duration, Instant};

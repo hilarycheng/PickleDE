@@ -51,6 +51,7 @@ pub struct Selection {
     cached: Option<Item>,
     focused: bool,
     imported: bool,
+    republish_on_focus: bool,
     wayland_closed: Option<Arc<AtomicBool>>,
 }
 
@@ -196,6 +197,7 @@ impl Selection {
 
     fn publish(&mut self) {
         self.imported = false;
+        self.republish_on_focus = false;
         let Some(bridge) = &mut self.bridge else {
             return;
         };
@@ -223,7 +225,9 @@ impl Selection {
 
     pub fn focus(&mut self, focused: bool) {
         self.focused = focused;
-        if !focused && let Some(bridge) = &mut self.bridge {
+        if focused && self.republish_on_focus {
+            self.publish();
+        } else if !focused && let Some(bridge) = &mut self.bridge {
             bridge.abort_all();
         }
     }
@@ -268,6 +272,7 @@ impl Selection {
                     if event.owner == x11rb::NONE {
                         let explicit = event.subtype == xfixes::SelectionEvent::SET_SELECTION_OWNER;
                         if explicit && !local && (selection.imported || selection.focused) {
+                            selection.republish_on_focus = false;
                             selection.capture = None;
                             selection.cached = None;
                             selection.formats.clear();
@@ -281,15 +286,25 @@ impl Selection {
                             // Only reclaim a completed copy when the owner disappears.
                             selection.formats = vec![item.mime.clone()];
                             bridge.claim(bridge.window, event.timestamp);
+                        } else if !local && !selection.formats.is_empty() {
+                            selection.republish_on_focus = true;
                         }
                         selection.imported = false;
                         continue;
                     }
                     if !selection.focused || state.shell.locked {
+                        // Resync once on focus. Never compete with background clients for ownership.
+                        if selection.imported
+                            && let Some(item) = &selection.cached
+                        {
+                            selection.formats = vec![item.mime.clone()];
+                        }
+                        selection.republish_on_focus = !selection.formats.is_empty();
                         selection.imported = false;
                         continue;
                     }
                     selection.imported = true;
+                    selection.republish_on_focus = false;
                     selection.wayland_closed = None;
                     selection.capture = None;
                     selection.cached = None;

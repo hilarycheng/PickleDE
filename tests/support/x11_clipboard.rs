@@ -21,12 +21,19 @@ impl Desktop {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path();
         let config = path.join("test.toml");
+        let programs = std::env::var_os("PATH").unwrap();
+        let search = std::env::join_paths(
+            std::iter::once(path.to_owned()).chain(std::env::split_paths(&programs)),
+        )
+        .unwrap();
         fs::write(&config, "xwayland=true\n").unwrap();
         let mut server = Server(
             attached_child::command(env!("CARGO_BIN_EXE_picklede"))
                 .arg("--serve")
                 .arg("--config")
                 .arg(&config)
+                .env("PATH", search)
+                .env("PICKLEDE_TEST_LOCKER", std::env::current_exe().unwrap())
                 .env("XDG_RUNTIME_DIR", path)
                 .env("XDG_CONFIG_HOME", path)
                 .env("PICKLEDE_PREVIEW_DIR", path)
@@ -119,6 +126,26 @@ impl Desktop {
     fn focus(&mut self, id: &str) {
         self.control(&["focus", "window", id]);
         self.client.roundtrip(|| {});
+    }
+
+    fn lock(&self) {
+        // Reuse the private lock client from the nested desktop test in its unlockable mode.
+        let path = self.dir.path();
+        fs::write(path.join("confirmed"), []).unwrap();
+        let locker = path.join("swaylock");
+        fs::write(&locker, "#!/bin/sh\nexec \"$PICKLEDE_TEST_LOCKER\" --exact nested_frame_reaches_a_private_parent_and_closes_cleanly\n").unwrap();
+        fs::set_permissions(locker, fs::Permissions::from_mode(0o700)).unwrap();
+        self.control(&["lock-session"]);
+        self.wait_for(&["query"], |v| {
+            v["lock_confirmed"] == true && path.join("replacement").exists()
+        });
+    }
+
+    fn unlock(&self) {
+        fs::write(self.dir.path().join("allow-unlock"), []).unwrap();
+        self.wait_for(&["query"], |v| {
+            v["windows"].is_array() && self.dir.path().join("unlocked").exists()
+        });
     }
 
     fn policy(&self, mib: u8, text_only: bool) {
@@ -255,10 +282,14 @@ impl Desktop {
         self.focus("1");
         self.client.roundtrip(|| {});
         let mut rx = self.client.receive(mime, false);
+        // The same test client can also own the selection. Drain while dispatching its send event.
+        let reader = thread::spawn(move || {
+            let mut bytes = Vec::new();
+            rx.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
         self.client.roundtrip(|| {});
-        let mut bytes = Vec::new();
-        rx.read_to_end(&mut bytes).unwrap();
-        bytes
+        reader.join().unwrap()
     }
 
     fn paste(&mut self, mime: &str) -> Option<Vec<u8>> {
@@ -571,6 +602,107 @@ fn private_xwayland_paste_does_not_require_history() {
             v["count"] == 0 && v["bytes"] == 0
         });
     }
+}
+
+#[test]
+fn private_xwayland_lock_stops_large_exports_and_ignores_background_owners() {
+    let mut desktop = Desktop::start();
+    let bytes = vec![77; 256 * 1024];
+    desktop.focus("1");
+    desktop.client.copy("image/png", &bytes, None);
+    for _ in 0..3 {
+        desktop.client.roundtrip(|| {});
+    }
+    desktop.wait_for(&["clipboard"], |v| v[0]["id"].is_number());
+    desktop.focus("2");
+    let selection = desktop.atom("CLIPBOARD");
+    let target = desktop.atom("image/png");
+    let property = desktop.atom("_PICKLEDE_TEST");
+    desktop
+        .x
+        .convert_selection(
+            desktop.window,
+            selection,
+            target,
+            property,
+            x11rb::CURRENT_TIME,
+        )
+        .unwrap();
+    desktop.x.flush().unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        assert!(Instant::now() < deadline);
+        if let Some(Event::SelectionNotify(e)) = desktop.x.poll_for_event().unwrap()
+            && e.target == target
+        {
+            assert_eq!(e.property, property);
+            break;
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let read = |delete| {
+        desktop
+            .x
+            .get_property(delete, desktop.window, property, AtomEnum::ANY, 0, 65536)
+            .unwrap()
+            .reply()
+            .unwrap()
+    };
+    assert_eq!(read(false).type_, desktop.atom("INCR"));
+    desktop.lock();
+    assert!(read(true).value.is_empty());
+    assert_eq!(desktop.paste("TARGETS"), None);
+    assert_eq!(desktop.paste("image/png"), None);
+    assert!(
+        !ctl(desktop.dir.path(), &["clipboard"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    desktop
+        .x
+        .set_selection_owner(desktop.window, selection, x11rb::CURRENT_TIME)
+        .unwrap()
+        .check()
+        .unwrap();
+    desktop.client.roundtrip(|| {});
+    desktop.unlock();
+    desktop.focus("2");
+    assert_ne!(
+        desktop
+            .x
+            .get_selection_owner(selection)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner,
+        desktop.window
+    );
+    assert!(desktop.paste("image/png").as_ref() == Some(&bytes));
+    assert!(desktop.paste_wayland("image/png") == bytes);
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 1);
+}
+
+#[test]
+fn private_xwayland_lock_cancels_an_unfinished_import() {
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    let request = desktop.request_copy(desktop.atom("UTF8_STRING"));
+    desktop.lock();
+    assert!(
+        desktop
+            .x
+            .get_window_attributes(request.requestor)
+            .unwrap()
+            .reply()
+            .is_err()
+    );
+    desktop.unlock();
+    desktop.notify(request);
+    assert_eq!(desktop.control(&["clipboard"]), b"[]\n");
+    desktop.focus("2");
+    desktop.copy_x11("UTF8_STRING", b"after unlock", None);
+    assert_eq!(desktop.paste_wayland("text/plain"), b"after unlock");
 }
 
 #[test]

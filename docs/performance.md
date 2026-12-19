@@ -307,6 +307,18 @@ Each copy crosses from X11 to Wayland and returns to X11 through history restora
 The test checks every byte and verifies the 16 MiB history limit after each copy.
 It reports compositor RSS, peak RSS and descriptor counts. Elapsed time includes test client waits and CLI startup.
 
+The Wayland client keeps obsolete offers through the final measurement.
+The test replaces the selection with four bytes before clearing history.
+These are median compositor RSS readings from three debug runs per version with `native-input` enabled.
+
+| Data attached to Wayland offers | Warm | Four entries | After six copies | After clear |
+| --- | ---: | ---: | ---: | ---: |
+| Shared item (`d72663c`) | 23,884 KiB | 40,416 KiB | 48,620 KiB | 48,620 KiB |
+| Offer serial | 23,872 KiB | 40,400 KiB | 40,452 KiB | 28,152 KiB |
+
+All samples counted 32 compositor descriptors. Obsolete offers no longer keep copied bytes alive.
+The current selection and pastes already in progress can still hold their own references.
+
 Three paired `desktop-x11` runs compared `9cc0efc` with the packaged `f66351d` executable.
 Both desktops ran five processes. All six three-second idle samples recorded zero CPU ticks at 100 Hz.
 Median compositor PSS rose from 28,720 to 28,921 KiB. These samples exclude the parent Sway process.

@@ -18,7 +18,6 @@ use smithay::{
     },
     wayland::selection::data_device::{
         clear_data_device_selection, request_data_device_client_selection,
-        set_data_device_selection,
     },
 };
 use std::{
@@ -222,12 +221,11 @@ impl Selection {
         display: &DisplayHandle,
         seat: &Seat<ServerState>,
         reading: bool,
-    ) {
+    ) -> Option<Item> {
         if let Some(item) = &self.cached {
             self.wayland_closed = None;
             self.formats = vec![item.mime.clone()];
-            set_data_device_selection(display, seat, item.offers(), item.clone());
-            return;
+            return Some(item.clone());
         }
         if (self.capture.is_some() && reading)
             || self
@@ -235,7 +233,7 @@ impl Selection {
                 .as_ref()
                 .is_some_and(|bridge| bridge.pending_claim.is_some() || !bridge.outgoing.is_empty())
         {
-            return;
+            return None;
         }
         // Release only our own offer. A newer X11 owner may already have taken over.
         if let Some(bridge) = &mut self.bridge
@@ -248,6 +246,7 @@ impl Selection {
         self.capture = None;
         self.formats.clear();
         clear_data_device_selection(display, seat);
+        None
     }
 
     pub(super) fn restore(&mut self, item: &Item) {
@@ -384,6 +383,7 @@ impl Selection {
                             selection.formats.clear();
                             selection.wayland_closed = None;
                             clipboard.pending = None;
+                            clipboard.active = None;
                             clear_data_device_selection(&state.handle, &clipboard.seat);
                         } else if !explicit
                             && selection.imported
@@ -416,6 +416,7 @@ impl Selection {
                     selection.cached = None;
                     selection.formats.clear();
                     clipboard.pending = None;
+                    clipboard.active = None;
                     clear_data_device_selection(&state.handle, &clipboard.seat);
                     let id = clipboard.next;
                     clipboard.next += 1;
@@ -434,13 +435,8 @@ impl Selection {
                         selection.formats = vec![mime];
                     }
                     if let Some(item) = item {
-                        set_data_device_selection(
-                            &state.handle,
-                            &clipboard.seat,
-                            item.offers(),
-                            item.clone(),
-                        );
                         selection.cached = Some(item.clone());
+                        clipboard.offer_item(&state.handle, item.clone());
                         clipboard.insert(item);
                     }
                 }

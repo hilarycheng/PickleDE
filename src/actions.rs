@@ -24,6 +24,7 @@ impl ServerState {
         self.keyboard
             .clone()
             .set_focus(self, focus, SERIAL_COUNTER.next_serial());
+        self.clear_unfocused_clipboard();
         self.repaint = true;
     }
 

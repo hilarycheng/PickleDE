@@ -168,6 +168,8 @@ History supports UTF-8 text, PNG and JPEG. It skips transfers larger than 4 MiB 
 Restored UTF-8 text offers plain text and `UTF8_STRING` alongside the original type.
 Images and invalid UTF-8 keep their original type only.
 Clients using temporary Wayland windows for clipboard access still need keyboard focus.
+For restored and retained copies, PickleDE invalidates old Wayland offers when the selection or focused client changes.
+Moving between windows of the same client keeps the offer valid.
 Locking cancels pending compositor clipboard transfers and rejects new clipboard commands.
 Completed history stays available after unlock and disappears when the session exits.
 

@@ -581,7 +581,7 @@ impl SeatHandler for ServerState {
     }
     fn focus_changed(
         &mut self,
-        seat: &smithay::input::Seat<Self>,
+        _seat: &smithay::input::Seat<Self>,
         focused: Option<&wl_surface::WlSurface>,
     ) {
         let client = focused
@@ -590,7 +590,7 @@ impl SeatHandler for ServerState {
         self.activate_toplevel(focused);
         let x11_focus = self.x11.activate(focused);
         self.clipboard.x11.focus(x11_focus && !self.shell.locked);
-        smithay::wayland::selection::data_device::set_data_device_focus(&self.handle, seat, client);
+        self.clipboard.set_focus(&self.handle, client);
     }
 }
 

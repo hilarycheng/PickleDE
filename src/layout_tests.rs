@@ -919,6 +919,7 @@ fn headless_workload_clipboard_releases_stalled_wayland_readers() {
 #[test]
 fn clipboard_drag_and_input_method_use_wayland_clients() {
     use std::io::Read;
+    use std::os::fd::AsFd;
     use std::time::{Duration, Instant};
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();
@@ -984,6 +985,18 @@ fn clipboard_drag_and_input_method_use_wayland_clients() {
         rx.read_to_end(&mut received).unwrap();
         assert_eq!(received, bytes);
     }
+    // Replacing a restored image also revokes its offer with history and XWayland disabled.
+    let restored = first.client.take_selection_offer();
+    state.clipboard.set_policy(Some(0), true);
+    first.client.copy("text/plain", b"live text", None);
+    pump!();
+    let (mut rx, tx) = UnixStream::pair().unwrap();
+    rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    restored.receive("image/png".into(), tx.as_fd());
+    drop(tx);
+    pump!();
+    assert_eq!(rx.read(&mut [0]).unwrap(), 0);
+    restored.destroy();
     state.pointer_button(0x110, ButtonState::Pressed, 3);
     pump!();
     first

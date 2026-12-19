@@ -386,6 +386,7 @@ fn headless_workload_private_xwayland_full_clipboard_entries() {
     };
     let mut bytes = vec![b'a'; SIZE];
     let mut previous = 0;
+    let mut held_offers = Vec::new();
     sample("warm");
     let start = Instant::now();
     for i in 1..=6 {
@@ -401,6 +402,8 @@ fn headless_workload_private_xwayland_full_clipboard_entries() {
             serde_json::from_slice(&desktop.control(&["clipboard", "usage"])).unwrap();
         assert_eq!(usage["bytes"], i.min(4) * SIZE);
         assert!(desktop.paste_wayland("text/plain") == bytes);
+        // Keep the old protocol objects alive through eviction and clear.
+        held_offers.push(desktop.client.take_selection_offer());
         desktop.control(&["clipboard", "restore", &previous.to_string()]);
         desktop.focus("2");
         assert!(desktop.paste("UTF8_STRING").as_deref() == Some(&bytes[..]));
@@ -419,6 +422,86 @@ fn headless_workload_private_xwayland_full_clipboard_entries() {
     assert_eq!(desktop.control(&["clipboard"]), b"[]\n");
     assert_eq!(desktop.paste_wayland("text/plain"), b"done");
     sample("after clear");
+    for offer in held_offers {
+        offer.destroy();
+    }
+}
+
+#[test]
+fn private_xwayland_revokes_wayland_offers_on_focus_change_restore_and_lock() {
+    use std::os::{fd::AsFd, unix::net::UnixStream};
+    use wayland_client::protocol::wl_data_offer::WlDataOffer;
+
+    let read = |desktop: &mut Desktop, offer: &WlDataOffer| {
+        let (mut rx, tx) = UnixStream::pair().unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        offer.receive("text/plain".into(), tx.as_fd());
+        drop(tx);
+        desktop.client.roundtrip(|| {});
+        let mut bytes = Vec::new();
+        rx.read_to_end(&mut bytes).unwrap();
+        bytes
+    };
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    desktop.copy_x11("UTF8_STRING", b"first", None);
+    let history = desktop.wait_for(&["clipboard"], |v| v[0]["preview"] == "first");
+    desktop.focus("1");
+    let original = desktop.client.take_selection_offer();
+    assert_eq!(read(&mut desktop, &original), b"first");
+    // A second surface on this connection does not change the focused client.
+    let surface = desktop.client.create_surface();
+    let (shell, _role) = desktop.client.create_toplevel(&surface);
+    surface.commit();
+    desktop.client.roundtrip(|| {});
+    shell.ack_configure(*desktop.client.configure_serials().last().unwrap());
+    surface.attach(Some(&desktop.client.create_buffer()), 0, 0);
+    surface.commit();
+    desktop.client.roundtrip(|| {});
+    desktop.focus("3");
+    assert_eq!(read(&mut desktop, &original), b"first");
+    desktop.focus("1");
+    assert_eq!(read(&mut desktop, &original), b"first");
+    desktop.focus("2");
+    assert!(read(&mut desktop, &original).is_empty());
+    desktop.focus("1");
+    assert!(read(&mut desktop, &original).is_empty());
+    original.destroy();
+    let before_empty = desktop.client.take_selection_offer();
+    desktop.control(&["workspace", "2"]);
+    assert!(read(&mut desktop, &before_empty).is_empty());
+    desktop.control(&["workspace", "1"]);
+    desktop.focus("1");
+    assert!(read(&mut desktop, &before_empty).is_empty());
+    before_empty.destroy();
+    let before_restore = desktop.client.take_selection_offer();
+    assert_eq!(read(&mut desktop, &before_restore), b"first");
+    desktop.control(&["clipboard", "restore", &history[0]["id"].to_string()]);
+    desktop.client.roundtrip(|| {});
+    assert!(read(&mut desktop, &before_restore).is_empty());
+    before_restore.destroy();
+    desktop.focus("2");
+    assert_eq!(desktop.paste("UTF8_STRING").as_deref(), Some(&b"first"[..]));
+    desktop.control(&["workspace", "2"]);
+    assert_eq!(desktop.paste("UTF8_STRING"), None);
+    desktop.control(&["workspace", "1"]);
+    desktop.focus("1");
+    let before_lock = desktop.client.take_selection_offer();
+    assert_eq!(read(&mut desktop, &before_lock), b"first");
+    desktop.lock();
+    assert!(read(&mut desktop, &before_lock).is_empty());
+    desktop.unlock();
+    desktop.focus("1");
+    assert!(read(&mut desktop, &before_lock).is_empty());
+    before_lock.destroy();
+    let current = desktop.client.take_selection_offer();
+    desktop.control(&["clipboard", "clear"]);
+    assert_eq!(read(&mut desktop, &current), b"first");
+    desktop.client.copy("text/plain", b"second", None);
+    desktop.client.roundtrip(|| {});
+    assert!(read(&mut desktop, &current).is_empty());
+    current.destroy();
+    assert_eq!(desktop.paste_wayland("text/plain"), b"second");
 }
 
 #[test]

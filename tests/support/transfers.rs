@@ -89,6 +89,9 @@ impl XdgClient {
     pub fn has_selection(&self) -> bool {
         self.state.transfer.selection.is_some()
     }
+    pub fn take_selection_offer(&mut self) -> offer::WlDataOffer {
+        self.state.transfer.selection.take().unwrap()
+    }
     pub fn receive(&self, mime: &str, drag: bool) -> UnixStream {
         let t = &self.state.transfer;
         let offer = if drag {
@@ -129,7 +132,11 @@ impl Dispatch<dd::WlDataDevice, ()> for State {
         _: &QueueHandle<Self>,
     ) {
         match e {
-            dd::Event::Selection { id } => state.transfer.selection = id,
+            dd::Event::Selection { id } => {
+                if let Some(previous) = std::mem::replace(&mut state.transfer.selection, id) {
+                    previous.destroy();
+                }
+            }
             dd::Event::Enter {
                 serial,
                 id: Some(offer),

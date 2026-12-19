@@ -63,6 +63,7 @@ impl ServerState {
             .is_some_and(|surface| self.mapped_root(&surface).is_none())
         {
             keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+            self.clear_unfocused_clipboard();
         }
         let pointer = self.pointer.clone();
         let time = self.started.elapsed().as_millis() as u32;
@@ -245,6 +246,7 @@ impl ServerState {
             }
             if !focus.as_ref().is_some_and(|s| self.shell.passive_panel(s)) {
                 self.keyboard.clone().set_focus(self, focus, serial);
+                self.clear_unfocused_clipboard();
             }
         } else {
             let Some(index) = self.pressed_buttons.iter().position(|held| *held == button) else {

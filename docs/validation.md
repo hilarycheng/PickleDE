@@ -462,6 +462,9 @@ It uses synthetic data and has no timing threshold.
 - Each new X11 copy replaces the previous request window. Stale replies cannot complete a later transfer.
 - X11 imports check the 4 MiB limit even without an incremental size hint. Truncated transfers never enter history.
 - Private session-lock tests interrupt incoming and outgoing X11 transfers. They check access during lock and recovery after unlock.
+- Old Wayland offers for X11 and restored copies cannot read bytes after focus loss, replacement or unlock.
+- Switching windows within one client preserves its offer. An empty workspace denies requests from both sides.
+- The full-size workload retains six old Wayland offers through eviction and clearing to measure compositor memory use.
 - Changing the X11 owner in the background cannot replace the saved foreground selection across a lock.
 - The X11 manager waits for the final chunk before acknowledging a save. Canceled transfers and unsupported targets fail.
 - The UTF-8 test checks both charset capitalizations with and without a space after the semicolon.

@@ -8,7 +8,9 @@ use smithay::{
             fs::{self, OFlags},
             io::Errno,
         },
-        wayland_server::{DisplayHandle, Resource, protocol::wl_surface::WlSurface},
+        wayland_server::{
+            Client, DisplayHandle, Resource, backend::ClientId, protocol::wl_surface::WlSurface,
+        },
     },
     wayland::{
         input_method::{InputMethodHandler, InputMethodManagerState, PopupSurface},
@@ -16,7 +18,8 @@ use smithay::{
             SelectionHandler, SelectionSource, SelectionTarget,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
-                request_data_device_client_selection, set_data_device_selection,
+                request_data_device_client_selection, set_data_device_focus,
+                set_data_device_selection,
             },
         },
         text_input::TextInputManagerState,
@@ -114,6 +117,9 @@ pub struct Clipboard {
     device: DataDeviceState,
     seat: Seat<ServerState>,
     pub x11: x11::Selection,
+    focused_client: Option<ClientId>,
+    active: Option<Item>,
+    offer_serial: u64,
     pending: Option<String>,
     history: VecDeque<Item>,
     history_limit: usize,
@@ -141,6 +147,9 @@ impl Clipboard {
             device: DataDeviceState::new::<ServerState>(display),
             seat,
             x11: x11::Selection::default(),
+            focused_client: None,
+            active: None,
+            offer_serial: 0,
             pending: None,
             history: VecDeque::new(),
             history_limit: usize::from(MAX_MIB) * MIB,
@@ -157,9 +166,36 @@ impl Clipboard {
         }
     }
 
-    pub fn cancel_transfers(&mut self) {
+    pub fn set_focus(&mut self, display: &DisplayHandle, client: Option<Client>) {
+        let id = client.as_ref().map(Client::id);
+        if self.focused_client != id {
+            if self.focused_client.is_some() && self.active.is_some() {
+                // Withdraw focus before rotating the serial so the old client never receives it.
+                set_data_device_focus(display, &self.seat, None);
+                self.refresh_offer(display);
+            }
+            self.focused_client = id;
+            set_data_device_focus(display, &self.seat, client);
+        }
+    }
+
+    fn offer_item(&mut self, display: &DisplayHandle, item: Item) {
+        self.active = Some(item);
+        self.refresh_offer(display);
+    }
+
+    fn refresh_offer(&mut self, display: &DisplayHandle) {
+        if let Some(item) = &self.active {
+            // A client can keep old wl_data_offer objects. Never attach the payload to them.
+            self.offer_serial = self.offer_serial.wrapping_add(1);
+            set_data_device_selection(display, &self.seat, item.offers(), self.offer_serial);
+        }
+    }
+
+    pub fn cancel_transfers(&mut self, display: &DisplayHandle) {
         // Invalidate worker tokens and discard any later replies from the old selection.
         self.x11.focus(false);
+        self.set_focus(display, None);
         self.session = Arc::new(());
         self.drain();
         self.cancel_readers();
@@ -261,7 +297,9 @@ impl Clipboard {
         }
         if closed {
             self.pending = None;
-            self.x11.keep_completed_copy(display, &self.seat, reading);
+            if let Some(item) = self.x11.keep_completed_copy(display, &self.seat, reading) {
+                self.offer_item(display, item);
+            }
             return;
         }
         if self.history_limit == 0 {
@@ -429,6 +467,14 @@ impl Search {
 }
 
 impl ServerState {
+    pub(super) fn clear_unfocused_clipboard(&mut self) {
+        // Smithay 0.7 skips focus_changed when the keyboard loses its last surface.
+        if self.keyboard.current_focus().is_none() {
+            self.clipboard.x11.focus(false);
+            self.clipboard.set_focus(&self.handle, None);
+        }
+    }
+
     pub fn restore(&mut self, id: u64) -> Result<(), String> {
         if self.shell.locked {
             return Err("session locked".into());
@@ -445,23 +491,24 @@ impl ServerState {
         if self.x11.enabled == Some(true) {
             self.clipboard.x11.restore(&item);
         }
-        set_data_device_selection(&self.handle, &self.clipboard.seat, item.offers(), item);
+        self.clipboard.offer_item(&self.handle, item);
         Ok(())
     }
 }
 
 impl SelectionHandler for ServerState {
-    type SelectionUserData = Item;
+    type SelectionUserData = u64;
     fn new_selection(
         &mut self,
         target: SelectionTarget,
         source: Option<SelectionSource>,
         _: Seat<Self>,
     ) {
-        if self.shell.locked
-            || target != SelectionTarget::Clipboard
-            || (self.clipboard.history_limit == 0 && self.x11.enabled != Some(true))
-        {
+        if self.shell.locked || target != SelectionTarget::Clipboard {
+            return;
+        }
+        self.clipboard.active = None;
+        if self.clipboard.history_limit == 0 && self.x11.enabled != Some(true) {
             return;
         }
         let types = source.map(|s| s.mime_types()).unwrap_or_default();
@@ -488,13 +535,18 @@ impl SelectionHandler for ServerState {
     }
     fn send_selection(
         &mut self,
-        _: SelectionTarget,
+        target: SelectionTarget,
         mime: String,
         fd: OwnedFd,
         _: Seat<Self>,
-        item: &Item,
+        serial: &u64,
     ) {
+        let Some(item) = &self.clipboard.active else {
+            return;
+        };
         if self.shell.locked
+            || target != SelectionTarget::Clipboard
+            || *serial != self.clipboard.offer_serial
             || (mime != item.mime && !(item.utf8 && TEXT_TYPES.contains(&mime.as_str())))
             || Arc::strong_count(&self.clipboard.jobs) > 4
         {
@@ -578,6 +630,25 @@ mod tests {
     use smithay::reexports::wayland_server::Display;
 
     #[test]
+    fn replacing_a_clipboard_offer_releases_its_unlisted_bytes() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let item = Item::from_transfer(1, "image/png".into(), vec![1; MIB]);
+        let bytes = Arc::downgrade(&item.bytes);
+        state.clipboard.insert(item.clone());
+        state.clipboard.offer_item(&display.handle(), item);
+        let serial = state.clipboard.offer_serial;
+        state.clipboard.clear_history();
+        assert!(bytes.upgrade().is_some());
+        state.clipboard.offer_item(
+            &display.handle(),
+            Item::from_transfer(2, "text/plain".into(), b"new".to_vec()),
+        );
+        assert_ne!(serial, state.clipboard.offer_serial);
+        assert!(bytes.upgrade().is_none());
+    }
+
+    #[test]
     fn clipboard_capacity_stays_bounded_for_uneven_transfers() {
         for (limit, chunk) in [(ITEM_LIMIT, 60_000), (MIB, 7_001)] {
             let mut bytes = Vec::new();
@@ -604,13 +675,15 @@ mod tests {
         let capacity = fcntl_setpipe_size(&writer, 4096).unwrap();
         let bytes = (0..ITEM_LIMIT).map(|i| (i % 251) as u8).collect();
         let item = Item::from_transfer(1, "image/png".into(), bytes);
+        state.clipboard.offer_item(&display.handle(), item.clone());
+        let serial = state.clipboard.offer_serial;
         let start = Instant::now();
         state.send_selection(
             SelectionTarget::Clipboard,
             item.mime.clone(),
             writer,
             state.clipboard.seat.clone(),
-            &item,
+            &serial,
         );
         let mut received = Vec::with_capacity(ITEM_LIMIT);
         std::fs::File::from(reader)
@@ -685,12 +758,14 @@ mod tests {
             .unwrap();
         let item = Item::from_transfer(1, "image/png".into(), vec![42; MIB]);
         state.clipboard.insert(item.clone());
+        state.clipboard.offer_item(&display.handle(), item.clone());
+        let serial = state.clipboard.offer_serial;
         state.send_selection(
             SelectionTarget::Clipboard,
             item.mime.clone(),
             writer.into(),
             state.clipboard.seat.clone(),
-            &item,
+            &serial,
         );
         let mut received = vec![0; MIB];
         reader.read_exact(&mut received[..1]).unwrap();
@@ -727,12 +802,14 @@ mod tests {
             }
             assert!(filled <= ITEM_LIMIT);
         }
+        state.clipboard.offer_item(&display.handle(), item.clone());
+        let serial = state.clipboard.offer_serial;
         state.send_selection(
             SelectionTarget::Clipboard,
             item.mime.clone(),
             writer.into(),
             state.clipboard.seat.clone(),
-            &item,
+            &serial,
         );
         state.isolate();
         reader

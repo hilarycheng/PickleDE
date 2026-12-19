@@ -764,7 +764,20 @@ impl ServerState {
         if let Some(theme) = &self.config.theme {
             command.env("PICKLEDE_FUZZEL_CONFIG", &theme.fuzzel);
         }
-        command.env_remove("DISPLAY");
+        // A nested parent can belong to a different desktop. Its activation is single-use.
+        command
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("XDG_CURRENT_DESKTOP", "PickleDE")
+            .env("XDG_SESSION_DESKTOP", "PickleDE")
+            .env("DESKTOP_SESSION", "PickleDE")
+            .env_remove("XDG_ACTIVATION_TOKEN")
+            .env_remove("DESKTOP_STARTUP_ID")
+            .env_remove("XAUTHORITY")
+            .env_remove("DISPLAY");
+        // The login session needs its dedicated host for settings and logout.
+        if env::var("PICKLEDE_SESSION").as_deref() != Ok("1") {
+            command.env_remove("SWAYSOCK").env_remove("I3SOCK");
+        }
         if let Some(name) = &self.x11.display {
             command.env("DISPLAY", name);
         }

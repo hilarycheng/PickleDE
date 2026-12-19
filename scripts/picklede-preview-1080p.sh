@@ -198,8 +198,10 @@ export XDG_CACHE_HOME="$live/home/.cache"
 export XDG_DATA_HOME="$live/home/.local/share"
 export XDG_STATE_HOME="$live/home/.local/state"
 export XDG_DATA_DIRS="$live/share:/usr/local/share:/usr/share"
-export XDG_CURRENT_DESKTOP=PickleDE XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=PickleDE XDG_SESSION_DESKTOP=PickleDE XDG_SESSION_TYPE=wayland
+export DESKTOP_SESSION=PickleDE
 export WAYLAND_DISPLAY="$parent_display"
+unset I3SOCK XAUTHORITY DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKEN
 unset DISPLAY WAYLAND_SOCKET SWAYSOCK PICKLEDE_AUTOSTART PICKLEDE_FUZZEL_CONFIG
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$live/no-system-bus"
 unset GTK_THEME XCURSOR_THEME XCURSOR_SIZE

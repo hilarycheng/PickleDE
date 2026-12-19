@@ -651,7 +651,8 @@ def main():
             warn(error)
         try:
             sp.run(["dbus-update-activation-environment", "--systemd", "WAYLAND_DISPLAY",
-                    "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE"], check=True, timeout=4)
+                    "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "XDG_SESSION_DESKTOP",
+                    "DESKTOP_SESSION"], check=True, timeout=4)
         except ERRORS as error:
             warn(error)
     try:

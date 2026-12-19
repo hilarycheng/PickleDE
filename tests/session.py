@@ -1292,7 +1292,9 @@ fi
         temp.write_text('#!/bin/sh\n[ "$*" = "-d /tmp/picklede-interactive.XXXXXXXX" ] || exit 3\n'
                         'exec /usr/bin/mktemp -d "$HOME/picklede-interactive.XXXXXXXX"\n')
         temp.chmod(0o700)
-        env = dict(os.environ, PATH=f"{repo}:/usr/bin:/bin", WAYLAND_DISPLAY=host)
+        env = dict(os.environ, PATH=f"{repo}:/usr/bin:/bin", WAYLAND_DISPLAY=host,
+                   DESKTOP_SESSION="Outer", XDG_SESSION_DESKTOP="Outer",
+                   DESKTOP_STARTUP_ID="outer", XDG_ACTIVATION_TOKEN="outer", I3SOCK="outer")
         args = ["--fullscreen"] if fullscreen else []
         if desktop:
             args.append("--desktop")
@@ -1390,9 +1392,19 @@ fi
         self.assertIn("Welcome.md", windows[0]["title"], windows)
         self.assertIn("terminal", windows[1]["app_id"].lower(), windows)
         self.assertEqual(state["workspaces"][0]["focus"], windows[1]["id"])
+        # The preview opens its first terminal directly, outside the compositor launch path.
+        probe = live / "share/bin/touch"
+        probe.write_text("""#!/bin/sh
+printf '%s\\n' "$DESKTOP_SESSION" "$XDG_SESSION_DESKTOP" "$XDG_SESSION_TYPE" "$WAYLAND_DISPLAY" \\
+    "$DESKTOP_STARTUP_ID$XDG_ACTIVATION_TOKEN$I3SOCK" > "$HOME/preview-session"
+exec /usr/bin/touch "$@"
+""")
+        probe.chmod(0o700)
         marker = live / "home/ready"
         os.write(0, b"j")
         await_ready(lambda _: marker.exists(), "Initial shell did not receive keyboard input")
+        self.assertEqual((live / "home/preview-session").read_text().splitlines(),
+                         ["PickleDE", "PickleDE", "wayland", "picklede-0", ""])
         marker.unlink()
         actions = (b"A", b"B")
         if not fullscreen and shutil.which("grim"):
@@ -1959,8 +1971,10 @@ fi
         activation = ROOT / "bin/dbus-update-activation-environment"
         # Check the private bus while the synchronous activation command still blocks startup.
         activation.write_text(f"""#!/usr/bin/python3
-import dbus, os
+import dbus, os, sys, json
 from pathlib import Path
+values = {{key: os.getenv(key) for key in sys.argv[1:] if not key.startswith("--")}}
+(Path.home() / "activation-values").write_text(json.dumps(values))
 bus = dbus.bus.BusConnection(os.environ["DBUS_SESSION_BUS_ADDRESS"])
 owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
                           "NameHasOwner", "s", ({settings.MUTTER!r},), timeout=2)
@@ -1996,6 +2010,11 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
             serial, heads, logical, props = display.GetCurrentState(timeout=3)
             self.assertEqual((Path.home() / "display-during-activation").read_text(), "absent",
                              "DisplayConfig advertised before activation finished")
+            self.assertEqual(json.loads((Path.home() / "activation-values").read_text()), {
+                "WAYLAND_DISPLAY": "picklede-0", "XDG_CURRENT_DESKTOP": "PickleDE",
+                "XDG_SESSION_DESKTOP": "PickleDE", "XDG_SESSION_TYPE": "wayland",
+                "DESKTOP_SESSION": "PickleDE",
+            })
             self.assertEqual(len(heads), 1)
             self.assertEqual(logical[0][2], 1)
             config = [(0,i*720,1.0,0,i==0,[(f"HEADLESS-{i+1}","1280x720@60",{})]) for i in range(2)]
@@ -2114,6 +2133,48 @@ owned = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.
         # The bus may still be processing Mako's disconnect after the server has exited.
         await_ready(lambda end: not has_owner(bus, service, end),
                     "Mako did not release its bus name", timeout=2)
+
+    def test_app_and_plugin_session_environment(self):
+        runtime = Path.home() / "child-session"
+        runtime.mkdir(mode=0o700)
+        probe = runtime / "probe"
+        probe.write_text("""#!/usr/bin/python3
+import json, os, sys
+from pathlib import Path
+keys = ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "XAUTHORITY", "SWAYSOCK", "I3SOCK",
+        "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION",
+        "XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID", "DBUS_SESSION_BUS_ADDRESS")
+path = Path(os.environ["XDG_RUNTIME_DIR"]) / sys.argv[1]
+pending = path.with_suffix(".tmp")
+pending.write_text(json.dumps({key: os.environ[key] for key in keys if key in os.environ}))
+pending.rename(path)
+""")
+        probe.chmod(0o700)
+        profile = runtime / "profile"
+        profile.write_text(f"[plugins]\nprobe='{probe} plugin'\n")
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), XDG_CURRENT_DESKTOP="Outer",
+                   XDG_SESSION_TYPE="x11", XDG_SESSION_DESKTOP="Outer", DESKTOP_SESSION="Outer",
+                   WAYLAND_DISPLAY="outer-0", WAYLAND_SOCKET="99", DISPLAY=":123",
+                   XAUTHORITY="outer-auth", SWAYSOCK="outer-sway", I3SOCK="outer-i3",
+                   DESKTOP_STARTUP_ID="old-startup", XDG_ACTIVATION_TOKEN="old-activation")
+        binary = ROOT / "bin/picklede"
+        server = sp.Popen([*WITH_DRIVER, binary, "--serve", "--config", profile], env=env)
+        try:
+            await_ready(lambda _: (runtime / "picklede-0.ctl").is_socket(), "Missing control socket")
+            ctl_env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY="picklede-0")
+            for action in (["exec"], ["launch", "workspace=2", "--"]):
+                sp.run([binary, "--ctl", *action, probe, action[0]], check=True, timeout=4, env=ctl_env)
+            for name in ("plugin", "exec", "launch"):
+                record = runtime / name
+                await_ready(lambda _: record.is_file(), f"Missing environment for {name}")
+                self.assertEqual(json.loads(record.read_text()), {
+                    "WAYLAND_DISPLAY": "picklede-0", "XDG_CURRENT_DESKTOP": "PickleDE",
+                    "XDG_SESSION_TYPE": "wayland", "XDG_SESSION_DESKTOP": "PickleDE",
+                    "DESKTOP_SESSION": "PickleDE", "DBUS_SESSION_BUS_ADDRESS": env["DBUS_SESSION_BUS_ADDRESS"],
+                }, name)
+        finally:
+            server.terminate()
+            server.wait(timeout=4)
 
     def test_packaged_plugins_receive_only_the_private_display(self):
         plugins = tomllib.loads((SHARE / "config.toml").read_text())["plugins"]

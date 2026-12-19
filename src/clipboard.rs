@@ -3,7 +3,11 @@ use smithay::{
     delegate_data_device, delegate_input_method_manager, delegate_text_input_manager,
     input::Seat,
     reexports::{
-        rustix::fs::{self, OFlags},
+        rustix::{
+            event::{PollFd, PollFlags, Timespec, poll},
+            fs::{self, OFlags},
+            io::Errno,
+        },
         wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
     },
     wayland::{
@@ -443,8 +447,18 @@ impl SelectionHandler for ServerState {
                     match out.write(rest) {
                         Ok(0) => return,
                         Ok(n) => rest = &rest[n..],
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(5))
+                            // Wake as soon as the receiver drains the pipe. Recheck lock state within 5 ms.
+                            let mut ready = [PollFd::new(&out, PollFlags::OUT)];
+                            let remaining = limit.saturating_duration_since(Instant::now());
+                            let wait = Timespec::try_from(remaining.min(Duration::from_millis(5)))
+                                .unwrap();
+                            match poll(&mut ready, Some(&wait)) {
+                                Ok(0) | Err(Errno::INTR) => continue,
+                                Ok(_) if ready[0].revents().contains(PollFlags::OUT) => continue,
+                                _ => return,
+                            }
                         }
                         Err(_) => return,
                     }
@@ -489,6 +503,38 @@ delegate_text_input_manager!(ServerState);
 mod tests {
     use super::*;
     use smithay::reexports::wayland_server::Display;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn headless_workload_clipboard_pastes_a_full_item_through_a_small_pipe() {
+        use smithay::reexports::rustix::pipe::{PipeFlags, fcntl_setpipe_size, pipe_with};
+
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let (reader, writer) = pipe_with(PipeFlags::CLOEXEC).unwrap();
+        let capacity = fcntl_setpipe_size(&writer, 4096).unwrap();
+        let bytes = (0..ITEM_LIMIT).map(|i| (i % 251) as u8).collect();
+        let item = Item::from_transfer(1, "image/png".into(), bytes);
+        let start = Instant::now();
+        state.send_selection(
+            SelectionTarget::Clipboard,
+            item.mime.clone(),
+            writer,
+            state.clipboard.seat.clone(),
+            &item,
+        );
+        let mut received = Vec::with_capacity(ITEM_LIMIT);
+        std::fs::File::from(reader)
+            .read_to_end(&mut received)
+            .unwrap();
+        eprintln!(
+            "Clipboard paste: {} bytes, {capacity}-byte pipe, {:?}",
+            received.len(),
+            start.elapsed()
+        );
+        assert_eq!(received.len(), ITEM_LIMIT);
+        assert!(received == *item.bytes);
+    }
 
     #[test]
     fn restored_clipboard_offers_only_compatible_types() {

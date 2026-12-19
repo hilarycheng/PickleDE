@@ -262,6 +262,15 @@ Both builds used a median of 21.3 ms of main-thread CPU time across those switch
 The median of the per-run CLI medians rose from 9.96 to 10.09 ms.
 These timings include CLI startup. All three panel captures matched the parent display in every run.
 
+## Clipboard pastes
+
+The Linux test sends a 4 MiB selection through a 4 KiB pipe to a continuously reading client.
+It compares every byte after EOF. Run `bash scripts/headless measure` to include this workload.
+
+In one debug run, fixed sleeps between writes delivered 2,334,720 bytes before the three-second deadline (`0cddcd1`).
+Waiting for pipe readiness delivered all 4,194,304 bytes in five runs, taking 9.6–13.7 ms.
+These measurements exclude the Wayland roundtrip and any image decoding.
+
 ## Clipboard search
 
 The release test searches one 4 MiB ASCII entry three times in a fresh test process.

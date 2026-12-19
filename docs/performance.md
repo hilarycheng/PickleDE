@@ -282,6 +282,23 @@ The original vector grew to 7,680,000 bytes on this machine.
 The bounded buffer holds all 4,194,304 bytes without reserving beyond that limit.
 This measures vector capacity, not process RSS.
 
+## X11 clipboard responsiveness
+
+Three paired release runs used a private XWayland display on one idle-priority CPU.
+An XCB client submitted 48 bursts of 4,096 `TARGETS` requests per run.
+It checked every reply before starting the next burst.
+A second client queried `clipboard usage` over IPC five milliseconds after each reply.
+The table shows medians across runs. The final column sums the three batches of 16 bursts.
+
+| X11 events per dispatch | Median IPC | IPC p95 | Burst time |
+| --- | ---: | ---: | ---: |
+| Unbounded (`35a3e19`) | 15.26 ms | 35.83 ms | 1.003 s |
+| 64 | 3.05 ms | 5.04 ms | 1.112 s |
+
+Yielding between batches improved IPC latency and increased total time for this synthetic workload.
+The bridge wakes its private window when x11rb may still have buffered events.
+It adds no timer, thread or file descriptor.
+
 ## Clipboard search
 
 The release test searches one 4 MiB ASCII entry three times in a fresh test process.

@@ -712,6 +712,50 @@ fn private_xwayland_pastes_wayland_and_restored_selections_only_with_focus() {
 }
 
 #[test]
+fn private_xwayland_finishes_buffered_requests_after_yielding() {
+    let mut desktop = Desktop::start();
+    desktop.focus("1");
+    desktop.client.copy("text/plain", b"burst", None);
+    for _ in 0..3 {
+        desktop.client.roundtrip(|| {});
+    }
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 1);
+    desktop.focus("2");
+    let selection = desktop.atom("CLIPBOARD");
+    let target = desktop.atom("TARGETS");
+    let property = desktop.atom("_PICKLEDE_TEST_BURST");
+    // Leave one request in the last batch. No further X11 traffic should be needed.
+    let mut pending = 257;
+    for _ in 0..pending {
+        desktop
+            .x
+            .convert_selection(
+                desktop.window,
+                selection,
+                target,
+                property,
+                x11rb::CURRENT_TIME,
+            )
+            .unwrap();
+    }
+    desktop.x.flush().unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    while pending != 0 {
+        assert!(Instant::now() < deadline, "{pending} missing X11 replies");
+        match desktop.x.poll_for_event().unwrap() {
+            Some(Event::SelectionNotify(e)) if e.selection == selection && e.target == target => {
+                assert_eq!(e.property, property);
+                pending -= 1;
+            }
+            Some(_) => {}
+            None => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), b"burst");
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 1);
+}
+
+#[test]
 fn private_xwayland_paste_does_not_require_history() {
     let mut desktop = Desktop::start();
     for (mib, text_only, mime) in [(0, false, "text/plain"), (1, true, "image/jpeg")] {

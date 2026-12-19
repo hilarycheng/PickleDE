@@ -455,6 +455,7 @@ It uses synthetic data and has no timing threshold.
 - Four virtual outputs can request frames together. Revocation invalidates old requests even after sharing restarts.
 - Clipboard history retains at most 32 entries, 4 MiB each and 16 MiB overall.
 - X11 clipboard exports use at most four transfers. Large pastes wait for each 64 KiB chunk to be consumed.
+- The clipboard handles 64 X11 events per dispatch. A 257-request test checks that the final reply arrives without further input.
 - `bash scripts/headless x11` tests Wayland text, images, restored entries, focus loss, disabled history and separate primary selection.
 - Each new X11 copy replaces the previous request window. Stale replies cannot complete a later transfer.
 - X11 imports check the 4 MiB limit even without an incremental size hint. Truncated transfers never enter history.

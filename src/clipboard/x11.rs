@@ -32,6 +32,7 @@ use std::{
 };
 
 const CHUNK: usize = 64 * 1024;
+const EVENTS_PER_DISPATCH: usize = 64;
 const TIMEOUT: Duration = Duration::from_secs(3);
 mod incoming;
 mod save;
@@ -260,11 +261,29 @@ impl Selection {
         let clipboard = &mut state.clipboard;
         clipboard.drain();
         clipboard.x11.expire();
+        let mut remaining = EVENTS_PER_DISPATCH;
         loop {
             let selection = &mut clipboard.x11;
             let Some(bridge) = &mut selection.bridge else {
                 return Ok(());
             };
+            if remaining == 0 {
+                // x11rb may have buffered events even when the fd is no longer readable.
+                // Wake our private window after yielding to input, lock and IPC handlers.
+                bridge.conn.send_event(
+                    false,
+                    bridge.window,
+                    EventMask::NO_EVENT,
+                    ClientMessageEvent::new(
+                        32,
+                        bridge.window,
+                        bridge.atoms._PICKLEDE_SELECTION,
+                        [0; 5],
+                    ),
+                )?;
+                return bridge.conn.flush();
+            }
+            remaining -= 1;
             let Some(event) = bridge.conn.poll_for_event()? else {
                 return bridge.conn.flush();
             };

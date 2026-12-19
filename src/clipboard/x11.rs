@@ -1,5 +1,5 @@
 //! X11 CLIPBOARD on the compositor's private XWayland connection.
-use super::{ITEM_LIMIT, Item, ServerState, TEXT_TYPES, text_type};
+use super::{ITEM_LIMIT, Item, ServerState, TEXT_TYPES, append_transfer, text_type};
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken, generic::Generic};
 use smithay::{
     input::Seat,
@@ -608,8 +608,7 @@ impl Bridge {
                             }
                             return Ok(PostAction::Remove);
                         }
-                        Ok(n) if bytes.len() + n <= ITEM_LIMIT => {
-                            bytes.extend_from_slice(&block[..n]);
+                        Ok(n) if append_transfer(&mut bytes, &block[..n], ITEM_LIMIT) => {
                             return Ok(PostAction::Continue);
                         }
                         Err(e)

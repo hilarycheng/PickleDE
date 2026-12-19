@@ -55,6 +55,22 @@ fn text_type(mime: &str) -> bool {
     TEXT_TYPES.iter().any(|ty| ty.eq_ignore_ascii_case(mime))
 }
 
+fn append_transfer(bytes: &mut Vec<u8>, part: &[u8], limit: usize) -> bool {
+    if part.len() > limit.saturating_sub(bytes.len()) {
+        return false;
+    }
+    let end = bytes.len() + part.len();
+    if end > bytes.capacity() {
+        // Odd-sized chunks can double a nearly full buffer beyond the transfer limit.
+        let capacity = end.max(bytes.capacity() * 2).min(limit);
+        if bytes.try_reserve_exact(capacity - bytes.len()).is_err() {
+            return false;
+        }
+    }
+    bytes.extend_from_slice(part);
+    true
+}
+
 #[derive(Clone, Debug)]
 pub struct Item {
     id: u64,
@@ -289,7 +305,7 @@ impl Clipboard {
                             }
                             return;
                         }
-                        Ok(n) if bytes.len() + n <= limit => bytes.extend_from_slice(&block[..n]),
+                        Ok(n) if append_transfer(&mut bytes, &block[..n], limit) => {}
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                         _ => return,
                     }
@@ -550,6 +566,22 @@ delegate_text_input_manager!(ServerState);
 mod tests {
     use super::*;
     use smithay::reexports::wayland_server::Display;
+
+    #[test]
+    fn clipboard_capacity_stays_bounded_for_uneven_transfers() {
+        for (limit, chunk) in [(ITEM_LIMIT, 60_000), (MIB, 7_001)] {
+            let mut bytes = Vec::new();
+            let block = vec![42; chunk];
+            while bytes.len() < limit {
+                let part = &block[..chunk.min(limit - bytes.len())];
+                assert!(append_transfer(&mut bytes, part, limit));
+                assert!(bytes.capacity() <= limit);
+            }
+            assert!(!append_transfer(&mut bytes, b"!", limit));
+            assert_eq!(bytes.len(), limit);
+            assert!(bytes.iter().all(|b| *b == 42));
+        }
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

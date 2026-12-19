@@ -1,5 +1,5 @@
 //! Read one X11 selection at a time. A new owner invalidates the previous request window.
-use super::{Atoms, Bridge, ITEM_LIMIT, Item, TIMEOUT};
+use super::{Atoms, Bridge, ITEM_LIMIT, Item, TIMEOUT, append_transfer};
 use smithay::reexports::x11rb::{
     connection::Connection,
     errors::ConnectionError,
@@ -200,8 +200,8 @@ impl Read {
             self.kind = Some(reply.type_);
             if self.bytes.is_empty() {
                 self.bytes = reply.value;
-            } else {
-                self.bytes.extend_from_slice(&reply.value);
+            } else if !append_transfer(&mut self.bytes, &reply.value, ITEM_LIMIT) {
+                return Ok(Progress::Failed);
             }
             if self.minimum.is_some() {
                 return Ok(Progress::Pending);

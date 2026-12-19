@@ -277,6 +277,11 @@ The compositor now shuts down pending reads on clear, stricter limits, text-only
 Ten debug runs measured 116–306 µs per group of four across these actions.
 The timer stops when all four writers observe disconnection. Scheduling and system load affect these times.
 
+The transfer buffer test appends 60,000-byte chunks up to 4 MiB.
+The original vector grew to 7,680,000 bytes on this machine.
+The bounded buffer holds all 4,194,304 bytes without reserving beyond that limit.
+This measures vector capacity, not process RSS.
+
 ## Clipboard search
 
 The release test searches one 4 MiB ASCII entry three times in a fresh test process.

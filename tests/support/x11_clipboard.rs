@@ -246,7 +246,8 @@ impl Desktop {
                 .unwrap();
         }
         self.notify(e);
-        let mut parts = bytes.chunks(65536).chain([&[][..]]);
+        // Exercise uneven growth up to the item limit.
+        let mut parts = bytes.chunks(60_000).chain([&[][..]]);
         let deadline = Instant::now() + TIMEOUT;
         loop {
             assert!(Instant::now() < deadline, "X11 owner timeout");

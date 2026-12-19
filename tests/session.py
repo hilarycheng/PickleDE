@@ -3746,14 +3746,25 @@ fi""")]:
             try:
                 with silent.accept()[0] as peer:
                     # Never finish the handshake. The private session bus must still work.
+                    # Read the initial NUL separately so AUTH always arrives in a later read.
+                    deadline = time.monotonic() + 2
                     peer.settimeout(2)
-                    self.assertTrue(peer.recv(128))
+                    self.assertEqual(peer.recv(1), b"\0")
+                    auth = bytearray()
+                    while not auth.endswith(b"\r\n"):
+                        self.assertLess(len(auth), 127, "Oversized authentication line")
+                        peer.settimeout(stream_timeout(deadline))
+                        part = peer.recv(127 - len(auth))
+                        self.assertTrue(part, "Incomplete authentication line")
+                        auth.extend(part)
+                    self.assertTrue(auth.startswith(b"AUTH"))
                     await_ready(lambda end: has_owner(bus, settings.MUTTER, end),
                                 "System bus handshake blocked DisplayConfig", timeout=4)
                     obj = bus.get_object(settings.MUTTER, "/org/gnome/Mutter/DisplayConfig", introspect=False)
                     display = settings.dbus.Interface(obj, settings.MUTTER)
                     self.assertEqual(len(display.GetCurrentState(timeout=3)[1]), 1)
                     self.assertIn("timed out", log.read_text())
+                    peer.settimeout(2)
                     self.assertEqual(peer.recv(1), b"", "Cancelled handshake still connected")
             finally:
                 server.terminate()

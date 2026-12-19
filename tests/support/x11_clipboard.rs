@@ -310,7 +310,7 @@ impl Desktop {
         self.x.flush().unwrap();
         let deadline = Instant::now() + TIMEOUT;
         let mut bytes = Vec::new();
-        let mut incremental = false;
+        let mut incremental = None;
         loop {
             assert!(Instant::now() < deadline, "timeout pasting {mime}");
             match self.x.poll_for_event().unwrap() {
@@ -323,7 +323,9 @@ impl Desktop {
                     assert_eq!(e.property, property);
                 }
                 Some(Event::PropertyNotify(e))
-                    if incremental && e.atom == property && e.state == Property::NEW_VALUE => {}
+                    if incremental.is_some()
+                        && e.atom == property
+                        && e.state == Property::NEW_VALUE => {}
                 Some(_) => continue,
                 None => {
                     self.client.roundtrip(|| {});
@@ -339,13 +341,16 @@ impl Desktop {
                 .unwrap();
             assert_eq!(reply.bytes_after, 0);
             if reply.type_ == incr {
-                assert!(!incremental);
-                incremental = true;
+                assert!(incremental.is_none());
+                incremental = Some(reply.value32().unwrap().next().unwrap() as usize);
                 continue;
             }
             assert_ne!(reply.type_, x11rb::NONE);
             bytes.extend_from_slice(&reply.value);
-            if !incremental || reply.value.is_empty() {
+            if incremental.is_none() || reply.value.is_empty() {
+                if let Some(size) = incremental {
+                    assert_eq!(bytes.len(), size, "wrong incremental length for {mime}");
+                }
                 return Some(bytes);
             }
         }
@@ -412,6 +417,35 @@ fn private_xwayland_utf8_mime_variants_share_one_history_entry() {
         );
         assert_eq!(desktop.paste(mime).as_deref(), Some(bytes));
     }
+}
+
+#[test]
+fn private_xwayland_round_trips_latin1_across_chunk_boundaries() {
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    // The first accented character crosses the 64 KiB UTF-8 boundary.
+    let mut legacy = vec![b'a'; 65535];
+    legacy.extend([0xe9; 70000]);
+    legacy.push(0xff);
+    let text: String = legacy.iter().copied().map(char::from).collect();
+    desktop.copy_x11("STRING", &legacy, Some(&[legacy.len() as u32]));
+    let history = desktop.wait_for(&["clipboard"], |v| v[0]["size"] == text.len());
+    assert!(desktop.paste_wayland("text/plain") == text.as_bytes());
+    desktop.control(&["clipboard", "restore", &history[0]["id"].to_string()]);
+    desktop.focus("2");
+    let string = Atom::from(AtomEnum::STRING).to_ne_bytes();
+    assert!(
+        desktop
+            .paste("TARGETS")
+            .unwrap()
+            .chunks_exact(4)
+            .any(|a| a == string)
+    );
+    assert!(desktop.paste("STRING").unwrap() == legacy);
+    assert!(desktop.paste("UTF8_STRING").unwrap() == text.as_bytes());
+    desktop.wait_for(&["clipboard", "usage"], |v| {
+        v["count"] == 1 && v["bytes"] == text.len()
+    });
 }
 
 #[test]
@@ -534,7 +568,26 @@ fn private_xwayland_save_refuses_canceled_and_unsupported_targets() {
     );
     request(x11rb::NONE);
     assert_eq!(response(), save);
-    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), b"new");
+    let string = Atom::from(AtomEnum::STRING);
+    desktop.copy_x11("STRING", b"Caf\xe9", None);
+    x.change_property32(
+        PropMode::REPLACE,
+        desktop.window,
+        property,
+        AtomEnum::ATOM,
+        &[string],
+    )
+    .unwrap();
+    request(property);
+    assert_eq!(response(), property);
+    let saved = x
+        .get_property(true, desktop.window, property, AtomEnum::ATOM, 0, 8)
+        .unwrap()
+        .reply()
+        .unwrap();
+    assert_eq!(saved.value32().unwrap().collect::<Vec<_>>(), [string]);
+    assert_eq!(desktop.paste("STRING").unwrap(), b"Caf\xe9");
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), "Café".as_bytes());
 }
 
 #[test]
@@ -715,6 +768,12 @@ fn private_xwayland_pastes_wayland_and_restored_selections_only_with_focus() {
     );
     assert_eq!(desktop.paste("UTF8_STRING").as_deref(), Some(text));
     assert_eq!(desktop.paste("text/plain").as_deref(), Some(text));
+    assert!(
+        !targets
+            .chunks_exact(4)
+            .any(|a| a == Atom::from(AtomEnum::STRING).to_ne_bytes())
+    );
+    assert_eq!(desktop.paste("STRING"), None);
     assert_eq!(desktop.paste("image/png"), None);
 
     desktop.focus("1");
@@ -799,6 +858,15 @@ fn private_xwayland_paste_does_not_require_history() {
         desktop.client.roundtrip(|| {});
         desktop.focus("2");
         assert!(desktop.paste(mime).as_ref() == Some(&payload));
+        if mime == "text/plain" {
+            assert!(desktop.paste("STRING").as_ref() == Some(&payload));
+            desktop.focus("1");
+            desktop.client.copy(mime, "香港".as_bytes(), None);
+            desktop.client.roundtrip(|| {});
+            desktop.focus("2");
+            assert_eq!(desktop.paste("STRING"), None);
+            assert_eq!(desktop.paste("UTF8_STRING").unwrap(), "香港".as_bytes());
+        }
         desktop.wait_for(&["clipboard", "usage"], |v| {
             v["count"] == 0 && v["bytes"] == 0
         });

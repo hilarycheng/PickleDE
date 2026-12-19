@@ -28,7 +28,7 @@ use std::{
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     sync::{
-        Arc, Weak,
+        Arc, OnceLock, Weak,
         atomic::Ordering,
         mpsc::{self, Receiver, SyncSender},
     },
@@ -78,6 +78,7 @@ pub struct Item {
     mime: String,
     bytes: Arc<Vec<u8>>,
     utf8: bool,
+    latin1_len: OnceLock<Option<usize>>,
 }
 
 impl Item {
@@ -92,6 +93,7 @@ impl Item {
             mime,
             bytes: Arc::new(bytes),
             utf8,
+            latin1_len: OnceLock::new(),
         }
     }
 
@@ -642,6 +644,7 @@ mod tests {
             mime: "text/plain".into(),
             bytes: bytes.clone(),
             utf8: true,
+            latin1_len: OnceLock::new(),
         });
         let mut jobs: Vec<_> = (0..4)
             .map(|_| state.clipboard.search_snapshot().unwrap())
@@ -700,6 +703,7 @@ mod tests {
             mime: "text/plain".into(),
             bytes: Arc::new(b"private".to_vec()),
             utf8: true,
+            latin1_len: OnceLock::new(),
         };
         state.clipboard.insert(item.clone());
         state.clipboard.pending = Some("text/plain".into());
@@ -746,6 +750,7 @@ mod tests {
             mime: "text/plain".into(),
             bytes: Arc::new(text.as_bytes().to_vec()),
             utf8: true,
+            latin1_len: OnceLock::new(),
         };
         for entry in [item(2, "other"), item(3, "repeat")] {
             state.clipboard.sender.try_send(entry).unwrap();
@@ -778,6 +783,7 @@ mod tests {
                 mime: "text/plain".into(),
                 bytes: Arc::new(bytes),
                 utf8: true,
+                latin1_len: OnceLock::new(),
             });
         }
         let start = Instant::now();
@@ -917,6 +923,7 @@ mod tests {
                 mime: "text/plain".into(),
                 bytes: Arc::new(vec![id as u8]),
                 utf8: true,
+                latin1_len: OnceLock::new(),
             });
         }
         assert_eq!(history.history.len(), COUNT);
@@ -927,6 +934,7 @@ mod tests {
                 mime: "image/png".into(),
                 bytes: Arc::new(vec![id as u8; ITEM_LIMIT]),
                 utf8: false,
+                latin1_len: OnceLock::new(),
             });
         }
         history.insert(Item {
@@ -934,6 +942,7 @@ mod tests {
             mime: "image/png".into(),
             bytes: Arc::new(vec![0; ITEM_LIMIT + 1]),
             utf8: false,
+            latin1_len: OnceLock::new(),
         });
         assert_eq!(history.history.len(), 4);
         assert_eq!(history.history.front().unwrap().id, 46);

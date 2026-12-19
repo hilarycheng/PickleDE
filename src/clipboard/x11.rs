@@ -64,6 +64,24 @@ impl Atoms {
     }
 }
 
+impl Item {
+    // STRING uses Latin-1. Cache only its length so TARGETS never rescans the same selection.
+    fn latin1_len(&self) -> Option<usize> {
+        *self.latin1_len.get_or_init(|| {
+            if !self.utf8 {
+                return None;
+            }
+            if self.bytes.is_ascii() {
+                return Some(self.bytes.len());
+            }
+            std::str::from_utf8(&self.bytes)
+                .ok()?
+                .chars()
+                .try_fold(0, |len, c| (c <= '\u{ff}').then_some(len + 1))
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct Selection {
     bridge: Option<Bridge>,
@@ -557,6 +575,7 @@ impl Bridge {
     ) -> Result<(), ConnectionError> {
         let a = &self.atoms;
         let text = a.utf8_targets();
+        let string = Atom::from(AtomEnum::STRING);
         let mut targets = Vec::new();
         if request.target == a.TARGETS {
             targets.reserve(2 + formats.len() + text.len());
@@ -575,7 +594,16 @@ impl Bridge {
             };
             if request.target == a.TARGETS {
                 targets.extend_from_slice(aliases);
-            } else if aliases.contains(&request.target) {
+                if text_type(mime)
+                    && cached
+                        .filter(|item| &item.mime == mime)
+                        .is_none_or(|item| item.latin1_len().is_some())
+                {
+                    targets.push(string);
+                }
+            } else if aliases.contains(&request.target)
+                || (request.target == string && text_type(mime))
+            {
                 selected = Some(mime);
             }
         }
@@ -688,6 +716,14 @@ impl Bridge {
         if text_type(&item.mime) && !item.utf8 && request.target != self.atoms.PLAIN {
             return self.notify(request, false);
         }
+        let length = if request.target == Atom::from(AtomEnum::STRING) {
+            let Some(length) = item.latin1_len() else {
+                return self.notify(request, false);
+            };
+            length
+        } else {
+            item.bytes.len()
+        };
         if item.bytes.len() <= CHUNK {
             self.write(request, &item.bytes)?;
         } else {
@@ -701,7 +737,7 @@ impl Bridge {
                 request.requestor,
                 request.property,
                 self.atoms.INCR,
-                &[item.bytes.len() as u32],
+                &[length as u32],
             )?;
             self.outgoing.push(Transfer {
                 request,
@@ -720,6 +756,18 @@ impl Bridge {
             self.atoms.UTF8_STRING
         } else {
             request.target
+        };
+        // deliver() checks representability before the first byte. Convert at most one chunk.
+        let mut converted = Vec::new();
+        let bytes = if kind == Atom::from(AtomEnum::STRING) && !bytes.is_ascii() {
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                return self.notify(request, false);
+            };
+            converted.reserve_exact(bytes.len());
+            converted.extend(text.chars().map(|c| c as u8));
+            &converted
+        } else {
+            bytes
         };
         self.conn.change_property8(
             PropMode::REPLACE,
@@ -749,7 +797,13 @@ impl Bridge {
         let Data::Incremental { bytes, offset } = &transfer.data else {
             return Ok(());
         };
-        let end = (*offset + CHUNK).min(bytes.len());
+        let mut end = (*offset + CHUNK).min(bytes.len());
+        if transfer.request.target == Atom::from(AtomEnum::STRING)
+            && bytes.get(end).is_some_and(|b| b & 0xc0 == 0x80)
+        {
+            // Latin-1 characters occupy at most two bytes in the original UTF-8 buffer.
+            end -= 1;
+        }
         self.write(transfer.request, &bytes[*offset..end])?;
         if end == *offset {
             self.outgoing.swap_remove(index);

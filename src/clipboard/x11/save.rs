@@ -126,6 +126,9 @@ impl Bridge {
             _ if item.utf8 => a.utf8_targets().to_vec(),
             _ => Vec::new(),
         };
+        if item.latin1_len().is_some() {
+            saved.push(AtomEnum::STRING.into());
+        }
         if let Some(requested) = save.targets {
             saved.retain(|target| requested.contains(target));
         }

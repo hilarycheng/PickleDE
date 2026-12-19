@@ -173,6 +173,7 @@ Completed history stays available after unlock and disappears when the session e
 
 With XWayland enabled, copy and paste up to 4 MiB between Wayland and X11 applications.
 PickleDE supports UTF-8 text, PNG and JPEG on `CLIPBOARD`. Mouse selection (`PRIMARY`) stays separate.
+PickleDE converts legacy X11 `STRING` data to UTF-8. It only sends `STRING` when Latin-1 preserves every character.
 An X11 window needs keyboard focus to start a copy or request a paste. X11 clients share one display.
 Super + C searches both sources. PickleDE skips incomplete or oversized X11 transfers.
 Switching to Wayland or locking cancels pending exports. Data already delivered cannot be revoked.

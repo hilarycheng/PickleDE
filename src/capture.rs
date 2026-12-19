@@ -15,12 +15,50 @@ use smithay::{
     wayland::shm::with_buffer_contents_mut,
 };
 use std::{
-    io::Write,
+    io::{self, Write},
     sync::{
         Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
 };
+
+const PNG_LIMIT: usize = 16 * 1024 * 1024;
+
+// Bound the compressed stream on both ends. Reserve address space up front and
+// release written pages on drop, even when a worker's heap would retain them.
+pub(crate) struct PngBuffer {
+    storage: MmapMut,
+    len: usize,
+}
+
+impl PngBuffer {
+    pub fn new() -> io::Result<Self> {
+        Ok(Self {
+            storage: MmapMut::map_anon(PNG_LIMIT)?,
+            len: 0,
+        })
+    }
+
+    pub fn as_slice(&self) -> &[u8] {
+        &self.storage[..self.len]
+    }
+}
+
+impl Write for PngBuffer {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.len() > self.storage.len() - self.len {
+            return Err(io::Error::other("screenshot exceeds 16 MiB"));
+        }
+        let end = self.len + data.len();
+        self.storage[self.len..end].copy_from_slice(data);
+        self.len = end;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 pub struct Image {
     pub size: (u32, u32),
@@ -29,13 +67,13 @@ pub struct Image {
 }
 
 pub struct EncodedImage {
-    bytes: Vec<u8>,
+    bytes: PngBuffer,
     permission: Arc<AtomicBool>,
 }
 
 impl EncodedImage {
     pub fn write_to(self, mut writer: impl Write) -> std::io::Result<()> {
-        let mut rest = &self.bytes[..];
+        let mut rest = self.bytes.as_slice();
         while !rest.is_empty() {
             if !self.permission.load(Ordering::Acquire) {
                 return Err(std::io::Error::other("capture revoked"));
@@ -53,7 +91,7 @@ impl EncodedImage {
 
 impl Image {
     pub fn encode(self) -> Result<EncodedImage, String> {
-        let mut bytes = Vec::new();
+        let mut bytes = PngBuffer::new().map_err(|e| e.to_string())?;
         self.png(&mut bytes)?;
         // Drop the raw mapping before socket I/O. Keep the capture slot until delivery ends.
         Ok(EncodedImage {
@@ -351,6 +389,31 @@ impl Dispatch<Frame, Request> for ServerState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn png_limit_includes_the_final_chunk_without_overallocating() {
+        let image = Image {
+            size: (1, 1),
+            bytes: MmapMut::map_anon(4).unwrap(),
+            permission: Access::default().epoch,
+        };
+        let mut png = Vec::new();
+        image.png(&mut png).unwrap();
+        let mut bytes = PngBuffer::new().unwrap();
+        assert!(bytes.as_slice().is_empty());
+        // Start near the boundary without touching all 16 MiB in the test.
+        bytes.len = PNG_LIMIT - png.len();
+        image.png(&mut bytes).unwrap();
+        assert_eq!(bytes.as_slice().len(), PNG_LIMIT);
+        assert!(bytes.as_slice().ends_with(&png));
+        assert!(bytes.write_all(&[0]).is_err());
+
+        bytes.len = PNG_LIMIT - png.len() + 1;
+        let error = image.png(&mut bytes).unwrap_err();
+        assert_eq!(error, "screenshot exceeds 16 MiB");
+        assert!(bytes.as_slice().len() <= PNG_LIMIT);
+        assert_eq!(bytes.storage.len(), PNG_LIMIT);
+    }
 
     #[test]
     fn partial_png_writes_stop_after_revocation() {

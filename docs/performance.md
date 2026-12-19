@@ -241,6 +241,27 @@ The stacked title test used 12 mixed-language titles, including a long title and
 Texture storage fell from 1,657,584 bytes at `5109bf4` to 133,776 at `0616716`.
 Both frame hashes matched on the same host. Fonts affect both texture dimensions and pixel values.
 
+## Window switches with a full IPC subscription
+
+`headless_workload_switch_and_query_with_full_subscriber` opens 12 small Wayland windows and one full `watch` connection.
+It sends 64 `switch next` commands and queries the state after each change.
+Each query must match the subscriber update and show the expected focus.
+Ten paired release runs alternated which build ran first.
+
+| Compositor | Median main-thread CPU for 64 pairs |
+| --- | ---: |
+| Repeat publication checks after commands and queries (`c11a14d`) | 25.21 ms |
+| Publish once after rendering and skip read-only checks | 17.79 ms |
+
+The median main-thread CPU time measured with Linux `schedstat` fell by 29.4%.
+The test uses direct socket requests. It excludes CLI startup, physical input and display latency.
+
+Waybar uses the smaller `watch desktop` stream. Six paired `desktop-nested` runs alternated which release ran first.
+Each run switched between two empty workspaces 48 times on a 1080p desktop.
+Both builds used a median of 21.3 ms of main-thread CPU time across those switches.
+The median of the per-run CLI medians rose from 9.96 to 10.09 ms.
+These timings include CLI startup. All three panel captures matched the parent display in every run.
+
 ## Clipboard search
 
 The release test searches one 4 MiB ASCII entry three times in a fresh test process.
@@ -291,3 +312,42 @@ These debug samples compare process RSS before capture with RSS while a 7,043-by
 | Through PNG encoding | 420, 420, 420 KiB |
 
 The raw mapping holds 7,200 KiB. Encoding still needs those pixels. A slow receiver only keeps the encoded image.
+
+### Ordinary 1080p screenshots
+
+Six paired `desktop-capture` runs took three screenshots per build per run.
+The median of 18 captures rose from 93.5 ms at `c11a14d` to 94.5 ms with bounded encoding.
+The slowest capture took 129 ms before the change and 496 ms afterwards.
+The next five runs with bounded encoding all finished each capture within 108 ms.
+The median increase in compositor `VmHWM` across each three-image series rose from 958 to 1,010 KiB.
+
+### Oversized screenshots
+
+Three paired release runs used one 3840×2160 output and a synthetic RGB image displayed by `swaybg`.
+Python's `random.Random(42)` generated each row with `randbytes(3840 * 3)`.
+Each run first captured a plain background and a small region of the synthetic image.
+The table shows medians for the next full-screen request over the control socket.
+
+| Compositor | PNG bytes sent | Compositor peak RSS (`VmHWM`) | Time through end of reply |
+| --- | ---: | ---: | ---: |
+| Encode the entire image (`c11a14d`) | 24,898,470 | 130.9 MiB | 874.3 ms |
+| Stop encoding at the CLI limit | 0 | 123.3 MiB | 591.7 ms |
+
+The new compositor returned an error before sending any PNG bytes. Both CLIs rejected this image with empty stdout.
+The plain 4K image and subsequent 64×64 crops matched byte for byte across both builds.
+The 16 MiB limit applies to the encoded PNG. A raw 4K snapshot still occupies 31.6 MiB during encoding.
+
+Three more paired runs sent five requests together for five rounds on the same 4K image.
+Four workers captured the image. The fifth request returned `capture busy`.
+The driver stopped sharing during rounds one, three and five. All pending captures then returned errors without image data.
+The driver checked a small crop after each round. Each compositor returned to one thread and 18 descriptors.
+
+| Storage | Median peak RSS | Median RSS increase after five rounds |
+| --- | ---: | ---: |
+| Grow the PNG on the heap (`c11a14d`) | 306.6 MiB | 12.1 MiB |
+| Bound the PNG in an anonymous mapping | 266.0 MiB | 0.8 MiB |
+
+Each mapping reserves 16 MiB of address space. Dropping it releases the written pages.
+Small captures have a cost. Five paired runs timed 256 socket requests per size in each build.
+The median of the per-run medians rose from 319 to 329 µs for one pixel.
+For 64×64 crops it rose from 484 to 488 µs.

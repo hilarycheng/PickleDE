@@ -116,6 +116,18 @@ static void send_input(int fd, int type, int code, int value) {
     CHECK(write(fd, &event, sizeof event) == sizeof event);
 }
 
+static void check_input_flags(pid_t server, int fd) {
+    char path[64], line[128];
+    snprintf(path, sizeof path, "/proc/%d/fdinfo/%d", server, fd);
+    FILE *info = fopen(path, "r");
+    CHECK(info);
+    unsigned flags = 0;
+    while (fgets(line, sizeof line, info))
+        if (sscanf(line, "flags: %o", &flags) == 1) break;
+    fclose(info);
+    CHECK((flags & O_CLOEXEC) && (flags & O_NONBLOCK));
+}
+
 static unsigned framebuffer(int lease, uint32_t crtc) {
     drmModeCrtcPtr state = drmModeGetCrtc(lease, crtc);
     CHECK(state && state->mode_valid && state->width == 1280 && state->height == 720);
@@ -183,6 +195,10 @@ static void test(void) {
     }
     struct wl_display *client = wl_display_connect("picklede-0");
     CHECK(client);
+    // The original descriptors came through exec without close-on-exec.
+    check_input_flags(pid, keyboard_fd);
+    check_input_flags(pid, pointer_fd);
+    fprintf(stderr, "Virtual evdev descriptors marked close-on-exec\n");
     struct wl_registry *globals = wl_display_get_registry(client);
     wl_registry_add_listener(globals, &registry_listener, NULL);
     CHECK(wl_display_roundtrip(client) >= 0 && compositor && seat && shm && shell);

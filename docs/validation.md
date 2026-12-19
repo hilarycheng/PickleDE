@@ -5,6 +5,22 @@ Use `bash scripts/headless` from the repository root.
 Use `bash scripts/headless measure` to print measurements from the default debug build.
 The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
 
+## IPC and screenshot checks on 2026-12-19
+
+`bash scripts/headless suite` passed 474 Cargo test executions, including repeats across feature sets.
+The default build passed 115, `native-drm` passed 120, `native-input` passed 117 and all features passed 122.
+Each Python session driver counts once in Cargo. A separate release run with Mako passed all 78 Python session tests.
+One earlier Alt+Tab test reached its Wayland roundtrip deadline. Ten consecutive reruns passed with the original timeout.
+
+A private release compositor served both `watch` and `watch desktop` during 800 read-only requests.
+Neither subscriber received extra updates. Only the full subscriber received four changes to the default layout.
+Both received all 120 workspace and sharing updates. After 80 reconnects, closing both streams restored one thread and 16 descriptors.
+The previous and updated CLIs each switched workspaces against both compositor versions. All four combinations returned the expected updates.
+
+The CLI reproduced PNGs of 16,777,215 and 16,777,216 bytes exactly.
+A 16,777,217-byte reply failed with empty stdout.
+The [screenshot measurements](performance.md#oversized-screenshots) also cover concurrent requests and revocation during encoding.
+
 ## Cold desktop suite on 2026-12-13
 
 The clean run at `9d96a44` used the default debug profile and an empty temporary target directory.
@@ -434,6 +450,8 @@ It uses synthetic data and has no timing threshold.
 - IPC accepts 32 concurrent connections, 32 queued messages and four pending replies per connection.
 - A command occupies at most 8,192 bytes. A slow subscriber can reconnect for a fresh snapshot.
 - Each capture session can retain four images. Pending Wayland frame requests do not occupy image slots.
+- The compositor and CLI each limit one encoded screenshot to 16 MiB, including the final PNG chunk.
+- A raw snapshot uses four bytes per pixel until encoding finishes or the worker cancels the request.
 - Four virtual outputs can request frames together. Revocation invalidates old requests even after sharing restarts.
 - Clipboard history retains at most 32 entries, 4 MiB each and 16 MiB overall.
 - Four concurrent IPC searches can share stored bytes. Each snapshot stays alive only during its search.
@@ -446,6 +464,9 @@ It uses synthetic data and has no timing threshold.
 
 The virtual seat test booted Linux 6.8.0-155-generic with vkms in a headless QEMU guest.
 A real DRM lease, page flip, guest evdev devices, Wayland input and CRTC teardown passed.
+The guest checks both inherited evdev descriptors for close-on-exec and nonblocking mode.
+An additional test plugin counted its own evdev descriptors after launch.
+It inherited two descriptors at `c11a14d` and none after the fix. Keyboard and pointer events still reached the Wayland client.
 The tests do not establish physical GPU behavior, external lease provisioning, hotplug, VT switching or real device compatibility.
 
 The private login test uses Sway's headless backend, Pixman and the packaged settings bridge.

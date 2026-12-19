@@ -606,6 +606,12 @@ fn control_cli_reports_changes_to_subscribers_and_handles_bad_commands() {
     assert_eq!(sync(&connection).output_count, 2);
     assert_eq!(run(&["workspace", "2"]), "ok\n");
     assert_eq!(next()["active"], 2);
+    // Read-only requests must not duplicate events. Sharing changes need no redraw.
+    assert!(!run(&["query"]).is_empty());
+    assert_eq!(run(&["share", "start"]), "ok\n");
+    assert_eq!(next()["sharing"], true);
+    assert_eq!(run(&["share", "stop"]), "ok\n");
+    assert_eq!(next()["sharing"], false);
     let bad = ctl(dir.path(), &["workspace", "700"]).output().unwrap();
     assert!(!bad.status.success());
     let snapshot: serde_json::Value = serde_json::from_str(&run(&["query"])).unwrap();
@@ -1075,6 +1081,61 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     assert!(!runtime.join("picklede-1").exists());
     kill_process(Pid::from_child(&parent.0), Signal::TERM).unwrap();
     assert!(parent.wait().success());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn headless_workload_switch_and_query_with_full_subscriber() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Server::start(Some(dir.path()));
+    let mut client = xdg_client::XdgClient::new(server.connect(&dir.path().join("picklede-0")));
+    client.discover_globals();
+    client.roundtrip(|| {});
+    for n in 1..=12 {
+        let surface = client.create_surface();
+        let (xdg, role) = client.create_toplevel(&surface);
+        role.set_title(format!("Window {n}"));
+        surface.commit();
+        client.roundtrip(|| {});
+        xdg.ack_configure(*client.configure_serials().last().unwrap());
+        surface.attach(Some(&client.create_buffer()), 0, 0);
+        surface.commit();
+        client.roundtrip(|| {});
+    }
+    let request = |command: &str| {
+        let mut socket = display_socket::probe(&dir.path().join("picklede-0.ctl")).unwrap();
+        socket.set_read_timeout(Some(TIMEOUT)).unwrap();
+        socket.set_write_timeout(Some(TIMEOUT)).unwrap();
+        writeln!(socket, "{command}").unwrap();
+        BufReader::new(socket).lines()
+    };
+    let mut watch = request("watch");
+    let mut next = || watch.next().unwrap().unwrap();
+    let initial: serde_json::Value = serde_json::from_str(&next()).unwrap();
+    assert_eq!(initial["windows"].as_array().unwrap().len(), 12);
+    let cpu_ns = || {
+        fs::read_to_string(format!("/proc/{}/schedstat", server.0.id()))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+    };
+    let before = cpu_ns();
+    for n in 0..64 {
+        assert_eq!(request("switch next").next().unwrap().unwrap(), "ok");
+        let event = next();
+        assert_eq!(request("query").next().unwrap().unwrap(), event);
+        let snapshot: serde_json::Value = serde_json::from_str(&event).unwrap();
+        assert_eq!(snapshot["workspaces"][0]["focus"], 11 + n % 2);
+    }
+    println!(
+        "headless full watch: 64 switch/query pairs, server main thread CPU {:.2} ms",
+        cpu_ns().saturating_sub(before) as f64 / 1e6
+    );
 }
 
 #[cfg(target_os = "linux")]

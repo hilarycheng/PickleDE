@@ -259,12 +259,13 @@ impl ServerState {
         })
     }
 
-    fn render_if_needed(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Return whether this frame already published the latest state to IPC subscribers.
+    fn render_if_needed(&mut self) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
         if !self.shell.locked {
             self.clipboard.fetch()
         }
         if !self.repaint {
-            return Ok(());
+            return Ok(false);
         }
 
         let selected = self.desktop.current().focus;
@@ -539,7 +540,7 @@ impl ServerState {
         }
         self.refresh_input_focus(layout_changed);
         self.publish();
-        Ok(())
+        Ok(true)
     }
 }
 

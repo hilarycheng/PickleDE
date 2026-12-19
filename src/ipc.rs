@@ -314,21 +314,17 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         }
         if line == "png\n" {
             // A socket write timeout also produces EOF. Keep partial images off stdout.
-            // Four RGB outputs need less than 11 MiB before PNG overhead.
-            const LIMIT: u64 = 16 * 1024 * 1024;
-            let mut data = Vec::new();
+            let mut data = crate::capture::PngBuffer::new()?;
             // The transfer has its own budget after the compositor encodes the image.
             reader.get_mut().begin_message(true);
-            reader.take(LIMIT + 1).read_to_end(&mut data)?;
-            if data.len() as u64 > LIMIT {
-                return Err("screenshot exceeds 16 MiB".into());
-            }
+            io::copy(&mut reader, &mut data)?;
+            let data = data.as_slice();
             if !data.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
                 || !data.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
             {
                 return Err("incomplete screenshot".into());
             }
-            io::stdout().write_all(&data)?;
+            io::stdout().write_all(data)?;
             return Ok(());
         }
         if waybar {
@@ -519,16 +515,23 @@ pub fn attach(
                     }
                     Ok(snapshot)
                 }
-                _ => state.command(&msg).and_then(|()| {
-                    state.render_if_needed().map_err(|e| e.to_string())?;
-                    display.flush_clients().map_err(|e| e.to_string())?;
-                    Ok(Arc::new("ok".into()))
-                }),
+                _ => {
+                    let mut published = false;
+                    let reply = state.command(&msg).and_then(|()| {
+                        published = state.render_if_needed().map_err(|e| e.to_string())?;
+                        display.flush_clients().map_err(|e| e.to_string())?;
+                        Ok(Arc::new("ok".into()))
+                    });
+                    // Sharing and plugin changes can update a snapshot without a redraw.
+                    if !published {
+                        state.publish();
+                    }
+                    reply
+                }
             };
             let line = result
                 .unwrap_or_else(|e| Arc::new(format!("error {}", e.replace(['\n', '\r'], " "))));
             let _ = sink.try_send(line);
-            state.publish();
         }
     })?;
     Ok(guard)
@@ -745,6 +748,38 @@ mod tests {
             Arc::downgrade(&live),
         ));
         (live, read, events)
+    }
+
+    #[test]
+    fn subscribers_see_rendered_commands_and_idle_sharing_shortcuts() {
+        use smithay::{backend::input::KeyState, input::keyboard::Keycode};
+
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let (_a, _ar, brief) = listen(&mut state, true);
+        let (_b, _br, full) = listen(&mut state, false);
+        let check = |sharing: bool| {
+            for events in [&brief, &full] {
+                let event: serde_json::Value =
+                    serde_json::from_str(&events.try_recv().unwrap()).unwrap();
+                assert_eq!(event["active"], 2);
+                assert_eq!(event["sharing"], sharing);
+                assert!(matches!(events.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            }
+        };
+        state.command("share start").unwrap();
+        state.command("workspace 2").unwrap();
+        assert!(state.render_if_needed().unwrap());
+        check(true);
+        state
+            .config
+            .bindings
+            .insert("a".into(), "share stop".into());
+        for key in [KeyState::Pressed, KeyState::Released] {
+            state.keyboard_key(Keycode::from(30u32 + 8), key, 1);
+        }
+        assert!(!state.render_if_needed().unwrap());
+        check(false);
     }
 
     #[test]

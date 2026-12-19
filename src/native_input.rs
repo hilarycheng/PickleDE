@@ -47,14 +47,25 @@ pub(super) enum DeviceKind {
     Pointer,
 }
 
-pub(super) fn inherited_device(fd: i32, kind: DeviceKind) -> io::Result<OwnedFd> {
+fn duplicate_input(fd: i32) -> io::Result<OwnedFd> {
     // fcntl validates the numeric descriptor before ownership is constructed.
     let duplicate = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
     if duplicate < 0 {
         return Err(io::Error::last_os_error());
     }
     // A successful F_DUPFD_CLOEXEC returns a fresh descriptor owned by this process.
-    let fd = unsafe { OwnedFd::from_raw_fd(duplicate) };
+    let duplicate = unsafe { OwnedFd::from_raw_fd(duplicate) };
+    // F_DUPFD_CLOEXEC protects only the copy. Keep the inherited descriptor out
+    // of applications, plugins and XWayland without changing shared status flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(duplicate)
+}
+
+pub(super) fn inherited_device(fd: i32, kind: DeviceKind) -> io::Result<OwnedFd> {
+    let fd = duplicate_input(fd)?;
     let stat = fstat(&fd)?;
     if FileType::from_raw_mode(stat.st_mode) != FileType::CharacterDevice
         || major(stat.st_rdev) != 13
@@ -95,6 +106,21 @@ pub(super) fn inherited_device(fd: i32, kind: DeviceKind) -> io::Result<OwnedFd>
         ));
     }
     Ok(fd)
+}
+
+#[test]
+fn input_descriptors_are_private_across_exec() {
+    use smithay::reexports::rustix::io::{FdFlags, fcntl_getfd, fcntl_setfd};
+    use std::os::fd::AsRawFd;
+
+    let (source, _writer) = io::pipe().unwrap();
+    fcntl_setfd(&source, FdFlags::empty()).unwrap();
+    let status = fcntl_getfl(&source).unwrap();
+    let copy = duplicate_input(source.as_raw_fd()).unwrap();
+    for fd in [source.as_fd(), copy.as_fd()] {
+        assert!(fcntl_getfd(fd).unwrap().contains(FdFlags::CLOEXEC));
+        assert_eq!(fcntl_getfl(fd).unwrap(), status);
+    }
 }
 
 fn bitmap<const COMMAND: ioctl::Opcode, const N: usize>(

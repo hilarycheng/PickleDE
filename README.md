@@ -113,8 +113,9 @@ The compositor clips drawing to the assigned rectangle. It does not negotiate cl
 This foundation has no GPU rendering.
 Run `picklede --ctl screenshot > screen.png` to capture the desktop.
 Supply four integer arguments for x, y, width and height to capture a region. Out-of-bounds requests fail.
-The CLI checks the PNG header and final chunk before writing to stdout.
-It rejects interrupted transfers and screenshots above 16 MiB.
+The compositor stops encoding when the PNG exceeds 16 MiB, including the final chunk.
+The CLI enforces the same limit and checks both ends of the PNG before writing to stdout.
+The limit covers compressed data. The raw snapshot still needs four bytes per pixel during encoding.
 
 ## Layers, locking and capture
 
@@ -271,8 +272,11 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 
 The private Unix stream socket uses the display name with a `.ctl` suffix and mode 0600.
 Send one UTF-8 command per connection, ending in a newline. Replies use `ok`, `error MESSAGE`, or JSON.
+A successful screenshot starts with `png\n` followed by the image bytes. An oversized image returns only an error line.
 The server accepts 32 simultaneous connections and commands up to 8192 bytes. A stalled subscriber can miss updates and disconnect.
 Reconnect with `watch` to receive the current state.
+Queries reply only to the caller. Commands that redraw the desktop notify subscribers during that redraw.
+Sharing shortcuts also notify subscribers when the desktop needs no redraw.
 Waybar and the settings bridge use `watch desktop`. The compositor skips JSON encoding when those fields stay unchanged.
 This stream omits window titles, application IDs, regions and plugin metadata.
 When locked, both streams expose only `locked`, `lock_confirmed` and `blank`.
@@ -380,8 +384,9 @@ The optional `native-input` feature accepts trusted inherited Linux evdev descri
 Use `picklede --serve --keyboard-fd FD --pointer-fd FD`; either input option can be omitted.
 An external provider must authorize and supply distinct keyboard and relative-pointer devices.
 Each descriptor must be readable, nonblocking, and reserved for this process's reads.
-The backend duplicates descriptors and validates evdev identity and required capabilities before reading.
-It never opens device paths, claims a seat, grabs devices, changes descriptor flags, or creates kernel input devices.
+The backend marks both original and duplicate descriptors close-on-exec before starting applications or plugins.
+It preserves shared file status flags and validates evdev identity and required capabilities before reading.
+It never opens device paths, claims a seat, grabs devices or creates kernel input devices.
 These options can accompany `--drm-lease-stdin`; physical display acceptance remains separate.
 
 Keyboard presses and releases use the existing XKB routing; kernel repeats are ignored for Wayland client-side repeat.
@@ -572,6 +577,7 @@ The script creates a temporary initramfs and boots a software-emulated guest wit
 The guest build and QEMU use the same idle scheduling as the headless suite.
 The guest has no display, network, host device passthrough or shared filesystems.
 Only the guest loads vkms, creates test input devices and grants an isolated DRM lease.
+It checks that both original evdev descriptors stay nonblocking and close on exec inside the compositor.
 A Wayland client checks an actual page flip, pointer motion and buttons, keyboard focus and key delivery.
 It also reads both virtual scanout buffers after four single-pixel updates and two pairs of separated changes.
 After server exit it checks the inactive CRTC and socket cleanup. The VM then powers off.
@@ -584,6 +590,8 @@ Use `bash scripts/headless measure` for an isolated idle sample, Wayland input a
 The cursor sample alternates two shared buffers and updates an 8×18 rectangle near the bottom of a 1280×720 output.
 Linux reports thread CPU time for 64 updates after eight warmups. Each update includes the client and compositor.
 It also compares 1,024 unchanged status checks with a full subscriber and a desktop subscriber.
+Another sample opens 12 windows and compares 64 recent-window switches with a full subscriber's updates.
+Each switch includes a separate query. The test reports compositor main-thread CPU time for all 64 pairs.
 After a release build, run `bash scripts/headless desktop` for a separate 1920×1080 Linux sample.
 It starts a private compositor, Waybar, workspace monitor, wallpaper and settings bridge at idle priority.
 It opens and closes GTK Settings twice and cycles through the built-in wallpapers and solid color.

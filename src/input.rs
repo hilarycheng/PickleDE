@@ -151,10 +151,14 @@ impl ServerState {
                 FilterResult::Forward
             },
         );
-        if let Some(Some(cmd)) = action
-            && let Err(error) = self.command(&cmd)
-        {
-            eprintln!("shortcut: {error}");
+        if let Some(Some(cmd)) = action {
+            if let Err(error) = self.command(&cmd) {
+                eprintln!("shortcut: {error}");
+            }
+            // A shortcut such as "share stop" must reach subscribers even on an idle desktop.
+            if !self.repaint {
+                self.publish();
+            }
         }
     }
 

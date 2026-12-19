@@ -69,6 +69,7 @@ struct State {
     toplevel_states: Vec<u32>,
     wm_capabilities: Vec<u32>,
     close_requested: bool,
+    dismissed: Vec<xdg_popup::XdgPopup>,
     requested_frames: usize,
     frames: usize,
     released_buffers: usize,
@@ -528,10 +529,27 @@ delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
 
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner};
-delegate_noop!(State: ignore xdg_popup::XdgPopup);
+impl Dispatch<xdg_popup::XdgPopup, ()> for State {
+    fn event(
+        state: &mut Self,
+        popup: &xdg_popup::XdgPopup,
+        event: xdg_popup::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, xdg_popup::Event::PopupDone) {
+            state.dismissed.push(popup.clone());
+        }
+    }
+}
 delegate_noop!(State: ignore xdg_positioner::XdgPositioner);
 
 impl XdgClient {
+    pub fn take_popup_done(&mut self) -> Vec<xdg_popup::XdgPopup> {
+        std::mem::take(&mut self.state.dismissed)
+    }
+
     pub fn menu(
         &self,
         parent: &xdg_surface::XdgSurface,

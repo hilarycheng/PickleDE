@@ -9,7 +9,7 @@ use wayland_client::{
     Connection,
     protocol::{wl_buffer, wl_keyboard, wl_pointer, wl_surface},
 };
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel};
+use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_surface, xdg_toplevel};
 
 use crate::{
     ClientState, ServerState,
@@ -75,6 +75,26 @@ impl Window {
     ) -> Vec<InputEvent> {
         roundtrip(&mut self.client, display, state);
         self.client.take_input_events()
+    }
+
+    fn open_menu(
+        &mut self,
+        display: &mut Display<ServerState>,
+        state: &mut ServerState,
+        parent: Option<&xdg_surface::XdgSurface>,
+    ) -> (xdg_surface::XdgSurface, xdg_popup::XdgPopup) {
+        state.pointer_button(LEFT, ButtonState::Pressed, 2);
+        self.events(display, state);
+        let (menu, shell, popup) = self.client.menu(parent.unwrap_or(&self.shell), true);
+        roundtrip(&mut self.client, display, state);
+        shell.ack_configure(*self.client.configure_serials().last().unwrap());
+        let buffer = self.client.create_solid_buffer((150, 90), 0xff336699);
+        menu.attach(Some(&buffer), 0, 0);
+        menu.commit();
+        roundtrip(&mut self.client, display, state);
+        state.pointer_button(LEFT, ButtonState::Released, 3);
+        self.events(display, state);
+        (shell, popup)
     }
 
     fn destroy(&mut self, display: &mut Display<ServerState>, state: &mut ServerState) {
@@ -165,6 +185,93 @@ fn alt_tab_switches_recent_windows_without_forwarding_tab_or_starting_a_menu() {
     assert_eq!(state.desktop.current().focus, Some(2));
     state.isolate();
     assert!(state.command("switch next").is_err());
+}
+
+#[test]
+fn workspace_change_dismisses_menus_before_the_next_click() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    let (first, parent) = window.open_menu(&mut display, &mut state, None);
+    state.pointer_motion((50., 60.).into(), 4);
+    let (_, child) = window.open_menu(&mut display, &mut state, Some(&first));
+    assert_eq!(state.shell.menus.len(), 2);
+    state.command("workspace 2").unwrap();
+    window.events(&mut display, &mut state);
+    assert!(state.shell.menus.is_empty());
+    assert_eq!(window.client.take_popup_done(), [child, parent]);
+    let mut other = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 5);
+    click(&mut state);
+    let events = other.events(&mut display, &mut state);
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Released)));
+    // A delayed client may keep both popup buffers attached after popup_done.
+    state.command("workspace 1").unwrap();
+    window.events(&mut display, &mut state);
+    assert_eq!(state.shell.views.len(), 1);
+    state.pointer_motion((100., 110.).into(), 6);
+    assert!(state.pointer.current_focus().is_none());
+    assert!(window.client.take_popup_done().is_empty());
+}
+
+#[test]
+fn clicking_a_parent_menu_only_closes_its_descendants() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    let (first, parent) = window.open_menu(&mut display, &mut state, None);
+    let owner = state.keyboard.current_focus().unwrap();
+    state.pointer_motion((50., 60.).into(), 4);
+    let (_, child) = window.open_menu(&mut display, &mut state, Some(&first));
+    assert_eq!(state.shell.menus.len(), 2);
+    state.pointer_motion((100., 110.).into(), 5);
+    click(&mut state);
+    window.events(&mut display, &mut state);
+    assert_eq!(
+        state.keyboard.current_focus().as_ref(),
+        Some(state.shell.menus[1].wl_surface())
+    );
+    state.pointer_motion((50., 60.).into(), 6);
+    click(&mut state);
+    let events = window.events(&mut display, &mut state);
+    assert_eq!(window.client.take_popup_done(), [child]);
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
+    assert_eq!(state.shell.menus.len(), 1);
+    assert_eq!(state.shell.views.len(), 2);
+    assert_eq!(
+        state.keyboard.current_focus().as_ref(),
+        Some(state.shell.menus[0].wl_surface())
+    );
+    state.pointer_motion((1., 1.).into(), 7);
+    click(&mut state);
+    window.events(&mut display, &mut state);
+    assert_eq!(window.client.take_popup_done(), [parent]);
+    assert_eq!(state.shell.views.len(), 1);
+    assert_eq!(state.keyboard.current_focus(), Some(owner));
+}
+
+#[test]
+fn lock_dismisses_a_grabbed_menu_even_if_the_client_keeps_its_buffer() {
+    use smithay::wayland::session_lock::SessionLockHandler;
+
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    let (_, popup) = window.open_menu(&mut display, &mut state, None);
+    assert_eq!(state.shell.menus.len(), 1);
+    state.isolate();
+    window.events(&mut display, &mut state);
+    assert!(state.shell.menus.is_empty());
+    assert_eq!(window.client.take_popup_done(), [popup]);
+    state.shell.lock_confirmed = true;
+    state.unlock();
+    window.events(&mut display, &mut state);
+    assert_eq!(state.shell.views.len(), 1);
+    assert!(window.client.take_popup_done().is_empty());
 }
 
 #[test]

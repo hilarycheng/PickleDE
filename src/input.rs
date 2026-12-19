@@ -226,10 +226,34 @@ impl ServerState {
                     .take_while(|view| &view.surface != menu.wl_surface())
                     .any(|view| view.exclusive && Some(&view.surface) == focus.as_ref())
             {
-                for menu in self.shell.menus.drain(..).rev() {
-                    menu.send_popup_done();
+                let keep = self
+                    .shell
+                    .menus
+                    .iter()
+                    .position(|menu| focus.as_ref() == Some(menu.wl_surface()))
+                    .map_or(0, |index| index + 1);
+                let keyboard = self.keyboard.current_focus();
+                let parent = self.shell.menus[0].get_parent_surface();
+                let mut restore = false;
+                for menu in self.shell.menus.drain(keep..).rev() {
+                    restore |= keyboard.as_ref() == Some(menu.wl_surface());
+                    crate::shell::dismiss_menu(&menu);
                 }
-                return;
+                self.repaint = true;
+                if keep == 0 {
+                    if restore {
+                        if let Some(parent) = parent
+                            && !self.shell.passive_panel(&parent)
+                            && self.shell.exclusive().is_none()
+                            && self.mapped_root(&parent).is_some()
+                        {
+                            self.keyboard.clone().set_focus(self, Some(parent), serial);
+                        } else {
+                            self.focus_window();
+                        }
+                    }
+                    return;
+                }
             }
             if !was_grabbed
                 && !self.shell.locked

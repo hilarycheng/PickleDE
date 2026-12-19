@@ -124,6 +124,26 @@ fn mapped(s: &WlSurface) -> bool {
     with_renderer_surface_state(s, |state| state.view().is_some()).unwrap_or_default()
 }
 
+// The client can keep its popup surface alive after popup_done.
+#[derive(Default)]
+struct Dismissed(std::cell::Cell<bool>);
+
+pub(super) fn menu_dismissed(popup: &PopupSurface) -> bool {
+    with_states(popup.wl_surface(), |s| {
+        s.data_map.get::<Dismissed>().is_some_and(|d| d.0.get())
+    })
+}
+
+pub(super) fn dismiss_menu(popup: &PopupSurface) {
+    if popup.alive()
+        && !with_states(popup.wl_surface(), |s| {
+            s.data_map.get_or_insert(Dismissed::default).0.replace(true)
+        })
+    {
+        popup.send_popup_done();
+    }
+}
+
 impl WlrLayerShellHandler for ServerState {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
         &mut self.shell.layers
@@ -234,6 +254,15 @@ fn panel_rect(data: LayerSurfaceCachedState) -> Rect {
 }
 
 impl ServerState {
+    pub(super) fn new_menu(&self, popup: &PopupSurface, position: PositionerState) {
+        with_states(popup.wl_surface(), |s| {
+            if let Some(dismissed) = s.data_map.get::<Dismissed>() {
+                dismissed.0.set(false);
+            }
+        });
+        self.position_menu(popup, position);
+    }
+
     pub fn position_menu(&self, popup: &PopupSurface, position: PositionerState) {
         let parent = popup
             .get_parent_surface()
@@ -252,7 +281,11 @@ impl ServerState {
 
     fn add_menus(&self, views: &mut Vec<View>) {
         for popup in self.xdg_shell.popup_surfaces() {
-            if !popup.alive() || !mapped(popup.wl_surface()) || !popup.ensure_configured() {
+            if !popup.alive()
+                || menu_dismissed(popup)
+                || !mapped(popup.wl_surface())
+                || !popup.ensure_configured()
+            {
                 continue;
             }
             let Some(parent_index) = popup
@@ -305,7 +338,7 @@ impl ServerState {
 
     pub fn isolate(&mut self) {
         for menu in self.shell.menus.drain(..).rev() {
-            menu.send_popup_done()
+            dismiss_menu(&menu);
         }
         self.clipboard.cancel_transfers(&self.handle);
         self.x11.pending_focus = None;
@@ -480,6 +513,23 @@ impl ServerState {
             upper.sort_by_key(|(layer, _)| *layer);
             views.extend(upper.into_iter().map(|(_, v)| v));
             self.add_menus(&mut views);
+            // A grab can precede the popup's first buffer. Its parent must already be visible.
+            if let Some(index) = self.shell.menus.iter().position(|menu| {
+                !menu.alive()
+                    || !menu
+                        .get_parent_surface()
+                        .is_some_and(|parent| views.iter().any(|view| view.surface == parent))
+                    || (self
+                        .shell
+                        .views
+                        .iter()
+                        .any(|view| &view.surface == menu.wl_surface())
+                        && !views.iter().any(|view| &view.surface == menu.wl_surface()))
+            }) {
+                for menu in self.shell.menus.drain(index..).rev() {
+                    dismiss_menu(&menu);
+                }
+            }
             if let Some(popup) = self
                 .clipboard
                 .popup

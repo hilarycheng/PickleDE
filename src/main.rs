@@ -655,10 +655,13 @@ impl CompositorHandler for ServerState {
             .popup_surfaces()
             .iter()
             .find(|p| p.wl_surface() == surface)
-            && !popup.is_initial_configure_sent()
-            && popup.send_configure().is_err()
         {
-            popup.send_popup_done();
+            if shell::menu_dismissed(popup) {
+                return;
+            }
+            if !popup.is_initial_configure_sent() && popup.send_configure().is_err() {
+                shell::dismiss_menu(popup);
+            }
         }
         self.repaint = true;
         if let Some(toplevel) = self
@@ -704,14 +707,17 @@ impl XdgShellHandler for ServerState {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, position: PositionerState) {
-        self.position_menu(&surface, position);
+        self.new_menu(&surface, position);
     }
 
     fn grab(&mut self, popup: PopupSurface, _: wl_seat::WlSeat, serial: Serial) {
-        if self.pointer.has_grab(serial) && !self.shell.locked {
+        if self.shell.menus.contains(&popup) {
+            return;
+        }
+        if self.pointer.has_grab(serial) && !self.shell.locked && !shell::menu_dismissed(&popup) {
             self.shell.menus.push(popup);
         } else {
-            popup.send_popup_done();
+            shell::dismiss_menu(&popup);
         }
     }
 

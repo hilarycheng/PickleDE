@@ -526,6 +526,12 @@ The X11 shortcut test focuses XTerm on a private XWayland display and copies UTF
 It sends Super+C through the virtual seat and waits for Fuzzel to appear.
 Selecting the older entry replaces the image owner. An independent xclip request verifies the original text bytes.
 
+The `f66351d` package passed the private shortcut test and all 78 session checks with a temporary Mako executable.
+Separate GTK 3 and Qt 5 clients exchanged text and PNG images with wl-clipboard.
+GTK stored text and images immediately before exiting. Both remained available after exit.
+An additional 538,655-byte JPEG matched in both directions and after restoration.
+Stopping the private XWayland server removed its windows. Wayland could paste the imported text and make another copy.
+
 The wl-clipboard test uses a separate runtime directory. It explicitly focuses each temporary helper window via IPC.
 It copies, searches, restores and pastes multiline UTF-8 text and a PNG from the test compositor.
 After restoration it requests the original UTF-8 type, plain text and `UTF8_STRING` and compares the bytes.

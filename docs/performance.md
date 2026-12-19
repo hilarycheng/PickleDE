@@ -285,6 +285,7 @@ This measures vector capacity, not process RSS.
 ## X11 clipboard responsiveness
 
 Three paired release runs used a private XWayland display on one idle-priority CPU.
+They compared the previous unbounded dispatcher with the packaged executable at `f66351d`.
 An XCB client submitted 48 bursts of 4,096 `TARGETS` requests per run.
 It checked every reply before starting the next burst.
 A second client queried `clipboard usage` over IPC five milliseconds after each reply.
@@ -292,12 +293,36 @@ The table shows medians across runs. The final column sums the three batches of 
 
 | X11 events per dispatch | Median IPC | IPC p95 | Burst time |
 | --- | ---: | ---: | ---: |
-| Unbounded (`35a3e19`) | 15.26 ms | 35.83 ms | 1.003 s |
-| 64 | 3.05 ms | 5.04 ms | 1.112 s |
+| Unbounded (`35a3e19`) | 17.15 ms | 39.89 ms | 1.098 s |
+| 64 (`f66351d`) | 3.33 ms | 5.48 ms | 1.279 s |
 
 Yielding between batches improved IPC latency and increased total time for this synthetic workload.
 The bridge wakes its private window when x11rb may still have buffered events.
-It adds no timer, thread or file descriptor.
+This wakeup adds no timer, thread or file descriptor.
+
+## X11 clipboard memory
+
+Run `bash scripts/headless measure` on Linux for six 4 MiB copies with identical prefixes.
+Each copy crosses from X11 to Wayland and returns to X11 through history restoration.
+The test checks every byte and verifies the 16 MiB history limit after each copy.
+It reports compositor RSS, peak RSS and descriptor counts. Elapsed time includes test client waits and CLI startup.
+
+Three paired `desktop-x11` runs compared `9cc0efc` with the packaged `f66351d` executable.
+Both desktops ran five processes. All six three-second idle samples recorded zero CPU ticks at 100 Hz.
+Median compositor PSS rose from 28,720 to 28,921 KiB. These samples exclude the parent Sway process.
+
+Two longer private runs used xclip to import text, exit and request the bytes from PickleDE.
+Each run checked 160 copies in ten batches and queried history usage concurrently.
+Each batch ended with 38 compositor descriptors and three threads.
+The driver replaced the active selection with 128 bytes before clearing history.
+
+| Copy size | Compositor PSS after each batch | Peak RSS | PSS after clear | IPC p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 4 MiB | 34,852–34,983 KiB | 46,548 KiB | 11,590 KiB | 8.51 ms |
+| 2–4 MiB | 30,773–38,674 KiB | 48,988 KiB | 11,489 KiB | 4.58 ms |
+
+The clipboard limit counts saved bytes. Allocator reuse changes how quickly the process returns memory to the OS.
+Three shorter runs stopped after 48 full-size copies. Median compositor PSS after clear was 18,988 KiB.
 
 ## Clipboard search
 

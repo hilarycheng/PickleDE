@@ -174,6 +174,8 @@ Completed history stays available after unlock and disappears when the session e
 With XWayland enabled, copy and paste up to 4 MiB between Wayland and X11 applications.
 PickleDE supports UTF-8 text, PNG and JPEG on `CLIPBOARD`. Mouse selection (`PRIMARY`) stays separate.
 PickleDE converts legacy X11 `STRING` data to UTF-8. It only sends `STRING` when Latin-1 preserves every character.
+PickleDE imports one format per X11 copy. It prefers PNG, then JPEG, then text.
+Text-only history gives text priority. An image can still be pasted without entering history.
 An X11 window needs keyboard focus to start a copy or request a paste. X11 clients share one display.
 Super + C searches both sources. PickleDE skips incomplete or oversized X11 transfers.
 Switching to Wayland or locking cancels pending exports. Data already delivered cannot be revoked.
@@ -602,6 +604,7 @@ The test uses no host input events. It does not establish physical driver compat
 
 See [desktop speed and memory](docs/performance.md) for measured costs, scope and reproducible commands.
 Use `bash scripts/headless measure` for an isolated idle sample, Wayland input and small tabbed window updates.
+The X11 clipboard workload checks six full-size copies, history eviction and restoration on a private display.
 The cursor sample alternates two shared buffers and updates an 8×18 rectangle near the bottom of a 1280×720 output.
 Linux reports thread CPU time for 64 updates after eight warmups. Each update includes the client and compositor.
 It also compares 1,024 unchanged status checks with a full subscriber and a desktop subscriber.

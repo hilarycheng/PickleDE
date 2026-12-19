@@ -357,6 +357,70 @@ impl Desktop {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn headless_workload_private_xwayland_full_clipboard_entries() {
+    const SIZE: usize = 4 * 1024 * 1024;
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    let root = format!("/proc/{}", desktop._server.0.id());
+    let sample = |stage: &str| {
+        let status = fs::read_to_string(format!("{root}/status")).unwrap();
+        let kib = |key: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(key))
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+        };
+        let fds = fs::read_dir(format!("{root}/fd")).unwrap().count();
+        println!(
+            "X11 clipboard {stage} RSS {} KiB, peak {} KiB, {fds} descriptors",
+            kib("VmRSS:"),
+            kib("VmHWM:")
+        );
+    };
+    let mut bytes = vec![b'a'; SIZE];
+    let mut previous = 0;
+    sample("warm");
+    let start = Instant::now();
+    for i in 1..=6 {
+        // Equal prefixes force duplicate checks to compare the full entries.
+        bytes[SIZE - 1] = b'0' + i as u8;
+        desktop.copy_x11("UTF8_STRING", &bytes, Some(&[]));
+        let history = desktop.wait_for(&["clipboard"], |v| {
+            v[0]["id"].as_u64().is_some_and(|id| id > previous)
+        });
+        previous = history[0]["id"].as_u64().unwrap();
+        assert_eq!(history.as_array().unwrap().len(), i.min(4));
+        let usage: serde_json::Value =
+            serde_json::from_slice(&desktop.control(&["clipboard", "usage"])).unwrap();
+        assert_eq!(usage["bytes"], i.min(4) * SIZE);
+        assert!(desktop.paste_wayland("text/plain") == bytes);
+        desktop.control(&["clipboard", "restore", &previous.to_string()]);
+        desktop.focus("2");
+        assert!(desktop.paste("UTF8_STRING").as_deref() == Some(&bytes[..]));
+        if i == 4 {
+            sample("full");
+        }
+    }
+    println!(
+        "Six 4 MiB X11 copies, Wayland pastes and X11 restores took {:?}",
+        start.elapsed()
+    );
+    sample("after eviction");
+    desktop.copy_x11("UTF8_STRING", b"done", None);
+    desktop.wait_for(&["clipboard"], |v| v[0]["preview"] == "done");
+    desktop.control(&["clipboard", "clear"]);
+    assert_eq!(desktop.control(&["clipboard"]), b"[]\n");
+    assert_eq!(desktop.paste_wayland("text/plain"), b"done");
+    sample("after clear");
+}
+
 #[test]
 fn private_xwayland_copies_to_wayland_history_and_restore() {
     let mut desktop = Desktop::start();

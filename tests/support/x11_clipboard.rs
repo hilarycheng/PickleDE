@@ -381,6 +381,129 @@ fn private_xwayland_copies_to_wayland_history_and_restore() {
 }
 
 #[test]
+fn private_xwayland_save_waits_for_the_complete_incremental_selection() {
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    let target = desktop.atom("UTF8_STRING");
+    let manager = desktop.atom("CLIPBOARD_MANAGER");
+    let save = desktop.atom("SAVE_TARGETS");
+    let property = desktop.atom("_PICKLEDE_SAVE_TEST");
+    let e = desktop.request_copy(target);
+    let x = &desktop.x;
+    x.change_window_attributes(
+        e.requestor,
+        &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+    )
+    .unwrap();
+    x.change_property32(
+        PropMode::REPLACE,
+        desktop.window,
+        property,
+        AtomEnum::ATOM,
+        &[target],
+    )
+    .unwrap();
+    x.convert_selection(desktop.window, manager, save, property, x11rb::CURRENT_TIME)
+        .unwrap();
+    x.change_property32(
+        PropMode::REPLACE,
+        e.requestor,
+        e.property,
+        desktop.atom("INCR"),
+        &[9],
+    )
+    .unwrap();
+    desktop.notify(e);
+    let mut chunks = [b"first".as_slice(), b"last", b""].into_iter();
+    let deadline = Instant::now() + TIMEOUT;
+    loop {
+        assert!(Instant::now() < deadline, "missing clipboard save reply");
+        match x.poll_for_event().unwrap() {
+            Some(Event::PropertyNotify(p))
+                if p.window == e.requestor && p.state == Property::DELETE =>
+            {
+                if let Some(chunk) = chunks.next() {
+                    x.change_property8(PropMode::REPLACE, e.requestor, e.property, target, chunk)
+                        .unwrap();
+                    x.flush().unwrap();
+                }
+            }
+            Some(Event::SelectionNotify(n)) if n.selection == manager => {
+                assert_eq!(chunks.len(), 0, "premature clipboard save reply");
+                assert_eq!(n.target, save);
+                assert_eq!(n.property, property);
+                break;
+            }
+            Some(_) => {}
+            None => thread::sleep(Duration::from_millis(1)),
+        }
+    }
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), b"firstlast");
+    assert_eq!(desktop.paste_wayland("text/plain"), b"firstlast");
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 1);
+}
+
+#[test]
+fn private_xwayland_save_refuses_canceled_and_unsupported_targets() {
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    let manager = desktop.atom("CLIPBOARD_MANAGER");
+    let save = desktop.atom("SAVE_TARGETS");
+    let property = desktop.atom("_PICKLEDE_SAVE_TEST");
+    let x = &desktop.x;
+    let request = |property: Atom| {
+        x.convert_selection(desktop.window, manager, save, property, x11rb::CURRENT_TIME)
+            .unwrap();
+        x.flush().unwrap();
+    };
+    let response = || {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            assert!(Instant::now() < deadline, "missing save response");
+            if let Some(Event::SelectionNotify(n)) = x.poll_for_event().unwrap()
+                && n.selection == manager
+                && n.target == save
+            {
+                return n.property;
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    let first = desktop.request_copy(desktop.atom("UTF8_STRING"));
+    request(x11rb::NONE);
+    desktop.control(&["clipboard", "clear"]);
+    assert_eq!(response(), x11rb::NONE);
+    assert!(
+        x.get_window_attributes(first.requestor)
+            .unwrap()
+            .reply()
+            .is_err()
+    );
+    desktop.copy_x11("UTF8_STRING", b"new", None);
+    x.change_property32(
+        PropMode::REPLACE,
+        desktop.window,
+        property,
+        AtomEnum::ATOM,
+        &[desktop.atom("image/png")],
+    )
+    .unwrap();
+    request(property);
+    assert_eq!(response(), x11rb::NONE);
+    assert_eq!(
+        x.get_selection_owner(desktop.atom("CLIPBOARD"))
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner,
+        desktop.window
+    );
+    request(x11rb::NONE);
+    assert_eq!(response(), save);
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), b"new");
+}
+
+#[test]
 fn private_xwayland_retains_completed_copies_on_exit_but_respects_explicit_clear() {
     let mut desktop = Desktop::start();
     desktop.focus("2");

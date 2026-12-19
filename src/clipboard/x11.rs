@@ -34,10 +34,12 @@ use std::{
 const CHUNK: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(3);
 mod incoming;
+mod save;
 
 x11rb::atom_manager! {
     Atoms: Cookies {
         CLIPBOARD, TARGETS, TIMESTAMP, INCR, UTF8_STRING, TEXT, _PICKLEDE_SELECTION,
+        CLIPBOARD_MANAGER, MANAGER, SAVE_TARGETS,
         PLAIN: b"text/plain", UTF8: b"text/plain;charset=utf-8",
         PNG: b"image/png", JPEG: b"image/jpeg",
     }
@@ -60,6 +62,10 @@ struct Bridge {
     handle: LoopHandle<'static, ServerState>,
     atoms: Atoms,
     window: Window,
+    root: Window,
+    manager_time: Timestamp,
+    owner: Window,
+    save: Option<save::Pending>,
     timestamp: Timestamp,
     pending_claim: Option<u16>,
     incoming: Option<incoming::Read>,
@@ -87,10 +93,11 @@ impl Selection {
         let atoms = Atoms::new(&*conn)?.reply()?;
         conn.xfixes_query_version(1, 0)?.reply()?;
         let window = conn.generate_id()?;
+        let root = conn.setup().roots[screen].root;
         conn.create_window(
             0,
             window,
-            conn.setup().roots[screen].root,
+            root,
             0,
             0,
             1,
@@ -107,6 +114,13 @@ impl Selection {
                 | xfixes::SelectionEventMask::SELECTION_WINDOW_DESTROY
                 | xfixes::SelectionEventMask::SELECTION_CLIENT_CLOSE,
         )?;
+        // Replace the XWM's placeholder before publishing this private display.
+        conn.xfixes_select_selection_input(
+            window,
+            atoms.CLIPBOARD_MANAGER,
+            xfixes::SelectionEventMask::SET_SELECTION_OWNER,
+        )?;
+        conn.set_selection_owner(window, atoms.CLIPBOARD_MANAGER, x11rb::CURRENT_TIME)?;
         conn.flush()?;
         handle.insert_source(
             Generic::new(
@@ -129,6 +143,10 @@ impl Selection {
             handle,
             atoms,
             window,
+            root,
+            manager_time: 0,
+            owner: x11rb::NONE,
+            save: None,
             timestamp: 0,
             pending_claim: None,
             incoming: None,
@@ -253,6 +271,16 @@ impl Selection {
             match event {
                 Event::XfixesSelectionNotify(event)
                     if event.response_type & 0x80 == 0
+                        && event.selection == bridge.atoms.CLIPBOARD_MANAGER =>
+                {
+                    if event.owner == bridge.window {
+                        bridge.announce(event.selection_timestamp)?;
+                    } else {
+                        bridge.cancel_save();
+                    }
+                }
+                Event::XfixesSelectionNotify(event)
+                    if event.response_type & 0x80 == 0
                         && event.selection == bridge.atoms.CLIPBOARD =>
                 {
                     // Ignore older notifications queued before a local copy or restore.
@@ -264,8 +292,9 @@ impl Selection {
                     }
                     let local = bridge.pending_claim.take().is_some();
                     bridge.cancel_read();
+                    bridge.owner = event.owner;
+                    bridge.timestamp = event.selection_timestamp;
                     if event.owner == bridge.window {
-                        bridge.timestamp = event.selection_timestamp;
                         continue;
                     }
                     bridge.abort_all();
@@ -320,7 +349,14 @@ impl Selection {
                     state: Property::NEW_VALUE,
                     ..
                 }) => {
-                    if let Some(item) = bridge.receive(&event, clipboard.text_only)? {
+                    let item = bridge.receive(&event, clipboard.text_only)?;
+                    if bridge.incoming.is_none()
+                        && let Some(mime) = bridge.finish_save(item.as_ref())?
+                    {
+                        selection.imported = false;
+                        selection.formats = vec![mime];
+                    }
+                    if let Some(item) = item {
                         set_data_device_selection(
                             &state.handle,
                             &clipboard.seat,
@@ -329,6 +365,22 @@ impl Selection {
                         );
                         selection.cached = Some(item.clone());
                         clipboard.insert(item);
+                    }
+                }
+                Event::SelectionRequest(request)
+                    if request.response_type & 0x80 == 0
+                        && request.owner == bridge.window
+                        && request.selection == bridge.atoms.CLIPBOARD_MANAGER =>
+                {
+                    if !selection.focused || state.shell.locked {
+                        bridge.notify(request, false)?;
+                    } else if let Some(mime) = bridge.manager_request(
+                        request,
+                        selection.imported,
+                        selection.cached.as_ref(),
+                    )? {
+                        selection.imported = false;
+                        selection.formats = vec![mime];
                     }
                 }
                 Event::SelectionRequest(mut request)

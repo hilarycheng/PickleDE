@@ -26,6 +26,7 @@ enum Progress {
 
 impl Bridge {
     pub(super) fn cancel_read(&mut self) {
+        self.cancel_save();
         if let Some(read) = self.incoming.take() {
             let _ = self.conn.destroy_window(read.window);
         }

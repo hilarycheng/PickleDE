@@ -43,10 +43,11 @@ pub const MAX_MIB: u8 = 16;
 const MIB: usize = 1024 * 1024;
 const COUNT: usize = 32;
 const PREVIEW_CHARS: usize = 120;
-const TEXT_TYPES: [&str; 5] = [
+const TEXT_TYPES: [&str; 6] = [
     "text/plain;charset=utf-8",
     "text/plain;charset=UTF-8",
     "text/plain; charset=utf-8",
+    "text/plain; charset=UTF-8",
     "text/plain",
     "UTF8_STRING",
 ];

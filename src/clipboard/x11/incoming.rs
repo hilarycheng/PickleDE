@@ -161,20 +161,20 @@ impl Read {
                 return Ok(Progress::Failed);
             };
             let targets: Vec<_> = offered.collect();
-            let text = [
-                a.UTF8_STRING,
-                a.UTF8,
-                a.PLAIN,
-                a.TEXT,
-                AtomEnum::STRING.into(),
-            ];
-            let image = [a.PNG, a.JPEG];
-            let mut preferred = if text_only {
-                text.iter().chain(image.iter())
+            let text = a
+                .utf8_targets()
+                .into_iter()
+                .chain([AtomEnum::STRING.into()])
+                .find(|target| targets.contains(target));
+            let image = [a.PNG, a.JPEG]
+                .into_iter()
+                .find(|target| targets.contains(target));
+            let preferred = if text_only {
+                text.or(image)
             } else {
-                image.iter().chain(text.iter())
+                image.or(text)
             };
-            let Some(&target) = preferred.find(|target| targets.contains(target)) else {
+            let Some(target) = preferred else {
                 return Ok(Progress::Failed);
             };
             self.target = target;
@@ -241,13 +241,6 @@ impl Read {
         if self.target == a.PNG || self.target == a.JPEG {
             return self.target == kind;
         }
-        [
-            a.UTF8_STRING,
-            a.UTF8,
-            a.PLAIN,
-            a.TEXT,
-            AtomEnum::STRING.into(),
-        ]
-        .contains(&kind)
+        a.utf8_targets().contains(&kind) || kind == Atom::from(AtomEnum::STRING)
     }
 }

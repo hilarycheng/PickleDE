@@ -123,7 +123,7 @@ impl Bridge {
         let mut saved = match item.mime.as_str() {
             "image/png" => vec![a.PNG],
             "image/jpeg" => vec![a.JPEG],
-            _ if item.utf8 => vec![a.UTF8_STRING, a.UTF8, a.PLAIN, a.TEXT],
+            _ if item.utf8 => a.utf8_targets().to_vec(),
             _ => Vec::new(),
         };
         if let Some(requested) = save.targets {

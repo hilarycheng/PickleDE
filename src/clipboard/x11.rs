@@ -42,7 +42,25 @@ x11rb::atom_manager! {
         CLIPBOARD, TARGETS, TIMESTAMP, INCR, UTF8_STRING, TEXT, _PICKLEDE_SELECTION,
         CLIPBOARD_MANAGER, MANAGER, SAVE_TARGETS,
         PLAIN: b"text/plain", UTF8: b"text/plain;charset=utf-8",
+        UTF8_UPPER: b"text/plain;charset=UTF-8",
+        UTF8_SPACED: b"text/plain; charset=utf-8",
+        UTF8_SPACED_UPPER: b"text/plain; charset=UTF-8",
         PNG: b"image/png", JPEG: b"image/jpeg",
+    }
+}
+
+impl Atoms {
+    // X11 compares atom IDs, so each spelling needs an explicit target.
+    fn utf8_targets(&self) -> [Atom; 7] {
+        [
+            self.UTF8_STRING,
+            self.UTF8,
+            self.UTF8_UPPER,
+            self.UTF8_SPACED,
+            self.UTF8_SPACED_UPPER,
+            self.PLAIN,
+            self.TEXT,
+        ]
     }
 }
 
@@ -538,8 +556,10 @@ impl Bridge {
         jobs: &Arc<()>,
     ) -> Result<(), ConnectionError> {
         let a = &self.atoms;
+        let text = a.utf8_targets();
         let mut targets = Vec::new();
         if request.target == a.TARGETS {
+            targets.reserve(2 + formats.len() + text.len());
             targets.extend([a.TARGETS, a.TIMESTAMP]);
         }
         let mut selected = None;
@@ -551,7 +571,7 @@ impl Bridge {
             } else if cached.is_some_and(|item| &item.mime == mime && !item.utf8) {
                 &[a.PLAIN][..]
             } else {
-                &[a.UTF8_STRING, a.UTF8, a.PLAIN, a.TEXT][..]
+                &text[..]
             };
             if request.target == a.TARGETS {
                 targets.extend_from_slice(aliases);

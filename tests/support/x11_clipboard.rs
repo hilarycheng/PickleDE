@@ -382,10 +382,43 @@ fn private_xwayland_copies_to_wayland_history_and_restore() {
 }
 
 #[test]
+fn private_xwayland_utf8_mime_variants_share_one_history_entry() {
+    let mut desktop = Desktop::start();
+    let bytes = "廣東話 🍐\n".as_bytes();
+    let mut previous = 0;
+    for mime in [
+        "text/plain;charset=utf-8",
+        "text/plain;charset=UTF-8",
+        "text/plain; charset=utf-8",
+        "text/plain; charset=UTF-8",
+    ] {
+        desktop.focus("2");
+        desktop.copy_x11(mime, bytes, None);
+        let history = desktop.wait_for(&["clipboard"], |v| {
+            v[0]["id"].as_u64().is_some_and(|id| id > previous)
+        });
+        assert_eq!(history.as_array().unwrap().len(), 1);
+        previous = history[0]["id"].as_u64().unwrap();
+        assert_eq!(desktop.paste_wayland(mime), bytes);
+        desktop.control(&["clipboard", "restore", &previous.to_string()]);
+        desktop.focus("2");
+        let atom = desktop.atom(mime).to_ne_bytes();
+        assert!(
+            desktop
+                .paste("TARGETS")
+                .unwrap()
+                .chunks_exact(4)
+                .any(|a| a == atom)
+        );
+        assert_eq!(desktop.paste(mime).as_deref(), Some(bytes));
+    }
+}
+
+#[test]
 fn private_xwayland_save_waits_for_the_complete_incremental_selection() {
     let mut desktop = Desktop::start();
     desktop.focus("2");
-    let target = desktop.atom("UTF8_STRING");
+    let target = desktop.atom("text/plain; charset=UTF-8");
     let manager = desktop.atom("CLIPBOARD_MANAGER");
     let save = desktop.atom("SAVE_TARGETS");
     let property = desktop.atom("_PICKLEDE_SAVE_TEST");

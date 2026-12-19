@@ -1142,6 +1142,23 @@ fn private_xwayland_finishes_buffered_requests_after_yielding() {
 }
 
 #[test]
+fn headless_workload_private_xwayland_pastes_a_full_item_without_history() {
+    let mut desktop = Desktop::start();
+    desktop.policy(0, false);
+    desktop.focus("1");
+    let bytes: Vec<u8> = (0..4 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    desktop.client.copy("image/png", &bytes, None);
+    desktop.client.roundtrip(|| {});
+    desktop.focus("2");
+    let start = Instant::now();
+    assert!(desktop.paste("image/png").as_ref() == Some(&bytes));
+    println!("Live 4 MiB Wayland paste to X11 took {:?}", start.elapsed());
+    desktop.wait_for(&["clipboard", "usage"], |v| {
+        v["count"] == 0 && v["bytes"] == 0
+    });
+}
+
+#[test]
 fn private_xwayland_paste_does_not_require_history() {
     let mut desktop = Desktop::start();
     for (mib, text_only, mime) in [(0, false, "text/plain"), (1, true, "image/jpeg")] {

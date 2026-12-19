@@ -687,8 +687,9 @@ impl Bridge {
                 let Some(bridge) = &mut state.clipboard.x11.bridge else {
                     return Ok(PostAction::Remove);
                 };
-                let mut block = [0; 8192];
                 if Instant::now() < deadline {
+                    // Read at most one X11 chunk per dispatch, even when more data is ready.
+                    let mut block = [0; CHUNK];
                     match (&**socket).read(&mut block) {
                         Ok(0) => {
                             if let Some(i) = bridge.find(request.requestor) {

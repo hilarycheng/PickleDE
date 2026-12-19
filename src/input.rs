@@ -123,6 +123,7 @@ impl ServerState {
         let keyboard = self.keyboard.clone();
         keyboard.unset_grab(self);
         keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+        self.clear_unfocused_clipboard();
         // wl_keyboard.enter includes held keys. Release them with no client focused.
         let time = self.started.elapsed().as_millis() as u32;
         for key in keyboard.pressed_keys() {

@@ -886,6 +886,9 @@ fn lock_clears_input_and_revokes_pending_captures() {
     state.pointer_button(0x110, ButtonState::Pressed, 1);
     assert!(state.keyboard.current_focus().is_some());
     assert!(state.pointer.is_grabbed());
+    let active = xdg_toplevel::State::Activated as u32;
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(window.client.toplevel_states().contains(&active));
     let mut bytes = Vec::new();
     state
         .screenshot("screenshot 1278 719 2 1")
@@ -923,6 +926,7 @@ fn lock_clears_input_and_revokes_pending_captures() {
     assert!(state.command("share start").is_err());
     assert!(!state.snapshot().contains("windows"));
     roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(!window.client.toplevel_states().contains(&active));
     window.client.take_input_events();
     state.keyboard_key(Keycode::from(38u32), KeyState::Pressed, 2);
     state.keyboard_key(Keycode::from(38u32), KeyState::Released, 3);

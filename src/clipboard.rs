@@ -1,7 +1,7 @@
 use crate::{ClientState, ServerState, tree::Rect};
 use smithay::{
     delegate_data_device, delegate_input_method_manager, delegate_text_input_manager,
-    input::Seat,
+    input::{Seat, SeatHandler},
     reexports::{
         rustix::{
             event::{PollFd, PollFlags, Timespec, poll},
@@ -495,8 +495,7 @@ impl ServerState {
     pub(super) fn clear_unfocused_clipboard(&mut self) {
         // Smithay 0.7 skips focus_changed when the keyboard loses its last surface.
         if self.keyboard.current_focus().is_none() {
-            self.clipboard.x11.focus(false);
-            self.clipboard.set_focus(&self.handle, None);
+            self.focus_changed(&self.clipboard.seat.clone(), None);
         }
     }
 

@@ -439,6 +439,35 @@ fn passive_panels_receive_clicks_without_taking_keyboard_focus() {
 }
 
 #[test]
+fn empty_space_deactivates_the_window_until_the_next_focus() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut first = Window::new(&mut display, &mut state, false);
+    let mut second = Window::new(&mut display, &mut state, true);
+    let active = xdg_toplevel::State::Activated as u32;
+    state.pointer_motion((1., 1.).into(), 1);
+    click(&mut state);
+    first.events(&mut display, &mut state);
+    assert!(first.client.toplevel_states().contains(&active));
+    state.pointer_motion((642., 1.).into(), 2);
+    click(&mut state);
+    assert!(state.keyboard.current_focus().is_none());
+    let events = first.events(&mut display, &mut state);
+    assert!(events.contains(&InputEvent::KeyboardLeave(first.surface.clone())));
+    assert!(!first.client.toplevel_states().contains(&active));
+    let count = first.client.toplevel_configures();
+    click(&mut state);
+    first.events(&mut display, &mut state);
+    assert_eq!(first.client.toplevel_configures(), count);
+    state.pointer_motion((640.25, 0.25).into(), 3);
+    click(&mut state);
+    second.events(&mut display, &mut state);
+    assert!(second.client.toplevel_states().contains(&active));
+    first.destroy(&mut display, &mut state);
+    second.destroy(&mut display, &mut state);
+}
+
+#[test]
 fn input_routes_to_the_focused_client_and_clears_on_unmap() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

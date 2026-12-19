@@ -1,8 +1,9 @@
 # Desktop speed and memory
 
-The measurements below use private Linux displays. They cover specific workloads, not a whole-machine memory budget.
-All samples used CPU 2, nice 19, idle CPU and I/O scheduling, one build job and one test thread.
-The release samples used all Cargo features. Measurements within a section share the same workload unless stated otherwise.
+The measurements below use private Linux displays and cover specific workloads.
+The original runs used CPU 2, nice 19, idle CPU and I/O scheduling, one build job and one test thread.
+The original release samples used all Cargo features. The X11 clipboard release builds used default features.
+Each paired comparison used the same logical CPU and workload for both versions.
 
 ## Settings that affect memory
 
@@ -285,7 +286,7 @@ This measures vector capacity, not process RSS.
 ## X11 clipboard responsiveness
 
 Three paired release runs used a private XWayland display on one idle-priority CPU.
-They compared the previous unbounded dispatcher with the packaged executable at `f66351d`.
+They compared the previous unbounded dispatcher with the packaged executable at `e6d7ccb`.
 An XCB client submitted 48 bursts of 4,096 `TARGETS` requests per run.
 It checked every reply before starting the next burst.
 A second client queried `clipboard usage` over IPC five milliseconds after each reply.
@@ -293,12 +294,26 @@ The table shows medians across runs. The final column sums the three batches of 
 
 | X11 events per dispatch | Median IPC | IPC p95 | Burst time |
 | --- | ---: | ---: | ---: |
-| Unbounded (`35a3e19`) | 17.15 ms | 39.89 ms | 1.098 s |
-| 64 (`f66351d`) | 3.33 ms | 5.48 ms | 1.279 s |
+| Unbounded (`35a3e19`) | 16.03 ms | 37.46 ms | 1.008 s |
+| 64 (`e6d7ccb`) | 2.37 ms | 4.22 ms | 1.072 s |
 
 Yielding between batches improved IPC latency and increased total time for this synthetic workload.
 The bridge wakes its private window when x11rb may still have buffered events.
 This wakeup adds no timer, thread or file descriptor.
+
+### Workspace switching with idle XWayland
+
+Five paired 1080p runs used the private Sway, Waybar and Settings setup from `desktop-x11`.
+Each run measured 80 workspace switches over direct IPC, then 80 using the CLI.
+The driver waited 30 ms between switches. The table shows median results across runs.
+
+| Build | Idle compositor PSS | Direct IPC p95 | CLI p95 |
+| --- | ---: | ---: | ---: |
+| Before the clipboard bridge (`9cc0efc`) | 28,583 KiB | 1.73 ms | 11.15 ms |
+| Packaged bridge (`e6d7ccb`) | 28,532 KiB | 1.45 ms | 10.92 ms |
+
+Both desktops ran five processes. All ten three-second idle samples recorded zero CPU ticks at 100 Hz.
+The measurements exclude the parent Sway process. CLI timing includes starting a new process per switch.
 
 ### Live Wayland pastes into X11
 
@@ -310,12 +325,14 @@ The table shows medians across runs, including total compositor main-thread CPU 
 
 | Read per dispatch | Median paste | Paste p95 | Main-thread CPU | IPC p95 |
 | --- | ---: | ---: | ---: | ---: |
-| 8 KiB (`1ec6709`) | 19.22 ms | 24.32 ms | 545 ms | 0.98 ms |
-| 64 KiB (`b781063`) | 15.84 ms | 20.21 ms | 341 ms | 0.93 ms |
+| 8 KiB (`1ec6709`) | 19.61 ms | 23.89 ms | 563 ms | 1.29 ms |
+| 64 KiB (`e6d7ccb`) | 16.73 ms | 21.98 ms | 358 ms | 1.54 ms |
 
 Each dispatch still performs one nonblocking read. The temporary stack buffer grows by 56 KiB.
 The 4 MiB limit and four transfer slots stay unchanged.
-The same runs checked 256 small pastes of 128 bytes and 128 pastes of 65,537 bytes.
+The same runs checked 256 pastes of 128 bytes. Median paste time rose from 1.14 to 1.22 ms.
+For 128 pastes of 65,537 bytes, median time rose from 1.79 to 1.92 ms.
+An earlier six-pair comparison at `b781063` measured 545 and 341 ms of main-thread CPU time for the large pastes.
 Run `bash scripts/headless measure` for a separate full-size integrity check using the Rust test client.
 That client waits between property requests, so its elapsed time includes polling delays.
 
@@ -338,22 +355,51 @@ These are median compositor RSS readings from three debug runs per version with 
 All samples counted 32 compositor descriptors. Obsolete offers no longer keep copied bytes alive.
 The current selection and pastes already in progress can still hold their own references.
 
-Three paired `desktop-x11` runs compared `9cc0efc` with the packaged `f66351d` executable.
-Both desktops ran five processes. All six three-second idle samples recorded zero CPU ticks at 100 Hz.
-Median compositor PSS rose from 28,720 to 28,921 KiB. These samples exclude the parent Sway process.
+Three paired release runs extended this workload to 24 copies while keeping all 24 Wayland offers alive.
+Each sample counted 32 compositor descriptors. The table shows median RSS from the packaged executables.
 
-Two longer private runs used xclip to import text, exit and request the bytes from PickleDE.
+| Build | Warm | Four entries | After 24 copies | After clear | Clear IPC time |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `f66351d` | 17,656 KiB | 34,176 KiB | 116,200 KiB | 116,200 KiB | 0.13 ms |
+| `e6d7ccb` | 17,792 KiB | 34,312 KiB | 42,600 KiB | 17,816 KiB | 1.83 ms |
+
+The newer build revokes obsolete offers. It also requests heap trimming after clearing large histories on Linux with glibc.
+The final four-byte selection still pasted on Wayland after the clear.
+
+Two longer private runs at `e6d7ccb` used xclip to import text, exit and request the bytes from PickleDE.
 Each run checked 160 copies in ten batches and queried history usage concurrently.
-Each batch ended with 38 compositor descriptors and three threads.
+Each batch ended with 38 or 39 compositor descriptors and three threads.
 The driver replaced the active selection with 128 bytes before clearing history.
 
 | Copy size | Compositor PSS after each batch | Peak RSS | PSS after clear | IPC p95 |
 | --- | ---: | ---: | ---: | ---: |
-| 4 MiB | 34,852–34,983 KiB | 46,548 KiB | 11,590 KiB | 8.51 ms |
-| 2–4 MiB | 30,773–38,674 KiB | 48,988 KiB | 11,489 KiB | 4.58 ms |
+| 4 MiB | 34,961–35,182 KiB | 46,732 KiB | 11,620 KiB | 4.67 ms |
+| 2–4 MiB | 30,950–38,964 KiB | 49,060 KiB | 11,699 KiB | 3.00 ms |
 
 The clipboard limit counts saved bytes. Allocator reuse changes how quickly the process returns memory to the OS.
-Three shorter runs stopped after 48 full-size copies. Median compositor PSS after clear was 18,988 KiB.
+Both runs finished with 38 descriptors and three threads.
+
+### Clearing history on Linux with glibc
+
+Wayland readers can leave free pages in allocator arenas after their threads exit.
+PickleDE calls `malloc_trim(0)` when a manual clear or stricter setting removes at least 4 MiB of history.
+This call checks the whole process heap. Normal copies, pastes and automatic eviction skip it.
+It cannot release data still referenced by the current selection, a search or an ongoing paste.
+
+Four paired release runs alternated builds on one idle-priority CPU with private XWayland.
+Each cycle filled history with four distinct 4 MiB `wl-copy` selections.
+The driver closed each source after capture and checked the bytes through `xclip`.
+It then copied 128 bytes, cleared or disabled history, and verified that this selection still pasted.
+The driver restored the default limit after disabling history. It sampled compositor PSS after 50 ms.
+
+Each row shows medians from 24 cycles. Clear timing uses direct IPC. Reload timing includes the CLI.
+
+| Action | Previous PSS (`b781063`) | PSS (`e6d7ccb`) | Previous time | Time (`e6d7ccb`) |
+| --- | ---: | ---: | ---: | ---: |
+| Clear history | 17,704 KiB | 14,687 KiB | 0.89 ms | 1.04 ms |
+| Disable history | 15,976 KiB | 13,576 KiB | 8.27 ms | 8.45 ms |
+
+Allocator state affects how much resident memory the process can release.
 
 ## Clipboard search
 

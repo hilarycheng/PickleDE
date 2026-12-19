@@ -5,12 +5,14 @@ Use `bash scripts/headless` from the repository root.
 Use `bash scripts/headless measure` to print measurements from the default debug build.
 The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
 
-## IPC and screenshot checks on 2026-12-19
+## Clipboard, IPC and screenshot checks on 2026-12-19
 
-`bash scripts/headless suite` passed 474 Cargo test executions, including repeats across feature sets.
-The default build passed 115, `native-drm` passed 120, `native-input` passed 117 and all features passed 122.
+`bash scripts/headless suite` passed 586 Cargo test executions at `b1ad57a`, including repeats across feature sets.
+The default build passed 143, `native-drm` passed 148, `native-input` passed 145 and all features passed 150.
 Each Python session driver counts once in Cargo. A separate release run with Mako passed all 78 Python session tests.
 One earlier Alt+Tab test reached its Wayland roundtrip deadline. Ten consecutive reruns passed with the original timeout.
+An earlier stacked title workload also reached its Wayland deadline.
+Ten reruns with fresh cache directories passed in 1.17–2.12 seconds and produced the same frame hash.
 
 A private release compositor served both `watch` and `watch desktop` during 800 read-only requests.
 Neither subscriber received extra updates. Only the full subscriber received four changes to the default layout.
@@ -19,6 +21,8 @@ The previous and updated CLIs each switched workspaces against both compositor v
 
 The CLI reproduced PNGs of 16,777,215 and 16,777,216 bytes exactly.
 A 16,777,217-byte reply failed with empty stdout.
+The packaged `e6d7ccb` executable repeated these checks and rejected three oversized captures on a private 3840×2160 output.
+After each rejection, a 64×64 crop matched the reference capture byte for byte. The compositor still held 18 descriptors.
 The [screenshot measurements](performance.md#oversized-screenshots) also cover concurrent requests and revocation during encoding.
 
 ## Cold desktop suite on 2026-12-13
@@ -300,6 +304,8 @@ With 32 simultaneous watches it rejected a further query. Closing those watches 
 Replacing the control socket ended the settings subscription even without another notification.
 
 Two simultaneous silent buses still produced all 27 panel reports in 2.14 seconds with a warning for each bus.
+The silent system bus test reads the initial NUL separately from the D-Bus authentication line.
+It accepts fragmented reads within two seconds and checks for EOF after cancellation.
 The login fixture also checked a delayed session bus connection. The power watch continued without DisplayConfig.
 When the bus resumed, the background attempt finished without advertising a service.
 Private login and portal tests passed together in eight consecutive fresh environments.
@@ -454,6 +460,9 @@ It uses synthetic data and has no timing threshold.
 - A raw snapshot uses four bytes per pixel until encoding finishes or the worker cancels the request.
 - Four virtual outputs can request frames together. Revocation invalidates old requests even after sharing restarts.
 - Clipboard history retains at most 32 entries, 4 MiB each and 16 MiB overall.
+- On Linux with glibc, removing at least 4 MiB through clear or stricter settings requests heap trimming.
+  Library tracing confirmed three requests across a limit reduction, a clear and a switch to text only.
+  Automatic eviction made no requests. The test checks that the active selection survives.
 - X11 clipboard exports use at most four transfers. Large pastes wait for each 64 KiB chunk to be consumed.
 - Destroying four waiting X11 windows closes all four Wayland writers within the test's one-second deadline.
 - The next paste succeeds. A stalled X11 save also expires without adding a partial history entry.
@@ -530,19 +539,22 @@ Cancellation and invalid regions produced no files or success notices.
 Simulated disk exhaustion left the previous screenshot intact and removed the partial file.
 Display settings tests cover failed writes, rejected configurations and failure to replace the saved layout.
 
-The X11 shortcut test focuses XTerm on a private XWayland display and copies UTF-8 text followed by a PNG.
+The X11 shortcut test uses the login profile's layout, initial focus settings and Super+C binding.
+It waits for XTerm to gain focus automatically and copies UTF-8 text followed by a PNG.
 It sends Super+C through the virtual seat and waits for Fuzzel to appear.
 Selecting the older entry replaces the image owner. An independent xclip request verifies the original text bytes.
+When installed, wl-paste verifies the same bytes after its Wayland window gains focus.
+The `e6d7ccb` package passed six consecutive runs with both clients.
 
-The `f66351d` package passed the private shortcut test and all 78 session checks with a temporary Mako executable.
-Separate GTK 3 and Qt 5 clients exchanged text and PNG images with wl-clipboard.
+The package passed all 14 interactive tests and all 78 session checks with a temporary Mako executable.
+A separate harness ran all 22 private XWayland tests against the extracted executable.
+Two additional tabbed sessions checked 32 text and PNG transfers with automatic focus and no IPC focus commands.
+GTK 3, GTK 4, Qt 5 and Qt 6 X11 clients exchanged text and PNG images with wl-clipboard.
 GTK stored text and images immediately before exiting. Both remained available after exit.
-An additional 538,655-byte JPEG matched in both directions and after restoration.
-Stopping the private XWayland server removed its windows. Wayland could paste the imported text and make another copy.
-
-GTK 4 and Qt 6 X11 clients also exchanged text and PNG images with wl-clipboard at `b781063`.
 The GTK 4 client offered a `GdkTexture` so X11 clients could request `image/png`.
 The test verified text and three images after the client completed `store_async` and exited.
+An additional 538,655-byte JPEG matched in both directions and after restoration.
+Stopping the private XWayland server removed its windows. Wayland could paste the imported text and make another copy.
 
 The wl-clipboard test uses a separate runtime directory. It explicitly focuses each temporary helper window via IPC.
 It copies, searches, restores and pastes multiline UTF-8 text and a PNG from the test compositor.

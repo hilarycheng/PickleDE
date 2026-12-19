@@ -4,7 +4,9 @@ use smithay::reexports::x11rb::{
     connection::Connection as XConnection,
     protocol::{Event, xproto::*},
     rust_connection::RustConnection,
+    wrapper::ConnectionExt as _,
 };
+use std::io::Read;
 
 struct Desktop {
     _server: Server,
@@ -139,6 +141,126 @@ impl Desktop {
             .atom
     }
 
+    fn request_copy(&self, target: Atom) -> SelectionRequestEvent {
+        let selection = self.atom("CLIPBOARD");
+        let targets = self.atom("TARGETS");
+        self.x
+            .set_selection_owner(self.window, selection, x11rb::CURRENT_TIME)
+            .unwrap();
+        self.x.flush().unwrap();
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            assert!(Instant::now() < deadline, "no X11 data request");
+            match self.x.poll_for_event().unwrap() {
+                Some(Event::SelectionRequest(e)) if e.selection == selection => {
+                    if e.target == target {
+                        return e;
+                    }
+                    assert_eq!(e.target, targets);
+                    self.x
+                        .change_property32(
+                            PropMode::REPLACE,
+                            e.requestor,
+                            e.property,
+                            AtomEnum::ATOM,
+                            &[targets, target],
+                        )
+                        .unwrap();
+                    self.notify(e);
+                }
+                None => thread::sleep(Duration::from_millis(1)),
+                _ => {}
+            }
+        }
+    }
+
+    fn notify(&self, e: SelectionRequestEvent) {
+        self.x
+            .send_event(
+                false,
+                e.requestor,
+                EventMask::NO_EVENT,
+                SelectionNotifyEvent {
+                    response_type: SELECTION_NOTIFY_EVENT,
+                    sequence: 0,
+                    time: e.time,
+                    selection: e.selection,
+                    target: e.target,
+                    requestor: e.requestor,
+                    property: e.property,
+                },
+            )
+            .unwrap();
+        self.x.flush().unwrap();
+    }
+
+    fn copy_x11(&self, mime: &str, bytes: &[u8], incremental: Option<&[u32]>) {
+        let e = self.request_copy(self.atom(mime));
+        self.x
+            .change_window_attributes(
+                e.requestor,
+                &ChangeWindowAttributesAux::new()
+                    .event_mask(EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY),
+            )
+            .unwrap();
+        if let Some(hint) = incremental {
+            self.x
+                .change_property32(
+                    PropMode::REPLACE,
+                    e.requestor,
+                    e.property,
+                    self.atom("INCR"),
+                    hint,
+                )
+                .unwrap();
+        } else {
+            self.x
+                .change_property8(PropMode::REPLACE, e.requestor, e.property, e.target, bytes)
+                .unwrap();
+        }
+        self.notify(e);
+        let mut parts = bytes.chunks(65536).chain([&[][..]]);
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            assert!(Instant::now() < deadline, "X11 owner timeout");
+            match self.x.poll_for_event().unwrap() {
+                Some(Event::PropertyNotify(p))
+                    if p.window == e.requestor
+                        && p.atom == e.property
+                        && p.state == Property::DELETE =>
+                {
+                    if incremental.is_none() {
+                        break;
+                    }
+                    let Some(chunk) = parts.next() else { break };
+                    self.x
+                        .change_property8(
+                            PropMode::REPLACE,
+                            e.requestor,
+                            e.property,
+                            e.target,
+                            chunk,
+                        )
+                        .unwrap();
+                    self.x.flush().unwrap();
+                }
+                Some(Event::DestroyNotify(p)) if p.window == e.requestor => break,
+                None => thread::sleep(Duration::from_millis(1)),
+                _ => {}
+            }
+        }
+    }
+
+    fn paste_wayland(&mut self, mime: &str) -> Vec<u8> {
+        self.focus("1");
+        self.client.roundtrip(|| {});
+        let mut rx = self.client.receive(mime, false);
+        self.client.roundtrip(|| {});
+        let mut bytes = Vec::new();
+        rx.read_to_end(&mut bytes).unwrap();
+        bytes
+    }
+
     fn paste(&mut self, mime: &str) -> Option<Vec<u8>> {
         let selection = self.atom("CLIPBOARD");
         let target = self.atom(mime);
@@ -196,6 +318,72 @@ impl Desktop {
             }
         }
     }
+}
+
+#[test]
+fn private_xwayland_copies_to_wayland_history_and_restore() {
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    let text = "測試文字🍐\n".as_bytes();
+    desktop.copy_x11("UTF8_STRING", text, None);
+    let history = desktop.wait_for(&["clipboard", "search", "測試"], |v| {
+        v[0]["id"].is_number()
+    });
+    let id = history[0]["id"].to_string();
+    assert_eq!(desktop.paste_wayland("text/plain"), text);
+    desktop.focus("2");
+    let bytes = (0..1024 * 1024)
+        .map(|i| (i % 251) as u8)
+        .collect::<Vec<_>>();
+    desktop.copy_x11("image/png", &bytes, Some(&[bytes.len() as u32]));
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 2);
+    assert!(desktop.paste_wayland("image/png") == bytes);
+    desktop.control(&["clipboard", "restore", &id]);
+    desktop.focus("2");
+    assert_eq!(desktop.paste("UTF8_STRING").as_deref(), Some(text));
+    assert_eq!(desktop.paste_wayland("text/plain;charset=utf-8"), text);
+    desktop.policy(0, false);
+    desktop.focus("2");
+    desktop.copy_x11("image/jpeg", b"image bytes", Some(&[]));
+    assert_eq!(desktop.paste_wayland("image/jpeg"), b"image bytes");
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 0);
+}
+
+#[test]
+fn private_xwayland_rejects_partial_oversized_and_superseded_copies() {
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    let target = desktop.atom("UTF8_STRING");
+    let first = desktop.request_copy(target);
+    desktop.control(&["clipboard", "clear"]);
+    let gone = |window| {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while desktop
+            .x
+            .get_window_attributes(window)
+            .unwrap()
+            .reply()
+            .is_ok()
+        {
+            assert!(Instant::now() < deadline, "old clipboard read still active");
+            thread::sleep(Duration::from_millis(1));
+        }
+    };
+    gone(first.requestor);
+    let second = desktop.request_copy(target);
+    desktop.policy(8, false);
+    gone(second.requestor);
+    desktop.copy_x11("UTF8_STRING", b"incomplete", Some(&[123]));
+    desktop.copy_x11("UTF8_STRING", b"oversized", Some(&[4 * 1024 * 1024 + 1]));
+    desktop.copy_x11("image/png", &vec![17; 4 * 1024 * 1024 + 1], Some(&[]));
+    assert_eq!(desktop.control(&["clipboard"]), b"[]\n");
+    let late = desktop.request_copy(target);
+    desktop.copy_x11("STRING", b"Caf\xe9", None);
+    gone(late.requestor);
+    desktop.notify(late);
+    let history = desktop.wait_for(&["clipboard"], |v| v[0]["preview"] == "Café");
+    assert_eq!(history.as_array().unwrap().len(), 1);
+    assert_eq!(desktop.paste_wayland("text/plain"), "Café".as_bytes());
 }
 
 #[test]

@@ -15,7 +15,10 @@ use smithay::{
         rust_connection::RustConnection,
         wrapper::ConnectionExt as _,
     },
-    wayland::selection::data_device::request_data_device_client_selection,
+    wayland::selection::data_device::{
+        clear_data_device_selection, request_data_device_client_selection,
+        set_data_device_selection,
+    },
 };
 use std::{
     io::{ErrorKind, Read},
@@ -26,10 +29,11 @@ use std::{
 
 const CHUNK: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(3);
+mod incoming;
 
 x11rb::atom_manager! {
     Atoms: Cookies {
-        CLIPBOARD, TARGETS, TIMESTAMP, INCR, UTF8_STRING, TEXT,
+        CLIPBOARD, TARGETS, TIMESTAMP, INCR, UTF8_STRING, TEXT, _PICKLEDE_SELECTION,
         PLAIN: b"text/plain", UTF8: b"text/plain;charset=utf-8",
         PNG: b"image/png", JPEG: b"image/jpeg",
     }
@@ -42,6 +46,7 @@ pub struct Selection {
     capture: Option<u64>,
     cached: Option<Item>,
     focused: bool,
+    imported: bool,
 }
 
 struct Bridge {
@@ -50,6 +55,8 @@ struct Bridge {
     atoms: Atoms,
     window: Window,
     timestamp: Timestamp,
+    pending_claim: Option<u16>,
+    incoming: Option<incoming::Read>,
     outgoing: Vec<Transfer>,
 }
 
@@ -102,12 +109,10 @@ impl Selection {
                 Mode::Level,
             ),
             |_, _, state| {
-                let clipboard = &mut state.clipboard;
-                clipboard.drain();
-                if let Err(error) = clipboard.x11.dispatch(&clipboard.seat, &clipboard.jobs) {
+                if let Err(error) = Self::dispatch(state) {
                     eprintln!("X11 clipboard disconnected: {error}");
-                    clipboard.x11.focus(false);
-                    clipboard.x11.bridge = None;
+                    state.clipboard.x11.focus(false);
+                    state.clipboard.x11.bridge = None;
                     return Ok(PostAction::Remove);
                 }
                 Ok(PostAction::Continue)
@@ -119,6 +124,8 @@ impl Selection {
             atoms,
             window,
             timestamp: 0,
+            pending_claim: None,
+            incoming: None,
             outgoing: Vec::new(),
         });
         if !self.formats.is_empty() {
@@ -163,18 +170,29 @@ impl Selection {
     }
 
     fn publish(&mut self) {
+        self.imported = false;
         let Some(bridge) = &mut self.bridge else {
             return;
         };
+        bridge.cancel_read();
         bridge.abort_all();
         let owner = if self.formats.is_empty() {
             x11rb::NONE
         } else {
             bridge.window
         };
-        let _ = bridge
-            .conn
-            .set_selection_owner(owner, bridge.atoms.CLIPBOARD, x11rb::CURRENT_TIME);
+        bridge.claim(owner, x11rb::CURRENT_TIME);
+    }
+
+    pub(super) fn cancel_read(&mut self) {
+        self.capture = None;
+        let Some(bridge) = &mut self.bridge else {
+            return;
+        };
+        if bridge.incoming.is_none() {
+            return;
+        }
+        bridge.cancel_read();
         let _ = bridge.conn.flush();
     }
 
@@ -191,22 +209,72 @@ impl Selection {
         }
     }
 
-    fn dispatch(
-        &mut self,
-        seat: &Seat<ServerState>,
-        jobs: &Arc<()>,
-    ) -> Result<(), ConnectionError> {
-        let Some(bridge) = &mut self.bridge else {
-            return Ok(());
-        };
-        bridge.expire();
-        while let Some(event) = bridge.conn.poll_for_event()? {
+    fn dispatch(state: &mut ServerState) -> Result<(), ConnectionError> {
+        let clipboard = &mut state.clipboard;
+        clipboard.drain();
+        clipboard.x11.expire();
+        loop {
+            let selection = &mut clipboard.x11;
+            let Some(bridge) = &mut selection.bridge else {
+                return Ok(());
+            };
+            let Some(event) = bridge.conn.poll_for_event()? else {
+                return bridge.conn.flush();
+            };
             match event {
-                Event::XfixesSelectionNotify(event) if event.response_type & 0x80 == 0 => {
+                Event::XfixesSelectionNotify(event)
+                    if event.response_type & 0x80 == 0
+                        && event.selection == bridge.atoms.CLIPBOARD =>
+                {
+                    // Ignore older notifications queued before a local copy or restore.
+                    if bridge
+                        .pending_claim
+                        .is_some_and(|seq| event.sequence.wrapping_sub(seq) >= 0x8000)
+                    {
+                        continue;
+                    }
+                    bridge.pending_claim = None;
+                    bridge.cancel_read();
                     if event.owner == bridge.window {
                         bridge.timestamp = event.selection_timestamp;
-                    } else {
-                        bridge.abort_all();
+                        continue;
+                    }
+                    bridge.abort_all();
+                    if event.owner == x11rb::NONE {
+                        if selection.imported {
+                            selection.imported = false;
+                            selection.cached = None;
+                            clear_data_device_selection(&state.handle, &clipboard.seat);
+                        }
+                        continue;
+                    }
+                    if !selection.focused || state.shell.locked {
+                        continue;
+                    }
+                    selection.imported = true;
+                    selection.capture = None;
+                    selection.cached = None;
+                    selection.formats.clear();
+                    clipboard.pending = None;
+                    clear_data_device_selection(&state.handle, &clipboard.seat);
+                    let id = clipboard.next;
+                    clipboard.next += 1;
+                    bridge.start_read(id, event.timestamp)?;
+                }
+                Event::SelectionNotify(_)
+                | Event::PropertyNotify(PropertyNotifyEvent {
+                    state: Property::NEW_VALUE,
+                    ..
+                }) => {
+                    if let Some(item) = bridge.receive(&event, clipboard.text_only)? {
+                        set_data_device_selection(
+                            &state.handle,
+                            &clipboard.seat,
+                            item.offers(),
+                            item.clone(),
+                        );
+                        selection.cached = Some(item.clone());
+                        clipboard.insert(item);
                     }
                 }
                 Event::SelectionRequest(mut request)
@@ -219,10 +287,20 @@ impl Selection {
                     }
                     let valid_time = request.time == x11rb::CURRENT_TIME
                         || request.time.wrapping_sub(bridge.timestamp) < (1 << 31);
-                    if !self.focused || !valid_time || self.formats.is_empty() {
+                    if !selection.focused
+                        || !valid_time
+                        || selection.formats.is_empty()
+                        || bridge.pending_claim.is_some()
+                    {
                         bridge.notify(request, false)?;
                     } else {
-                        bridge.request(request, &self.formats, self.cached.as_ref(), seat, jobs)?;
+                        bridge.request(
+                            request,
+                            &selection.formats,
+                            selection.cached.as_ref(),
+                            &clipboard.seat,
+                            &clipboard.jobs,
+                        )?;
                     }
                 }
                 Event::PropertyNotify(e)
@@ -238,11 +316,20 @@ impl Selection {
                 _ => {}
             }
         }
-        bridge.conn.flush()
     }
 }
 
 impl Bridge {
+    fn claim(&mut self, owner: Window, time: Timestamp) {
+        if let Ok(cookie) = self
+            .conn
+            .set_selection_owner(owner, self.atoms.CLIPBOARD, time)
+        {
+            self.pending_claim = Some(cookie.sequence_number() as u16);
+            let _ = self.conn.flush();
+        }
+    }
+
     fn find(&self, window: Window) -> Option<usize> {
         self.outgoing
             .iter()
@@ -275,6 +362,14 @@ impl Bridge {
     }
 
     fn expire(&mut self) {
+        if self
+            .incoming
+            .as_ref()
+            .is_some_and(|read| Instant::now() >= read.deadline)
+        {
+            self.cancel_read();
+            let _ = self.conn.flush();
+        }
         if self.outgoing.is_empty() {
             return;
         }

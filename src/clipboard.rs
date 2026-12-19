@@ -154,6 +154,7 @@ impl Clipboard {
 
     fn cancel_readers(&mut self) {
         self.pending = None;
+        self.x11.cancel_read();
         (self.sender, self.receiver) = mpsc::sync_channel(4);
         // Wake a blocked read without retaining completed transfers or duplicating descriptors.
         for reader in self.readers.drain(..).filter_map(|weak| weak.upgrade()) {

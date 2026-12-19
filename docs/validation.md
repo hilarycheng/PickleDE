@@ -456,6 +456,8 @@ It uses synthetic data and has no timing threshold.
 - Clipboard history retains at most 32 entries, 4 MiB each and 16 MiB overall.
 - X11 clipboard exports use at most four transfers. Large pastes wait for each 64 KiB chunk to be consumed.
 - `bash scripts/headless x11` tests Wayland text, images, restored entries, focus loss, disabled history and separate primary selection.
+- Each new X11 copy replaces the previous request window. Stale replies cannot complete a later transfer.
+- X11 imports check the 4 MiB limit even without an incremental size hint. Truncated transfers never enter history.
 - Four concurrent IPC searches can share stored bytes. Each snapshot stays alive only during its search.
 - A lock cancels pending history results and compositor clipboard transfers. Previously delivered bytes cannot be recalled.
 - Configuration limits plugins to 16. The compositor tracks at most 256 direct application children and 256 launch groups.

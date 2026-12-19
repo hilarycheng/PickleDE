@@ -119,9 +119,34 @@ impl ServerState {
         }
     }
 
+    pub(super) fn reset_lock_keyboard(&mut self) {
+        let keyboard = self.keyboard.clone();
+        keyboard.unset_grab(self);
+        keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+        // wl_keyboard.enter includes held keys. Release them with no client focused.
+        let time = self.started.elapsed().as_millis() as u32;
+        for key in keyboard.pressed_keys() {
+            self.keys_across_lock.insert(key);
+            keyboard.input::<(), _>(
+                self,
+                key,
+                KeyState::Released,
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
+        }
+        self.intercepted.clear();
+        self.desktop.current_mut().finish_switch();
+    }
+
     // Native input and headless tests share this routing path.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn keyboard_key(&mut self, key: Keycode, state: KeyState, time: u32) {
+        // A fresh press also retires a release lost outside the parent surface.
+        if self.keys_across_lock.remove(&key) && state == KeyState::Released {
+            return;
+        }
         self.activity();
         if self.shell.locked && self.keyboard.is_grabbed() {
             self.keyboard.clone().unset_grab(self)

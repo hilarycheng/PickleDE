@@ -60,6 +60,7 @@ struct State {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     keymap_received: bool,
+    enter_keys: Option<Vec<u8>>,
     input_events: Vec<InputEvent>,
     configure_serials: Vec<u32>,
     toplevel_configures: usize,
@@ -158,6 +159,10 @@ impl XdgClient {
 
     pub fn take_input_events(&mut self) -> Vec<InputEvent> {
         std::mem::take(&mut self.state.input_events)
+    }
+
+    pub fn enter_keys(&self) -> Option<&[u8]> {
+        self.state.enter_keys.as_deref()
     }
 
     pub fn set_input_region(&self, surface: &wl_surface::WlSurface, width: i32, height: i32) {
@@ -320,7 +325,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                     .is_ok_and(|format| format == wl_keyboard::KeymapFormat::XkbV1)
                     && size > 0;
             }
-            wl_keyboard::Event::Enter { surface, .. } => {
+            wl_keyboard::Event::Enter { surface, keys, .. } => {
+                state.enter_keys = Some(keys);
                 state.input_events.push(InputEvent::KeyboardEnter(surface));
             }
             wl_keyboard::Event::Leave { surface, .. } => {

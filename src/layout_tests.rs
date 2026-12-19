@@ -867,6 +867,98 @@ fn lock_clears_input_and_revokes_pending_captures() {
 }
 
 #[test]
+fn desktop_protocols_lock_does_not_carry_held_keys_across_focus_changes() {
+    use smithay::{backend::input::KeyState, input::keyboard::Keycode};
+    use wayland_client::protocol::wl_keyboard;
+
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.outputs(1, false).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff123456, 0);
+    state.focus_window();
+    let key = |state: &mut ServerState, evdev: u32, action| {
+        state.keyboard_key(Keycode::from(evdev + 8), action, 1);
+    };
+    key(&mut state, 29, KeyState::Pressed); // Ctrl
+    key(&mut state, 30, KeyState::Pressed);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    window.client.take_input_events();
+
+    let (server, client) = UnixStream::pair().unwrap();
+    let data = Arc::new(ClientState::default());
+    data.locker
+        .store(true, std::sync::atomic::Ordering::Release);
+    display.handle().insert_client(server, data).unwrap();
+    let mut locker = XdgClient::new(Connection::from_socket(client).unwrap());
+    locker.discover_globals();
+    for _ in 0..3 {
+        roundtrip(&mut locker, &mut display, &mut state);
+    }
+    let surface = locker.create_surface();
+    let (lock, role) = locker.lock_desktop(&surface);
+    for _ in 0..2 {
+        roundtrip(&mut locker, &mut display, &mut state);
+    }
+    let pixels = locker.create_solid_buffer(OUTPUT_SIZE, 0xff122330);
+    surface.attach(Some(&pixels), 0, 0);
+    surface.commit();
+    roundtrip(&mut locker, &mut display, &mut state);
+    assert_eq!(locker.enter_keys(), Some([].as_slice()));
+    assert!(!state.keyboard.modifier_state().ctrl);
+    key(&mut state, 29, KeyState::Released);
+    key(&mut state, 30, KeyState::Released);
+    roundtrip(&mut locker, &mut display, &mut state);
+    assert!(
+        !locker
+            .take_input_events()
+            .iter()
+            .any(|event| matches!(event, InputEvent::Key(..)))
+    );
+
+    key(&mut state, 42, KeyState::Pressed); // Shift
+    key(&mut state, 28, KeyState::Pressed); // Enter
+    roundtrip(&mut locker, &mut display, &mut state);
+    assert!(
+        locker
+            .take_input_events()
+            .contains(&InputEvent::Key(28, wl_keyboard::KeyState::Pressed))
+    );
+    lock.unlock_and_destroy();
+    role.destroy();
+    surface.destroy();
+    roundtrip(&mut locker, &mut display, &mut state);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(!state.shell.locked);
+    assert!(
+        window
+            .client
+            .take_input_events()
+            .contains(&InputEvent::KeyboardEnter(window.surface.clone()))
+    );
+    assert_eq!(window.client.enter_keys(), Some([].as_slice()));
+    assert!(!state.keyboard.modifier_state().shift);
+    key(&mut state, 42, KeyState::Released);
+    key(&mut state, 28, KeyState::Released);
+    key(&mut state, 28, KeyState::Pressed);
+    key(&mut state, 28, KeyState::Released);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    let keys: Vec<_> = window
+        .client
+        .take_input_events()
+        .into_iter()
+        .filter(|event| matches!(event, InputEvent::Key(..)))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            InputEvent::Key(28, wl_keyboard::KeyState::Pressed),
+            InputEvent::Key(28, wl_keyboard::KeyState::Released),
+        ]
+    );
+}
+
+#[test]
 fn headless_workload_clipboard_releases_stalled_wayland_readers() {
     use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
     use std::time::{Duration, Instant};

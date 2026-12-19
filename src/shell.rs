@@ -167,9 +167,7 @@ impl SessionLockHandler for ServerState {
         if !self.shell.lock_confirmed {
             return;
         }
-        self.keyboard
-            .clone()
-            .set_focus(self, None, SERIAL_COUNTER.next_serial());
+        self.reset_lock_keyboard();
         self.shell.locked = false;
         self.shell.recovery = LockerRecovery::Available;
         self.shell.lock_confirmed = false;
@@ -314,10 +312,7 @@ impl ServerState {
         if let Some(clock) = &mut self.frames {
             clock.visible.clear();
         }
-        self.keyboard.clone().unset_grab(self);
-        self.keyboard
-            .clone()
-            .set_focus(self, None, SERIAL_COUNTER.next_serial());
+        self.reset_lock_keyboard();
         self.refresh_input_focus(true);
         self.repaint = true;
     }

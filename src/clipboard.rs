@@ -8,7 +8,7 @@ use smithay::{
             fs::{self, OFlags},
             io::Errno,
         },
-        wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
+        wayland_server::{DisplayHandle, Resource, protocol::wl_surface::WlSurface},
     },
     wayland::{
         input_method::{InputMethodHandler, InputMethodManagerState, PopupSurface},
@@ -233,11 +233,14 @@ impl Clipboard {
     }
 
     // Smithay installs the new offer after the new_selection callback returns.
-    pub fn fetch(&mut self) {
+    pub fn fetch(&mut self, display: &DisplayHandle) {
+        if self.history_limit != 0 {
+            self.drain();
+        }
+        self.x11.keep_completed_copy(display, &self.seat);
         if self.history_limit == 0 {
             return;
         }
-        self.drain();
         let Some(mime) = self.pending.take() else {
             return;
         };
@@ -437,7 +440,16 @@ impl SelectionHandler for ServerState {
         }
         let types = source.map(|s| s.mime_types()).unwrap_or_default();
         if self.x11.enabled == Some(true) {
-            self.clipboard.x11.offer(&types);
+            // Smithay accepts set_selection only from the focused client.
+            let closed = self
+                .keyboard
+                .current_focus()
+                .and_then(|s| s.client())
+                .and_then(|client| {
+                    let data = client.get_data::<ClientState>()?;
+                    Some(data.clipboard_closed.get_or_init(Default::default).clone())
+                });
+            self.clipboard.x11.offer(&types, closed);
         }
         if self.clipboard.history_limit == 0 {
             return;

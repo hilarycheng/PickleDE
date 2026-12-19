@@ -977,6 +977,7 @@ fn clipboard_drag_and_input_method_use_wayland_clients() {
         };
         state.command(&format!("clipboard restore {id}")).unwrap();
         pump!();
+        assert!(first.client.has_selection());
         let mut rx = first.client.receive(mime, false);
         pump!();
         let mut received = Vec::new();

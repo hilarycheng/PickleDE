@@ -350,6 +350,116 @@ fn private_xwayland_copies_to_wayland_history_and_restore() {
 }
 
 #[test]
+fn private_xwayland_retains_completed_copies_on_exit_but_respects_explicit_clear() {
+    let mut desktop = Desktop::start();
+    desktop.focus("2");
+    let selection = desktop.atom("CLIPBOARD");
+    let view = desktop.window;
+    let owner = desktop.x.generate_id().unwrap();
+    desktop
+        .x
+        .create_window(
+            0,
+            owner,
+            view,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_ONLY,
+            0,
+            &CreateWindowAux::new(),
+        )
+        .unwrap()
+        .check()
+        .unwrap();
+    desktop.window = owner;
+    desktop.copy_x11("UTF8_STRING", b"after exit", None);
+    desktop.window = view;
+    desktop.wait_for(&["clipboard"], |v| v[0]["preview"] == "after exit");
+    let current = || {
+        desktop
+            .x
+            .get_selection_owner(selection)
+            .unwrap()
+            .reply()
+            .unwrap()
+            .owner
+    };
+    assert_eq!(current(), owner);
+    desktop.x.destroy_window(owner).unwrap().check().unwrap();
+    let deadline = Instant::now() + TIMEOUT;
+    while current() == x11rb::NONE {
+        assert!(
+            Instant::now() < deadline,
+            "selection disappeared after X11 owner exit"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_ne!(current(), owner);
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), b"after exit");
+    assert_eq!(desktop.paste_wayland("text/plain"), b"after exit");
+
+    desktop.focus("2");
+    desktop.copy_x11("UTF8_STRING", b"explicit clear", None);
+    desktop
+        .x
+        .set_selection_owner(x11rb::NONE, selection, x11rb::CURRENT_TIME)
+        .unwrap()
+        .check()
+        .unwrap();
+    assert_eq!(desktop.paste("UTF8_STRING"), None);
+    desktop.focus("1");
+    desktop.client.roundtrip(|| {});
+    assert!(!desktop.client.has_selection());
+}
+
+#[test]
+fn private_xwayland_keeps_a_wayland_copy_after_the_source_disconnects() {
+    let mut desktop = Desktop::start();
+    let text = "資料已經複製".as_bytes();
+    {
+        let socket = display_socket::probe(&desktop.dir.path().join("picklede-0")).unwrap();
+        let mut source = xdg_client::XdgClient::new(Connection::from_socket(socket).unwrap());
+        source.discover_globals();
+        source.roundtrip(|| {});
+        source.transfers(false);
+        let surface = source.create_surface();
+        let (shell, role) = source.create_toplevel(&surface);
+        role.set_app_id("picklede.source".into());
+        surface.commit();
+        source.roundtrip(|| {});
+        shell.ack_configure(source.configure_serials()[0]);
+        surface.attach(Some(&source.create_buffer()), 0, 0);
+        surface.commit();
+        source.roundtrip(|| {});
+        desktop.focus("3");
+        source.roundtrip(|| {});
+        source.copy("text/plain", text, None);
+        for _ in 0..3 {
+            source.roundtrip(|| {});
+        }
+        desktop.wait_for(&["clipboard"], |v| v[0]["id"].is_number());
+    }
+    desktop.wait_for(&["query"], |v| v["windows"].as_array().unwrap().len() == 2);
+    desktop.focus("2");
+    assert_eq!(desktop.paste("UTF8_STRING").unwrap(), text);
+    assert_eq!(desktop.paste_wayland("text/plain"), text);
+    desktop.wait_for(&["clipboard", "usage"], |v| v["count"] == 1);
+    desktop.focus("2");
+    desktop
+        .x
+        .set_selection_owner(x11rb::NONE, desktop.atom("CLIPBOARD"), x11rb::CURRENT_TIME)
+        .unwrap()
+        .check()
+        .unwrap();
+    desktop.focus("1");
+    desktop.client.roundtrip(|| {});
+    assert!(!desktop.client.has_selection());
+}
+
+#[test]
 fn private_xwayland_rejects_partial_oversized_and_superseded_copies() {
     let mut desktop = Desktop::start();
     desktop.focus("2");

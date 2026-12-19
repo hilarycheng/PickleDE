@@ -86,6 +86,9 @@ impl XdgClient {
     pub fn take_copy_writers(&mut self) -> Vec<std::fs::File> {
         self.state.transfer.held_writers.take().unwrap()
     }
+    pub fn has_selection(&self) -> bool {
+        self.state.transfer.selection.is_some()
+    }
     pub fn receive(&self, mime: &str, drag: bool) -> UnixStream {
         let t = &self.state.transfer;
         let offer = if drag {

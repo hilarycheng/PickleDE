@@ -3,6 +3,7 @@ use super::{ITEM_LIMIT, Item, ServerState, TEXT_TYPES, text_type};
 use calloop::{Interest, LoopHandle, Mode, PostAction, RegistrationToken, generic::Generic};
 use smithay::{
     input::Seat,
+    reexports::wayland_server::DisplayHandle,
     reexports::x11rb::{
         self,
         connection::Connection,
@@ -23,7 +24,10 @@ use smithay::{
 use std::{
     io::{ErrorKind, Read},
     os::{fd::AsFd, unix::net::UnixStream},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -47,6 +51,7 @@ pub struct Selection {
     cached: Option<Item>,
     focused: bool,
     imported: bool,
+    wayland_closed: Option<Arc<AtomicBool>>,
 }
 
 struct Bridge {
@@ -134,7 +139,7 @@ impl Selection {
         Ok(())
     }
 
-    pub(super) fn offer(&mut self, types: &[String]) {
+    pub(super) fn offer(&mut self, types: &[String], closed: Option<Arc<AtomicBool>>) {
         self.capture = None;
         self.cached = None;
         self.formats.clear();
@@ -146,10 +151,30 @@ impl Selection {
                 }
             }
         }
+        self.wayland_closed = closed.filter(|_| !self.formats.is_empty());
         self.publish();
     }
 
+    pub(super) fn keep_completed_copy(
+        &mut self,
+        display: &DisplayHandle,
+        seat: &Seat<ServerState>,
+    ) {
+        let Some(closed) = &self.wayland_closed else {
+            return;
+        };
+        if !closed.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(item) = &self.cached {
+            self.wayland_closed = None;
+            self.formats = vec![item.mime.clone()];
+            set_data_device_selection(display, seat, item.offers(), item.clone());
+        }
+    }
+
     pub(super) fn restore(&mut self, item: &Item) {
+        self.wayland_closed = None;
         self.capture = None;
         self.cached = Some(item.clone());
         self.formats = vec![item.mime.clone()];
@@ -233,7 +258,7 @@ impl Selection {
                     {
                         continue;
                     }
-                    bridge.pending_claim = None;
+                    let local = bridge.pending_claim.take().is_some();
                     bridge.cancel_read();
                     if event.owner == bridge.window {
                         bridge.timestamp = event.selection_timestamp;
@@ -241,17 +266,31 @@ impl Selection {
                     }
                     bridge.abort_all();
                     if event.owner == x11rb::NONE {
-                        if selection.imported {
-                            selection.imported = false;
+                        let explicit = event.subtype == xfixes::SelectionEvent::SET_SELECTION_OWNER;
+                        if explicit && !local && (selection.imported || selection.focused) {
+                            selection.capture = None;
                             selection.cached = None;
+                            selection.formats.clear();
+                            selection.wayland_closed = None;
+                            clipboard.pending = None;
                             clear_data_device_selection(&state.handle, &clipboard.seat);
+                        } else if !explicit
+                            && selection.imported
+                            && let Some(item) = &selection.cached
+                        {
+                            // Only reclaim a completed copy when the owner disappears.
+                            selection.formats = vec![item.mime.clone()];
+                            bridge.claim(bridge.window, event.timestamp);
                         }
+                        selection.imported = false;
                         continue;
                     }
                     if !selection.focused || state.shell.locked {
+                        selection.imported = false;
                         continue;
                     }
                     selection.imported = true;
+                    selection.wayland_closed = None;
                     selection.capture = None;
                     selection.cached = None;
                     selection.formats.clear();

@@ -175,6 +175,10 @@ An X11 window needs keyboard focus to start a copy or request a paste. X11 clien
 Super + C searches both sources. PickleDE skips incomplete or oversized X11 transfers.
 Switching to Wayland or locking cancels pending exports. Data already delivered cannot be revoked.
 Disabling history still allows live pastes. The compositor uses its existing XWayland connection.
+PickleDE keeps the last completed X11 selection if its owner exits.
+It also keeps a completed Wayland history copy when the source disconnects with XWayland enabled.
+Explicitly clearing the active clipboard removes the selection. Saved history has its own clear command.
+The active selection can retain up to 4 MiB outside history. Shared entries reuse the same bytes.
 
 For text input v3, configure a foreground input method v2 process under the plugin name `input-method`.
 Only this process receives access to the input method manager.

@@ -35,7 +35,7 @@ use calloop::{
 use smithay::reexports::wayland_server::{
     Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, ListeningSocket, New,
     Resource,
-    backend::ClientData,
+    backend::{ClientData, ClientId, DisconnectReason},
     protocol::{wl_buffer, wl_output, wl_seat, wl_surface},
 };
 use smithay::{
@@ -262,7 +262,7 @@ impl ServerState {
     // Return whether this frame already published the latest state to IPC subscribers.
     fn render_if_needed(&mut self) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
         if !self.shell.locked {
-            self.clipboard.fetch()
+            self.clipboard.fetch(&self.handle)
         }
         if !self.repaint {
             return Ok(false);
@@ -549,10 +549,17 @@ struct ClientState {
     portal: std::sync::atomic::AtomicBool,
     locker: std::sync::atomic::AtomicBool,
     ime: std::sync::atomic::AtomicBool,
+    clipboard_closed: std::sync::OnceLock<Arc<std::sync::atomic::AtomicBool>>,
     compositor: CompositorClientState,
 }
 
-impl ClientData for ClientState {}
+impl ClientData for ClientState {
+    fn disconnected(&self, _: ClientId, _: DisconnectReason) {
+        if let Some(closed) = self.clipboard_closed.get() {
+            closed.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
 
 impl ShmHandler for ServerState {
     fn shm_state(&self) -> &ShmState {

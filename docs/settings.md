@@ -446,6 +446,11 @@ Use **Layout → Wayland only** to disable XWayland at the next login.
 The switch appears when the active profile allows XWayland. Older applications or X11 tray utilities can require it.
 Inspect `xwayland` and `xwayland_next_login` in `picklede --ctl query` for the current and requested state.
 
+Accelerated XWayland inherits the session’s nonempty `LD_LIBRARY_PATH`, `LIBGL_DRIVERS_PATH`, `GBM_BACKENDS_PATH`,
+`__EGL_VENDOR_LIBRARY_FILENAMES` and `__GLX_VENDOR_LIBRARY_NAME` values.
+Keep these paths compatible with the system XWayland executable and its dependencies.
+Software fallback keeps its existing driver selection. PickleDE leaves Steam and Vulkan client settings unchanged.
+
 ## Clipboard and launcher
 
 Press **Super + C** for history. Filter previews or press **Ctrl + F** to search full text.

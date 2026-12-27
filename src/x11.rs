@@ -25,6 +25,7 @@ use smithay::{
 };
 use std::{
     collections::BTreeSet,
+    ffi::OsString,
     os::fd::AsFd,
     process::Stdio,
     sync::Arc,
@@ -232,12 +233,28 @@ fn can_accelerate(imports: bool, software: Option<&str>, no_glamor: Option<&str>
     imports && !software.is_some_and(enabled) && !no_glamor.is_some_and(enabled)
 }
 
-fn server_environment(accelerated: bool) -> &'static [(&'static str, &'static str)] {
-    if accelerated {
-        &[]
-    } else {
-        &[("XWAYLAND_NO_GLAMOR", "1"), ("LIBGL_ALWAYS_SOFTWARE", "1")]
+fn server_environment(
+    accelerated: bool,
+    lookup: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(&'static str, OsString)> {
+    if !accelerated {
+        return vec![
+            ("XWAYLAND_NO_GLAMOR", "1".into()),
+            ("LIBGL_ALWAYS_SOFTWARE", "1".into()),
+        ];
     }
+    // Smithay starts with a clean environment. Share only the session's GL driver
+    // selection with the server, never client Vulkan overrides or loader hooks.
+    [
+        "LD_LIBRARY_PATH",
+        "LIBGL_DRIVERS_PATH",
+        "GBM_BACKENDS_PATH",
+        "__EGL_VENDOR_LIBRARY_FILENAMES",
+        "__GLX_VENDOR_LIBRARY_NAME",
+    ]
+    .into_iter()
+    .filter_map(|key| lookup(key).filter(|v| !v.is_empty()).map(|v| (key, v)))
+    .collect()
 }
 
 #[test]
@@ -247,9 +264,37 @@ fn xwayland_keeps_the_gpu_path_open_when_import_is_available() {
     assert!(!can_accelerate(false, None, None));
     assert!(!can_accelerate(true, Some("TRUE"), None));
     assert!(!can_accelerate(true, None, Some("1")));
-    assert!(server_environment(true).is_empty());
-    assert!(server_environment(false).contains(&("LIBGL_ALWAYS_SOFTWARE", "1")));
-    assert!(server_environment(false).contains(&("XWAYLAND_NO_GLAMOR", "1")));
+    assert!(server_environment(true, |_| None).is_empty());
+    assert!(server_environment(true, |_| Some(OsString::new())).is_empty());
+    let fallback = server_environment(false, |_| Some("ignored".into()));
+    assert_eq!(fallback.len(), 2);
+    assert!(fallback.contains(&("LIBGL_ALWAYS_SOFTWARE", "1".into())));
+    assert!(fallback.contains(&("XWAYLAND_NO_GLAMOR", "1".into())));
+}
+
+#[test]
+fn xwayland_preserves_only_the_session_graphics_paths() {
+    use std::os::unix::ffi::OsStringExt;
+    let path = OsString::from_vec(b"/driver-\xff/lib:/driver/lib32".to_vec());
+    let expected = [
+        ("LD_LIBRARY_PATH", path),
+        ("LIBGL_DRIVERS_PATH", "/driver/dri".into()),
+        ("GBM_BACKENDS_PATH", "/driver/gbm".into()),
+        (
+            "__EGL_VENDOR_LIBRARY_FILENAMES",
+            "/driver/vendor.json".into(),
+        ),
+        ("__GLX_VENDOR_LIBRARY_NAME", "mesa".into()),
+    ];
+    let env = server_environment(true, |key| {
+        Some(
+            expected
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or_else(|| "unrelated".into(), |(_, value)| value.clone()),
+        )
+    });
+    assert_eq!(env, expected);
 }
 
 fn attach(
@@ -278,7 +323,7 @@ fn attach(
     let (server, client) = XWayland::spawn(
         dh,
         Some(number),
-        server_environment(accelerated).iter().copied(),
+        server_environment(accelerated, |key| std::env::var_os(key)),
         false,
         Stdio::null(),
         Stdio::inherit(),

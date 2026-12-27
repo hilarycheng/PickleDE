@@ -102,6 +102,103 @@ Zero ticks means the sample detected no change at that resolution. Use longer ob
 The private bus, measurement driver and parent stay outside the desktop total. Nested runs report the parent separately.
 Window mapping times include IPC and polling. They cannot establish physical input latency.
 
+## Accelerated XWayland in 0.1.0-12
+
+This test compared 0.1.0-11 with 0.1.0-12 on a Radeon RX 6600 and Xeon E3-1230 v3.
+Each release ran under a private 1920×1080 headless Sway output with GLES, a temporary home and private D-Bus.
+Both used the same panel, settings and notification helpers. CPUs 1–6 were available to the test.
+The compositor used Mesa 26.2.4 in both builds.
+XWayland mapped Gallium 26.1.3 before the change and 26.2.4 afterwards. DRI3 remained available.
+
+Each series discarded one warm-up pair and alternated launch order.
+The table shows medians across 20 launches per build. Each launch included ten workspace switches.
+
+| Measurement | 0.1.0-11 | 0.1.0-12 |
+| --- | ---: | ---: |
+| Wayland display announcement | 102.03 ms | 96.67 ms |
+| First matching panel and wallpaper crop | 157.47 ms | 150.34 ms |
+| First observed X11 display after that crop | 227.38 ms | 233.95 ms |
+| Workspace command round trip, 200 requests | 826 µs | 830 µs |
+| Desktop PSS | 117.78 MiB | 110.34 MiB |
+| Compositor PSS | 65.08 MiB | 56.49 MiB |
+| XWayland PSS | 42.01 MiB | 43.17 MiB |
+| XWayland anonymous PSS | 18.34 MiB | 23.18 MiB |
+| XWayland file PSS | 23.59 MiB | 19.92 MiB |
+| XWayland heap mapping PSS | 13.33 MiB | 10.90 MiB |
+
+Timing started before process launch. The 192×140 crop matched across all measured runs.
+The 95th percentile rose from 173.63 to 175.02 ms for the crop and 253.83 to 254.06 ms for X11.
+The timing distributions overlap. These results give no clear overall startup gain.
+Polling and screenshot encoding add latency. Direct login and physical presentation were outside this test.
+
+Desktop PSS includes the compositor, XWayland and the three helpers measured 350 ms after the crop.
+It excludes Sway, other applications and dedicated GPU memory.
+The group used 7.44 MiB less PSS, while idle XWayland gained 1.16 MiB.
+The heap is part of anonymous memory. A smaller heap alone does not establish lower process memory.
+File sharing across processes affects PSS. Other desktop processes on this machine also used graphics libraries.
+
+### X11 clients and retained memory
+
+Six more pairs ran a double-buffered GLX client followed by XCB `vkcube` on the same XWayland instance.
+The GLX workload drew 12 rotating triangles at 1920×1050. It measured 150 swaps after 45 warm-up frames.
+Vulkan elapsed time includes launch, 150 frames and exit. Memory samples started 650 ms after each launch.
+
+| Median per run | 0.1.0-11 | 0.1.0-12 |
+| --- | ---: | ---: |
+| GLX frames per second | 59.76 | 59.72 |
+| GLX 95th percentile frame time | 16.831 ms | 16.843 ms |
+| Vulkan elapsed time | 2523.83 ms | 2521.65 ms |
+| XWayland PSS during GLX | 43.18 MiB | 40.55 MiB |
+| XWayland PSS during Vulkan | 44.58 MiB | 42.59 MiB |
+| Desktop and GLX client PSS | 144.62 MiB | 133.34 MiB |
+| Desktop and Vulkan client PSS | 140.18 MiB | 129.31 MiB |
+| XWayland PSS 2.4 seconds after Vulkan exit | 44.70 MiB | 45.85 MiB |
+| Desktop PSS at the same point | 120.61 MiB | 112.87 MiB |
+
+Each server retained about 2.7 MiB above its own idle PSS after the two clients exited.
+One cycle cannot establish a leak or predict memory use during long Steam sessions.
+Both builds passed direct GLX rendering and Steam Linux Runtime 32-bit and 64-bit OpenGL and Vulkan checks.
+The 32-bit Vulkan probe used the runtime's JSON-GLib library. Both Vulkan probes reported RADV 26.2.4 and successful drawing.
+These tests exclude Steam itself, Proton and actual games. Refresh-limited frame times cannot establish maximum throughput.
+
+A further pair ran a fullscreen GLX workload, then opened and closed 12 GLX and Vulkan client pairs.
+Between cycles one and twelve, anonymous XWayland PSS changed by 0 KiB before and 8 KiB afterwards.
+The test found no sustained growth over these short cycles.
+
+### Uncapped GLX and Gaming Mode
+
+The client disabled vertical sync and called `glFinish` after every swap.
+All workloads discarded 120 warm-up frames. Fullscreen tests checked that Gaming Mode engaged and cleared.
+Rates describe client throughput. The physical monitor did not present these frames.
+
+| Workload | 0.1.0-11 median FPS | 0.1.0-12 median FPS | Median of paired FPS changes |
+| --- | ---: | ---: | ---: |
+| Tiled triangles, 1920×1050 | 1744.9 | 1672.7 | −5.86% |
+| Fullscreen shader, 1920×1080 | 2046.2 | 2066.9 | −2.79% |
+| Heavier fullscreen shader, 1920×1080 | 506.8 | 505.6 | −0.05% |
+
+Two tiled batches covered ten pairs. Each launch ran three 1,500-frame samples.
+The FPS columns include all 30 samples per build. Paired changes compare each launch's median with its counterpart.
+The fullscreen shader ran 48 iterations per pixel over 1,500 frames in eight pairs.
+Six of eight pairs slowed down, despite the higher overall median.
+The median per-run 95th percentile frame time rose from 0.633 to 0.685 ms.
+The heavier shader ran 320 iterations per pixel over 900 frames in eight additional pairs.
+Its median per-run 95th percentile frame times were 2.029 and 2.035 ms, respectively.
+
+The tiled baseline ranged from 1,511 to 2,296 FPS. The new build ranged from 1,496 to 2,161 FPS.
+These variations leave a possible uncapped performance regression unresolved.
+Compare the same game, scene, driver, graphics settings and frame limit on a direct seat before claiming parity.
+
+### Other XWayland memory options
+
+Four additional runs per setting used 0.1.0-12 and changed only XWayland's launch options.
+The default median was 43.11 MiB PSS. Limiting glibc to two arenas yielded 43.08 MiB.
+Setting the trim and mmap thresholds to 128 KiB yielded 43.19 MiB.
+Using 64 KiB thresholds with two arenas yielded 42.90 MiB.
+These small differences do not justify changing allocation behavior for every X11 client.
+Disabling glamor reduced XWayland to 24.07 MiB and removed DRI3 in this setup.
+The release keeps acceleration and the system allocator defaults.
+
 ## Historical measurements
 
 The following records describe earlier implementations and specific test machines.

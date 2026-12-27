@@ -44,7 +44,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-11_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-12_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -71,7 +71,8 @@ It translates the previous bundled service commands and recognizes the old stock
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](docs/settings.md#renderer-and-updates) before switching sessions.
 
-Version 0.1.0-11 adds Hong Kong radio with independent volume controls and scrolling programme titles.
+Version 0.1.0-12 passes the session’s graphics library selection to accelerated XWayland.
+It keeps Hong Kong radio with independent volume controls and scrolling programme titles from 0.1.0-11.
 It keeps the panel width and Settings placement fixes from 0.1.0-10.
 It retains the direct GPU orientation fix from 0.1.0-9 and earlier login recovery changes.
 Save your work and choose **PickleDE** at the next sign-in to load the updated compositor.

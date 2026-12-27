@@ -220,7 +220,8 @@ smithay::backend::renderer::element::render_elements! {
 impl ServerState {
     fn new(display: &DisplayHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let mut renderer = PixmanRenderer::new()?;
-        // A hardware session never needs a second desktop-sized image in CPU memory.
+        // Leave the first repaint pending until run_server selects the renderer.
+        // Only Pixman needs a desktop-sized CPU framebuffer.
         let framebuffer = renderer.create_buffer(Fourcc::Argb8888, (1, 1).into())?;
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(display, "headless");
@@ -237,7 +238,7 @@ impl ServerState {
         )?;
         let pointer = seat.add_pointer();
         output_info::publish(display);
-        let mut state = Self {
+        Ok(Self {
             compositor: CompositorState::new::<Self>(display),
             shell: shell::Shell::new(display),
             access: Default::default(),
@@ -301,9 +302,7 @@ impl ServerState {
             native_output: None,
             repaint: true,
             started: Instant::now(),
-        };
-        state.render_if_needed().map_err(std::io::Error::other)?;
-        Ok(state)
+        })
     }
 
     fn framebuffer_bytes<'a>(
@@ -1628,6 +1627,22 @@ mod tests {
     }
 
     #[test]
+    fn output_setup_defers_the_cpu_framebuffer_until_the_first_pixman_frame() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        state.outputs(2, false).unwrap();
+        assert_eq!(
+            (state.framebuffer.width(), state.framebuffer.height()),
+            (1, 1)
+        );
+        assert!(state.frame_damage.is_none());
+        assert!(state.render_if_needed().unwrap());
+        let size = (OUTPUT_SIZE.0 * 2, OUTPUT_SIZE.1);
+        assert!(ServerState::framebuffer_bytes(&mut state.framebuffer, size).is_ok());
+        assert!(!state.render_if_needed().unwrap());
+    }
+
+    #[test]
     fn shm_window_renders_and_unmaps_to_background() {
         let mut display = Display::<ServerState>::new().unwrap();
         let mut state = ServerState::new(&display.handle()).unwrap();
@@ -1637,6 +1652,7 @@ mod tests {
             .insert_client(server, Arc::new(ClientState::default()))
             .unwrap();
         let mut client = XdgClient::new(Connection::from_socket(client).unwrap());
+        assert!(state.render_if_needed().unwrap());
         assert_framebuffer(&mut state, false);
 
         client.discover_globals();

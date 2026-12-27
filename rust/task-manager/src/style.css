@@ -1,0 +1,37 @@
+@define-color surface mix(@base, @ink, 0.052);
+@define-color line mix(@base, @ink, 0.125);
+window.task-manager, window.task-manager:backdrop {
+    margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none;
+    color: @ink; background: @base; font-size: 10.5pt;
+}
+button, entry, dropdown > button {
+    color: @ink; background: @surface; border: 1px solid @line; border-radius: 7px;
+    min-height: 26px; padding: 2px 11px; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none;
+}
+button.image-button {padding: 2px 7px;}
+button.quiet {background: transparent; color: @muted; border-color: transparent;}
+button:hover, button.quiet:hover, popover row:hover {background: mix(@base,@accent,0.14); color: @ink;}
+button:checked, popover row:selected {background: mix(@base,@accent,0.17); color: @accent; border-color: alpha(@accent,0.46);}
+button:disabled {color: alpha(@ink,0.4);}
+button.danger:not(:disabled) {color: @warn; background: alpha(@warn,0.1); border-color: alpha(@warn,0.35);}
+button.danger:not(:disabled):hover {background: alpha(@warn,0.22);}
+entry:focus-within {border-color: @accent;}
+entry selection, checkbutton check:checked {background: @accent; color: @base;}
+checkbutton check {border-color: alpha(@ink,0.42); box-shadow: none;}
+popover > contents, popover listview {background: @base; color: @ink;}
+.metric {background: @surface; border-radius: 10px;}
+treeview.view {background: @base; color: @ink;}
+treeview.view:hover {background: @surface;}
+treeview.view:selected {background: mix(@base,@accent,0.28); color: @ink;}
+treeview header button {
+    color: @muted; background: @surface; padding: 3px 10px; border-width: 0 1px 0 0;
+    border-radius: 0; font-size: 9.5pt; font-weight: bold;
+}
+treeview header button:hover {background: @line; color: @accent;}
+scrollbar, scrollbar trough {background: transparent;}
+scrollbar slider {background: alpha(@ink,0.25); min-width: 6px;}
+.caption {color: @muted; font-size: 9.5pt;}
+.shade {background: rgba(0,0,0,0.42);}
+.prompt {background: @base; padding: 22px; border: 1px solid @line; border-radius: 12px;}
+.heading {font-weight: bold; font-size: 13pt;}
+

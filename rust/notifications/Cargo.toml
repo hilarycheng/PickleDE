@@ -1,0 +1,20 @@
+[package]
+name = "picklede-notifications"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cairo-rs = "0.21.5"
+gdk-pixbuf = "0.21.5"
+gio = "0.21.5"
+glib = "0.21.5"
+libc = "0.2"
+memmap2 = "0.9"
+pangocairo = "0.21.5"
+serde_json = "1"
+rustix = { version = "1", features = ["fs", "net"] }
+wayland-client = "0.31.15"
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+
+[profile.release]
+strip = "debuginfo"

@@ -1,0 +1,26 @@
+[package]
+name = "picklede-lock"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+cairo-rs = { version = "0.21.5", default-features = false }
+calloop = "0.13"
+calloop-wayland-source = "0.3"
+libc = "0.2"
+memmap2 = "0.9"
+rustix = { version = "1.1", features = ["fs"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+xkbcommon = "0.9"
+zeroize = "1.9"
+
+[dev-dependencies]
+rustix = { version = "1.1", features = ["process"] }
+serde_json = "1"
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+strip = "debuginfo"

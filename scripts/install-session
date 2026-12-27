@@ -1,15 +1,31 @@
 #!/bin/sh
+# Stage the Rust runtime. Keep the login entry and portal routing discoverable.
 set -eu
 cd "$(dirname "$0")/.."
-root="${DESTDIR:-}/usr"
-install -Dm755 "${PICKLEDE_BIN:-target/release/picklede}" "$root/bin/picklede"
-for name in picklede-session picklede-tools picklede-settings picklede-preferences; do
-    install -Dm755 "session/$name" "$root/bin/$name"
+root="${DESTDIR:-}/opt/PickleDE"
+release="${PICKLEDE_RELEASE_DIR:-${CARGO_TARGET_DIR:-target}/release}"
+programs="picklede picklede-session picklede-tools picklede-terminal picklede-preferences
+picklede-panel picklede-notifications picklede-task-manager picklede-lock picklede-auth
+picklede-launcher picklede-settings"
+for name in $programs; do
+    test -x "$release/$name" && readelf -h "$release/$name" >/dev/null || {
+        echo "Missing Rust executable $name. Run scripts/build-session first." >&2
+        exit 1
+    }
 done
-for name in config.toml host.conf style.css waybar.json fuzzel.ini panels.json themes.json nightfall.svg daybreak.svg \
-    shortcut-apps.svg shortcut-terminal.svg shortcut-editor.svg shortcut-files.svg shortcut-themes.svg shortcut-settings.svg; do
-    install -Dm644 "session/$name" "$root/share/picklede/$name"
+for name in $programs; do
+    install -Dm755 "$release/$name" "$root/bin/$name"
 done
-install -Dm644 session/PickleDE.desktop "$root/share/wayland-sessions/PickleDE.desktop"
-install -Dm644 session/org.picklede.Preferences.desktop "$root/share/picklede/applications/org.picklede.Preferences.desktop"
-install -Dm644 session/picklede-portals.conf "$root/share/xdg-desktop-portal/picklede-portals.conf"
+for name in config.toml panels.json; do
+    install -Dm644 "session/$name" "$root/config/$name"
+done
+install -Dm644 session/themes.json "$root/themes/themes.json"
+for name in nightfall daybreak; do
+    install -Dm644 "session/$name.svg" "$root/wallpapers/$name.svg"
+done
+for name in Preferences TaskManager; do
+    file="org.picklede.$name.desktop"
+    install -Dm644 "session/$file" "$root/share/picklede/applications/$file"
+done
+install -Dm644 session/PickleDE.desktop "${DESTDIR:-}/usr/share/wayland-sessions/PickleDE.desktop"
+install -Dm644 session/picklede-portals.conf "${DESTDIR:-}/usr/share/xdg-desktop-portal/picklede-portals.conf"

@@ -1,9 +1,576 @@
 # Headless validation
 
+Use the commands below from the repository root. They avoid the operator's display, input devices and system bus.
+For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
+Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
+
+## Isolated compositor checks
+
+The [harness](../scripts/headless) clears inherited display connections and creates a temporary home, runtime and configuration.
+It starts a private D-Bus session, blocks the system bus and requests software rendering.
+The default temporary Cargo target disappears at exit. Choose a dedicated `CARGO_TARGET_DIR` for repeat runs.
+Cargo runs offline. Prepare the dependencies and [build tools](../README.md#build-dependencies) first.
+Run feature combinations sequentially when sharing a Cargo target directory.
+Wayland tests launch the current `debug/picklede` executable. Another build can replace it before those tests finish.
+
+```bash
+bash scripts/headless default
+bash scripts/headless standalone
+bash scripts/headless x11
+bash scripts/headless measure
+```
+
+| Command | Coverage |
+| --- | --- |
+| `default` | Compositor, IPC, Wayland clients and available integration tests with default features |
+| `standalone` | Login backend build, compositor tests, smoke tests and Wayland clients with direct seat support |
+| `x11` | Private XWayland tests with shared-memory rendering when XWayland is available |
+| `measure` | Selected debug workloads with captured output, described in [Performance](performance.md) |
+| `suite` | Default, inherited DRM, inherited input and combined feature builds |
+
+Compiling the direct backend alone cannot exercise a display seat. Use the guest tests below.
+The default run can skip full desktop tests when it has no staged helpers.
+The nine helper crates under `rust/` have separate Cargo manifests and lock files.
+Check their tests separately. Keep graphical tests inside a disposable session with private XDG directories.
+Avoid running ignored tests indiscriminately. Some tests expect explicit isolation markers, services or fixture data.
+
+## Release and package checks
+
+Build using [the package procedure](../README.md#install-a-login-session) or select a trusted local archive.
+The package test runs programs from the archive. Review the source and contents first.
+It extracts the payload into a temporary tree and leaves the installed session untouched.
+
+```bash
+archive="dist/picklede_0.1.0-9_$(dpkg --print-architecture).deb"
+dpkg-deb --info "$archive"
+dpkg-deb --contents "$archive"
+bash scripts/headless package "$archive"
+```
+
+The package should keep the runtime under `/opt/PickleDE`.
+Only the display manager entry and portal selection file belong outside that tree.
+The session tests use private IPC, service doubles and bounded waits.
+The calendar test opens the panel clock with a private pointer and compares rendered day cells across month changes.
+It checks keyboard focus, dismissal, workspace changes and right-click access to Panel settings.
+It also loads two synthetic holidays, clicks a marked date and checks the caption before disabling the feature.
+The test never needs access to the public calendar. A separate opt-in test reads the official English feed.
+The screenshot check inspects both full and region preview boundaries and clicks the close button.
+The login checks inject stale display hints and terminate a disposable compositor before reconnecting.
+Test drivers use Python 3.11+, PyGObject, GTK 4, Cairo and GdkPixbuf. Additional cases need the relevant optional client or service.
+These test dependencies do not form part of the installed desktop.
+
+Run the optional network test only when you want to contact the [1823 calendar service](https://www.1823.gov.hk/en/hong-kong-public-holidays-ical).
+
+```bash
+PICKLEDE_TEST_1823=1 bash scripts/low-priority cargo test --locked --offline \
+  --manifest-path rust/panel/Cargo.toml holidays::tests::official_calendar -- --ignored --exact --nocapture
+```
+
+The Cargo flag keeps dependency resolution offline. The test itself sends one HTTPS request.
+
+For an interactive regression pass, use only test windows and disposable settings.
+
+- Map Wayland and X11 windows. Change workspaces twice and verify clicks, typing, dragging and stacking on return.
+- Bring Settings above a tiled application. Raise a second floating window. Confirm Task Manager follows the default layout.
+- Apply each border style to a mixed Wayland and X11 split with a 2 px frame and 8 px gap.
+- Check both 10 px outer edges. Switch focus without resizing clients. Click a floating frame and verify keyboard delivery.
+- Check that fullscreen removes the frame and gaps. Exit fullscreen and verify the original layout.
+- Exercise the first login guide, keyboard editor, panel rearrangement, tooltip timing and a notification's close target.
+- Test audio changes with disposable sinks and sample streams. Check routing, independent volume levels and microphone isolation.
+- Use test doubles for authentication. A passing `picklede-auth --check` confirms library access only.
+- Check recovery from a failed panel, notifications or settings bridge. Confirm an XWayland restart preserves native clients.
+
+### Private component tests
+
+Use the extracted compositor with the helper tests from the matching source revision.
+These harnesses use private displays and service doubles. The sound fixture needs PulseAudio with null devices.
+
+```bash
+stage=$(mktemp -d)
+dpkg-deb --extract "$archive" "$stage"
+compositor="$stage/opt/PickleDE/bin/picklede"
+bash scripts/low-priority /usr/bin/python3 -I -B rust/preferences/tests/headless.py "$compositor"
+bash scripts/low-priority /usr/bin/python3 -I -B rust/panel/tests/headless.py "$compositor" --measure
+bash scripts/low-priority /usr/bin/python3 -I -B rust/launcher/tests/headless.py "$compositor" --release
+PICKLEDE_TEST_COMPOSITOR="$compositor" bash scripts/low-priority cargo test --locked --offline \
+  --manifest-path rust/lock/Cargo.toml --test headless -- --ignored --test-threads=1
+rm -r -- "$stage"
+```
+
+The locker test terminates its own test child twice and checks that the display stays locked.
+It sends no credentials. The panel benchmark separates identical readings from changing readings.
+
+### Browser menu and clipboard checks
+
+Use temporary profiles, an offline network namespace, a local test page and synthetic clipboard contents.
+Run a Wayland browser beside an X11 browser. Use a menu wider than the Wayland tile.
+Activate a control above the neighboring browser. Verify the page behavior after the menu closes.
+Reverse the change. Repeat with focus changes and a nested menu.
+
+Copy a link through the X11 context menu. Paste the URL into the Wayland browser and check the full text.
+Copy plain text in both directions. Switch workspaces immediately after copying and paste on return.
+Repeat after the source exits. Distinguish completed transfers from offers whose source disappears before serving the data.
+
+## Software EGL and virtual displays
+
+To compare a nested frame with its parent, provide an absolute path to a release executable.
+
+```bash
+bash scripts/build-session
+bash scripts/headless gpu "$PWD/target/release/picklede"
+```
+
+The [graphics test](../tests/gpu.py) starts its own headless PickleDE parent.
+It compares two colors in the client output and the host presentation.
+It exercises explicit GLES, automatic selection, forced Pixman and missing EGL driver recovery.
+The test uses software Mesa. It cannot establish physical GPU acceleration.
+
+Follow [virtual native seat acceptance](../README.md#virtual-native-seat-acceptance) for guest preparation and commands.
+The QEMU path needs a matching x86-64 kernel and VKMS module, a C compiler, cpio and compression tools.
+The default guest tests inherited descriptors. `--direct` exercises seat ownership and virtual input in the guest.
+Provide `PICKLEDE_LOGIN_BIN` to test the login wrapper with the direct guest's minimal profile.
+The optional `--virgl` path uses a virtual graphics device and software host rendering.
+Run both modes against the extracted package after setting the kernel and VKMS paths.
+
+```bash
+export PICKLEDE_BIN="$PWD/stage/opt/PickleDE/bin/picklede"
+export PICKLEDE_LOGIN_BIN="$PWD/stage/opt/PickleDE/bin/picklede-session"
+scripts/headless-vkms --direct
+scripts/headless-vkms --virgl
+PICKLEDE_VIRGL_1080P=1 scripts/headless-vkms --virgl
+```
+
+Replace `stage` with the package extraction directory.
+The guest reads the active KMS buffer independently of compositor screenshots.
+Virgl first transfers the rendered resource into guest memory and waits for completion.
+The test checks four distinct colors and six partial updates across alternating display buffers.
+It then clicks each display corner and compares the reported position with the visible cursor hotspot.
+The 1080p run also checks the preferred mode reported by the virtual display.
+Guest tests cannot validate physical card selection, monitor timings, suspend, PAM or a real polkit authorization.
+
+## Hardware acceptance
+
+Use the [separate login checklist](settings.md#before-using-picklede-as-your-main-desktop) before adopting the session.
+Test actual hardware only in an authorized environment. Keep physical results separate from mock and guest coverage.
+
+## Historical validation records
+
+The following reports describe earlier builds. They include hosted sessions, retired helpers, historical commands and prior package versions.
+Use this archive to trace regressions and understand earlier baselines.
+Use the current procedures above to validate the native session.
+
+<details>
+<summary>Earlier validation runs and their original test instructions</summary>
+
 The suite runs without the operator's desktop, display manager, system bus, physical inputs or GPU output.
 Use `bash scripts/headless` from the repository root.
 Use `bash scripts/headless measure` to print measurements from the default debug build.
 The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
+
+## GPU presentation and recovery
+
+Run the following after the release build.
+
+```sh
+bash scripts/headless gpu target/release/picklede
+```
+
+This check needs Sway, software Mesa, GLVND, grim, Python GTK 4, GdkPixbuf and the Python Cairo bindings.
+It forces an isolated headless output and a private bus. It never uses a physical output.
+The check compares two colors at known coordinates in both PickleDE capture and the parent compositor.
+It exercises OpenGL ES, automatic selection under software Mesa, explicit Pixman and a missing EGL driver.
+It also checks that the fullscreen client can close cleanly. This is a functional check.
+It cannot measure a physical GPU, hardware DMA-BUF import or latency on a capture device.
+
+## MATE authentication agent on 2026-12-27
+
+The amd64 package depends on `mate-polkit`. Existing custom profiles keep their chosen agent.
+The extracted package passed 18 interactive tests and all 96 session tests, including the Mako notification lifecycle.
+An earlier run failed to read clipboard text with xclip immediately after XWayland recovery.
+Ten isolated reruns and the complete package rerun passed unchanged. The intermittent failure remains unexplained.
+
+Two offline QEMU boots used the packaged launcher and configuration, real logind, polkitd and an unprivileged test account.
+One boot enabled XWayland. The other selected Wayland only through desktop preferences.
+Both used the installed MATE agent version 1.26.1-4build3 and Mako 1.8.0-2build2.
+The minimal guest omitted unrelated panel, settings, radio and screen sharing services.
+
+- Each boot opened three native Wayland prompts. One window close and two Cancel clicks dismissed them.
+- After SIGTERM, Session health reported Stopped. A manual retry registered a new agent and rejected duplicate starts.
+- Mako remained running. Each check found one authentication agent. Both sessions logged out cleanly.
+- The agent logged GLib warnings on startup and cancellation. It also reported the unavailable GNOME session manager.
+- These tests used no passwords and granted no privileges. Successful password authentication still needs verification.
+
+Before the first prompt, the agent used 13,930 KiB PSS with XWayland enabled.
+The Wayland-only sample measured 14,600 KiB PSS. These single readings depend on shared library use.
+
+The package SHA-256 was `41a56b2e18d0ce7f66351cf26fe10bef57b478a8db9b275f1757aaa76f6e9e32`.
+
+## Session recovery on 2026-12-27
+
+All four configurations passed 762 Cargo test executions, including repeated tests.
+
+| Configuration | Unit | Interactive | Session wrapper | Smoke | Wayland | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 130 | 18 | 1 | 1 | 37 | 187 |
+| `native-drm` | 135 | 18 | 1 | 1 | 37 | 192 |
+| `native-input` | 132 | 18 | 1 | 1 | 37 | 189 |
+| All features | 137 | 18 | 1 | 1 | 37 | 194 |
+
+The extracted package passed 18 interactive tests.
+The session wrapper passed 94 tests and skipped one notification test without Mako.
+With a private Mako executable, all 95 session tests passed.
+All 28 payload files matched independent staging in content and permissions.
+The amd64 package SHA-256 was `284cb95361dca736d46817ece91a0cf892375bf9ad1de27fe285f1521154cd2d`.
+
+The headless launcher now uses a temporary home and retains offline Cargo and Rustup paths.
+An earlier run hit the five-second Wayland roundtrip deadline during Alt+Tab.
+A private home excluded personal fonts from these runs. The cause of the earlier timeout remains unconfirmed.
+The final runs kept the original deadlines. The test for build deadlines also verifies home isolation.
+Eight additional Alt+Tab runs passed in separate temporary homes with the original timeout.
+A virtual QEMU guest passed its VKMS lease, page flips, buffer updates, pointer, focus and keyboard tests.
+
+### Private login checks
+
+The extracted session ran under a dedicated headless Sway instance with private home and runtime directories.
+The guest used Pixman, software XWayland, private D-Bus daemons and an isolated PipeWire graph.
+It had no physical input, GPU or network access. Real logind and authentication were unavailable.
+An authentication error in the guest is expected. Running processes alone cannot confirm hardware or authentication.
+
+- The panel, notifications and settings bridge recovered after separate forced exits.
+- The panel kept its 100 ms tooltip delay, GTK module, workspace socket and generated configuration.
+- The settings bridge and Mako regained their D-Bus names. Display queries and a new notification succeeded.
+- Two settings bridge failures initially left two extra swaybg processes. The corrected run kept one wallpaper process.
+- Without the system bus, the Bluetooth module crashed Waybar 0.9.24. Automatic recovery stopped after three retries.
+- After the private bus returned, a manual retry restored the panel. A deliberate SIGTERM required manual recovery.
+- Mako resumed its first retry interval after 61 seconds of uninterrupted operation.
+- Losing the screen sharing backend revoked access. A manual restart left access disabled.
+- Health requests and retries failed under swaylock. The replacement locker kept the private session locked.
+- GTK showed missing Mako and disabled X11 separately. Refresh and Retry restored notifications after the executable became available.
+- XWayland recovery kept the native client, restored X11 windows for new clients and retained complete text and PNG selections.
+- The tests also covered failed startup, a closed display pipe, a stalled child and rejected duplicate retries.
+
+The compositor kept the same native terminal across 24 forced XWayland disconnections.
+An X11 event viewer opened before each failure and again after the final recovery.
+Every sample recorded 47 compositor file descriptors and five threads.
+See [resource measurements](performance.md#session-recovery) for memory and CPU samples.
+
+### Login and authorization prompts
+
+These comparisons used the previous package. The new default is `mate-polkit`.
+
+A separate software-only QEMU guest ran systemd, logind, PAM, D-Bus, polkitd and the packaged session launcher.
+The guest used a disposable account, a private action and a reduced profile with notifications and authentication.
+It had no host devices, network or shared directories.
+The checks requested a prompt and cancelled it. They supplied no passwords and granted no privileges.
+
+| Agent and backend | Observation |
+| --- | --- |
+| Previous GNOME agent with automatic backend selection | The agent registered, then crashed on the first request. XWayland was already available. |
+| GNOME agent with X11 explicitly selected after startup | Two prompts opened and cancelled. The agent needed a manual launch after X11 became available. |
+| MATE agent on Wayland, separate test profile | Three window closes and three Cancel button clicks dismissed all six prompts. |
+
+The packaged GNOME agent was `policykit-1-gnome` 0.105-7ubuntu5.
+The same failure occurred with X11 disabled. Session health reported the failed process and allowed a manual retry.
+Registration succeeded again. Registration alone does not confirm the next prompt will work.
+The test profile used `mate-polkit` 1.26.1-4build3. It logged a GLib task warning after each dismissal.
+Repeated cancellations and manual restarts still worked. The guest removed the session at logout.
+The agents also reported an unavailable GNOME session manager in this minimal environment.
+The tests did not verify successful authentication, real account unlock or hardware sleep.
+
+See [Session health](settings.md#session-health) for controls and [remaining hardware checks](settings.md#before-using-picklede-as-your-main-desktop).
+
+## Horizontal tiling and Gaming mode on 2026-12-27
+
+The final default suite passed 185 Cargo tests.
+It included 128 unit tests, 18 interactive tests, one session wrapper, one smoke test and 37 Wayland tests.
+One earlier Alt+Tab test timed out during a Wayland roundtrip. Subsequent runs passed with the original timeout.
+The extracted amd64 package passed all 18 interactive tests.
+The packaged session wrapper passed 91 Python tests and skipped the notification check without Mako.
+That check passed separately with a private Mako executable.
+All 27 payload files matched an independent staging tree in content and permissions.
+The package SHA-256 was `e73b4e6ecc4537df8c9cf3176f458fba17f8bcdeb369c7348077a1ed4f292442`.
+
+Two terminal clients tiled horizontally without an explicit layout preference.
+The tests exercised [Gaming mode](settings.md#gaming-mode) on fullscreen, workspace changes, region locks and multiple outputs.
+They also changed the switch while the fullscreen client stayed idle.
+The same pending background frame callback completed after disabling the switch.
+See [callback samples](performance.md#gaming-mode-in-fullscreen), [tooltip allocations](performance.md#repeated-gtk-signal-connections) and [Win32 coordinates](#win32-fullscreen-and-menu-coordinates).
+
+## Managed Waybar and Settings on 2026-12-26
+
+The four Cargo configurations passed 726 test executions, including repeats.
+
+| Configuration | Unit | Interactive | Session driver | Smoke | Wayland | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 122 | 17 | 1 | 1 | 37 | 178 |
+| `native-drm` | 127 | 17 | 1 | 1 | 37 | 183 |
+| `native-input` | 124 | 17 | 1 | 1 | 37 | 180 |
+| All features | 129 | 17 | 1 | 1 | 37 | 185 |
+
+The extracted amd64 package passed all 17 interactive checks.
+The first session run skipped notification lifecycle because Mako was unavailable.
+With a temporary Mako 1.8.0 build, all 87 Python session tests passed without skips.
+All 24 packaged files matched an independent staged installation in content and permissions.
+The archive SHA-256 was `3fdcbd3052e388b21b67bb508290bc868c1917a3cea045b3d47711a21c2a8ca5`.
+
+A private virtual pointer opened Settings from the gear and selected Panel.
+An earlier run exposed a GTK 4 dropdown that closed immediately after a click.
+The client issued its popup request after the button release using the original press serial.
+The compositor now accepts a recent matching press from the same parent and prevents reuse.
+The pointer selected 100 ms, Off, 700 ms, 400 ms and 200 ms.
+Each Apply updated the saved and running values. Reopening Settings preserved the selection.
+
+Waybar 0.9.24 and 0.15.0 ran separately on a 1440×900 desktop with a 36 px panel.
+Both builds displayed all eleven JSON monitor samples. No personal monitor commands ran.
+All 256 highlight checks passed across two styles, sixteen controls and four pointer paths per build.
+The driver measured 52 Settings and Session visits across the five delay options.
+Moving within a control preserved its deadline. Crossing controls removed the previous popup.
+Leaving before the deadline cancelled the timer. Off retained the highlight.
+An empty GPU description followed by fresh data displayed the new details under a stationary pointer.
+Clicking or scrolling dismissed the popup. Later updates stayed hidden until the next entry.
+The interactive test also removes and restores volume details during the same visit.
+
+The tray, Settings and Session issued all 36 expected actions with the module installed or absent.
+These checks used a local tray fixture and marker files. They never performed power or account actions.
+Each Waybar version switched workspaces by click and by three forward and backward scroll pairs.
+Waybar 0.15.0 also requested window events and a tree snapshot during workspace initialization.
+
+Another 80 visits measured the first captured frame after entering each icon.
+The recorder requested a frame approximately every 10 ms. Delivery included input dispatch, scheduling and capture.
+Median highlight time was 5.6 ms. Median dismissal time was 5.4 ms.
+The slowest observations were 83.0 and 136.8 ms respectively. Both coincided with gaps in frame delivery.
+These values exclude physical display refresh.
+
+| Configured delay | Visits | Median popup | Observed range |
+| --- | ---: | ---: | ---: |
+| 100 ms | 16 | 112.2 ms | 104.2–116.0 ms |
+| 200 ms | 16 | 212.2 ms | 204.6–222.5 ms |
+| 400 ms | 16 | 414.1 ms | 411.4–416.8 ms |
+| 700 ms | 16 | 710.0 ms | 704.8–735.8 ms |
+| Off | 16 | No popup | All icons highlighted |
+
+## Window controls and themes on 2026-12-26
+
+The isolated seat exercised Standard, Compact and Thin 3D at 1440×900 with two GTK clients and a 36 px panel.
+Thin 3D reserved 24 px for the title and 2 px for the top border.
+Maximizing kept the panel and placed the client at (2, 62) with a 1436×836 content area.
+Fullscreen placed the client at (0, 0) with a 1440×900 area.
+Restoring recovered both tiles. Clicking the inactive window's close control targeted the correct client.
+The in-process Wayland tests also checked unequal split widths, floating occlusion, pointer leave and lock cancellation.
+
+The private XWayland test reloaded a 36 px title preference with Thin 3D.
+It confirmed the 24 px cap, the tiled origin (18, 42) and a fullscreen origin of (0, 0).
+The last resize notification matched the client geometry. Three vertical pointer translations matched their root coordinates.
+Returning to tiles restored the original position and size.
+
+The palette check captured 48 focused title bars. Every sample matched its accent and blended background.
+It checked the one-pixel highlight and shadow separately.
+The lowest measured title text contrast was 9.62:1 among the supplied palettes.
+
+## Waybar and Startup apps on 2026-12-26
+
+The four Cargo configurations passed 694 test executions, including repeats.
+The default build passed 170, `native-drm` passed 175, `native-input` passed 172 and all features passed 177.
+An initial `native-drm` run timed out after sending Escape to Fuzzel in the desktop shortcut test.
+Five isolated repeats and the complete rerun passed with the original deadlines. The cause remains unconfirmed.
+An earlier XWayland run overlapped a build. All 23 private XWayland tests passed in isolation.
+
+The packaged checks also covered the final changes to edge scrolling, monitor fallback and status colors.
+The extracted amd64 package passed 17 interactive tests.
+The session driver ran 84 Python tests, skipping notification lifecycle when Mako was unavailable.
+A fresh run with a temporary copy of Mako 1.8.0 passed all 84 tests without skips.
+The 23 payload files matched the staged release in contents and permissions after stripping the executable.
+The archive SHA-256 was `598e4c90c6adb94970bad7f6d22966543d379e7cf6e57bb3a594ac9c75514725`.
+
+The private session exercised Waybar 0.9.24, the packaged GTK editor and disposable monitor commands.
+It started all eleven monitor modes, changed the selection, then verified that the old helper processes exited.
+Workspace buttons switched workspaces on click and scroll. The original picker remained available.
+X11 urgency hints marked a background workspace. Withdrawing the hint or focusing the window cleared the highlight.
+The Wayland test kept another application's keyboard focus while the background window requested activation.
+It checked the workspace flag after focusing, replaying the request and unmapping the window.
+The lock test checked the per-client limit and discarded pending requests before the lock screen appeared.
+Separate X11 and Wayland clients produced identical 275×30 captures of the packaged workspace buttons.
+In both captures, workspace 1 showed the red highlight while workspace 2 retained focus.
+The Wayland client retried an expired request after 5.3 seconds. The button stayed clear until a fresh request arrived.
+Real pointer events reached the moved Tibo and volume widgets.
+The test recorded the open-post action, mixer launch, mute toggle and both volume directions.
+It never ran account clients, contacted a weather provider or changed real sound settings.
+
+The Settings test dragged widgets across sections, dropped into an empty section and reordered two adjacent widgets.
+It checked the saved file before Apply and the compositor's live positions after Apply.
+The keyboard checks used Alt with all four arrow keys and followed focus across sections.
+The startup shortcut showed the selected count and opened the application list without launching any entries.
+The session driver also checked duplicate rejection, hidden positions and recovery when helpers or mixers changed.
+
+An additional 2,500 randomized layout operations checked visible order, uniqueness and saved configuration against the extracted package.
+A 400×520 window scrolled down 368 px during the drag and restored the widget on the return trip.
+Dropping outside the lanes cancelled the change and removed drag feedback.
+On a 1920×1080 output, long English and Chinese sample headlines left the Settings and Session buttons visible.
+The monitor contrast test covered seven text colors, both panel styles and all 48 built-in palettes.
+The minimum contrast across those 672 combinations was 5.58:1. Custom themes can differ.
+Captures confirmed the warning, expiry, high latency and muted colors on Paper, Harbour and Compact black panels.
+The tests used sample readings. Hardware sensors, account data, actual network services and physical displays remain unverified.
+
+## Input after switching workspaces
+
+Run `bash scripts/headless interactive workspace_input` to check the first click, key and drag after a workspace switch.
+Two GTK windows use XWayland on separate workspaces. A third uses native Wayland.
+The private seat switches six times and clicks without moving the pointer first.
+Each client logs its own events. The test checks that the other clients receive none of them.
+
+The 0.1.0-4 archive missed the first click on workspace 1. The 0.1.0-5 archive passed all six switches.
+An X11 window on a hidden workspace could remain above the visible window inside XWayland.
+Keyboard focus alone did not identify the client receiving pointer events.
+PickleDE now raises visible X11 windows in paint order when that order changes or another managed X11 window maps.
+
+A separate Chrome probe used a temporary profile and a local text field that lost focus on workspace changes.
+It opened an overlapping X11 terminal on workspace 2, then returned to the browser with **Super + 1**.
+Three returns left the pointer stationary. Three included pointer motion.
+The probe counted clicks, key presses inside the field and completed drags.
+On 0.1.0-5 it waited for the browser to publish the updated counters before each switch.
+
+| Browser backend | Package | First clicks | Keys in field | Drags |
+| --- | --- | --- | --- | --- |
+| XWayland | 0.1.0-4 | 0/6 | 0/6 | 0/6 |
+| XWayland | 0.1.0-5 | 6/6 | 6/6 | 6/6 |
+| Wayland | 0.1.0-5 | 6/6 | 6/6 | 6/6 |
+
+The browser probe used software rendering. It did not exercise the user's Codex process or its existing windows.
+
+## Fullscreen clicks and resize events
+
+The interactive test `fullscreen_xwayland_clicks_follow_resize_events_and_restored_offsets` runs on an isolated, software-rendered Sway host.
+It drives the nested 1920×1080 PickleDE output from a 1280×720 host.
+The XWayland client uses shared memory and records real X11 button and structure events with `xev`.
+The test requires XWayland, xev and Waybar.
+
+The test starts tiled, enters fullscreen twice and restores the window each time.
+It enables Gaming mode for the second cycle.
+Each transition requires a new `ConfigureNotify` matching the expected client size.
+Five positions cover the centre and both axes in each state.
+Four additional clicks use the unmoved pointer immediately after each resize.
+All 29 presses and releases matched the expected root and client coordinates.
+
+| Private session | Tiled origin | Tiled size | Fullscreen origin | Fullscreen size | Maximum X or Y error |
+| --- | --- | --- | --- | --- | --- |
+| PickleDE, 30 px Waybar, 28 px tabs, 16 px gap, 2 px border | (18, 76) | 1884×986 | (0, 0) | 1920×1080 | 0 px |
+| PickleDE, 30 px Waybar, horizontal tiles, 16 px gap, 2 px border | (18, 48) | 1884×1014 | (0, 0) | 1920×1080 | 0 px |
+| Sway 1.9, 30 px Waybar, 16 px gap, 2 px border | (18, 48) | 1884×1014 | (0, 0) | 1920×1080 | 0 px |
+
+The horizontal test used the extracted release on a 1440×900 headless host with a 1920×1080 PickleDE output.
+The direct Sway control used a separate 1920×1080 headless session.
+The two horizontal runs produced identical positions and coordinates for all 29 clicks.
+All three tests requested fullscreen through the compositor.
+An application changing its own window style can produce a different event sequence, as the Wine test below shows.
+These tests use no Steam title, Proton or hardware acceleration.
+
+## Win32 fullscreen and menu coordinates
+
+The 64-bit test program ran under Wine 9.0 with a fresh prefix in each private environment.
+The test isolated display sockets, processes, devices and networking. XWayland used shared memory with GLX disabled.
+The program changed a decorated window to a 1920×1080 borderless popup with `SetWindowPos`.
+The driver also tested compositor fullscreen while leaving the application windowed.
+Each state used five clicks at the top, bottom, centre, left and right.
+The table reports `GetCursorPos` minus the injected position during the first application popup.
+
+| Session | Layout | Waybar | Tiled client origin | X error | Y error |
+| --- | --- | ---: | --- | ---: | ---: |
+| Sway 1.9 | Horizontal | Off | (18, 18) | 0 px | 0 px |
+| Sway 1.9 | Horizontal | 30 px | (18, 48) | 0 px | +15 px |
+| Sway 1.9 | Tabbed | Off | (2, 25) | 0 px | +11 px |
+| Sway 1.9 | Tabbed | 30 px | (2, 55) | 0 px | +26 px |
+| PickleDE, Gaming mode off | Horizontal | 30 px | (18, 48) | 0 px | 0 px |
+| PickleDE, Gaming mode on | Horizontal | 30 px | (18, 48) | 0 px | 0 px |
+| PickleDE, Gaming mode on | Tabbed | 30 px | (2, 55) | 0 px | 0 px |
+
+All five points agreed within each row. The second popup reproduced each result.
+The horizontal profile used a 16 px outer gap and a 2 px border.
+The tabbed profiles started with a 1916×1023 client when Waybar reserved 30 px.
+
+On tabbed Sway, the popup received `WM_MOVE` and `WM_SIZE` at (0, 0) for 1920×1080.
+Another pair then restored (2, 55) and 1916×1023 while Sway still reported fullscreen.
+A centre click at (960, 540) produced (960, 566) from `GetCursorPos`.
+Both `ScreenToClient` and `WM_LBUTTONDOWN` returned (958, 511).
+On PickleDE, the first popup kept its 1920×1080 size. All three readings matched (960, 540).
+
+Windowed mode followed by compositor fullscreen avoided the offset on Sway and PickleDE.
+The first return to windowed mode also preserved the correct coordinates in this sequence.
+Toggling compositor fullscreen twice after a popup corrected that popup on Sway.
+Restoring its original window style could then produce the opposite offset.
+Starting windowed and using compositor fullscreen throughout gave the more reliable result.
+
+The Wine prefix setup logged OLE and missing 32-bit helper warnings.
+The 64-bit probe finished normally and recorded both button transitions on every measured click.
+These results describe the test program and software renderer. A specific Proton title or GPU may behave differently.
+
+## Fullscreen coordinates on 2026-12-26
+
+A small Win32 program displayed five menu targets on a single 1920×1080 software output.
+Wine 9.0 used a fresh prefix on a private XWayland display with GLX disabled.
+The host was a headless Sway 1.10.1 session with the Pixman renderer.
+One configuration used a 30 px Waybar and a 25 px tab header.
+The input driver checked the display socket owner before injecting virtual pointer events.
+It clicked (960,100), (960,540), (960,980), (200,540) and (1720,540).
+
+The program changed from a window to a 1920×1080 borderless popup using `SetWindowPos`.
+The table gives `GetCursorPos` minus the injected coordinates. Each row agreed across all five targets.
+
+| Session or action | X error | Y error |
+| --- | ---: | ---: |
+| Sway, bar and tab header | +2 px | +55 px |
+| Sway, tab header alone | +2 px | +25 px |
+| Sway, bar alone with borders disabled | 0 px | +30 px |
+| Sway, no bar, tabs or borders | 0 px | 0 px |
+| Sway, compositor fullscreen on a windowed client | 0 px | 0 px |
+| Sway, exit and re-enter compositor fullscreen during the popup | 0 px | 0 px |
+| Nested PickleDE, bar, tab header, border, gaps and Slide up | 0 px | 0 px |
+
+Sway reported fullscreen at (0,0). X11 sent `ConfigureNotify` for 1920×1080 at (0,0), then 1916×1023 at (2,55).
+The program received `WM_WINDOWPOSCHANGED`, `WM_MOVE` and `WM_SIZE` for both sizes.
+A centre click yielded (962,595) in X11 root coordinates and `GetCursorPos`.
+Both `ScreenToClient` and `WM_LBUTTONDOWN` gave (960,540).
+The second geometry update restored the tiled origin even though Sway still reported fullscreen.
+This explains the fixed error in absolute coordinates for this test client.
+
+Leaving compositor fullscreen, waiting 650 ms and re-entering restored correct coordinates during the popup.
+The program's later return to a decorated window produced a reverse offset on Sway in this sequence.
+Keeping the program windowed and using compositor fullscreen also worked, including the return to tiling.
+These measurements do not establish what a particular game, Proton version or accelerated renderer will do.
+The compositor does not apply a fixed pointer correction.
+
+The separate Cargo test `private_xwayland_fullscreen_notifies_the_client_and_restores_the_tiled_origin` needs no Wine.
+It checks X11 geometry, the final resize notification, coordinate translation at five points and restoration after fullscreen.
+Run it with `bash scripts/headless x11`.
+
+## Desktop controls and opening animations on 2026-12-26
+
+`bash scripts/headless suite` passed 666 Cargo test executions, including repeats across feature sets.
+The default build passed 163, `native-drm` passed 168, `native-input` passed 165 and all features passed 170.
+An earlier private PipeWire test timed out waiting for ports. The isolated rerun and complete suite both passed.
+The package tests below also cover the final change to Waybar's media refresh interval.
+
+The private GTK session checked preview, Apply, Reset windows and two-way widget changes between Desktop and Panel.
+The Settings window was also inspected at 980×680 and 400×520.
+A private 1280×720 release session paired a native GTK window with an X11 window on software XWayland.
+Both Reveal and Slide up moved the X11 frame to the configured 16 px screen margin in seven observed positions.
+Switching focus moved the 2 px border without resizing either client.
+Fullscreen filled the output. Closing the X11 window restored the single tile without an outer gap.
+See [window effects](performance.md#window-effects-at-idle) for CPU and memory measurements.
+
+The local amd64 package passed all 16 interactive checks and the session driver.
+The driver ran 80 Python tests and skipped one notification lifecycle check because Mako was unavailable.
+A second run with a temporary copy of Mako 1.8.0 passed all 80 tests, including notification updates and dismissal.
+All 23 payload files matched the staged release in content and permissions after stripping the executable.
+The archive SHA-256 was `00471e8f43b7a92829dd23b16618a882a2697cfce5462edc87a0368525e1836f`.
+
+Settings displayed a dependency notice when media controls were selected without `playerctld`.
+With playerctl 2.4.1 available, Waybar activated the real `playerctld` service on a private D-Bus session.
+A virtual pointer sent left, middle and right clicks to the widget in a software-only Sway seat.
+The test MPRIS player received PlayPause, Previous and Next.
+Waybar 0.9.24 [retained the old title](https://github.com/Alexays/Waybar/issues/3107) after the last player exited with timer updates disabled.
+With a five-second refresh, the bar matched its original pixels after the test player exited.
+
+Battery and brightness checks covered generated module configuration. No physical panel, battery or backlight was tested.
 
 ## Clipboard, IPC and screenshot checks on 2026-12-19
 
@@ -651,3 +1218,5 @@ See [settings integration](settings.md) for GNOME panel coverage and limitations
 All 27 panel launch entries on the Ubuntu 24.04 test host matched the packaged inventory.
 All 25 external panel provider packages were present in the local APT index.
 The package test checks dependency metadata. It does not install providers or assert full GNOME Shell compatibility.
+
+</details>

@@ -1,0 +1,46 @@
+@define-color picklede_line mix(@picklede_base, @picklede_text, 0.18);
+@define-color theme_bg_color @picklede_base;
+@define-color theme_fg_color @picklede_text;
+@define-color theme_base_color @picklede_base;
+@define-color theme_text_color @picklede_text;
+@define-color theme_selected_bg_color @picklede_accent;
+@define-color theme_selected_fg_color @picklede_contrast;
+@define-color accent_bg_color @picklede_accent;
+@define-color accent_fg_color @picklede_contrast;
+@define-color accent_color @picklede_accent;
+@define-color borders @picklede_line;
+
+window.background, dialog, headerbar, toolbar, menubar, menu, popover, popover > contents,
+notebook > header, list, treeview.view, textview, textview text, .view {
+    background: @picklede_base;
+    color: @picklede_text;
+    border-color: @picklede_line;
+}
+headerbar, headerbar:backdrop { box-shadow: none; border: none; }
+button:not(.flat), entry, spinbutton, combobox button, switch, .sidebar {
+    background: @picklede_surface;
+    color: @picklede_text;
+    border-color: @picklede_line;
+    text-shadow: none;
+    box-shadow: none;
+}
+button:hover, menuitem:hover, row:hover, modelbutton:hover, treeview.view:hover {
+    background: mix(@picklede_base, @picklede_accent, 0.16);
+    color: @picklede_text;
+}
+button:checked, row:selected, treeview.view:selected, .view:selected, notebook > header tab:checked {
+    background: mix(@picklede_base, @picklede_accent, 0.24);
+    color: @picklede_text;
+    box-shadow: none;
+    border-color: transparent;
+}
+selection, entry selection, textview text selection, check:checked, radio:checked, switch:checked,
+button.suggested-action, progressbar progress, scale highlight {
+    background: @picklede_accent;
+    color: @picklede_contrast;
+    border-color: transparent;
+    text-shadow: none;
+}
+entry:focus, spinbutton:focus, button:focus { border-color: @picklede_accent; }
+button:disabled, entry:disabled { color: alpha(@picklede_text, 0.48); }
+

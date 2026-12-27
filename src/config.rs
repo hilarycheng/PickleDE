@@ -24,9 +24,21 @@ pub struct Config {
     #[serde(skip)]
     pub panel: Option<PanelOptions>,
     #[serde(skip)]
+    pub effects: Effects,
+    #[serde(skip)]
+    pub gaming_mode: bool,
+    #[serde(skip)]
+    pub notification_motion: bool,
+    #[serde(skip)]
+    pub software_renderer: bool,
+    #[serde(skip)]
+    pub title_bar: crate::titlebar::Mode,
+    #[serde(skip)]
     pub wallpaper: Option<&'static str>,
     #[serde(skip)]
     pub startup: bool,
+    #[serde(skip)]
+    pub keymap: crate::shortcuts::Overrides,
     #[serde(skip)]
     pub wayland_only: bool,
     #[serde(skip)]
@@ -40,6 +52,9 @@ pub struct Config {
     pub default_layout: crate::tree::Mode,
     pub tab_height: Option<i32>,
     pub focus_on_map: bool,
+    pub sway_shortcuts: bool,
+    #[serde(skip)]
+    pub managed_input_method: bool,
     pub xwayland: bool,
     pub idle_lock: u64,
     pub idle_blank: u64,
@@ -53,13 +68,18 @@ pub struct Config {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct DesktopOptions {
+    notifications: Notices,
+    software_renderer: bool,
     wayland_only: bool,
+    sway_shortcuts: Option<bool>,
+    input_method: Option<String>,
     login_size: Option<[i32; 2]>,
     #[serde(deserialize_with = "clipboard_limit")]
     clipboard_mib: Option<u8>,
     clipboard_text_only: bool,
     default_layout: Option<crate::tree::Mode>,
     tab_height: Option<i32>,
+    title_bar: crate::titlebar::Mode,
     theme: Option<String>,
     wallpaper: Option<Wallpaper>,
     custom_themes: BTreeMap<String, [String; 4]>,
@@ -67,10 +87,13 @@ struct DesktopOptions {
     #[serde(rename = "gtk_follow")]
     _gtk_follow: bool,
     panel: Option<PanelOptions>,
+    effects: Effects,
+    gaming_mode: bool,
     hidden_modules: BTreeSet<String>,
     applets: Vec<String>,
     applet_apps: Vec<String>,
     applications: Vec<String>,
+    keyboard_shortcuts: BTreeMap<String, String>,
 }
 
 // Only an absent limit uses the default. Reject an explicit null like the GTK editor.
@@ -79,6 +102,81 @@ fn clipboard_limit<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<
 }
 
 const PANEL_MODULES: [&str; 5] = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
+
+// Only this exact pair of rule and plugin sections identifies the old packaged
+// Task Manager placement. Compare TOML values so comments and spacing do not matter.
+const LOGIN_V5: &str = r#"
+[[rules]]
+app_id = "org.picklede.TaskManager"
+floating = true
+floating_size = [1040, 680]
+
+[[rules]]
+app_id = "org.picklede.Welcome"
+floating = true
+floating_size = [800, 560]
+
+[plugins]
+bar = "waybar -c /opt/PickleDE/config/waybar.json -s /opt/PickleDE/config/style.css"
+notifications = "mako --background-color '#1c1a19' --text-color '#f6f1e9' --border-color '#e6b786'"
+authentication = "/usr/libexec/polkit-mate-authentication-agent-1"
+settings = "picklede-settings"
+rfkill = "/usr/libexec/gsd-rfkill"
+screencast = "/usr/libexec/xdg-desktop-portal-wlr"
+input-method = "auto"
+"#;
+
+const MONITORS: [&str; 11] = [
+    "tibo",
+    "codex",
+    "network",
+    "disk",
+    "gpu",
+    "cpu",
+    "temperature",
+    "memory",
+    "ping",
+    "volume",
+    "weather",
+];
+
+fn valid_panel_positions(positions: &BTreeMap<String, Vec<String>>) -> bool {
+    let mut seen = BTreeSet::new();
+    positions.iter().all(|(section, members)| {
+        matches!(
+            section.as_str(),
+            "modules-left" | "modules-center" | "modules-right"
+        ) && members.iter().all(|id| {
+            seen.insert(id)
+                && (PANEL_MODULES.contains(&id.as_str())
+                    || matches!(
+                        id.as_str(),
+                        "custom/start"
+                            | "custom/workspace"
+                            | "sway/workspaces"
+                            | "custom/settings"
+                            | "custom/power"
+                            | "cpu"
+                            | "memory"
+                            | "disk"
+                            | "battery"
+                            | "backlight"
+                            | "mpris"
+                            | "custom/tibo"
+                            | "custom/codex"
+                            | "custom/eno1_io"
+                            | "custom/md_io"
+                            | "custom/amdgpu"
+                            | "custom/cpu_stats"
+                            | "custom/cpu_temp"
+                            | "custom/memory_info"
+                            | "custom/ping"
+                            | "custom/volume"
+                            | "custom/weather"
+                    ))
+        })
+    })
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -107,18 +205,106 @@ impl Wallpaper {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Animation {
+    #[default]
+    Off,
+    Reveal,
+    SlideUp,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BorderStyle {
+    None,
+    Focused,
+    All,
+    #[serde(rename = "thin_3d")]
+    Thin3d,
+}
+
+// Only a missing style uses the old numeric setting. Match the editor's strict field validation.
+fn border_style<'de, D: serde::Deserializer<'de>>(
+    value: D,
+) -> Result<Option<BorderStyle>, D::Error> {
+    BorderStyle::deserialize(value).map(Some)
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Effects {
+    pub border: u8,
+    #[serde(
+        deserialize_with = "border_style",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub border_style: Option<BorderStyle>,
+    pub inner_gap: u8,
+    pub outer_gap: u8,
+    pub smart_gaps: bool,
+    pub animation: Animation,
+    pub duration_ms: u16,
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self {
+            border: 0,
+            border_style: None,
+            inner_gap: 0,
+            outer_gap: 0,
+            smart_gaps: false,
+            animation: Animation::Off,
+            duration_ms: 120,
+        }
+    }
+}
+
+impl Effects {
+    // Width-only profiles used zero to disable borders and a positive width for the active frame.
+    pub fn style(self) -> BorderStyle {
+        self.border_style.unwrap_or(if self.border == 0 {
+            BorderStyle::None
+        } else {
+            BorderStyle::Focused
+        })
+    }
+
+    pub fn border_width(self) -> i32 {
+        match self.style() {
+            BorderStyle::None => 0,
+            _ => i32::from(self.border.max(1)),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct PanelOptions {
+    style: String,
     height: u8,
     font_size: u8,
     icon_size: u8,
     tray_spacing: u8,
+    tooltip_delay: u16,
+    volume_step: u8,
+    charts: bool,
     icons: String,
     shortcuts: String,
     cpu: bool,
     memory: bool,
     disk: bool,
+    battery: bool,
+    backlight: bool,
+    mpris: bool,
+    monitors: Vec<String>,
+    monitor_style: String,
+    workspace_buttons: bool,
+    workspace_only: bool,
+    clock_format: String,
+    interface: String,
+    positions: BTreeMap<String, Vec<String>>,
     launcher_icon: String,
     theme: String,
     border: String,
@@ -129,20 +315,57 @@ pub struct PanelOptions {
 impl Default for PanelOptions {
     fn default() -> Self {
         Self {
+            style: "studio".into(),
             height: 30,
             font_size: 13,
             icon_size: 16,
             tray_spacing: 7,
-            icons: "text".into(),
+            tooltip_delay: 200,
+            volume_step: 5,
+            charts: true,
+            icons: "actions".into(),
             shortcuts: "off".into(),
-            cpu: false,
-            memory: false,
+            cpu: true,
+            memory: true,
             disk: false,
+            battery: false,
+            backlight: false,
+            mpris: false,
+            monitors: Vec::new(),
+            monitor_style: "theme".into(),
+            workspace_buttons: false,
+            workspace_only: false,
+            clock_format: "long".into(),
+            interface: "auto".into(),
+            positions: BTreeMap::new(),
             launcher_icon: "grid".into(),
             theme: String::new(),
             border: "none".into(),
             border_width: 1,
             radius: 0,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Notices {
+    position: String,
+    font: u8,
+    width: u16,
+    timeout: u16,
+    radius: u8,
+    motion: bool,
+}
+impl Default for Notices {
+    fn default() -> Self {
+        Self {
+            position: "top-right".into(),
+            font: 11,
+            width: 364,
+            timeout: 5000,
+            radius: 10,
+            motion: true,
         }
     }
 }
@@ -161,6 +384,34 @@ impl DesktopOptions {
 
     fn validate(self) -> Result<Self, String> {
         validate_tab_height(self.tab_height)?;
+        let n = &self.notifications;
+        if !matches!(
+            n.position.as_str(),
+            "top-right"
+                | "top-center"
+                | "top-left"
+                | "bottom-left"
+                | "bottom-center"
+                | "bottom-right"
+        ) || !matches!(n.font, 10..=14)
+            || !matches!(n.width, 300 | 364 | 420)
+            || !matches!(n.timeout, 0 | 3000 | 5000 | 8000 | 12000)
+            || !matches!(n.radius, 0 | 6 | 10 | 16)
+        {
+            return Err("invalid notification settings".into());
+        }
+        if !matches!(
+            self.input_method.as_deref(),
+            None | Some("auto" | "off" | "fcitx5")
+        ) {
+            return Err("invalid input method".into());
+        }
+        if !matches!(self.effects.duration_ms, 80 | 120 | 180) {
+            return Err("window animations require 80, 120 or 180 ms".into());
+        }
+        if self.effects.border > 6 || self.effects.inner_gap > 48 || self.effects.outer_gap > 48 {
+            return Err("window borders must be 0–6 px and gaps 0–48 px".into());
+        }
         if let Some([w, h]) = self.login_size
             && (!(800..=3840).contains(&w) || !(600..=2160).contains(&h))
         {
@@ -224,13 +475,24 @@ impl DesktopOptions {
             return Err("unknown panel module".into());
         }
         if let Some(panel) = &self.panel
-            && (!(20..=80).contains(&panel.height)
+            && (!matches!(panel.style.as_str(), "studio" | "compact" | "classic")
+                || !(20..=80).contains(&panel.height)
                 || !(9..=28).contains(&panel.font_size)
                 || !(10..=48).contains(&panel.icon_size)
                 || panel.tray_spacing > 24
+                || !matches!(panel.clock_format.as_str(), "long" | "date" | "short")
+                || !crate::network::valid(&panel.interface)
+                || !matches!(panel.volume_step, 1 | 2 | 5 | 10)
+                || !matches!(panel.tooltip_delay, 0 | 100 | 200 | 400 | 700)
                 || !(1..=6).contains(&panel.border_width)
                 || panel.radius > 24
-                || !matches!(panel.icons.as_str(), "text" | "both" | "icons")
+                || !valid_panel_positions(&panel.positions)
+                || !matches!(panel.monitor_style.as_str(), "theme" | "compact")
+                || panel.monitors.len() > MONITORS.len()
+                || panel.monitors.iter().enumerate().any(|(i, name)| {
+                    !MONITORS.contains(&name.as_str()) || panel.monitors[..i].contains(name)
+                })
+                || !matches!(panel.icons.as_str(), "actions" | "text" | "both" | "icons")
                 || !matches!(panel.shortcuts.as_str(), "off" | "color" | "symbolic")
                 || !matches!(panel.launcher_icon.as_str(), "grid" | "diamond" | "menu")
                 || !matches!(
@@ -241,7 +503,7 @@ impl DesktopOptions {
                     && !self.custom_themes.contains_key(&panel.theme)
                     && !built_in_themes()?.contains_key(&panel.theme)))
         {
-            return Err("invalid Waybar preferences".into());
+            return Err("invalid panel preferences".into());
         }
         Ok(self)
     }
@@ -257,7 +519,6 @@ pub struct Theme {
     pub base: [u8; 3],
     pub text: [u8; 3],
     pub accent: [u8; 3],
-    fuzzel: PathBuf,
 }
 
 pub fn desktop_options() -> Option<PathBuf> {
@@ -272,7 +533,7 @@ pub fn desktop_options() -> Option<PathBuf> {
 
 // The first framebuffer and advertised mode must agree before any client connects.
 // Explicit placement regions take precedence if the profile changed between logins.
-pub fn login_size(profile: Option<&Path>) -> Option<(i32, i32)> {
+pub fn login_size(profile: Option<&Path>, nested: bool) -> Option<(i32, i32)> {
     if env::var("PICKLEDE_SESSION").as_deref() != Ok("1")
         || env::var_os("PICKLEDE_PREVIEW_DIR").is_some()
     {
@@ -291,8 +552,13 @@ pub fn login_size(profile: Option<&Path>) -> Option<(i32, i32)> {
         file.take(65537).read_to_string(&mut text).ok()?;
         (text.len() <= 65536).then_some(text)
     };
-    let options = serde_json::from_str::<DesktopOptions>(&read(&desktop_options()?)?).ok()?;
-    let [width, height] = options.validate().ok()?.login_size?;
+    let saved = desktop_options()
+        .as_deref()
+        .and_then(read)
+        .and_then(|text| serde_json::from_str::<DesktopOptions>(&text).ok())
+        .and_then(|opts| opts.validate().ok()?.login_size)
+        .map(|[w, h]| (w, h));
+    let (width, height) = saved.or_else(|| nested.then(crate::host::login_mode).flatten())?;
     if let Some(config) = profile
         .and_then(read)
         .and_then(|text| toml::from_str::<Config>(&text).ok())
@@ -300,8 +566,14 @@ pub fn login_size(profile: Option<&Path>) -> Option<(i32, i32)> {
         let [w, h] = config.explicit_extent();
         if w > width || h > height {
             eprintln!("Ignoring login resolution: a fixed region needs at least {w}x{h}");
-            return (w <= 3840 && h <= 2160)
-                .then_some((crate::OUTPUT_SIZE.0.max(w), crate::OUTPUT_SIZE.1.max(h)));
+            let fallback = if saved.is_none() {
+                (width, height)
+            } else if nested {
+                crate::host::login_mode().unwrap_or(crate::OUTPUT_SIZE)
+            } else {
+                crate::OUTPUT_SIZE
+            };
+            return (w <= 3840 && h <= 2160).then_some((fallback.0.max(w), fallback.1.max(h)));
         }
     }
     Some((width, height))
@@ -376,7 +648,7 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
             }
             argv(exe)?;
         }
-        ["reload" | "disabled" | "lock-session" | "preferences" | "launcher"]
+        ["resize-mode" | "reload" | "disabled" | "lock-session" | "preferences" | "launcher"]
         | ["clipboard", "clear"] => {}
         ["workspace", n] | ["move", "workspace", n] => {
             number(n, 10)?;
@@ -402,26 +674,7 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
 
 impl Config {
     pub fn launcher(&self) -> Vec<String> {
-        // Follow the same precedence as picklede-tools, including a customized terminal.
-        let ini = self
-            .theme
-            .as_ref()
-            .map(|theme| theme.fuzzel.clone())
-            .filter(|file| file.is_file())
-            .or_else(|| {
-                path()
-                    .map(|p| p.with_file_name("fuzzel.ini"))
-                    .filter(|file| file.is_file())
-            })
-            .unwrap_or_else(|| PathBuf::from("/usr/share/picklede/fuzzel.ini"));
-        let Some(path) = ini.to_str() else {
-            return vec!["picklede-tools".into(), "launch".into()];
-        };
-        vec![
-            "fuzzel".into(),
-            format!("--config={path}"),
-            "--launch-prefix=picklede --ctl exec".into(),
-        ]
+        vec!["picklede-launcher".into(), "launch".into()]
     }
 
     fn explicit_extent(&self) -> [i32; 2] {
@@ -461,6 +714,8 @@ impl Config {
             Err(e) => Err(e.to_string()),
         }
         .map_err(|e| format!("{}: {e}", path.display()))?;
+        config.notification_motion = true;
+        let mut input_method = None;
         if let Some(file) = desktop_options() {
             let options = match read(&file) {
                 Ok(text) => {
@@ -472,6 +727,25 @@ impl Config {
             match options.and_then(DesktopOptions::validate) {
                 Ok(mut opts) => {
                     config.startup = opts.has_startup();
+                    config.notification_motion = opts.notifications.motion;
+                    config.software_renderer = opts.software_renderer;
+                    input_method = opts.input_method;
+                    // Existing remaps predate Sway mode. Keep their original action identities.
+                    config.sway_shortcuts = opts
+                        .sway_shortcuts
+                        .unwrap_or(config.sway_shortcuts && opts.keyboard_shortcuts.is_empty());
+                    if config.sway_shortcuts {
+                        crate::shortcuts::add_sway_bindings(&mut config);
+                    }
+                    crate::shortcuts::volume_step(
+                        &mut config,
+                        opts.panel.as_ref().map_or(5, |p| p.volume_step),
+                    );
+                    match crate::shortcuts::prepare(&config, opts.keyboard_shortcuts) {
+                        Ok(keys) => config.keymap = keys,
+                        Err(e) if reloading => return Err(e),
+                        Err(e) => eprintln!("Ignoring keyboard shortcuts: {e}"),
+                    }
                     config.wayland_only = opts.wayland_only;
                     if reloading && let Some([width, height]) = opts.login_size {
                         let [w, h] = config.region_extent;
@@ -479,22 +753,27 @@ impl Config {
                             return Err(format!("a fixed region needs at least {w}x{h} pixels"));
                         }
                     }
+                    config.effects = opts.effects;
+                    config.gaming_mode = opts.gaming_mode;
+                    config.title_bar = opts.title_bar;
                     config.login_size = opts.login_size;
                     config.clipboard_mib = opts.clipboard_mib;
                     config.clipboard_text_only = opts.clipboard_text_only;
-                    config.apply_panel(
-                        opts.hidden_modules,
-                        &file,
-                        opts.panel.map(|p| (p, opts.appearance_slot)),
-                        reloading,
-                    )?;
+                    if config
+                        .plugins
+                        .get("bar")
+                        .is_some_and(|s| s == "picklede-panel")
+                    {
+                        config.hidden_modules = Some(opts.hidden_modules);
+                        config.panel = Some(opts.panel.unwrap_or_default());
+                    }
                     config.tab_height = opts.tab_height.or(config.tab_height);
                     if let Some(mode) = opts.default_layout {
                         config.default_layout = mode;
                     }
                     if let Some(name) = opts.theme {
                         let custom = opts.custom_themes.remove(&name);
-                        config.apply_theme(name, &file, custom, opts.appearance_slot)?;
+                        config.apply_theme(name, custom)?;
                         if reloading && config.theme.is_none() {
                             return Err(format!("{}: unknown desktop theme", file.display()));
                         }
@@ -503,6 +782,28 @@ impl Config {
                 }
                 Err(e) if reloading => return Err(format!("{}: {e}", file.display())),
                 Err(e) => eprintln!("Ignoring {}: {e}", file.display()),
+            }
+        }
+        if config
+            .plugins
+            .get("input-method")
+            .is_some_and(|s| s == "auto")
+        {
+            config.managed_input_method = true;
+            config.plugins.remove("input-method");
+            let selected = match input_method.as_deref() {
+                Some("fcitx5") => true,
+                Some("off") => false,
+                _ => env::var_os("PICKLEDE_FCITX5").is_some(),
+            };
+            if selected
+                && env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+                && env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
+                && env::var_os("PICKLEDE_FCITX5_EXTERNAL").is_none()
+            {
+                config
+                    .plugins
+                    .insert("input-method".into(), "fcitx5 -D".into());
             }
         }
         if config
@@ -519,100 +820,8 @@ impl Config {
         Ok(config)
     }
 
-    fn apply_panel(
-        &mut self,
-        hidden: BTreeSet<String>,
-        file: &Path,
-        tuning: Option<(PanelOptions, u8)>,
-        reloading: bool,
-    ) -> Result<(), String> {
-        let Some(bar) = self.plugins.get_mut("bar") else {
-            return Ok(());
-        };
-        let mut args = argv(bar)?;
-        let Some(i) = args
-            .windows(2)
-            .position(|v| v[0] == "-c" || v[0] == "--config")
-        else {
-            return Ok(());
-        };
-        let source = if env::var_os("PICKLEDE_PREVIEW_DIR").is_some() {
-            file.with_file_name("waybar.json")
-        } else {
-            PathBuf::from("/usr/share/picklede/waybar.json")
-        };
-        if Path::new(&args[0])
-            .file_name()
-            .is_none_or(|n| n != "waybar")
-            || Path::new(&args[i + 1]) != source
-        {
-            return Ok(());
-        }
-        // Only the supplied Waybar profile can be replaced by a generated copy.
-        self.hidden_modules = Some(BTreeSet::new());
-        if let Some(style) = args
-            .windows(2)
-            .position(|v| v[0] == "-s" || v[0] == "--style")
-            && Path::new(&args[style + 1]) == source.with_file_name("style.css")
-        {
-            self.panel = Some(PanelOptions::default());
-            if let Some((options, slot)) = tuning
-                && options != PanelOptions::default()
-            {
-                let dir = file
-                    .with_file_name("generated")
-                    .join(format!("appearance-{slot}"));
-                let profile = dir.join("waybar.json");
-                let css = dir.join("panel.css");
-                if profile.is_file() && css.is_file() {
-                    args[i + 1] = profile.to_string_lossy().into_owned();
-                    args[style + 1] = css.to_string_lossy().into_owned();
-                    *bar = shlex::try_join(args.iter().map(String::as_str))
-                        .map_err(|e| e.to_string())?;
-                    self.hidden_modules = Some(hidden);
-                    self.panel = Some(options);
-                    return Ok(());
-                } else if reloading {
-                    return Err(format!(
-                        "{}: generated Waybar files are missing",
-                        file.display()
-                    ));
-                }
-            }
-        }
-        if hidden.is_empty() {
-            return Ok(());
-        }
-        let suffix = hidden
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("-");
-        let generated = file
-            .with_file_name("generated")
-            .join(format!("waybar-{suffix}.json"));
-        if generated.is_file() {
-            args[i + 1] = generated.to_string_lossy().into_owned();
-            *bar = shlex::try_join(args.iter().map(String::as_str)).map_err(|e| e.to_string())?;
-            self.hidden_modules = Some(hidden);
-        }
-        Ok(())
-    }
-
-    fn apply_theme(
-        &mut self,
-        name: String,
-        file: &Path,
-        custom: Option<[String; 4]>,
-        slot: u8,
-    ) -> Result<(), String> {
-        let generated = file.with_file_name("generated");
-        let (dir, [base, text, accent, _]) = if let Some(colors) = custom {
-            // Never use a user-supplied theme name as a path.
-            (generated.join(format!("appearance-{slot}")), colors)
-        } else if let Some(colors) = built_in_themes()?.remove(&name) {
-            (generated.join(&name), colors)
-        } else {
+    fn apply_theme(&mut self, name: String, custom: Option<[String; 4]>) -> Result<(), String> {
+        let Some([base, text, accent, _]) = custom.or(built_in_themes()?.remove(&name)) else {
             eprintln!("Unknown desktop theme: {name}");
             return Ok(());
         };
@@ -629,42 +838,76 @@ impl Config {
             base: rgb(&base)?,
             text: rgb(&text)?,
             accent: rgb(&accent)?,
-            fuzzel: dir.join("fuzzel.ini"),
         });
-        if let Some(bar) = self.plugins.get_mut("bar") {
-            let mut args = argv(bar)?;
-            let css = dir.join("style.css");
-            if Path::new(&args[0])
-                .file_name()
-                .is_some_and(|n| n == "waybar")
-                && css.is_file()
-                && let Some(pair) = args
-                    .windows(2)
-                    .position(|v| v[0] == "-s" || v[0] == "--style")
-                && (Path::new(&args[pair + 1]) == file.with_file_name("style.css")
-                    || args[pair + 1] == "/usr/share/picklede/style.css")
-            {
-                args[pair + 1] = css.to_string_lossy().into_owned();
-                *bar =
-                    shlex::try_join(args.iter().map(String::as_str)).map_err(|e| e.to_string())?;
-            }
-        }
-        if let Some(notifications) = self.plugins.get_mut("notifications")
-            && matches!(
-                notifications.as_str(),
-                "mako --background-color '#122330' --text-color '#ffffff' --border-color '#65cabe'"
-                    | "mako --background-color '#1c1a19' --text-color '#f6f1e9' --border-color '#e6b786'"
-            )
+        Ok(())
+    }
+
+    fn upgrade_login_rules(&mut self, text: &str) -> Result<(), String> {
+        let profile: toml::Value = toml::from_str(text).map_err(|e| e.to_string())?;
+        let old: toml::Value = toml::from_str(LOGIN_V5).map_err(|e| e.to_string())?;
+        let current: Self =
+            toml::from_str(include_str!("../session/config.toml")).map_err(|e| e.to_string())?;
+        if profile.get("rules") == old.get("rules") && profile.get("plugins") == old.get("plugins")
         {
-            *notifications = format!(
-                "mako --background-color '#{base}' --text-color '#{text}' --border-color '#{accent}'"
-            );
+            self.rules = current.rules;
+        } else {
+            // Keep explicit placements, including wildcard rules and a deliberate floating task window.
+            for rule in current.rules {
+                if !self.rules.iter().any(|r| r.matches(&rule.app_id)) {
+                    self.rules.push(rule);
+                }
+            }
         }
         Ok(())
     }
 
     fn parse(text: &str) -> Result<Self, String> {
         let mut config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        // Keep previous login profiles usable without running their old shell components.
+        let mut translated = false;
+        for (name, old, new) in [
+            ("bar", "waybar", "picklede-panel"),
+            (
+                "authentication",
+                "polkit-mate-authentication-agent-1",
+                "picklede-auth",
+            ),
+            (
+                "authentication",
+                "polkit-gnome-authentication-agent-1",
+                "picklede-auth",
+            ),
+            ("notifications", "mako", "picklede-notifications"),
+        ] {
+            if let Some(command) = config.plugins.get_mut(name)
+                && Path::new(&argv(command)?[0])
+                    .file_name()
+                    .is_some_and(|p| p == old)
+            {
+                *command = new.to_string();
+                translated = true;
+            }
+        }
+        if translated
+            && config
+                .plugins
+                .get("settings")
+                .is_some_and(|s| s == "picklede-settings")
+        {
+            config.upgrade_login_rules(text)?;
+        }
+        if config
+            .plugins
+            .get("rfkill")
+            .is_some_and(|cmd| cmd == "/usr/libexec/gsd-rfkill")
+        {
+            config.plugins.remove("rfkill");
+        }
+        for action in config.bindings.values_mut() {
+            if action == "exec fuzzel" {
+                *action = "launcher".into();
+            }
+        }
         validate_tab_height(config.tab_height)?;
         config.region_extent = config.explicit_extent();
         if config.half_screen_regions {
@@ -753,16 +996,32 @@ impl ServerState {
         let mut command = Command::new(&args[0]);
         // Clients can start nested compositors without repeating login actions.
         command.env_remove("PICKLEDE_AUTOSTART");
+        command.env_remove("PICKLEDE_FIRST_LOGIN");
+        command
+            .env_remove("PICKLEDE_FCITX5")
+            .env_remove("PICKLEDE_FCITX5_EXTERNAL");
+        if self
+            .config
+            .plugins
+            .get("input-method")
+            .is_some_and(|s| s == "fcitx5 -D")
+        {
+            for (name, value) in [
+                ("XMODIFIERS", "@im=fcitx"),
+                ("QT_IM_MODULE", "fcitx"),
+                ("SDL_IM_MODULE", "fcitx"),
+            ] {
+                if env::var_os(name).is_none() {
+                    command.env(name, value);
+                }
+            }
+        }
         command.env_remove("PICKLEDE_WALLPAPER");
         if args[0] == "picklede-settings"
             && let Some(name) = self.config.wallpaper
         {
             // The bridge applies GNOME settings before its first IPC snapshot arrives.
             command.env("PICKLEDE_WALLPAPER", name);
-        }
-        command.env_remove("PICKLEDE_FUZZEL_CONFIG");
-        if let Some(theme) = &self.config.theme {
-            command.env("PICKLEDE_FUZZEL_CONFIG", &theme.fuzzel);
         }
         // A nested parent can belong to a different desktop. Its activation is single-use.
         command
@@ -774,10 +1033,7 @@ impl ServerState {
             .env_remove("DESKTOP_STARTUP_ID")
             .env_remove("XAUTHORITY")
             .env_remove("DISPLAY");
-        // The login session needs its dedicated host for settings and logout.
-        if env::var("PICKLEDE_SESSION").as_deref() != Ok("1") {
-            command.env_remove("SWAYSOCK").env_remove("I3SOCK");
-        }
+        command.env_remove("SWAYSOCK").env_remove("I3SOCK");
         if let Some(name) = &self.x11.display {
             command.env("DISPLAY", name);
         }
@@ -822,6 +1078,7 @@ impl ServerState {
             Ok(None) => true,
             Ok(Some(status)) => {
                 eprintln!("plugin {name} exited: {status}");
+                self.health.exited(name, &p.command, status);
                 false
             }
             Err(e) => {
@@ -843,12 +1100,6 @@ impl ServerState {
         if self.x11.enabled.is_some() && self.config.xwayland != next.xwayland {
             return Err("changing xwayland requires a session restart".into());
         }
-        if self.config.login_size.is_some() && next.login_size.is_none() {
-            let [w, h] = next.region_extent;
-            if w > crate::OUTPUT_SIZE.0 || h > crate::OUTPUT_SIZE.1 {
-                return Err(format!("a fixed region needs at least {w}x{h} pixels"));
-            }
-        }
         // Preferences affect only the next login. Existing X11 clients keep their display.
         self.x11
             .enabled
@@ -867,11 +1118,18 @@ impl ServerState {
         }
         self.config.wallpaper = next.wallpaper;
         self.background.request(next.wallpaper);
+        for name in self.config.plugins.keys() {
+            if !next.plugins.contains_key(name) {
+                self.health.clear(name);
+            }
+        }
         self.plugins
             .retain(|name, p| next.plugins.get(name) == Some(&p.command));
         for (name, cmd) in &next.plugins {
             if !self.plugins.contains_key(name) {
-                match self.launch(&argv(cmd)?) {
+                let args = argv(cmd)?;
+                self.health.clear(name);
+                match self.launch(&args) {
                     Ok(child) => {
                         self.plugins.insert(
                             name.clone(),
@@ -881,17 +1139,38 @@ impl ServerState {
                             },
                         );
                     }
-                    Err(e) => eprintln!("plugin {name}: {e}"),
+                    Err(e) => {
+                        self.health.launch_failed(name);
+                        eprintln!("plugin {name}: {e}");
+                    }
                 }
             }
         }
         for space in &mut self.desktop.spaces {
             space.set_default_layout(next.default_layout);
             space.tab_height = next.tab_height;
+            space.effects = next.effects;
+            space.title_bar = next.title_bar;
+            if self.config.title_bar.enabled()
+                && !next.title_bar.enabled()
+                && let Some(id) = space.maximized.take()
+                && let Some(window) = self.x11.window(id)
+            {
+                let _ = window.set_maximized(false);
+            }
         }
-        self.repaint |= self.config.tab_height != next.tab_height;
+        if self.config.title_bar != next.title_bar {
+            self.decorations.pressed = None;
+            self.tab_labels.clear();
+            self.frame_damage = None;
+            self.repaint = true;
+        }
+        self.repaint |= self.config.tab_height != next.tab_height
+            || self.config.effects != next.effects
+            || self.config.gaming_mode != next.gaming_mode;
         self.clipboard
             .set_policy(next.clipboard_mib, next.clipboard_text_only);
+        self.resize_mode = false;
         self.config = next;
         Ok(())
     }
@@ -900,9 +1179,77 @@ impl ServerState {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn login_shortcuts_keep_audio_steps_and_never_duplicate_sway_actions() {
+        use crate::shortcuts::{add_sway_bindings, inventory, prepare, volume_step};
+        for step in [1, 2, 5, 10] {
+            let mut profile = super::Config::parse(include_str!("../session/config.toml")).unwrap();
+            assert!(profile.sway_shortcuts);
+            assert_eq!(profile.tab_height, Some(20));
+            add_sway_bindings(&mut profile);
+            volume_step(&mut profile, step);
+            assert_eq!(profile.bindings["Super+return"], "exec picklede-terminal");
+            assert_eq!(profile.bindings["Super+h"], "focus left");
+            assert_eq!(profile.bindings["Super+Shift+l"], "move right");
+            assert_eq!(profile.bindings["Ctrl+Shift+l"], "lock-session");
+            let edits = [
+                ("xf86audioraisevolume".into(), "F7".into()),
+                ("xf86audiolowervolume".into(), "F8".into()),
+                ("xf86audiomute".into(), "F9".into()),
+                ("Super+r".into(), "F10".into()),
+            ];
+            profile.keymap = prepare(&profile, edits.into()).unwrap();
+            let keys = &profile.keymap.dispatch;
+            assert_eq!(
+                keys["f7"],
+                format!("exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ {step}%+")
+            );
+            assert_eq!(
+                keys["f8"],
+                format!("exec wpctl set-volume @DEFAULT_AUDIO_SINK@ {step}%-")
+            );
+            assert_eq!(
+                keys["f9"],
+                "exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+            );
+            assert_eq!(keys["f10"], "resize-mode");
+            assert_eq!(keys["xf86audiomute"], "disabled");
+            assert!(
+                prepare(
+                    &profile,
+                    [("xf86audiomute".into(), "Super+h".into())].into()
+                )
+                .is_err()
+            );
+            let report: serde_json::Value =
+                serde_json::from_str(&inventory(&profile, None)).unwrap();
+            let mut seen = std::collections::BTreeSet::new();
+            for item in report["actions"].as_array().unwrap() {
+                assert!(seen.insert(item["key"].as_str().unwrap()), "{item}");
+            }
+        }
+    }
+
+    #[test]
+    fn supplied_sway_and_audio_shortcuts_preserve_custom_commands() {
+        let mut profile = super::Config::parse(
+            "[bindings]\n'Super+h'='exec custom'\n'XF86AudioRaiseVolume'='exec mixer'",
+        )
+        .unwrap();
+        crate::shortcuts::add_sway_bindings(&mut profile);
+        crate::shortcuts::volume_step(&mut profile, 10);
+        assert_eq!(profile.bindings["Super+h"], "exec custom");
+        assert_eq!(profile.bindings["xf86audioraisevolume"], "exec mixer");
+        for input in [
+            r#"{"input_method":"shell"}"#,
+            r#"{"panel":{"volume_step":3}}"#,
+        ] {
+            let options: super::DesktopOptions = serde_json::from_str(input).unwrap();
+            assert!(options.validate().is_err());
+        }
+    }
+
+    #[test]
     fn custom_theme_names_never_become_paths_and_invalid_colors_are_rejected() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("desktop.json");
         let colors = ["173755", "deedaa", "ffdd00", "204466"].map(String::from);
         let mut options = DesktopOptions {
             custom_themes: [("海港 Blue".to_string(), colors.clone())].into(),
@@ -912,15 +1259,12 @@ mod tests {
         .unwrap();
         let mut config = Config::default();
         config
-            .apply_theme("海港 Blue".into(), &file, Some(colors), 1)
+            .apply_theme("海港 Blue".into(), Some(colors))
             .unwrap();
         let theme = config.theme.unwrap();
         assert_eq!(theme.base, [0x17, 0x37, 0x55]);
         assert_eq!(theme.accent, [0xff, 0xdd, 0]);
-        assert_eq!(
-            theme.fuzzel,
-            dir.path().join("generated/appearance-1/fuzzel.ini")
-        );
+        assert_eq!(theme.name, "海港 Blue");
         options.custom_themes.get_mut("海港 Blue").unwrap()[0] = "0xxxxx".into();
         assert!(options.validate().is_err());
         for name in [
@@ -936,6 +1280,127 @@ mod tests {
                 ..Default::default()
             };
             assert!(invalid.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn monitor_choices_keep_the_order_and_reject_commands_or_duplicates() {
+        for invalid in [
+            r#"{"monitors":["weather","weather"]}"#,
+            r#"{"monitors":["volume-toggle"]}"#,
+            r#"{"monitors":["cpu; echo injected"]}"#,
+            r#"{"monitors":null}"#,
+            r#"{"positions":{"modules-left":["clock"],"modules-right":["clock"]}}"#,
+            r#"{"positions":{"modules-right":["custom/untrusted"]}}"#,
+            r#"{"positions":{"bottom":["tray"]}}"#,
+            r#"{"monitor_style":"unknown"}"#,
+        ] {
+            let text = format!(r#"{{"panel":{invalid}}}"#);
+            let result = serde_json::from_str::<DesktopOptions>(&text)
+                .map_err(|e| e.to_string())
+                .and_then(DesktopOptions::validate);
+            assert!(result.is_err(), "{text}");
+        }
+        let text = r#"{"panel":{"monitors":["volume","cpu","network"],"monitor_style":"compact"}}"#;
+        let opts = serde_json::from_str::<DesktopOptions>(text)
+            .unwrap()
+            .validate()
+            .unwrap();
+        let panel = opts.panel.unwrap();
+        assert_eq!(panel.monitors, ["volume", "cpu", "network"]);
+        assert_eq!(panel.monitor_style, "compact");
+    }
+
+    #[test]
+    fn title_bar_modes_round_trip_and_keep_legacy_desktops_plain() {
+        use crate::titlebar::Mode;
+        let defaults: DesktopOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(defaults.title_bar, Mode::Standard);
+        for (name, expected) in [
+            ("standard", Mode::Standard),
+            ("compact", Mode::Compact),
+            ("thin_3d", Mode::Thin3d),
+        ] {
+            let options = serde_json::from_value::<DesktopOptions>(
+                serde_json::json!({"title_bar": name, "tab_height": 42}),
+            )
+            .unwrap()
+            .validate()
+            .unwrap();
+            assert_eq!(options.title_bar, expected);
+            assert_eq!(serde_json::to_value(options.title_bar).unwrap(), name);
+            assert_eq!(options.tab_height, Some(42));
+        }
+        for value in ["null", "true", "2", "[]", r#""thin""#] {
+            let json = format!(r#"{{"title_bar":{value}}}"#);
+            assert!(serde_json::from_str::<DesktopOptions>(&json).is_err());
+        }
+    }
+
+    #[test]
+    fn border_styles_keep_legacy_widths_and_remember_disabled_sizes() {
+        for (value, style, width) in [
+            (r#"{}"#, BorderStyle::None, 0),
+            (r#"{"border":0}"#, BorderStyle::None, 0),
+            (r#"{"border":6}"#, BorderStyle::Focused, 6),
+            (
+                r#"{"border_style":"none","border":6}"#,
+                BorderStyle::None,
+                0,
+            ),
+            (r#"{"border_style":"focused"}"#, BorderStyle::Focused, 1),
+            (r#"{"border_style":"all","border":0}"#, BorderStyle::All, 1),
+            (
+                r#"{"border_style":"thin_3d","border":3}"#,
+                BorderStyle::Thin3d,
+                3,
+            ),
+        ] {
+            let effects: Effects = serde_json::from_str(value).unwrap();
+            assert_eq!(effects.style(), style);
+            assert_eq!(effects.border_width(), width);
+            let encoded = serde_json::to_value(effects).unwrap();
+            assert_eq!(
+                encoded.get("border_style").is_some(),
+                value.contains("border_style")
+            );
+            assert_eq!(serde_json::from_value::<Effects>(encoded).unwrap(), effects);
+        }
+    }
+
+    #[test]
+    fn desktop_effects_require_bounded_sizes_and_boolean_switches() {
+        for (value, valid) in [
+            (r#"{}"#, true),
+            (
+                r#"{"border":6,"inner_gap":48,"outer_gap":48,"animation":"reveal","duration_ms":80,"smart_gaps":true}"#,
+                true,
+            ),
+            (r#"{"border":7}"#, false),
+            (r#"{"border_style":"none","border":7}"#, false),
+            (r#"{"border_style":"all","border":2}"#, true),
+            (
+                r#"{"border_style":"thin_3d","inner_gap":9,"outer_gap":12}"#,
+                true,
+            ),
+            (r#"{"border_style":"other"}"#, false),
+            (r#"{"border_style":true}"#, false),
+            (r#"{"border_style":null}"#, false),
+            (r#"{"inner_gap":49}"#, false),
+            (r#"{"outer_gap":-1}"#, false),
+            (r#"{"animation":"slide_up","duration_ms":180}"#, true),
+            (r#"{"animation":1}"#, false),
+            (r#"{"animation":"unknown"}"#, false),
+            (r#"{"duration_ms":0}"#, false),
+            (r#"{"duration_ms":121}"#, false),
+            (r#"{"smart_gaps":null}"#, false),
+            (r#"{"blur":true}"#, false),
+        ] {
+            let text = format!(r#"{{"effects":{value}}}"#);
+            let result = serde_json::from_str::<DesktopOptions>(&text)
+                .map_err(|e| e.to_string())
+                .and_then(DesktopOptions::validate);
+            assert_eq!(result.is_ok(), valid, "{text}");
         }
     }
 
@@ -1005,12 +1470,40 @@ mod tests {
     }
 
     #[test]
-    fn panel_tuning_is_bounded_and_only_uses_staged_files() {
+    fn native_panel_tuning_is_bounded() {
+        assert_eq!(PanelOptions::default().style, "studio");
+        for style in ["studio", "compact", "classic"] {
+            DesktopOptions {
+                panel: Some(PanelOptions {
+                    style: style.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+            .validate()
+            .unwrap();
+        }
+        assert_eq!(PanelOptions::default().tooltip_delay, 200);
+        for tooltip_delay in [0, 100, 200, 400, 700] {
+            DesktopOptions {
+                panel: Some(PanelOptions {
+                    tooltip_delay,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
+            .validate()
+            .unwrap();
+        }
         for invalid in [
             r#"{"height":19}"#,
+            r#"{"style":"Studio"}"#,
+            r#"{"style":"unknown"}"#,
             r#"{"font_size":29}"#,
             r#"{"icon_size":9}"#,
             r#"{"tray_spacing":25}"#,
+            r#"{"tooltip_delay":201}"#,
+            r#"{"tooltip_delay":"off"}"#,
             r#"{"icons":"icon;"}"#,
             r#"{"shortcuts":"other"}"#,
             r#"{"cpu":1}"#,
@@ -1034,86 +1527,107 @@ mod tests {
                 "{invalid}"
             );
         }
-        let root = tempfile::tempdir().unwrap();
-        let file = root.path().join("desktop.json");
-        let profile = include_str!("../session/config.toml");
-        let mut config = Config::parse(profile).unwrap();
-        let options = || {
-            Some((
-                PanelOptions {
-                    height: 42,
-                    theme: "Orchid".into(),
-                    ..Default::default()
-                },
-                1,
-            ))
-        };
+    }
+
+    #[test]
+    fn older_profiles_use_native_services_without_generated_files() {
+        let profile = Config::parse("[bindings]\n'Super+d'='exec fuzzel'\n[plugins]\nbar='/usr/bin/waybar -c /custom/panel.json'\nnotifications='mako -c /tmp/foo'").unwrap();
+        assert_eq!(profile.plugins["bar"], "picklede-panel");
+        assert_eq!(profile.plugins["notifications"], "picklede-notifications");
+        assert_eq!(profile.bindings["Super+d"], "launcher");
+        assert!(profile.rules.is_empty());
+        let custom = Config::parse("[plugins]\nbar='user-panel'").unwrap();
+        assert_eq!(custom.plugins["bar"], "user-panel");
+    }
+
+    #[test]
+    fn copied_v5_login_gets_native_window_rules() {
+        // These sections were identical in the two packages.
+        let current = include_str!("../session/config.toml");
+        let header = current.split_once("[[rules]]").unwrap().0;
+        let bindings = current
+            .split_once("[bindings]")
+            .unwrap()
+            .1
+            .split_once("[plugins]")
+            .unwrap()
+            .0;
+        let copied = format!("{header}{LOGIN_V5}\n[bindings]{bindings}");
+        let profile = Config::parse(&copied).unwrap();
+        assert_eq!(profile.rules.len(), 4);
+        for (app, size) in [
+            ("Welcome", [800, 560]),
+            ("Preferences", [980, 680]),
+            ("Launcher", [660, 470]),
+            ("Authentication", [480, 360]),
+        ] {
+            let app = format!("org.picklede.{app}");
+            let rule = profile.rules.iter().find(|r| r.matches(&app)).unwrap();
+            assert!(rule.floating);
+            assert_eq!(rule.floating_size, Some(size));
+        }
+        assert!(
+            !profile
+                .rules
+                .iter()
+                .any(|r| r.matches("org.picklede.TaskManager"))
+        );
+        assert_eq!(profile.bindings["Super+Ctrl+space"], "preferences");
+        assert_eq!(profile.plugins["authentication"], "picklede-auth");
+        assert_eq!(profile.plugins["bar"], "picklede-panel");
+        assert!(!profile.plugins.contains_key("rfkill"));
+    }
+
+    #[test]
+    fn v5_login_preserves_explicit_rules_and_custom_services() {
+        let custom = LOGIN_V5.replace("1040, 680", "930, 560");
+        let profile = Config::parse(&format!(
+            "{custom}
+            [[rules]]
+            app_id='org.picklede.Preferences'
+            workspace=3
+            [[rules]]
+            app_id='org.picklede.Launch*'
+            floating=false"
+        ))
+        .unwrap();
+        assert_eq!(profile.rules.len(), 5);
+        assert_eq!(profile.rules[0].floating_size, Some([930, 560]));
+        assert_eq!(profile.rules[2].workspace, Some(3));
+        assert!(!profile.rules[2].floating);
+        assert!(!profile.rules[3].floating);
+        assert_eq!(profile.rules[4].app_id, "org.picklede.Authentication");
+        let customized = LOGIN_V5.replace("/usr/libexec/gsd-rfkill", "custom-radio");
+        let profile = Config::parse(&customized).unwrap();
+        assert_eq!(profile.plugins["rfkill"], "custom-radio");
+        assert_eq!(profile.rules[0].app_id, "org.picklede.TaskManager");
+        assert!(profile.rules[0].floating);
+        // A native profile can omit any of the packaged rules.
+        let minimal =
+            Config::parse("[plugins]\nsettings='picklede-settings'\nbar='picklede-panel'").unwrap();
+        assert!(minimal.rules.is_empty());
+    }
+
+    #[test]
+    fn settings_float_but_tasks_are_normal_and_explicit_sizes_work() {
+        let config = Config::parse(include_str!("../session/config.toml")).unwrap();
         assert!(
             config
-                .apply_panel(BTreeSet::new(), &file, options(), true)
-                .is_err()
+                .rules
+                .iter()
+                .any(|r| r.matches("org.picklede.Preferences") && r.floating)
         );
-        let generated = root.path().join("generated/appearance-1");
-        fs::create_dir_all(&generated).unwrap();
-        fs::write(generated.join("waybar.json"), "{}").unwrap();
-        fs::write(generated.join("panel.css"), "").unwrap();
-        let hidden = BTreeSet::from(["tray".to_owned()]);
-        config
-            .apply_panel(hidden.clone(), &file, options(), true)
-            .unwrap();
-        assert_eq!(config.hidden_modules, Some(hidden));
-        assert_eq!(config.panel.as_ref().unwrap().height, 42);
-        fs::create_dir(root.path().join("generated/Paper")).unwrap();
-        fs::write(root.path().join("generated/Paper/style.css"), "").unwrap();
-        config
-            .apply_theme("Paper".to_string(), &file, None, 0)
-            .unwrap();
-        let command = argv(&config.plugins["bar"]).unwrap();
-        assert_eq!(Path::new(&command[2]), generated.join("waybar.json"));
-        assert_eq!(Path::new(&command[4]), generated.join("panel.css"));
-        let mut custom =
-            Config::parse(&profile.replace("/usr/share/picklede/style.css", "/custom/style.css"))
-                .unwrap();
-        custom
-            .apply_panel(BTreeSet::new(), &file, options(), true)
-            .unwrap();
-        custom
-            .apply_theme("Paper".to_string(), &file, None, 0)
-            .unwrap();
-        assert!(custom.panel.is_none());
-        assert!(custom.plugins["bar"].ends_with("/custom/style.css"));
-    }
-
-    #[test]
-    fn panel_preferences_leave_custom_waybar_profiles_untouched() {
-        let root = tempfile::tempdir().unwrap();
-        let generated = root.path().join("generated");
-        std::fs::create_dir(&generated).unwrap();
-        std::fs::write(generated.join("waybar-clock.json"), "{}").unwrap();
-        let mut config =
-            super::Config::parse("[plugins]\nbar='waybar -c /custom/panel.json'").unwrap();
-        config
-            .apply_panel(
-                ["clock".to_string()].into(),
-                &root.path().join("desktop.json"),
-                Some((PanelOptions::default(), 1)),
-                true,
-            )
-            .unwrap();
-        assert!(config.hidden_modules.is_none());
-        assert_eq!(config.plugins["bar"], "waybar -c /custom/panel.json");
-    }
-
-    #[test]
-    fn settings_float_at_a_bounded_size_on_the_current_workspace() {
-        let config = Config::parse(include_str!("../session/config.toml")).unwrap();
-        let rule = config
-            .rules
-            .iter()
-            .find(|r| r.matches("org.picklede.Preferences"))
-            .unwrap();
-        assert!(rule.floating);
-        let size = rule.floating_size.unwrap();
+        assert!(
+            !config
+                .rules
+                .iter()
+                .any(|r| r.matches("org.picklede.TaskManager") && r.floating)
+        );
+        let custom = Config::parse(
+            "[[rules]]\napp_id='org.picklede.Preferences'\nfloating=true\nfloating_size=[980,680]",
+        )
+        .unwrap();
+        let size = custom.rules[0].floating_size.unwrap();
         assert_eq!(size, [980, 680]);
         for (area, expected) in [
             ((1920, 1050), (470, 215, 980, 680)),
@@ -1141,7 +1655,7 @@ mod tests {
         let config = super::Config::parse(include_str!("../session/config.toml")).unwrap();
         assert!(config.xwayland);
         assert_eq!(config.default_layout, crate::tree::Mode::Tabbed);
-        assert_eq!(config.tab_height, Some(28));
+        assert_eq!(config.tab_height, Some(20));
         assert_eq!(config.regions["left"], [0, 0, 640, 720]);
         assert_eq!(config.regions["right"], [640, 0, 640, 720]);
         assert!(super::Config::parse("tab_height=49").is_err());
@@ -1155,11 +1669,9 @@ mod tests {
         ] {
             assert!(config.plugins.contains_key(name));
         }
-        assert!(
-            super::argv(&config.plugins["notifications"])
-                .unwrap()
-                .contains(&"#e6b786".to_string())
-        );
+        assert_eq!(config.plugins["notifications"], "picklede-notifications");
+        assert_eq!(config.plugins["bar"], "picklede-panel");
+        assert_eq!(config.launcher(), ["picklede-launcher", "launch"]);
     }
 
     use super::*;

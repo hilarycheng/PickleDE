@@ -1,0 +1,13 @@
+#!/bin/sh
+# Ptyra opens an interactive shell. Terminal applications still need an -e capable terminal.
+set -eu
+if [ "$#" -eq 0 ]; then
+    local_terminal="${HOME:-}/.local/bin/ptyra"
+    if [ -n "${HOME:-}" ] && [ -f "$local_terminal" ] && [ -x "$local_terminal" ]; then
+        exec "$local_terminal"
+    fi
+    if command -v ptyra >/dev/null 2>&1; then
+        exec ptyra
+    fi
+fi
+exec alacritty "$@"

@@ -1,0 +1,14 @@
+#!/bin/sh
+# The desktop works without GTK 3 development files.
+set -eu
+cd "$(dirname "$0")/.."
+prefix=${1:?Supply the installation prefix}
+if ! command -v cc >/dev/null || ! pkg-config --exists gtk+-3.0; then
+    echo "GTK 3 development files unavailable. Skipping Task Manager." >&2
+    exit 0
+fi
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cc -std=c11 -O2 -Wall -Wextra -Wl,-z,relro,-z,now -o "$work/picklede-task-manager" \
+    session/task-manager.c session/task-samples.c $(pkg-config --cflags --libs gtk+-3.0) -lm
+install -Dm755 "$work/picklede-task-manager" "$prefix/bin/picklede-task-manager"

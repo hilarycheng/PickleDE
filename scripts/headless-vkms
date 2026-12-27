@@ -10,31 +10,108 @@ vm=$(mktemp -d /tmp/picklede-vkms.XXXXXX)
 trap 'rm -rf -- "$vm"' EXIT
 root="$vm/root"
 mkdir -p "$root"/{lib,lib64,proc,sys,dev,tmp,usr/share/X11,run}
+extra=()
+flags=()
+protocols=(/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml)
 # The initramfs pipeline runs from the temporary guest root.
 priority_launcher="$PWD/scripts/low-priority"
 run() { bash "$priority_launcher" "$@"; }
-xml=/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml
-run wayland-scanner client-header "$xml" "$vm/xdg-shell.h"
-run wayland-scanner private-code "$xml" "$vm/xdg-shell.c"
-run cc -O1 -Wall -Wextra -Wno-unused-parameter -Werror -I"$vm" tests/vkms/guest.c \
-    "$vm/xdg-shell.c" -o "$root/init" $(pkg-config --cflags --libs libdrm wayland-client)
+video=(-m 384M -display none)
+compress=(gzip -1)
+if [[ ${1:-} == --direct || ${1:-} == --virgl ]]; then
+    flags+=(-DTEST_DIRECT)
+    protocols+=(/usr/share/wayland-protocols/unstable/relative-pointer/relative-pointer-unstable-v1.xml
+                /usr/share/wayland-protocols/unstable/pointer-constraints/pointer-constraints-unstable-v1.xml)
+    mkdir -p "$root"/{run/udev/data,etc}
+    run cp -L /usr/sbin/seatd "$root/seatd"
+    run cp -r /usr/share/libinput "$root/usr/share/"
+    extra+=("$root/seatd")
+    echo 'root:x:0:0:root:/run:/bin/false' > "$root/etc/passwd"
+    echo 'root:x:0:' > "$root/etc/group"
+    if [[ -n ${PICKLEDE_LOGIN_BIN:-} ]]; then
+        flags+=(-DTEST_LOGIN)
+        mkdir -p "$root"/{opt/PickleDE/bin,run/picklede}
+        run strip -o "$root/opt/PickleDE/bin/picklede-session" "$PICKLEDE_LOGIN_BIN"
+        extra+=("$root/opt/PickleDE/bin/picklede-session")
+        echo 'xwayland = false' > "$root/run/picklede/config.toml"
+        touch "$root/run/picklede/welcome-v1"
+    fi
+fi
+if [[ ${1:-} == --virgl ]]; then
+    # The guest sees a real virtio DRM device. Host rendering stays on llvmpipe.
+    device=virtio-gpu-gl-pci,max_outputs=1
+    if [[ ${PICKLEDE_VIRGL_1080P:-} == 1 ]]; then
+        device+=,xres=1920,yres=1080
+    fi
+    video=(-m 1408M -device "$device" -display egl-headless,rendernode=/dev/null)
+    flags+=(-DTEST_VIRGL)
+    compress=(zstd -1 -T1 -q)
+    mesa=/usr/lib/x86_64-linux-gnu
+    mkdir -p "$root"/{usr/bin,usr/share/glvnd/egl_vendor.d,run/picklede,tmp/.X11-unix,var/lib/xkb,dev/shm}
+    mkdir -p "$root$mesa"/{dri,gbm}
+    run cp -L /usr/bin/{Xwayland,xkbcomp} "$root/usr/bin/"
+    run cp -L /usr/bin/dash "$root/usr/bin/sh"
+    ln -s usr/bin "$root/bin"
+    ln -s virtio_gpu_dri.so "$root$mesa/dri/kms_swrast_dri.so"
+    ln -s virtio_gpu_dri.so "$root$mesa/dri/swrast_dri.so"
+    run cp -L "$mesa"/{libEGL_mesa.so.0,libGLX_mesa.so.0,libGLX.so.0,libEGL.so.1,libGLESv2.so.2} "$root/lib/"
+    run cp -L "$mesa/gbm/dri_gbm.so" "$root$mesa/gbm/"
+    run cp -L "${PICKLEDE_VIRGL_DRI:-$mesa/dri/virtio_gpu_dri.so}" "$root$mesa/dri/virtio_gpu_dri.so"
+    run cp /usr/share/glvnd/egl_vendor.d/*mesa*.json "$root/usr/share/glvnd/egl_vendor.d/"
+    mkdir -p "$root/usr/share/vulkan/icd.d"
+    run cp -L "$mesa/libvulkan_lvp.so" "$root/lib/"
+    run cp /usr/share/vulkan/icd.d/lvp_icd*.json "$root/usr/share/vulkan/icd.d/"
+    run cc -O1 -Wall -Wextra -Werror tests/vkms/dri3.c -o "$root/dri3" $(pkg-config --cflags --libs gl x11 xcb xcb-dri3 libdrm libpng vulkan)
+    extra+=("$root/dri3" "$root/usr/bin/"* "$root/lib/"*.so* "$root$mesa"/{gbm,dri}/*.so)
+    echo 'xwayland = true' > "$root/run/picklede/config.toml"
+    release=$(modinfo -F vermagic "$PICKLEDE_VKMS" | cut -d" " -f1)
+    for driver in virtio_gpu virtio_dma_buf; do
+        file=$(modinfo -k "$release" -n "$driver")
+        case "$file" in
+            *.zst) run zstd -dc "$file" > "$root/$driver.ko" ;;
+            *.ko) run cp "$file" "$root/$driver.ko" ;;
+            *) exit 2 ;;
+        esac
+    done
+fi
+sources=()
+for xml in "${protocols[@]}"; do
+    base=${xml##*/}
+    base="$vm/${base%.xml}"
+    run wayland-scanner client-header "$xml" "$base.h"
+    run wayland-scanner private-code "$xml" "$base.c"
+    sources+=("$base.c")
+done
+run cc -O1 -Wall -Wextra -Wno-unused-parameter -Werror "${flags[@]}" -I"$vm" tests/vkms/guest.c \
+    "${sources[@]}" -o "$root/init" $(pkg-config --cflags --libs libdrm wayland-client)
 run strip -o "$root/picklede" "${PICKLEDE_BIN:-target/debug/picklede}"
+if [[ -n ${PICKLEDE_LOGIN_BIN:-} && -d "$root/opt/PickleDE/bin" ]]; then
+    ln "$root/picklede" "$root/opt/PickleDE/bin/picklede"
+fi
 run cp -r /usr/share/X11/xkb "$root/usr/share/X11/"
 while read -r library; do
     case "$library" in
         */ld-linux-x86-64.so.2) run cp -L "$library" "$root/lib64/" ;;
         *) run cp -L "$library" "$root/lib/" ;;
     esac
-done < <(ldd "$root/init" "$root/picklede" | awk '$2=="=>" && $3 ~ /^\// {print $3} $1 ~ /^\// && NF>1 {print $1}' | sort -u)
+done < <(LD_LIBRARY_PATH=${mesa:-} ldd "$root/init" "$root/picklede" "${extra[@]}" | awk '$2=="=>" && $3 ~ /^\// {print $3} $1 ~ /^\// && NF>1 {print $1}' | sort -u)
+if [[ ${1:-} != --virgl ]]; then
 case "$PICKLEDE_VKMS" in
     *.zst) run zstd -dc "$PICKLEDE_VKMS" > "$root/vkms.ko" ;;
     *.ko) run cp "$PICKLEDE_VKMS" "$root/vkms.ko" ;;
     *) exit 2 ;;
 esac
-(cd "$root" && find . -print0 | run cpio --quiet --null -o -H newc | run gzip -1 > "$vm/ramfs")
-run timeout --kill-after=5s 150s qemu-system-x86_64 -no-user-config -nodefaults -no-reboot \
-    -accel tcg,thread=single -machine pc -cpu max -smp 1 -m 384M -display none -vga none -nic none \
+fi
+(cd "$root" && find . -print0 | run cpio --quiet --null -o -H newc | run "${compress[@]}" > "$vm/ramfs")
+mkdir -p "$vm/home"
+run env -i PATH=/usr/bin:/bin HOME="$vm/home" XDG_RUNTIME_DIR="$vm/home" LIBGL_ALWAYS_SOFTWARE=1 \
+    GALLIUM_DRIVER=llvmpipe LP_NUM_THREADS=1 EGL_PLATFORM=surfaceless \
+    timeout --kill-after=5s 300s qemu-system-x86_64 -no-user-config -nodefaults -no-reboot \
+    -accel tcg,thread=single -machine pc -cpu max -smp 1 "${video[@]}" -vga none -nic none \
     -monitor none -serial stdio -kernel "$PICKLEDE_KERNEL" -initrd "$vm/ramfs" \
     -append "console=ttyS0 quiet panic=1 drm_kms_helper.fbdev_emulation=0 PICKLEDE_TEST_GUEST=1" \
     < /dev/null | tee "$vm/log"
 grep -q '^PickleDE virtual seat PASS' "$vm/log"
+if [[ ${1:-} == --virgl && ${PICKLEDE_VIRGL_1080P:-} == 1 ]]; then
+    grep -q '^Expected native mode 1920x1080' "$vm/log"
+fi

@@ -1,63 +1,17 @@
-//! Real desktop tools with input confined to a fresh, software-only Sway child.
+//! Input is confined to a child test binary. Production builds have no seat injection API.
 #![cfg(target_os = "linux")]
-
-use smithay::{input::keyboard::xkb, reexports::rustix::net::sockopt::socket_peercred};
+use runtime::attached_child;
 use std::{
-    fs,
-    io::{Read, Write},
+    io::Read,
     os::{
-        fd::{AsFd, OwnedFd},
+        fd::OwnedFd,
         unix::{net::UnixStream, process::CommandExt},
     },
-    path::Path,
     process::{Child, Stdio},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
-use wayland_client::{
-    Connection, Dispatch, QueueHandle, delegate_noop,
-    globals::{GlobalListContents, registry_queue_init},
-    protocol::{
-        wl_pointer::{Axis, AxisSource, ButtonState},
-        wl_registry,
-        wl_seat::WlSeat,
-    },
-};
-use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
-    zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1,
-    zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
-};
-use wayland_protocols_wlr::virtual_pointer::v1::client::{
-    zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
-    zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
-};
-
-#[path = "support/attached_child.rs"]
-mod attached_child;
-#[path = "support/display_socket.rs"]
-mod display_socket;
-#[path = "../src/seat_timeout.rs"]
-mod seat_timeout;
-
-const ROUNDTRIP_TIMEOUT: Duration = Duration::from_secs(8);
-
-struct PrivateSeat;
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for PrivateSeat {
-    fn event(
-        _: &mut Self,
-        _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-delegate_noop!(PrivateSeat: ignore WlSeat);
-delegate_noop!(PrivateSeat: ignore ZwpVirtualKeyboardManagerV1);
-delegate_noop!(PrivateSeat: ignore ZwpVirtualKeyboardV1);
-delegate_noop!(PrivateSeat: ignore ZwlrVirtualPointerManagerV1);
-delegate_noop!(PrivateSeat: ignore ZwlrVirtualPointerV1);
+#[path = "support/runtime.rs"]
+mod runtime;
 
 struct Guard(Child);
 impl Drop for Guard {
@@ -99,475 +53,205 @@ fn aborted_driver_does_not_leave_a_session_helper_waiting() {
     );
 }
 
-fn run_case(test: &str, expected: &[u8]) {
-    if !Path::new("/usr/bin/sway").is_file() {
-        eprintln!("Skipping private seat: Sway unavailable");
+fn run_case(case: &str) {
+    if std::env::var_os("PICKLEDE_PRIVATE_SEAT_DRIVER").is_none() {
+        // A direct cargo invocation does not know the unit test executable.
+        // Locate it via Cargo's machine-readable build output.
+        let mut cmd = attached_child::command(env!("CARGO"));
+        let build = cmd
+            .args([
+                "test",
+                "--bin",
+                "picklede",
+                "--offline",
+                "--locked",
+                "--no-run",
+                "--message-format=json",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            build.status.success(),
+            "{}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let executable = std::str::from_utf8(&build.stdout)
+            .unwrap()
+            .lines()
+            .find_map(|line| {
+                let message: serde_json::Value = serde_json::from_str(line).ok()?;
+                message["executable"].as_str().map(String::from)
+            })
+            .unwrap();
+        let status = attached_child::command(std::env::current_exe().unwrap())
+            .args(["--exact", case, "--nocapture"])
+            .env("PICKLEDE_PRIVATE_SEAT_DRIVER", executable)
+            .status()
+            .unwrap();
+        assert!(status.success());
         return;
     }
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path();
-    let private = |program: &str| {
-        let mut cmd = attached_child::command(program);
-        let absent = format!("unix:path={}/absent", home.display());
-        cmd.process_group(0)
-            .env_clear()
-            .env("HOME", home)
-            .env("PATH", "/usr/bin:/bin")
-            .env("TMPDIR", home)
-            .env("XDG_RUNTIME_DIR", home)
-            .env("XDG_CONFIG_HOME", home.join("config"))
-            .env("DBUS_SYSTEM_BUS_ADDRESS", &absent)
-            .env("DBUS_SESSION_BUS_ADDRESS", &absent)
-            .env("LIBGL_ALWAYS_SOFTWARE", "1")
-            .env("GSETTINGS_BACKEND", "memory")
-            .stdin(Stdio::null());
-        cmd
-    };
-    let config = home.join("host.conf");
-    fs::write(
-        &config,
-        "xwayland disable\ndefault_border none\noutput HEADLESS-1 mode 1280x720\n",
-    )
-    .unwrap();
-    let log = home.join("host.log");
-    let mut host = Guard(
-        private("/usr/bin/sway")
-            .arg("--config")
-            .arg(config)
-            .env("WLR_BACKENDS", "headless")
-            .env("WLR_HEADLESS_OUTPUTS", "1")
-            .env("WLR_RENDERER", "pixman")
-            .env("WLR_LIBINPUT_NO_DEVICES", "1")
-            .stderr(fs::File::create(&log).unwrap())
-            .spawn()
-            .unwrap(),
+    runtime::run(
+        "tests/interactive.py",
+        Some(&format!("Desktop.test_{case}")),
     );
-    let start = Instant::now();
-    let mut last_probe = start;
-    let mut longest_gap = Duration::ZERO;
-    let mut probes = 0;
-    let (stream, name) = loop {
-        if let Some(status) = host.0.try_wait().unwrap() {
-            panic!(
-                "Private Sway exited with {status} after {:?}: {}",
-                start.elapsed(),
-                fs::read_to_string(&log).unwrap()
-            );
-        }
-        let now = Instant::now();
-        longest_gap = longest_gap.max(now.duration_since(last_probe));
-        last_probe = now;
-        probes += 1;
-        // Always check the socket on waking, even if the idle task missed its last poll.
-        if let Some(found) = (0..8).find_map(|i| {
-            let name = format!("wayland-{i}");
-            display_socket::probe(&home.join(&name))
-                .ok()
-                .map(|s| (s, name))
-        }) {
-            break found;
-        }
-        let remaining = Duration::from_secs(8).saturating_sub(start.elapsed());
-        if remaining.is_zero() {
-            let stats =
-                fs::read_to_string(format!("/proc/{}/schedstat", host.0.id())).unwrap_or_default();
-            panic!(
-                "Private Sway socket unavailable after {:?} ({probes} probes, longest gap {longest_gap:?}, child schedstat {stats:?}): {}",
-                start.elapsed(),
-                fs::read_to_string(&log).unwrap()
-            );
-        }
-        thread::sleep(remaining.min(Duration::from_millis(20)));
-    };
-    // Never connect to the ambient display or accept a socket owned by another process.
-    assert_eq!(
-        socket_peercred(&stream).unwrap().pid,
-        smithay::reexports::rustix::process::Pid::from_child(&host.0)
-    );
-    let conn = Connection::from_socket(stream).unwrap();
-    let (globals, mut queue) =
-        seat_timeout::request(&conn, "private registry", ROUNDTRIP_TIMEOUT, || {
-            registry_queue_init::<PrivateSeat>(&conn)
-        })
-        .unwrap();
-    let q = queue.handle();
-    let seat: WlSeat = globals.bind(&q, 1..=1, ()).unwrap();
-    let keyboards: ZwpVirtualKeyboardManagerV1 = globals.bind(&q, 1..=1, ()).unwrap();
-    let pointers: ZwlrVirtualPointerManagerV1 = globals.bind(&q, 1..=1, ()).unwrap();
-    let keyboard = keyboards.create_virtual_keyboard(&seat, &q, ());
-    let pointer = pointers.create_virtual_pointer(Some(&seat), &q, ());
-    let ctx = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
-    let map = xkb::Keymap::new_from_names(
-        &ctx,
-        "evdev",
-        "pc105",
-        "us",
-        "",
-        None,
-        xkb::KEYMAP_COMPILE_NO_FLAGS,
-    )
-    .unwrap();
-    let text = map.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1);
-    let mut keymap = tempfile::tempfile_in(home).unwrap();
-    keymap.write_all(text.as_bytes()).unwrap();
-    keymap.write_all(&[0]).unwrap();
-    keyboard.keymap(1, keymap.as_fd(), text.len() as u32 + 1);
-    seat_timeout::request(&conn, "virtual keymap", ROUNDTRIP_TIMEOUT, || {
-        queue.roundtrip(&mut PrivateSeat)
-    })
-    .unwrap();
+}
 
-    // The test sends a single action only after observing the corresponding surface.
-    let (mut control, child) = UnixStream::pair().unwrap();
-    control.set_nonblocking(true).unwrap();
-    let report = home.join("report");
-    let mut driver = Guard(
-        private("timeout")
-            .args([
-                "--kill-after=3s",
-                "60s",
-                "dbus-run-session",
-                "--config-file=tests/session-bus.conf",
-                "--",
-                "/usr/bin/python3",
-                "-B",
-                "tests/session.py",
-                "-v",
-                test,
-            ])
-            .env("DESTDIR", home)
-            .env("PICKLEDE_TEST_HOST", name)
-            .env(
-                "PICKLEDE_TEST_PACKAGE",
-                std::env::var_os("PICKLEDE_TEST_PACKAGE").unwrap_or_default(),
-            )
-            .env("PICKLEDE_BIN", env!("CARGO_BIN_EXE_picklede"))
-            .stdin(Stdio::from(OwnedFd::from(child)))
-            .stdout(Stdio::null())
-            .stderr(fs::File::create(&report).unwrap())
-            .spawn()
-            .unwrap(),
-    );
-    let mut actions = Vec::new();
-    let mut input_times = Vec::new();
-    loop {
-        if let Some(status) = driver.0.try_wait().unwrap() {
-            let trace = fs::read_to_string(&report).unwrap();
-            assert!(
-                status.success(),
-                "actions: {actions:?}\ninput (key, start, roundtrip): {input_times:?}\n{trace}\n{}",
-                fs::read_to_string(&log).unwrap()
+macro_rules! seat_tests {
+    ($($case:ident),* $(,)?) => {$(
+        #[test]
+        fn $case() {
+            run_case(stringify!($case));
+        }
+    )*};
+}
+seat_tests!(
+    native_desktop,
+    panel_calendar,
+    cangjie_input,
+    pointer_scroll,
+    workspace_input,
+    window_borders,
+    x11_popup,
+    fullscreen_clicks
+);
+
+#[test]
+#[ignore = "Private X11 client driven by Desktop.test_x11_popup"]
+fn popup_client() {
+    use smithay::reexports::x11rb::{
+        connection::Connection,
+        properties::WmHints,
+        protocol::{Event, xproto::*},
+        rust_connection::{DefaultStream, RustConnection},
+        wrapper::ConnectionExt as _,
+    };
+    use std::{
+        env, fs,
+        path::{Path, PathBuf},
+    };
+
+    let home = PathBuf::from(env::var_os("HOME").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert!(home.starts_with("/tmp") && home != Path::new("/tmp"));
+    for key in ["XDG_RUNTIME_DIR", "PICKLEDE_PREVIEW_DIR", "DESTDIR"] {
+        assert_eq!(home, fs::canonicalize(env::var_os(key).unwrap()).unwrap());
+    }
+    assert!(home.join("picklede-0.ctl").exists());
+    let display = env::var("DISPLAY").unwrap();
+    let number: u32 = display.strip_prefix(':').unwrap().parse().unwrap();
+    assert!((1000..=21062).contains(&number));
+    // Connect only to the filesystem socket created by the nested compositor.
+    let socket = UnixStream::connect(format!("/tmp/.X11-unix/X{number}")).unwrap();
+    let (stream, _) = DefaultStream::from_unix_stream(socket).unwrap();
+    let x = RustConnection::connect_to_stream(stream, 0).unwrap();
+    let screen = &x.setup().roots[0];
+    let atom = |name: &str| {
+        x.intern_atom(false, name.as_bytes())
+            .unwrap()
+            .reply()
+            .unwrap()
+            .atom
+    };
+    let create = |parent: Option<Window>, kind: &str, color| {
+        let id = x.generate_id().unwrap();
+        let attrs = CreateWindowAux::new()
+            .override_redirect(u32::from(parent.is_some()))
+            .background_pixel(color)
+            .event_mask(
+                EventMask::KEY_PRESS
+                    | EventMask::KEY_RELEASE
+                    | EventMask::BUTTON_PRESS
+                    | EventMask::BUTTON_RELEASE,
             );
-            if trace.contains("OK (skipped=1)") {
-                eprintln!("{trace}");
-            } else {
-                assert!(
-                    actions.starts_with(expected),
-                    "missing input actions: {actions:?}"
-                );
+        x.create_window(
+            screen.root_depth,
+            id,
+            screen.root,
+            464,
+            224,
+            320,
+            208,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            screen.root_visual,
+            &attrs,
+        )
+        .unwrap();
+        x.change_property32(
+            PropMode::REPLACE,
+            id,
+            atom("_NET_WM_WINDOW_TYPE"),
+            AtomEnum::ATOM,
+            &[atom(&format!("_NET_WM_WINDOW_TYPE_{kind}"))],
+        )
+        .unwrap();
+        if let Some(owner) = parent {
+            x.change_property32(
+                PropMode::REPLACE,
+                id,
+                AtomEnum::WM_TRANSIENT_FOR,
+                AtomEnum::WINDOW,
+                &[owner],
+            )
+            .unwrap();
+        }
+        if kind == "DIALOG" {
+            WmHints {
+                input: Some(true),
+                ..Default::default()
             }
+            .set(&x, id)
+            .unwrap();
+        }
+        x.map_window(id).unwrap().check().unwrap();
+        id
+    };
+    let expect = |target, button| {
+        for pressed in [true, false] {
+            loop {
+                let event = match x.wait_for_event().unwrap() {
+                    Event::ButtonPress(e) => (e.event, true, true, e.detail),
+                    Event::ButtonRelease(e) => (e.event, true, false, e.detail),
+                    Event::KeyPress(e) => (e.event, false, true, e.detail),
+                    Event::KeyRelease(e) => (e.event, false, false, e.detail),
+                    Event::Error(e) => panic!("X11 fixture error {e:?}"),
+                    _ => continue,
+                };
+                assert_eq!(
+                    event,
+                    (target, button, pressed, if button { 1 } else { 38 })
+                );
+                break;
+            }
+        }
+    };
+    let owner = create(None, "NORMAL", 0x294561);
+    expect(owner, true);
+    fs::write(home.join("popup-state"), "owner").unwrap();
+    expect(owner, false);
+    for (kind, color) in [("POPUP_MENU", 0x1fb883), ("DIALOG", 0xc95387)] {
+        let popup = create(Some(owner), kind, color);
+        expect(popup, true);
+        fs::write(home.join("popup-state"), kind).unwrap();
+        expect(if kind == "DIALOG" { popup } else { owner }, false);
+        x.destroy_window(popup).unwrap();
+        x.flush().unwrap();
+    }
+    // The last surface disappears before XWayland necessarily sees SetInputFocus.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let focused = x.get_input_focus().unwrap().reply().unwrap().focus;
+        if focused == owner {
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(75));
-        let mut byte = [0];
-        match control.read(&mut byte) {
-            Ok(1) => {
-                actions.push(byte[0]);
-                let sent = start.elapsed();
-                let time = sent.as_millis() as u32;
-                match byte[0] {
-                    b'T' => {
-                        for (i, (code, down)) in [
-                            (125, 1),
-                            (29, 1),
-                            (42, 1),
-                            (57, 1),
-                            (57, 0),
-                            (42, 0),
-                            (29, 0),
-                            (125, 0),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            keyboard.key(time + i as u32, code, down);
-                        }
-                    }
-                    b'i' => {
-                        // Open PickleDE Settings with Super+Alt+Space.
-                        for (i, (code, down)) in
-                            [(125, 1), (56, 1), (57, 1), (57, 0), (56, 0), (125, 0)]
-                                .into_iter()
-                                .enumerate()
-                        {
-                            keyboard.key(time + i as u32, code, down);
-                        }
-                    }
-                    b'k' => {
-                        keyboard.key(time, 29, 1);
-                        keyboard.key(time + 1, 28, 1);
-                        keyboard.key(time + 2, 28, 0);
-                        keyboard.key(time + 3, 29, 0);
-                    }
-                    b'e' => {
-                        keyboard.key(time, 1, 1);
-                        keyboard.key(time + 1, 1, 0);
-                    }
-                    b'j' => {
-                        // Type "touch ready" into the shell in the disposable preview home.
-                        let mut t = time;
-                        for code in [20, 24, 22, 46, 35, 57, 19, 18, 30, 32, 21, 28] {
-                            keyboard.key(t, code, 1);
-                            keyboard.key(t + 1, code, 0);
-                            t += 2;
-                        }
-                    }
-                    b'f' => {
-                        // Search for "picklede settings" in the private application launcher.
-                        let mut t = time;
-                        for code in [
-                            25, 23, 46, 37, 38, 18, 32, 18, 57, 31, 18, 20, 20, 23, 49, 34, 31, 28,
-                        ] {
-                            keyboard.key(t, code, 1);
-                            keyboard.key(t + 1, code, 0);
-                            t += 2;
-                        }
-                    }
-                    b'n' => {
-                        // Type the suffix "needle" and confirm the search.
-                        let mut t = time;
-                        for code in [49, 18, 18, 32, 38, 18, 28] {
-                            keyboard.key(t, code, 1);
-                            keyboard.key(t + 1, code, 0);
-                            t += 2;
-                        }
-                    }
-                    b'p' | b'r' => {
-                        // Print, with Shift for region selection.
-                        if byte[0] == b'r' {
-                            keyboard.key(time, 42, 1);
-                        }
-                        keyboard.key(time + 1, 99, 1);
-                        keyboard.key(time + 2, 99, 0);
-                        if byte[0] == b'r' {
-                            keyboard.key(time + 3, 42, 0);
-                        }
-                    }
-                    b'g' => {
-                        pointer.motion_absolute(time, 300, 200, 1280, 720);
-                        pointer.frame();
-                        pointer.axis_source(AxisSource::Wheel);
-                        pointer.axis_discrete(time + 1, Axis::VerticalScroll, 15.0, 1);
-                        pointer.frame();
-                        pointer.axis_source(AxisSource::Finger);
-                        pointer.axis(time + 2, Axis::HorizontalScroll, -5.0);
-                        pointer.frame();
-                        pointer.axis_source(AxisSource::Finger);
-                        pointer.axis_stop(time + 3, Axis::HorizontalScroll);
-                        pointer.frame();
-                    }
-                    b'd' => {
-                        // Drag across the midpoint of the 1280-pixel parent.
-                        pointer.motion_absolute(time, 600, 100, 1280, 720);
-                        pointer.frame();
-                        pointer.button(time + 1, 0x110, ButtonState::Pressed);
-                        pointer.frame();
-                        pointer.motion_absolute(time + 2, 700, 180, 1280, 720);
-                        pointer.frame();
-                        pointer.button(time + 3, 0x110, ButtonState::Released);
-                        pointer.frame();
-                    }
-                    // Select a menu row using Down followed by Return.
-                    row @ b'0'..=b'9' => {
-                        let mut t = time;
-                        for _ in 0..row - b'0' {
-                            keyboard.key(t, 108, 1);
-                            keyboard.key(t + 1, 108, 0);
-                            t += 2;
-                        }
-                        keyboard.key(t, 28, 1);
-                        keyboard.key(t + 1, 28, 0);
-                    }
-                    b'a' | b'b' | b'A' | b'B' | b'[' | b']' | b'X' | b'H' | b'V' | b'U' | b'Z'
-                    | b'Y' => {
-                        let (x, y) = match byte[0] {
-                            // Desktop shortcuts on the 1920x1080 preview, scaled to 1280x720.
-                            b'H' => (563, 686),
-                            b'V' => (601, 686),
-                            b'U' => (640, 686),
-                            b'Z' => (679, 686),
-                            b'Y' => (717, 686),
-                            b'a' => (320, 360),
-                            b'b' => (960, 360),
-                            // Open Session on the preview's Waybar without a Super shortcut.
-                            b'X' => (1266, 10),
-                            // Hit the lower part of a 28-pixel tab on the scaled 1080p output.
-                            b'A' => (320, 36),
-                            b'B' => (960, 36),
-                            // The same tabs in a 960x540 preview at (160, 90).
-                            b'[' => (400, 117),
-                            _ => (880, 117),
-                        };
-                        pointer.motion_absolute(time, x, y, 1280, 720);
-                        pointer.frame();
-                        pointer.button(time + 1, 0x110, ButtonState::Pressed);
-                        pointer.frame();
-                        pointer.button(time + 2, 0x110, ButtonState::Released);
-                        pointer.frame();
-                    }
-                    b'w' | b'q' => {
-                        // Click the first module of the private Waybar fixture.
-                        let button = if byte[0] == b'q' { 0x111 } else { 0x110 };
-                        pointer.motion_absolute(time, 14, 14, 1280, 720);
-                        pointer.frame();
-                        pointer.button(time + 1, button, ButtonState::Pressed);
-                        pointer.frame();
-                        pointer.button(time + 2, button, ButtonState::Released);
-                        pointer.frame();
-                    }
-                    b't' | b'h' | b'v' | b'l' | b'W' => {
-                        // Super+0, Super+1, Super+C, Super+D and Super+Tab.
-                        let code = match byte[0] {
-                            b't' => 11,
-                            b'h' => 2,
-                            b'v' => 46,
-                            b'W' => 15,
-                            _ => 32,
-                        };
-                        keyboard.key(time, 125, 1);
-                        keyboard.key(time + 1, code, 1);
-                        keyboard.key(time + 2, code, 0);
-                        keyboard.key(time + 3, 125, 0);
-                    }
-                    b's' | b'm' | b'L' | b'Q' => {
-                        // Super+Shift+P, Super+Shift+Escape, Super+Shift+D and preview exit.
-                        let code = match byte[0] {
-                            b's' => 25,
-                            b'm' => 1,
-                            b'Q' => 16,
-                            _ => 32,
-                        };
-                        keyboard.key(time, 125, 1);
-                        keyboard.key(time + 1, 42, 1);
-                        keyboard.key(time + 2, code, 1);
-                        keyboard.key(time + 3, code, 0);
-                        keyboard.key(time + 4, 42, 0);
-                        keyboard.key(time + 5, 125, 0);
-                    }
-                    b'c' => {
-                        // Leave the pointer stationary for later requests, including after output removal.
-                        if actions.len() == 2 {
-                            pointer.motion_absolute(time, 960, 320, 1280, 720);
-                            pointer.frame();
-                        }
-                        pointer.button(time + 1, 0x110, ButtonState::Pressed);
-                        pointer.frame();
-                        pointer.button(time + 2, 0x110, ButtonState::Released);
-                        pointer.frame();
-                    }
-                    _ => panic!("unexpected private input request"),
-                }
-                seat_timeout::request(&conn, "virtual input", ROUNDTRIP_TIMEOUT, || {
-                    queue.roundtrip(&mut PrivateSeat)
-                })
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "{error}, actions {actions:?}, previous input {input_times:?}\n{}\n{}",
-                        fs::read_to_string(&report).unwrap_or_default(),
-                        fs::read_to_string(&log).unwrap_or_default()
-                    )
-                });
-                input_times.push((byte[0] as char, sent, start.elapsed() - sent));
-            }
-            Ok(0) => (),
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
-            other => panic!("control read: {other:?}"),
-        }
-        thread::sleep(Duration::from_millis(10));
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Closing the dialog left input focus on {focused:#x}, expected {owner:#x}"
+        );
+        std::thread::sleep(Duration::from_millis(8));
     }
-}
-
-#[test]
-fn desktop_preferences_open_and_save_on_a_private_seat() {
-    run_case("Session.check_preferences_window", b"ikT2TeelfT0ewewewe");
-}
-
-#[test]
-fn nested_cursor_matches_the_focused_client_on_the_private_host() {
-    run_case("Session.check_pointer_cursor", b"a");
-}
-
-#[test]
-fn nested_wheel_and_finger_scroll_reach_a_wayland_client() {
-    run_case("Session.check_pointer_scroll", b"g");
-}
-
-#[test]
-fn terminal_clicks_route_keys_on_a_scaled_1080p_desktop() {
-    run_case("Session.check_terminal_focus", b"a0b0");
-}
-
-#[test]
-fn terminal_and_editor_tabs_above_wallpaper_on_a_private_seat() {
-    run_case("Session.check_preview_tabs", b"0AB0w0");
-}
-
-#[test]
-fn preview_script_focuses_terminal_and_cleans_up_on_a_private_seat() {
-    let expected: &[u8] = if Path::new("/usr/bin/grim").is_file() {
-        b"j[]jikeQ"
-    } else {
-        b"jABjikeQ"
-    };
-    run_case("Session.check_private_preview", expected);
-}
-
-#[test]
-fn preview_script_routes_all_desktop_shortcuts_on_a_private_seat() {
-    run_case("Session.check_private_desktop_preview", b"HeZeYeUVjYjQ");
-}
-
-#[test]
-fn preview_script_can_still_request_fullscreen() {
-    run_case("Session.check_private_fullscreen_preview", b"jABjikeX1jX0");
-}
-
-#[test]
-fn portal_chooser_on_a_private_seat() {
-    let expected: &[u8] = if Path::new("/usr/bin/fuzzel").is_file() {
-        b"ecsmem1c"
-    } else {
-        b"ecsc"
-    };
-    run_case("Session.test_private_portal_stream", expected);
-}
-
-#[test]
-fn fuzzel_tracks_a_detached_wayland_application() {
-    run_case("Session.check_detached_launcher", b"leLee21200");
-}
-
-#[test]
-fn fuzzel_searches_text_beyond_the_clipboard_preview() {
-    run_case("Session.test_wayland_clipboard_tools", b"ve2e2n0");
-}
-
-#[test]
-fn fuzzel_restores_an_x11_copy_from_the_clipboard_shortcut() {
-    run_case("Session.check_x11_clipboard_menu", b"v1");
-}
-
-#[test]
-fn print_shortcuts_capture_only_the_selected_pixels() {
-    run_case("Session.check_screenshot_shortcuts", b"rerdp");
-}
-
-#[test]
-fn waybar_switches_workspaces_with_the_private_keyboard_and_pointer() {
-    run_case("Session.test_layer_clients", b"w2th");
-}
-
-#[test]
-fn window_switcher_recalls_a_hidden_terminal_by_title() {
-    run_case("Session.check_window_switcher", b"Weqn0");
+    fs::write(home.join("popup-state"), "restored").unwrap();
+    expect(owner, false);
 }

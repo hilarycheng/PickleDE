@@ -20,6 +20,10 @@ impl Damage {
         &self.areas[..self.len]
     }
 
+    pub fn as_mut_slice(&mut self) -> &mut [Area] {
+        &mut self.areas[..self.len]
+    }
+
     pub fn bounds(&self) -> Option<Area> {
         self.as_slice().iter().copied().reduce(|a, b| a.merge(b))
     }
@@ -31,7 +35,13 @@ impl Damage {
         // Never blend a translucent pixel twice. An enlarged rectangle can reach earlier ones.
         let mut index = 0;
         while index < self.len {
-            if self.areas[index].overlaps_or_touches(region) {
+            // Joining perpendicular border strips would repaint the entire window.
+            let old = self.areas[index];
+            if old.overlaps(region)
+                || (old.overlaps_or_touches(region)
+                    && ((old.loc.x == region.loc.x && old.size.w == region.size.w)
+                        || (old.loc.y == region.loc.y && old.size.h == region.size.h)))
+            {
                 region = region.merge(self.areas[index]);
                 self.len -= 1;
                 self.areas[index] = self.areas[self.len];
@@ -65,6 +75,30 @@ mod tests {
         assert_eq!(damage.as_slice().len(), 2);
         damage.add(area(0, 1, 2, 9));
         assert_eq!(damage.as_slice(), [area(0, 0, 10, 10)]);
+    }
+
+    #[test]
+    fn focus_borders_leave_both_window_interiors_untouched() {
+        let mut damage = Damage::default();
+        for x in [0, 650] {
+            for (left, top, w, h) in [
+                (x, 0, 640, 2),
+                (x, 718, 640, 2),
+                (x, 2, 2, 716),
+                (x + 638, 2, 2, 716),
+            ] {
+                damage.add(Area::new((left, top).into(), (w, h).into()));
+            }
+        }
+        assert_eq!(damage.as_slice().len(), 8);
+        assert_eq!(
+            damage
+                .as_slice()
+                .iter()
+                .map(|r| r.size.w * r.size.h)
+                .sum::<i32>(),
+            2 * (640 * 720 - 636 * 716)
+        );
     }
 
     #[test]

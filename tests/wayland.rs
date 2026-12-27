@@ -699,6 +699,180 @@ fn launch_choice_reaches_a_real_client() {
 }
 
 #[test]
+fn private_xwayland_fullscreen_notifies_the_client_and_restores_the_tiled_origin() {
+    use smithay::reexports::x11rb::{
+        self,
+        connection::Connection as XConnection,
+        protocol::{Event, xproto::*},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let profile = path.join("picklede");
+    fs::create_dir(&profile).unwrap();
+    fs::write(
+        profile.join("config.toml"),
+        "xwayland=true\ndefault_layout='tabbed'\n",
+    )
+    .unwrap();
+    fs::write(
+        profile.join("desktop.json"),
+        r#"{"tab_height":28,"effects":{"border":2,"inner_gap":12,"outer_gap":16,"animation":"slide_up","duration_ms":80}}"#,
+    ).unwrap();
+    let mut server = Server(
+        attached_child::command(env!("CARGO_BIN_EXE_picklede"))
+            .arg("--serve")
+            .env("XDG_RUNTIME_DIR", path)
+            .env("XDG_CONFIG_HOME", path)
+            .env("PICKLEDE_PREVIEW_DIR", path)
+            .env("PICKLEDE_OUTPUT_SIZE", "1920x1080")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .env_remove("XAUTHORITY")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let _seat = server.connect(&path.join("picklede-0"));
+    let query = || {
+        let out = ctl(path, &["query"]).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let limit = Instant::now() + Duration::from_secs(12);
+    let display = loop {
+        let snapshot = query();
+        if let Some(name) = snapshot["x11_display"].as_str() {
+            assert_eq!(snapshot["effects"]["outer_gap"], 16);
+            assert!(name.strip_prefix(':').unwrap().parse::<u32>().unwrap() >= 1000);
+            break name.to_owned();
+        }
+        assert!(Instant::now() < limit);
+        thread::sleep(Duration::from_millis(40));
+    };
+    let (x, screen) = x11rb::connect(Some(&display)).unwrap();
+    let root = x.setup().roots[screen].root;
+    let id = x.generate_id().unwrap();
+    x.create_window(
+        x11rb::COPY_DEPTH_FROM_PARENT,
+        id,
+        root,
+        0,
+        0,
+        320,
+        240,
+        0,
+        WindowClass::INPUT_OUTPUT,
+        0,
+        &CreateWindowAux::new().event_mask(EventMask::STRUCTURE_NOTIFY),
+    )
+    .unwrap()
+    .check()
+    .unwrap();
+    let atom = |name| x.intern_atom(false, name).unwrap().reply().unwrap().atom;
+    let state = atom(b"_NET_WM_STATE");
+    let fullscreen = atom(b"_NET_WM_STATE_FULLSCREEN");
+    let request = |enable: bool| {
+        x.send_event(
+            false,
+            root,
+            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+            ClientMessageEvent::new(32, id, state, [enable as u32, fullscreen, 0, 1, 0]),
+        )
+        .unwrap();
+        x.flush().unwrap();
+    };
+    let check = |expected: [i32; 4]| {
+        let deadline = Instant::now() + TIMEOUT;
+        let mut notified = None;
+        loop {
+            let origin = x
+                .translate_coordinates(id, root, 0, 0)
+                .unwrap()
+                .reply()
+                .unwrap();
+            let size = x.get_geometry(id).unwrap().reply().unwrap();
+            let actual = [
+                i32::from(origin.dst_x),
+                i32::from(origin.dst_y),
+                i32::from(size.width),
+                i32::from(size.height),
+            ];
+            while let Some(event) = x.poll_for_event().unwrap() {
+                if let Event::ConfigureNotify(event) = event
+                    && event.window == id
+                {
+                    notified = Some([i32::from(event.width), i32::from(event.height)]);
+                }
+            }
+            if actual == expected && notified == Some([expected[2], expected[3]]) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "root geometry {actual:?}, last ConfigureNotify {notified:?}, expected {expected:?}"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(query()["windows"][0]["rect"], serde_json::json!(expected));
+    };
+    x.map_window(id).unwrap();
+    x.flush().unwrap();
+    let tiled = [18, 46, 1884, 1016];
+    check(tiled);
+    request(true);
+    // A racing client resize must not put the old tab or gap offsets back in fullscreen.
+    x.configure_window(
+        id,
+        &ConfigureWindowAux::new()
+            .x(18)
+            .y(46)
+            .width(1884)
+            .height(1016),
+    )
+    .unwrap();
+    x.flush().unwrap();
+    check([0, 0, 1920, 1080]);
+    for (px, py) in [(960, 100), (960, 540), (960, 980), (200, 540), (1720, 540)] {
+        let local = x
+            .translate_coordinates(root, id, px, py)
+            .unwrap()
+            .reply()
+            .unwrap();
+        assert_eq!((local.dst_x, local.dst_y), (px, py));
+    }
+    request(false);
+    check(tiled);
+
+    // A raised title bar must also disappear from the X11 origin in fullscreen.
+    fs::write(
+        profile.join("desktop.json"),
+        r#"{"title_bar":"thin_3d","tab_height":36,"theme":"Mist · Steel","effects":{"border":2,"outer_gap":16}}"#,
+    )
+    .unwrap();
+    assert!(ctl(path, &["reload"]).status().unwrap().success());
+    let thin = [18, 42, 1884, 1020];
+    check(thin);
+    let current = query();
+    assert_eq!(current["theme"], "Mist · Steel");
+    assert_eq!(current["title_bar"], "thin_3d");
+    assert_eq!(current["tab_height"], 24);
+    request(true);
+    check([0, 0, 1920, 1080]);
+    for (x_root, y_root) in [(960, 100), (960, 540), (960, 980)] {
+        let local = x
+            .translate_coordinates(root, id, x_root, y_root)
+            .unwrap()
+            .reply()
+            .unwrap();
+        assert_eq!((local.dst_x, local.dst_y), (x_root, y_root));
+    }
+    request(false);
+    check(thin);
+}
+
+#[test]
 fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
     use smithay::reexports::x11rb::{
         self,
@@ -711,7 +885,8 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
     let config = path.join("test.toml");
     fs::write(
         &config,
-        "xwayland=true\n[[rules]]\napp_id='Steam'\nworkspace=1\n",
+        "xwayland=true\n[[rules]]\napp_id='Steam'\nworkspace=1\n\
+         [[rules]]\napp_id='org.picklede.Preferences'\nfloating=true\n",
     )
     .unwrap();
     let mut server = Server(
@@ -791,7 +966,7 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
         0,
         WindowClass::INPUT_OUTPUT,
         0,
-        &CreateWindowAux::new(),
+        &CreateWindowAux::new().background_pixel(root.black_pixel),
     )
     .unwrap()
     .check()
@@ -820,13 +995,90 @@ fn private_xwayland_client_shares_layout_and_focus_with_xdg() {
     assert_eq!(pending["xwayland"], true);
     assert_eq!(pending["x11_display"], name);
     assert_eq!(pending["windows"].as_array().unwrap().len(), 2);
-    x.destroy_window(dialog).unwrap();
-    x.flush().unwrap();
-    wait_for(|s| s["windows"].as_array().unwrap().len() == 1);
     let run = |args: &[&str]| {
         let out = ctl(path, args).output().unwrap();
         assert!(out.status.success(), "{out:?}");
     };
+    // Check the actual stacking order, since focus alone cannot detect a covered window.
+    let center = |expected: [u8; 3]| {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let out = ctl(path, &["screenshot", "640", "360", "1", "1"])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            let mut reader = png::Decoder::new(std::io::Cursor::new(out.stdout))
+                .read_info()
+                .unwrap();
+            let mut pixel = [0; 3];
+            reader.next_frame(&mut pixel).unwrap();
+            if pixel == expected {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected {expected:?}, got {pixel:?}"
+            );
+            thread::sleep(Duration::from_millis(30));
+        }
+    };
+    center([0; 3]);
+    let mut settings = xdg_client::XdgClient::new(server.connect(&path.join("picklede-0")));
+    settings.discover_globals();
+    settings.roundtrip(|| {});
+    let native = settings.create_surface();
+    let (shell, role) = settings.create_toplevel(&native);
+    role.set_app_id("org.picklede.Preferences".into());
+    role.set_title("PickleDE Settings".into());
+    native.commit();
+    settings.roundtrip(|| {});
+    shell.ack_configure(settings.configure_serials()[0]);
+    native.attach(
+        Some(&settings.create_solid_buffer((1280, 720), 0xff337799)),
+        0,
+        0,
+    );
+    native.commit();
+    settings.roundtrip(|| {});
+    let raised = wait_for(|s| s["windows"][0]["maximized"] == true);
+    let dialog_id = pair["windows"][1]["id"].to_string();
+    let settings_id = raised["windows"][0]["id"].to_string();
+    center([0x33, 0x77, 0x99]);
+    for recall in [&["preferences"][..], &["focus", "window", &settings_id]] {
+        run(&["focus", "window", &dialog_id]);
+        center([0; 3]);
+        run(recall);
+        center([0x33, 0x77, 0x99]);
+    }
+    // Giving a tile keyboard focus must not raise it through either floating layer.
+    let tile_id = pair["windows"][0]["id"].to_string();
+    run(&["focus", "window", &tile_id]);
+    center([0x33, 0x77, 0x99]);
+    settings.disconnect();
+    center([0; 3]);
+    x.destroy_window(dialog).unwrap();
+    x.flush().unwrap();
+    wait_for(|s| s["windows"].as_array().unwrap().len() == 1);
+    run(&["workspace", "2"]);
+    let attention = |urgent| {
+        x11rb::properties::WmHints {
+            urgent,
+            ..Default::default()
+        }
+        .set(&x, wid)
+        .unwrap()
+        .check()
+        .unwrap();
+    };
+    attention(true);
+    let alert = wait_for(|s| s["workspaces"][0]["urgent"] == true);
+    assert_eq!(alert["active"], 2);
+    attention(false);
+    wait_for(|s| s["workspaces"][0]["urgent"].is_null());
+    attention(true);
+    wait_for(|s| s["workspaces"][0]["urgent"] == true);
+    run(&["workspace", "1"]);
+    wait_for(|s| s["active"] == 1 && s["workspaces"][0]["urgent"].is_null());
     run(&["layout", "tabbed"]);
     let label = || {
         let out = ctl(path, &["screenshot", "0", "0", "1280", "18"])
@@ -913,7 +1165,7 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
     }
     let dir = tempfile::tempdir().unwrap();
     let runtime = dir.path();
-    let locker = runtime.join("swaylock");
+    let locker = runtime.join("picklede-lock");
     fs::write(
         &locker,
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$XDG_RUNTIME_DIR/lock-args\"\nexec \"$PICKLEDE_TEST_LOCKER\" --exact nested_frame_reaches_a_private_parent_and_closes_cleanly\n",

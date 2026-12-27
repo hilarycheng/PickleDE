@@ -1,0 +1,150 @@
+mod appearance;
+mod config;
+mod connections;
+#[cfg(test)]
+mod headless;
+mod pages;
+mod panel;
+mod shortcuts;
+mod sound;
+mod startup;
+mod system;
+mod theme;
+mod ui;
+mod welcome;
+
+use anyhow::{Context, Result, bail, ensure};
+use gtk::{gio, glib, prelude::*};
+use serde_json::Value;
+use std::{env, fs::OpenOptions, os::unix::fs::OpenOptionsExt, path::PathBuf};
+
+const APP: &str = "org.picklede.Preferences";
+const GUIDE: &str = "org.picklede.Welcome";
+const OBJECT: &str = "/org/picklede/Preferences";
+const LINKS: &[(&str, &str, &str)] = &[
+    ("--theme", "ShowThemes", "Themes"),
+    ("--startup-apps", "ShowStartupApps", "Startup apps"),
+    ("--shortcuts", "ShowShortcuts", "Shortcuts"),
+    ("--network", "ShowNetwork", "Network"),
+    ("--bluetooth", "ShowBluetooth", "Bluetooth"),
+    ("--sound", "ShowSound", "Sound"),
+    ("--input-method", "ShowInputMethod", "Input Method"),
+    ("--panel", "ShowPanel", "Panel"),
+    ("--health", "ShowHealth", "Session health"),
+];
+
+fn focus(state: &Value, id: &str, display: &str, args: &str) -> Result<bool> {
+    let Some(target) = state["windows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| {
+            w["x11"] != true
+                && w["app_id"] == id
+                && (id == GUIDE || w["title"] == "PickleDE Settings")
+        })
+        .min_by_key(|w| w["workspace"] != state["active"])
+    else {
+        return Ok(false);
+    };
+    let number = target["id"]
+        .as_u64()
+        .context("Invalid window ID")?
+        .to_string();
+    if let Err(error) = config::ctl(&["focus", "window", &number]) {
+        if error.to_string().contains("unknown window") {
+            return Ok(false);
+        }
+        return Err(error);
+    }
+    if let Some((_, signal, _)) = LINKS.iter().find(|(arg, ..)| args == *arg) {
+        let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
+        bus.emit_signal(None, OBJECT, APP, signal, Some(&(display,).to_variant()))?;
+        bus.flush_sync(gio::Cancellable::NONE)?;
+    }
+    Ok(true)
+}
+
+fn run() -> Result<()> {
+    let arg = env::args().nth(1).unwrap_or_default();
+    let auto = arg == "--welcome-login";
+    let marker = config::root().join("welcome-v1");
+    let guide = match arg.as_str() {
+        "--startup" | "--autostart" => return startup::run(),
+        "--welcome" | "--welcome-login" => true,
+        "" | "--new-window" => false,
+        flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
+        "--help" => {
+            println!(
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+            );
+            return Ok(());
+        }
+        _ => bail!("Unknown option {arg}"),
+    };
+    if auto && (!config::in_session() || marker.exists()) {
+        return Ok(());
+    }
+    let id = if guide { GUIDE } else { APP };
+    let display = env::var("WAYLAND_DISPLAY").unwrap_or_default();
+    let runtime = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap_or_default());
+    ensure!(
+        !display.is_empty() && !display.contains('/') && runtime.is_absolute(),
+        "Open Settings inside PickleDE"
+    );
+    let kind = if guide { "welcome" } else { "preferences" };
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(runtime.join(format!("{display}.{kind}.lock")))?;
+    ensure!(lock.metadata()?.is_file(), "Invalid Settings lock");
+    let opening = match lock.try_lock() {
+        Ok(()) => false,
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(e) => return Err(e.into()),
+    };
+    let state = config::query(&["query"])?;
+    if state["locked"] == true {
+        return Ok(());
+    }
+    if arg != "--new-window"
+        && (focus(&state, id, &display, &arg)? || opening || (auto && marker.exists()))
+    {
+        return Ok(());
+    }
+    let opts = config::read()?;
+    let app = gtk::Application::builder()
+        .application_id(id)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.connect_activate(move |app| {
+        if guide {
+            welcome::show(app, &opts, auto);
+        } else {
+            let target = LINKS
+                .iter()
+                .find(|(name, ..)| arg == *name)
+                .map_or("Layout", |&(_, _, page)| page);
+            ui::show(app, state.clone(), opts.clone(), target, &display);
+        }
+    });
+    let result = app.run_with_args(&["picklede-preferences"]);
+    ensure!(
+        result == glib::ExitCode::SUCCESS,
+        "GTK session closed unexpectedly"
+    );
+    Ok(())
+}
+
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("picklede-preferences: {e:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

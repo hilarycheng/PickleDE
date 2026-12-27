@@ -1,7 +1,8 @@
 # Defaults for a login session.
 default_layout = "tabbed"
-tab_height = 28
+tab_height = 20
 focus_on_map = true
+sway_shortcuts = true
 xwayland = true
 idle_lock = 300
 idle_blank = 600
@@ -10,12 +11,27 @@ idle_blank = 600
 half_screen_regions = true
 
 [[rules]]
+app_id = "org.picklede.Welcome"
+floating = true
+floating_size = [800, 560]
+
+[[rules]]
 app_id = "org.picklede.Preferences"
 floating = true
 floating_size = [980, 680]
 
+[[rules]]
+app_id = "org.picklede.Launcher"
+floating = true
+floating_size = [660, 470]
+
+[[rules]]
+app_id = "org.picklede.Authentication"
+floating = true
+floating_size = [480, 360]
+
 [bindings]
-"Super+Return" = "exec alacritty"
+"Super+Return" = "exec picklede-terminal"
 "Super+d" = "launcher"
 "Super+Tab" = "exec picklede-tools windows"
 "Alt+Tab" = "switch next"
@@ -23,7 +39,9 @@ floating_size = [980, 680]
 "Super+Shift+d" = "exec picklede-tools place"
 "Super+c" = "exec picklede-tools clipboard"
 "Super+Shift+Escape" = "exec picklede-tools power"
+"Ctrl+Shift+Escape" = "exec picklede-tools tasks"
 "Super+comma" = "exec picklede-tools settings"
+"Super+Ctrl+space" = "preferences"
 "Super+Alt+space" = "preferences"
 "Super+Ctrl+Shift+space" = "exec picklede-preferences --theme"
 "Print" = "exec picklede-tools screen"
@@ -34,10 +52,9 @@ floating_size = [980, 680]
 "XF86AudioMute" = "exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
 
 [plugins]
-bar = "waybar -c /usr/share/picklede/waybar.json -s /usr/share/picklede/style.css"
-notifications = "mako --background-color '#1c1a19' --text-color '#f6f1e9' --border-color '#e6b786'"
-authentication = "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1"
+bar = "picklede-panel"
+notifications = "picklede-notifications"
+authentication = "picklede-auth"
 settings = "picklede-settings"
-rfkill = "/usr/libexec/gsd-rfkill"
 screencast = "/usr/libexec/xdg-desktop-portal-wlr"
-# input-method = "fcitx5 -D"
+input-method = "auto"

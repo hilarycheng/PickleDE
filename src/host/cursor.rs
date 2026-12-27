@@ -41,10 +41,10 @@ impl Default for Cursor {
     }
 }
 
-struct Bitmap {
-    image: Image<'static, 'static>,
-    size: (i32, i32),
-    hotspot: Point<i32, Logical>,
+pub(crate) struct Bitmap {
+    pub(crate) image: Image<'static, 'static>,
+    pub(crate) size: (i32, i32),
+    pub(crate) hotspot: Point<i32, Logical>,
 }
 
 impl Bitmap {
@@ -72,7 +72,7 @@ impl Bitmap {
 }
 
 // Use the compositor renderer for transforms, scale and alpha. Never pass a client FD to the host.
-fn render(renderer: &mut PixmanRenderer, surface: &WlSurface) -> Option<Bitmap> {
+pub(crate) fn render(renderer: &mut PixmanRenderer, surface: &WlSurface) -> Option<Bitmap> {
     let size = with_renderer_surface_state(surface, |state| {
         let raw = buffer_dimensions(state.buffer()?)?;
         let size = state.surface_size()?;

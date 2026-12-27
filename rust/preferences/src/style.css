@@ -1,0 +1,72 @@
+@define-color canvas #BASE;
+@define-color ink #INK;
+@define-color key #ACCENT;
+@define-color picked #SURFACE;
+@define-color contrast CONTRAST;
+@define-color line alpha(@ink,.12);
+@define-color card mix(@canvas,@ink,.052);
+@define-color rail shade(@canvas,.94);
+window.preferences, window.guide, headerbar, popover > contents, tooltip {
+  background: @canvas; color: @ink; border-color: @line;
+}
+window.preferences, window.guide {
+  margin: 2px; padding: 0; border: none; border-radius: 5px; box-shadow: 0 0 0 1px @line;
+  font-family: "Inter", "Cantarell", sans-serif; font-size: 15px;
+}
+window.tiled, window.tiled-top, window.maximized, window.fullscreen {
+  margin: 0; border-radius: 0; box-shadow: none;
+}
+headerbar { padding: 0 8px; min-height: 34px; box-shadow: none; border: none; }
+button, entry, spinbutton, popover listview {
+  color: @ink; background: @card; border: 1px solid @line; border-radius: 8px;
+  text-shadow: none; box-shadow: none;
+}
+button { padding: 6px 11px; min-height: 20px; }
+button.icon { padding: 4px; min-width: 22px; }
+button:disabled { opacity: .53; }
+button:hover, entry:focus-within, spinbutton:focus-within { box-shadow: inset 0 0 0 1px @key; }
+button:focus-visible { outline: 2px solid @key; outline-offset: -2px; }
+button:checked, button.suggested-action, switch:checked, check:checked, radio:checked, selection, popover listview row:selected {
+  background: @key; color: @contrast; border-color: transparent;
+}
+headerbar button { margin: 2px 0; padding: 2px 9px; min-height: 22px; }
+headerbar button.icon { padding: 2px; border-radius: 20px; }
+headerbar button.suggested-action { padding: 2px 18px; font-weight: 700; }
+.rail { padding: 15px 11px 12px; background: @rail; border-right: 1px solid @line; }
+.rail button { padding: 6px 10px; background: transparent; color: @ink; border-color: transparent; box-shadow: none; }
+.rail button:hover { background: alpha(@ink, .06); }
+.rail button:checked { color: @key; background: alpha(@key,.15); font-weight: 700; }
+.category { margin: 5px 9px; color: alpha(@ink,.68); font-size: .8em; font-weight: 700; letter-spacing: 1.2px; }
+.headline { font-size: 1.65em; font-weight: 720; }
+.heading { font-weight: 680; }
+.muted, .hint { color: alpha(@ink,.73); }
+.muted { font-size: .96em; }
+.pref-row, .card { padding: 12px 15px; border: 1px solid @line; border-radius: 11px; background: @card; }
+.window-group .pref-row { padding: 0; border: none; background: transparent; }
+.window-group flowboxchild { padding: 0; }
+.window-group .pref-row:disabled { opacity: .55; }
+.pref-row button, .pref-row spinbutton, .pref-row entry { background: @canvas; }
+.pref-row button:checked { background: @key; }
+spinbutton button { padding: 3px; border: none; }
+switch, check, radio { background: @canvas; border-color: alpha(@ink,.45); box-shadow: none; }
+switch slider { background: @ink; border: none; box-shadow: none; }
+switch:checked slider { background: @contrast; }
+scrollbar, scrollbar trough { background: transparent; border: none; }
+scrollbar slider { background: alpha(@ink,.24); min-width: 5px; border: none; margin: 2px; }
+scrollbar slider:hover { background: alpha(@ink,.48); }
+.message { margin: 8px 14px 0; padding: 9px 14px; color: @key; border-radius: 9px; background: alpha(@key,.12); }
+.accent { color: @key; font-weight: 650; }
+.danger { color: mix(@ink,#fa5353,.72); }
+.destructive-action { color: mix(@ink,#fa5353,.72); background: alpha(#fa5353,.13); }
+.swatch { padding: 4px; border-radius: 12px; border: 2px solid transparent; background: transparent; }
+.swatch:checked, .swatch:hover { background: transparent; color: @ink; border-color: @key; box-shadow: none; }
+.swatch radio, .swatch check { -gtk-icon-size: 0; min-height: 0; min-width: 0; padding: 0; margin: 0; border: none; opacity: 0; }
+flowboxchild { padding: 3px; }
+flowboxchild:selected, flowboxchild:focus, flowboxchild:hover { background: transparent; }
+.keycap { background: @card; padding: 5px 9px; border: 1px solid @line; border-radius: 7px; font-size: .9em; font-weight: 650; }
+.compact { padding: 6px 9px; }
+.chip { padding: 5px 10px; background: @canvas; color: @ink; border-radius: 7px; }
+.chip:drop(active), .lane:drop(active) { border-color: @key; background: alpha(@key,.12); }
+.lane { margin: 0; padding: 6px; background: @card; border: 1px solid @line; border-radius: 10px; }
+.tour-art { border-radius: 16px; }
+

@@ -1,5 +1,5 @@
-"""Measure the isolated 1080p desktop and Settings. Run through scripts/headless desktop."""
-import atexit
+"""Measure isolated native Rust components on a disposable 1080p PickleDE display."""
+from contextlib import contextmanager, ExitStack
 import json
 import os
 from pathlib import Path
@@ -16,49 +16,86 @@ gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf
 
 home = Path.home()
-if (os.getenv("GSETTINGS_BACKEND") != "memory" or os.getenv("WAYLAND_DISPLAY") or os.getenv("DISPLAY")
+if (home.parent != Path("/tmp") or not home.name.startswith("picklede-headless.")
+        or home.resolve() != home or home.stat().st_uid != os.getuid() or home.stat().st_mode & 0o077
+        or os.getenv("GSETTINGS_BACKEND") != "memory"
+        or any(os.getenv(k) for k in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY"))
+        or os.getenv("DBUS_SYSTEM_BUS_ADDRESS") != f"unix:path={home}/no-system-bus"
+        or not os.getenv("DBUS_SESSION_BUS_ADDRESS", "").startswith("unix:path=/tmp/")
         or not all(os.getenv(k) == str(home) for k in ("DESTDIR", "XDG_RUNTIME_DIR", "TMPDIR"))
-        or not home.name.startswith("picklede-headless.")):
-    raise RuntimeError("Run through the isolated headless harness")
+        or os.getenv("XDG_CONFIG_HOME") != str(home / "config")):
+    raise RuntimeError("Run through scripts/headless desktop in a private session")
 
-root = home / "usr"
+mode, = sys.argv[1:]
+if mode not in {"desktop", "desktop-nested", "desktop-capture", "desktop-x11",
+                "desktop-settings", "desktop-launcher"}:
+    raise RuntimeError("Unknown desktop measurement")
+compatibility = mode == "desktop-x11"
+nested = compatibility or mode == "desktop-nested"
+root = home / "opt/PickleDE"
 share = root / "share/picklede"
 bin_dir = root / "bin"
 config = home / "config/picklede"
 config.mkdir(parents=True)
-sp.run(["sh", "scripts/install-session"], check=True, timeout=10)
-shutil.copy(share / "style.css", config)
-if sys.argv[1:] == ["desktop-launcher"]:
-    shutil.copy(share / "fuzzel.ini", config)
-panel = json.loads((share / "waybar.json").read_text())
-panel["modules-right"] = ["tray", "custom/settings", "custom/power"]
-panel["custom/start"]["tooltip"] = False
-(config / "waybar.json").write_text(json.dumps(panel))
-path = config / "config.toml"
-path.write_text('default_layout="tabbed"\ntab_height=28\nfocus_on_map=true\n'
-                '[[rules]]\napp_id="org.picklede.Preferences"\nfloating=true\nfloating_size=[980,680]\n'
-                '[plugins]\nsettings="picklede-settings"\nwallpaper="picklede-preferences --wallpaper"\n'
-                f'bar="waybar -c {config}/waybar.json -s {config}/style.css"\n')
+sp.run(["sh", "scripts/install-session"], check=True, timeout=12)
+# Permit a separately selected compositor while retaining the matching release tools.
+binary = Path(os.environ["PICKLEDE_BIN"])
+if not binary.samefile(Path(os.environ["PICKLEDE_RELEASE_DIR"]) / "picklede"):
+    shutil.copy2(binary, bin_dir / "picklede")
+
+profile = config / "config.toml"
+settings = {"theme": "Cinder", "wallpaper": "nightfall", "panel": {"workspace_buttons": True}}
+(config / "desktop.json").write_text(json.dumps(settings))
+profile.write_text(f"""default_layout="tabbed"
+tab_height=20
+focus_on_map=true
+xwayland={str(compatibility).lower()}
+[[rules]]
+app_id="org.picklede.Preferences"
+floating=true
+floating_size=[980,680]
+[[rules]]
+app_id="org.picklede.Launcher"
+floating=true
+floating_size=[660,470]
+[plugins]
+bar="picklede-panel"
+notifications="picklede-notifications"
+settings="picklede-settings"
+""")
 env = dict(os.environ, PATH=f"{bin_dir}:/usr/bin:/bin", XDG_CURRENT_DESKTOP="PickleDE",
-           XDG_SESSION_TYPE="wayland", XDG_DATA_DIRS=f"{share}:/usr/local/share:/usr/share",
+           XDG_SESSION_TYPE="wayland", XDG_DATA_DIRS=f"{share}:/usr/share",
            PICKLEDE_OUTPUT_SIZE="1920x1080", PICKLEDE_SESSION="0", PICKLEDE_PREVIEW_DIR=str(home),
            GDK_BACKEND="wayland", GDK_DEBUG="no-portals", GTK_A11Y="none", NO_AT_BRIDGE="1",
-           GIO_USE_VFS="local", GIO_USE_VOLUME_MONITOR="unix", GSK_RENDERER="cairo", LIBGL_ALWAYS_SOFTWARE="1")
+           GIO_USE_VFS="local", GIO_USE_VOLUME_MONITOR="unix",
+           PULSE_SERVER=f"unix:{home}/no-sound", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
+if compatibility:
+    shim = home / "bin/Xwayland"
+    if not shim.is_file():
+        raise RuntimeError("The X11 measurement needs the private software XWayland wrapper")
+    env["PATH"] = str(shim.parent) + ":" + env["PATH"]
 
 
-def ctl(*args):
-    return sp.check_output(["picklede", "--ctl", *args], env=env, timeout=4)
+def ctl(*args, target=env):
+    return sp.check_output(["picklede", "--ctl", *args], env=target, timeout=5)
 
 
 def state():
     return json.loads(ctl("query"))
 
 
-def pixel(x, y):
+def pixels(x, y, width=1, height=1, *, target=env):
     loader = GdkPixbuf.PixbufLoader.new_with_type("png")
-    loader.write(ctl("screenshot", str(x), str(y), "1", "1"))
+    loader.write(ctl("screenshot", *map(str, (x, y, width, height)), target=target))
     loader.close()
-    return loader.get_pixbuf().get_pixels()[:3]
+    image = loader.get_pixbuf()
+    if (image.get_width(), image.get_height()) != (width, height):
+        raise RuntimeError("Unexpected frame dimensions")
+    return image.add_alpha(False, 0, 0, 0).get_pixels()
+
+
+def pixel(x, y):
+    return pixels(x, y)[:3]
 
 
 def sample(pid, seen):
@@ -66,14 +103,7 @@ def sample(pid, seen):
         return
     proc = Path("/proc", str(pid))
     try:
-        cmd = (proc / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
-        if not cmd[0]:
-            return
-        name = Path(os.fsdecode(cmd[0])).name
-        if name.startswith("python") and len(cmd) > 1:
-            name = Path(os.fsdecode(cmd[1])).name
-        if name == "picklede" and len(cmd) > 2 and cmd[1] == b"--ctl":
-            name += " " + os.fsdecode(cmd[2])
+        name = (proc / "exe").readlink().name
         memory = (proc / "smaps_rollup").read_text()
         pss = int(next(l.split()[1] for l in memory.splitlines() if l.startswith("Pss:")))
         shmem = next((int(l.split()[1]) for l in memory.splitlines() if l.startswith("Pss_Shmem:")), None)
@@ -99,65 +129,89 @@ def report(stage, server, start=None):
     return processes
 
 
+running = []
+
+
 def wait(test, description):
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
+        for proc in running:
+            if proc.poll() is not None:
+                raise RuntimeError(f"Private compositor exited with status {proc.returncode}")
         if test():
             return
-        time.sleep(0.02)
+        time.sleep(0.03)
     raise RuntimeError("Timed out waiting for " + description)
 
 
-driver = ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--"]
-compatibility = sys.argv[1:] == ["desktop-x11"]
-nested = compatibility or sys.argv[1:] == ["desktop-nested"]
-if compatibility:
-    shim = home / "bin/Xwayland"
-    if not shim.is_file():
-        raise RuntimeError("The XWayland benchmark requires Xwayland with the headless test wrapper")
-    env["PATH"] = str(shim.parent) + ":" + env["PATH"]
-    path.write_text("xwayland=true\n" + path.read_text())
-args = []
-if nested:
-    host_config = home / "private.conf"
-    host_config.write_text("xwayland disable\ndefault_border none\noutput HEADLESS-1 mode 1920x1080\n")
-    host_env = dict(os.environ, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="1", WLR_RENDERER="pixman",
-                    WLR_LIBINPUT_NO_DEVICES="1", DBUS_SESSION_BUS_ADDRESS=f"unix:path={home}/absent")
-    with (home / "host.log").open("wb") as log:
-        host = sp.Popen([*driver, "/usr/bin/sway", "--config", host_config], env=host_env, stdin=sp.DEVNULL,
-                        stdout=sp.DEVNULL, stderr=log)
+@contextmanager
+def compositor(environment, *options):
+    driver = ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--"]
+    proc = sp.Popen([*driver, bin_dir / "picklede", "--serve", *options], env=environment,
+                    stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+    running.append(proc)
+    try:
+        yield proc
+    finally:
+        running.remove(proc)
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except sp.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+            raise
 
-    @atexit.register
-    def close_private_parent():
-        host.terminate()
-        host.wait(timeout=4)
 
-    def parent_socket():
-        if host.poll() is not None:
-            raise RuntimeError((home / "host.log").read_text()[-2000:])
-        return next((s.name for s in home.glob("wayland-[0-7]") if s.is_socket()), None)
+def interrupted(*_):
+    raise SystemExit(143)
 
-    wait(parent_socket, "private headless Sway")
-    env["WAYLAND_DISPLAY"] = parent_socket()
-    args.append("--nested")
 
-started = time.monotonic()
-server = sp.Popen([*driver, "picklede", "--serve", *args, "--config", path],
-                  env=env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
-try:
+signal.signal(signal.SIGTERM, interrupted)
+with ExitStack() as instances:
+    args = []
+    if nested:
+        parent = home / "parent"
+        parent.mkdir(mode=0o700)
+        host_env = dict(env, XDG_RUNTIME_DIR=str(parent), XDG_CONFIG_HOME=str(parent / "config"),
+                        PICKLEDE_PREVIEW_DIR=str(parent))
+        host = instances.enter_context(compositor(host_env))
+        wait(lambda: (parent / "picklede-0.ctl").is_socket(), "private headless PickleDE")
+        host_env["WAYLAND_DISPLAY"] = "picklede-0"
+        env["WAYLAND_DISPLAY"] = str(parent / "picklede-0")
+        env["PICKLEDE_PREVIEW_FULLSCREEN"] = "1"
+        args.append("--nested")
+    started = time.monotonic()
+    server = instances.enter_context(compositor(env, *args, "--config", profile))
     env["WAYLAND_DISPLAY"] = "picklede-0"
     wait(lambda: (home / "picklede-0.ctl").is_socket(), "compositor")
     ready = time.monotonic()
-    wait(lambda: pixel(352, 8) == bytes.fromhex("1c1a19") and any(pixel(100, 130)), "bar and wallpaper")
+
+    def painted_desktop():
+        # Bright labels on the dark first workspace and a decoded wallpaper behind the bar.
+        rgb = pixel(100, 130)
+        return (8 < rgb[0] < 100 and rgb != bytes.fromhex("1c1a19")
+                and max(pixels(0, 0, 192, 36)[0::4]) > 175)
+
+    wait(painted_desktop, "native panel and wallpaper")
     painted = time.monotonic()
     if compatibility:
         wait(lambda: state().get("x11_display"), "private software XWayland")
     desktop = state()
-    if not {"bar", "settings"} <= set(desktop["plugins"]) or desktop.get("wallpaper") != "nightfall":
-        raise RuntimeError("Missing desktop plugin")
+    expected = "nested" if nested else "headless"
+    output, = desktop["outputs"]
+    if (desktop["backend"] != expected or (output["width"], output["height"]) != (1920, 1080)
+            or set(desktop["plugins"]) != {"bar", "settings", "notifications"}
+            or desktop.get("wallpaper") != "nightfall"):
+        raise RuntimeError("Unexpected measurement profile")
     time.sleep(1.0)
     before = report("desktop", server, dict(socket_ms=round(1000 * (ready - started)),
-                                             visible_ms=round(1000 * (painted - started))))
+                                             visible_ms=round(1000 * (painted - started)),
+                                             backend=desktop["backend"], renderer=desktop["renderer"],
+                                             x11=compatibility))
+    required = {"picklede", "picklede-panel", "picklede-notifications", "picklede-settings"}
+    if not required <= {entry["name"] for entry in before.values()}:
+        raise RuntimeError("Missing native helper")
     start = time.monotonic()
     time.sleep(3.0)
     after = report("idle", server)
@@ -168,48 +222,40 @@ try:
                           seconds=round(time.monotonic() - start, 3))), flush=True)
     if nested:
         report("idle_parent", host)
-    if sys.argv[1:] == ["desktop-launcher"]:
-        def menu_visible():
-            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
-            loader.write(ctl("screenshot", "480", "540", "960", "1"))
-            loader.close()
-            line = loader.get_pixbuf().get_pixels()
-            return bytes.fromhex("1c1a19") * 8 in line and bytes.fromhex("e6b786") in line
 
-        if menu_visible():
-            raise RuntimeError("The desktop already matches the launcher")
-        for n, method in enumerate(("script", "direct", "direct", "script", "script", "direct")):
+    if mode == "desktop-launcher":
+        def launcher_ready():
+            windows = state()["windows"]
+            return (len(windows) == 1 and windows[0]["app_id"] == "org.picklede.Launcher"
+                    and windows[0]["rect"] and windows[0]["floating"])
+
+        def launcher_gone():
+            remaining = {}
+            sample(server.pid, remaining)
+            return (not state()["windows"]
+                    and not any(p["name"] in ("picklede-launcher", "picklede-tools")
+                                for p in remaining.values()))
+
+        for n, method in enumerate(("tools", "direct", "direct", "tools", "tools", "direct")):
             start = time.monotonic()
             if method == "direct":
                 ctl("launcher")
             else:
                 ctl("exec", "picklede-tools", "launch")
-            wait(menu_visible, "Fuzzel background and border")
+            wait(launcher_ready, "native app picker")
             elapsed = round(1000 * (time.monotonic() - start), 1)
-            processes = report("launcher", server, dict(run=n + 1, method=method, visible_ms=elapsed))
-            client, = (pid for pid, info in processes.items() if info["name"] == "fuzzel")
-            if any(info["name"] == "picklede-tools" for info in processes.values()) != (method == "script"):
-                raise RuntimeError("Unexpected application launcher helper count")
-            # Pin the identity before checking that this is our private child.
-            fd = os.pidfd_open(client)
-            try:
-                active = {}
-                sample(server.pid, active)
-                if active.get(client, {}).get("name") != "fuzzel":
-                    raise RuntimeError("Lost private Fuzzel process")
-                signal.pidfd_send_signal(fd, signal.SIGTERM)
-            finally:
-                os.close(fd)
-            wait(lambda: not menu_visible(), "launcher dismissal")
-            def launcher_exited():
-                remaining = {}
-                sample(server.pid, remaining)
-                return not any(p["name"] in ("fuzzel", "picklede-tools") for p in remaining.values())
-            wait(launcher_exited, "launcher exit")
+            processes = report("launcher", server, dict(run=n + 1, method=method, mapped_ms=elapsed))
+            names = [entry["name"] for entry in processes.values()]
+            if names.count("picklede-launcher") != 1 or "picklede-tools" in names:
+                raise RuntimeError("Unexpected launcher helper count")
+            ctl("close")
+            wait(launcher_gone, "launcher dismissal")
+        report("closed", server)
         sys.exit(0)
+
     for n in range(2):
         start = time.monotonic()
-        reuse = n == 0 and sys.argv[1:] == ["desktop-settings"]
+        reuse = n == 0 and mode == "desktop-settings"
         if reuse:
             # A rapid double click must not build two GTK application windows.
             ctl("preferences")
@@ -248,11 +294,37 @@ try:
             report("settings_two", server)
             ctl("close")
             wait(lambda: [w["id"] for w in state()["windows"]] == [first["id"]], "second Settings close")
+            if not state()["windows"][0]["maximized"]:
+                raise RuntimeError("A second Settings window changed the first window's maximize state")
+            # Resizing must not leave a fresh shared-memory pool mapped after every change.
+            # Count GDK pools separately from Mesa's allocator and shader caches.
+            proc = Path("/proc", str(server.pid))
+            baseline = None
+            for change in range(1, 17):
+                style = "all" if change % 2 else "none"
+                effects = dict(border_style=style, border=2)
+                (config / "desktop.json").write_text(json.dumps(dict(settings, effects=effects)))
+                ctl("reload")
+                expected = 1916 if style == "all" else 1920
+                wait(lambda: state()["windows"][0]["rect"][2] == expected, "border resize")
+                time.sleep(0.2)
+                if change in (4, 16):
+                    pools = (proc / "maps").read_text().count("/memfd:gdk-wayland")
+                    counts = dict(gdk_pools=pools, compositor_fds=len(list((proc / "fd").iterdir())))
+                    report("border_resize", server, dict(changes=change, **counts))
+                    if baseline is None:
+                        baseline = counts
+                    else:
+                        for key, value in counts.items():
+                            if value > baseline[key] + 3:
+                                raise RuntimeError(f"Resizes increased {key} from {baseline[key]} to {value}")
+            (config / "desktop.json").write_text(json.dumps(settings))
+            ctl("reload")
         ctl("close")
         wait(lambda: not state()["windows"], "Settings close")
     time.sleep(0.5)
     report("closed", server)
-    if sys.argv[1:] == ["desktop-capture"]:
+    if mode == "desktop-capture":
         def high_water_kib():
             status = Path("/proc", str(server.pid), "status").read_text()
             return int(next(line.split()[1] for line in status.splitlines() if line.startswith("VmHWM:")))
@@ -270,7 +342,7 @@ try:
                                            initial_hwm_kib=peak, hwm_kib=high_water_kib()))
         del data
     if nested:
-        # Include Waybar's follow-up updates. Give the virtual display time to recycle its buffers.
+        # Include the panel's follow-up updates. Give the virtual display time to recycle its buffers.
         def cpu_ns():
             return int(Path("/proc", str(server.pid), "schedstat").read_text().split()[0])
         start_cpu = cpu_ns()
@@ -289,7 +361,7 @@ try:
         report("private_host", host)
     for n in range(3):
         for name in ("daybreak", "nightfall", "solid"):
-            (config / "desktop.json").write_text(json.dumps({"wallpaper": name}))
+            (config / "desktop.json").write_text(json.dumps(dict(settings, wallpaper=name)))
             ctl("reload")
             def visible():
                 rgb = pixel(100, 130)
@@ -302,31 +374,17 @@ try:
             time.sleep(0.2)
             if n in (0, 2):
                 report(name, server, dict(run=n + 1))
-    if nested and shutil.which("grim"):
-        # Check the actual pixels on the virtual parent after reusing both slots.
-        def rgba(data):
-            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
-            loader.write(data)
-            loader.close()
-            return loader.get_pixbuf().add_alpha(False, 0, 0, 0).get_pixels()
-
-        def panel_pixels():
-            return rgba(ctl("screenshot", "0", "0", "480", "48"))
+    if nested:
+        # Reuse both buffer slots and compare the panel with the actual parent presentation.
+        def panel_pixels(target):
+            return pixels(0, 0, 480, 48, target=target)
 
         def matches_parent():
-            image = panel_pixels()
-            if image == previous:
-                return False
-            parent_frame = sp.check_output(
-                ["grim", "-g", "0,0 480x48", "-"], timeout=5,
-                env=dict(host_env, WAYLAND_DISPLAY=parent_socket()))
-            return image == rgba(parent_frame)
+            image = panel_pixels(env)
+            return image != previous and image == panel_pixels(host_env)
 
         for number in ("2", "3", "1"):
-            previous = panel_pixels()
+            previous = panel_pixels(env)
             ctl("workspace", number)
-            wait(matches_parent, f"matching Waybar pixels on private output {number}")
+            wait(matches_parent, f"matching native panel on workspace {number}")
         print(json.dumps(dict(stage="presented", matched=3)), flush=True)
-finally:
-    server.terminate()
-    server.wait(timeout=4)

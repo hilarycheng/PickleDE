@@ -1,3 +1,5 @@
+mod startup;
+
 use crate::{
     ServerState,
     shell::View,
@@ -17,55 +19,113 @@ use smithay::{
     },
     wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
     xwayland::{
-        X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
-        xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId},
+        X11Surface, X11Wm, XWayland, XwmHandler,
+        xwm::{Reorder, ResizeEdge, WmWindowProperty, WmWindowType, XwmId},
     },
 };
-use std::{os::fd::AsFd, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeSet,
+    os::fd::AsFd,
+    process::Stdio,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+type Outer = LoopHandle<'static, (Display<ServerState>, ServerState)>;
+struct Sources {
+    server: XWayland,
+    dispatch: calloop::RegistrationToken,
+    startup: Option<calloop::RegistrationToken>,
+}
 
 pub struct X11 {
     pub enabled: Option<bool>,
+    pub event_loop: Option<Outer>,
+    sources: Option<Sources>,
+    starting: Option<(
+        Instant,
+        smithay::reexports::wayland_server::backend::ClientId,
+    )>,
     shell: XWaylandShellState,
+    empty_shell: XWaylandShellState,
     wm: Option<X11Wm>,
     focus: Option<Arc<RustConnection>>,
     pub pending_focus: Option<Id>,
     pub display: Option<String>,
+    pub dri3: Option<bool>,
     pub windows: Vec<(Id, X11Surface)>,
     pub views: Vec<(Id, View)>,
+    visible_stack: Vec<Id>,
     popups: Vec<X11Surface>,
+    focused_popup: Option<u32>,
 }
 impl X11 {
     pub fn new(dh: &DisplayHandle) -> Self {
+        let shell = XWaylandShellState::new::<ServerState>(dh);
         Self {
             enabled: None,
-            shell: XWaylandShellState::new::<ServerState>(dh),
+            event_loop: None,
+            sources: None,
+            starting: None,
+            empty_shell: shell.clone(),
+            shell,
             wm: None,
             focus: None,
             pending_focus: None,
             display: None,
+            dri3: None,
             windows: Vec::new(),
             views: Vec::new(),
+            visible_stack: Vec::new(),
             popups: Vec::new(),
+            focused_popup: None,
         }
     }
+    pub fn status(&self) -> &'static str {
+        if self.enabled != Some(true) {
+            "disabled"
+        } else if self.display.is_some() {
+            "running"
+        } else if self.starting.is_some() || self.wm.is_some() {
+            "starting"
+        } else {
+            "failed"
+        }
+    }
+
+    fn release_sources(&mut self) {
+        if let (Some(handle), Some(sources)) = (&self.event_loop, self.sources.take()) {
+            handle.remove(sources.dispatch);
+            if let Some(token) = sources.startup {
+                handle.remove(token);
+            }
+        }
+    }
+
     pub fn window(&self, id: Id) -> Option<&X11Surface> {
         self.windows.iter().find(|(i, _)| *i == id).map(|(_, w)| w)
     }
-    pub fn activate(&self, focused: Option<&WlSurface>) -> bool {
-        let mut x11_focus = false;
-        for (_, window) in &self.windows {
-            let active = focused.is_some() && window.wl_surface().as_ref() == focused;
-            x11_focus |= active;
+    pub fn activate(&mut self, focused: Option<&WlSurface>, urgent: &mut BTreeSet<Id>) -> bool {
+        let popup = focused.and_then(|s| self.popup(s));
+        let owner = popup.and_then(|w| self.popup_owner(w));
+        self.focused_popup = popup.map(X11Surface::window_id);
+        let mut target = self.focused_popup;
+        for (id, window) in &self.windows {
+            let active = owner == Some(*id)
+                || (focused.is_some() && window.wl_surface().as_ref() == focused);
+            if active {
+                urgent.remove(id);
+                target.get_or_insert(window.window_id());
+            }
             if window.is_activated() != active {
                 let _ = window.set_activated(active);
             }
-            if active && let Some(conn) = &self.focus {
-                let _ =
-                    conn.set_input_focus(InputFocus::NONE, window.window_id(), x11rb::CURRENT_TIME);
-                let _ = conn.flush();
-            }
         }
-        x11_focus
+        if let (Some(window), Some(conn)) = (target, &self.focus) {
+            let _ = conn.set_input_focus(InputFocus::NONE, window, x11rb::CURRENT_TIME);
+            let _ = conn.flush();
+        }
+        target.is_some()
     }
     pub fn layout(&mut self, id: Id, rect: Rect, fullscreen: bool) {
         let Some(w) = self.window(id) else { return };
@@ -79,17 +139,130 @@ impl X11 {
             self.views.push((id, View::new(&surface, rect, false)))
         }
     }
-    pub fn overlays(&self) -> impl Iterator<Item = View> + '_ {
+    pub fn sync_stack(&mut self) {
+        // X11 hit testing includes mapped windows hidden on other workspaces.
+        // Raise visible clients in paint order, including floats above focused tiles.
+        let Some(wm) = self.wm.as_mut() else { return };
+        let ids = || self.views.iter().map(|(id, _)| *id);
+        if self.visible_stack.iter().copied().eq(ids()) {
+            return;
+        }
+        self.visible_stack.clear();
+        if self.windows.len() > 1 {
+            for id in ids() {
+                if let Some((_, window)) = self.windows.iter().find(|(i, _)| *i == id)
+                    && let Err(error) = wm.raise_window(window)
+                {
+                    eprintln!("X11 stacking: {error}");
+                    return;
+                }
+            }
+        }
+        self.visible_stack.extend(ids());
+    }
+
+    fn popup(&self, surface: &WlSurface) -> Option<&X11Surface> {
         self.popups
             .iter()
-            .filter_map(|w| Some(View::new(&w.wl_surface()?, w.geometry(), false)))
+            .find(|w| w.wl_surface().as_ref() == Some(surface))
+    }
+
+    pub fn popup_focused(&self) -> bool {
+        self.focused_popup.is_some()
+    }
+
+    fn popup_owner(&self, popup: &X11Surface) -> Option<Id> {
+        let mut parent = popup.is_transient_for()?;
+        // WM_TRANSIENT_FOR can refer to a submenu. Bound traversal even for circular hints.
+        for _ in 0..self.popups.len() {
+            if let Some((id, _)) = self.windows.iter().find(|(_, w)| w.window_id() == parent) {
+                return Some(*id);
+            }
+            parent = self
+                .popups
+                .iter()
+                .find(|w| w.window_id() == parent)?
+                .is_transient_for()?;
+        }
+        None
+    }
+
+    pub fn popup_input(&self, surface: &WlSurface) -> Option<(Option<Id>, bool)> {
+        let popup = self.popup(surface)?;
+        // Menus and tooltips use the owner's keyboard. Some unmanaged dialogs accept typing.
+        let accepts_keys = matches!(
+            popup.window_type(),
+            Some(WmWindowType::Dialog | WmWindowType::Normal | WmWindowType::Toolbar)
+        ) && popup.hints().and_then(|h| h.input) != Some(false);
+        Some((self.popup_owner(popup), accepts_keys))
+    }
+
+    pub fn add_overlays(&self, views: &mut Vec<View>) {
+        // Insert in reverse order so the newest sibling stays above earlier menus.
+        let mut independent = 0;
+        for popup in self.popups.iter().rev() {
+            let Some(surface) = popup.wl_surface() else {
+                continue;
+            };
+            let index = if let Some(owner) = self.popup_owner(popup) {
+                let Some((_, view)) = self.views.iter().find(|(id, _)| *id == owner) else {
+                    // Never draw a menu for a hidden workspace or inactive tab.
+                    continue;
+                };
+                let Some(parent) = views.iter().position(|v| v.surface == view.surface) else {
+                    continue;
+                };
+                parent + 1
+            } else {
+                let index = views.len() - independent;
+                independent += 1;
+                index
+            };
+            views.insert(index, View::new(&surface, popup.geometry(), false));
+        }
     }
 }
 
-pub fn attach(
-    handle: &LoopHandle<'static, (Display<ServerState>, ServerState)>,
+fn can_accelerate(imports: bool, software: Option<&str>, no_glamor: Option<&str>) -> bool {
+    let enabled = |v: &str| {
+        ["1", "true", "yes", "on"]
+            .iter()
+            .any(|flag| v.eq_ignore_ascii_case(flag))
+    };
+    imports && !software.is_some_and(enabled) && !no_glamor.is_some_and(enabled)
+}
+
+fn server_environment(accelerated: bool) -> &'static [(&'static str, &'static str)] {
+    if accelerated {
+        &[]
+    } else {
+        &[("XWAYLAND_NO_GLAMOR", "1"), ("LIBGL_ALWAYS_SOFTWARE", "1")]
+    }
+}
+
+#[test]
+fn xwayland_keeps_the_gpu_path_open_when_import_is_available() {
+    assert!(can_accelerate(true, None, None));
+    assert!(can_accelerate(true, Some("0"), Some("false")));
+    assert!(!can_accelerate(false, None, None));
+    assert!(!can_accelerate(true, Some("TRUE"), None));
+    assert!(!can_accelerate(true, None, Some("1")));
+    assert!(server_environment(true).is_empty());
+    assert!(server_environment(false).contains(&("LIBGL_ALWAYS_SOFTWARE", "1")));
+    assert!(server_environment(false).contains(&("XWAYLAND_NO_GLAMOR", "1")));
+}
+
+fn attach(
+    handle: &Outer,
     dh: &DisplayHandle,
-) -> Result<(), Box<dyn std::error::Error>> {
+    accelerated: bool,
+) -> Result<
+    (
+        Sources,
+        smithay::reexports::wayland_server::backend::ClientId,
+    ),
+    Box<dyn std::error::Error>,
+> {
     // Avoid the low-numbered displays normally used by desktop sessions.
     let start = 1000 + std::process::id() % 20000;
     let number = (start..start + 64)
@@ -105,7 +278,7 @@ pub fn attach(
     let (server, client) = XWayland::spawn(
         dh,
         Some(number),
-        [("XWAYLAND_NO_GLAMOR", "1"), ("LIBGL_ALWAYS_SOFTWARE", "1")],
+        server_environment(accelerated).iter().copied(),
         false,
         Stdio::null(),
         Stdio::inherit(),
@@ -113,49 +286,71 @@ pub fn attach(
     )?;
     let mut events = EventLoop::<ServerState>::try_new()?;
     let inner = events.handle().downgrade();
-    // The XWM event source retains its loop. Let the outer loop own the server
-    // so shutdown always releases the display lock and the listening sockets.
-    handle.insert_source(server, move |event, _, (_, state)| match event {
-        XWaylandEvent::Ready {
-            x11_socket,
-            display_number,
-        } => {
-            let Some(inner) = inner.upgrade() else { return };
-            match X11Wm::start_wm(inner.clone(), x11_socket, client.clone()) {
-                Ok(wm) => {
-                    let name = format!(":{display_number}");
-                    state.x11.wm = Some(wm);
-                    if let Ok((conn, screen)) = RustConnection::connect(Some(&name)) {
-                        let conn = Arc::new(conn);
-                        state.x11.focus = Some(conn.clone());
-                        if let Err(error) = state.clipboard.x11.attach(inner, conn, screen) {
-                            eprintln!("X11 clipboard: {error}");
-                        }
+    let fd = events.as_fd().try_clone_to_owned()?;
+    let client_id = client.id();
+    // take_socket drains the pipe but also returns None at EOF. Edge triggering prevents
+    // busy polling if the display pipe closes before the Wayland client disconnects.
+    let ready = server.poll_fd().try_clone_to_owned()?;
+    let startup = handle.insert_source(
+        Generic::new(ready, Interest::READ, Mode::Edge),
+        move |_, _, (_, state)| {
+            let Some(sources) = &mut state.x11.sources else {
+                return Ok(PostAction::Remove);
+            };
+            let socket = sources.server.take_socket();
+            if matches!(socket, Ok(None)) {
+                return Ok(PostAction::Continue);
+            }
+            sources.startup = None;
+            state.x11.starting = None;
+            let Ok(Some(x11_socket)) = socket else {
+                eprintln!("XWayland startup failed");
+                return Ok(PostAction::Remove);
+            };
+            let Some(inner) = inner.upgrade() else {
+                return Ok(PostAction::Remove);
+            };
+            match startup::start(state, inner, x11_socket, client.clone(), number) {
+                Ok(()) => {
+                    if accelerated && state.x11.dri3 == Some(false) {
+                        eprintln!("PickleDE XWayland: DRI3 unavailable. Check the render node and EGL driver.");
                     }
-                    state.x11.display = Some(name);
+                    state.x11.display = Some(format!(":{number}"));
+                    state.start_login_apps();
                     state.publish();
                 }
-                Err(e) => eprintln!("X11 window manager: {e}"),
+                Err(error) => {
+                    eprintln!("X11 window manager: {error}");
+                    state.x11.dri3 = None;
+                    state.x11.focus = None;
+                    state.clipboard.x11.detach();
+                    state.publish();
+                }
             }
-        }
-        XWaylandEvent::Error => eprintln!("XWayland startup failed"),
-    })?;
-    handle.insert_source(
-        Generic::new(
-            events.as_fd().try_clone_to_owned()?,
-            Interest::READ,
-            Mode::Level,
-        ),
-        move |_, _, (display, state)| {
-            events
-                .dispatch(Some(Duration::ZERO), state)
-                .map_err(std::io::Error::other)?;
-            state.render_if_needed().map_err(std::io::Error::other)?;
-            display.flush_clients()?;
-            Ok(PostAction::Continue)
+            Ok(PostAction::Remove)
         },
     )?;
-    Ok(())
+    let dispatch = handle
+        .insert_source(
+            Generic::new(fd, Interest::READ, Mode::Level),
+            move |_, _, (display, state)| {
+                events
+                    .dispatch(Some(Duration::ZERO), state)
+                    .map_err(std::io::Error::other)?;
+                state.render_if_needed().map_err(std::io::Error::other)?;
+                display.flush_clients()?;
+                Ok(PostAction::Continue)
+            },
+        )
+        .inspect_err(|_| handle.remove(startup))?;
+    Ok((
+        Sources {
+            server,
+            dispatch,
+            startup: Some(startup),
+        },
+        client_id,
+    ))
 }
 
 impl XWaylandShellHandler for ServerState {
@@ -163,6 +358,11 @@ impl XWaylandShellHandler for ServerState {
         &mut self.x11.shell
     }
     fn surface_associated(&mut self, _: XwmId, _: WlSurface, window: X11Surface) {
+        if self.config.effects.animation != crate::config::Animation::Off
+            && let Some(&(id, _)) = self.x11.windows.iter().find(|(_, w)| *w == window)
+        {
+            self.begin_reveal(id);
+        }
         if self.config.focus_on_map
             && self
                 .desktop
@@ -178,14 +378,70 @@ impl XWaylandShellHandler for ServerState {
 }
 
 impl ServerState {
+    pub fn start_xwayland(&mut self) -> Result<(), String> {
+        if self.shell.locked {
+            return Err("session locked".into());
+        }
+        if self.x11.status() != "failed" {
+            return Err("XWayland must be enabled and stopped".into());
+        }
+        self.x11.release_sources();
+        // A replacement XWayland restarts serials at one. Keep the registered global, but
+        // never let an early X11 message pair a new window with a retired wl_surface.
+        self.x11.shell = self.x11.empty_shell.clone();
+        let handle = self
+            .x11
+            .event_loop
+            .as_ref()
+            .ok_or("XWayland event loop unavailable")?;
+        // Smithay clears inherited environment variables before launching XWayland.
+        let accelerated = can_accelerate(
+            self.gpu.as_ref().is_some_and(|g| g.dmabuf.is_some()),
+            std::env::var("LIBGL_ALWAYS_SOFTWARE").ok().as_deref(),
+            std::env::var("XWAYLAND_NO_GLAMOR").ok().as_deref(),
+        );
+        let (sources, client) =
+            attach(handle, &self.handle, accelerated).map_err(|e| e.to_string())?;
+        self.x11.sources = Some(sources);
+        self.x11.starting = Some((Instant::now(), client));
+        Ok(())
+    }
+
+    pub fn check_xwayland(&mut self) {
+        // Smithay's X11 source holds a strong handle to the inner event loop.
+        // Drain its Closed event before dropping the loop after a late timeout.
+        if self.x11.sources.is_none() || self.x11.wm.is_some() {
+            return;
+        }
+        // A child that exits before writing its display number may never signal Ready or Error.
+        if let Some((start, client)) = &self.x11.starting {
+            if start.elapsed() < Duration::from_secs(12)
+                && self
+                    .handle
+                    .backend_handle()
+                    .get_client_data(client.clone())
+                    .is_ok()
+            {
+                return;
+            }
+            self.x11.starting = None;
+            eprintln!("XWayland did not complete startup");
+        }
+        // Drop the retired event loop and display lock outside their own callbacks.
+        self.x11.release_sources();
+    }
+
     fn forget_x11(&mut self, window: &X11Surface) {
         self.x11.popups.retain(|w| w != window);
+        if self.x11.focused_popup == Some(window.window_id()) {
+            self.x11.focused_popup = None;
+            self.focus_window();
+        }
         if let Some(pos) = self.x11.windows.iter().position(|(_, w)| w == window) {
             let (id, _) = self.x11.windows.remove(pos);
+            self.urgent.remove(&id);
             let restore = self.config.focus_on_map && self.desktop.current().focus == Some(id);
-            if let Some(ws) = self.desktop.locate(id) {
-                self.desktop.spaces[ws].remove(id)
-            }
+            self.desktop.unmap(id);
             self.placement.members.remove(&id);
             if restore {
                 self.focus_window();
@@ -211,6 +467,16 @@ impl XwmHandler for ServerState {
     }
     fn new_window(&mut self, _: XwmId, _: X11Surface) {}
     fn property_notify(&mut self, _: XwmId, window: X11Surface, property: WmWindowProperty) {
+        if matches!(property, WmWindowProperty::Hints)
+            && let Some(&(id, _)) = self.x11.windows.iter().find(|(_, w)| *w == window)
+        {
+            // Attention changes the workspace indicator without taking focus from another application.
+            self.repaint |= if !window.is_activated() && window.hints().is_some_and(|h| h.urgent) {
+                self.urgent.insert(id)
+            } else {
+                self.urgent.remove(&id)
+            };
+        }
         if matches!(property, WmWindowProperty::Title | WmWindowProperty::Class) {
             if let Some((id, _)) = self.x11.windows.iter().find(|(_, w)| *w == window) {
                 self.tab_labels.retain(|(_, owner), _| owner != id);
@@ -229,6 +495,9 @@ impl XwmHandler for ServerState {
         }
         let id = self.next_id;
         self.next_id += 1;
+        if window.wl_surface().is_some() {
+            self.begin_reveal(id);
+        }
         let parent = window.is_transient_for().and_then(|wid| {
             self.x11
                 .windows
@@ -242,7 +511,15 @@ impl XwmHandler for ServerState {
         {
             self.desktop.spaces[ws].set_fullscreen(id, true)
         }
+        if window.hints().is_some_and(|h| h.urgent) {
+            self.urgent.insert(id);
+        }
         self.x11.windows.push((id, window));
+        self.repaint = true;
+    }
+    fn map_window_notify(&mut self, _: XwmId, _: X11Surface) {
+        // A background window can map above an unchanged visible stack.
+        self.x11.visible_stack.clear();
         self.repaint = true;
     }
     fn mapped_override_redirect_window(&mut self, _: XwmId, w: X11Surface) {
@@ -281,13 +558,21 @@ impl XwmHandler for ServerState {
     fn unfullscreen_request(&mut self, _: XwmId, w: X11Surface) {
         self.x11_fullscreen(w, false)
     }
-    fn disconnected(&mut self, _: XwmId) {
+    fn disconnected(&mut self, id: XwmId) {
+        if self.x11.wm.as_ref().is_none_or(|wm| wm.id() != id) {
+            return;
+        }
         self.x11.display = None;
+        self.x11.dri3 = None;
         self.x11.focus = None;
+        self.x11.pending_focus = None;
+        self.x11.wm = None;
+        self.clipboard.x11.detach();
         for (_, window) in self.x11.windows.clone() {
             self.forget_x11(&window)
         }
         self.x11.popups.clear();
+        self.x11.focused_popup = None;
         self.repaint = true;
     }
 }

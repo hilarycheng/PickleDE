@@ -112,6 +112,123 @@ fn key_pair(state: &mut ServerState, evdev_key: u32) {
 }
 
 #[test]
+fn sway_move_and_resize_float_without_changing_the_tile() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let _tile = Window::new(&mut display, &mut state, false);
+    let _floating = Window::new(&mut display, &mut state, false);
+    state.command("focus window 2").unwrap();
+    state.command("floating").unwrap();
+    assert!(state.command("move left").is_err());
+    state.config.sway_shortcuts = true;
+    crate::shortcuts::add_sway_bindings(&mut state.config);
+    let scene = |s: &ServerState| {
+        s.desktop
+            .current()
+            .scene(crate::tree::Rect::from_size(crate::output_size().into()))
+            .windows
+    };
+    let before = scene(&state);
+    let logo = Keycode::from(125u32 + 8);
+    let shift = Keycode::from(42u32 + 8);
+    state.keyboard_key(logo, KeyState::Pressed, 9);
+    state.keyboard_key(shift, KeyState::Pressed, 9);
+    key_pair(&mut state, 35);
+    key_pair(&mut state, 108);
+    state.keyboard_key(shift, KeyState::Released, 12);
+    key_pair(&mut state, 19);
+    state.keyboard_key(logo, KeyState::Released, 12);
+    key_pair(&mut state, 38);
+    key_pair(&mut state, 37);
+    key_pair(&mut state, 1);
+    let after = scene(&state);
+    assert_eq!(before[0], after[0]);
+    let mut expected = before[1].1;
+    expected.loc.x -= 10;
+    expected.loc.y += 10;
+    expected.size.w += 10;
+    expected.size.h -= 10;
+    assert_eq!(after[1], (2, expected));
+    state.command("focus mode_toggle").unwrap();
+    assert_eq!(state.desktop.current().focus, Some(1));
+    state.command("focus mode_toggle").unwrap();
+    assert_eq!(state.desktop.current().focus, Some(2));
+}
+
+#[test]
+fn sway_resize_consumes_only_the_modal_keys_until_escape_or_return() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.command("focus window 1").unwrap();
+    crate::shortcuts::add_sway_bindings(&mut state.config);
+    for exit in [1, 28] {
+        let logo = Keycode::from(125u32 + 8);
+        state.keyboard_key(logo, KeyState::Pressed, 9);
+        key_pair(&mut state, 19);
+        state.keyboard_key(logo, KeyState::Released, 12);
+        assert!(state.resize_mode);
+        key_pair(&mut state, 35);
+        key_pair(&mut state, 106);
+        key_pair(&mut state, exit);
+        assert!(!state.resize_mode);
+        let events = window.events(&mut display, &mut state);
+        assert!(
+            !events
+                .iter()
+                .any(|evt| matches!(evt, InputEvent::Key(19 | 35 | 106 | 1 | 28, _)))
+        );
+        key_pair(&mut state, 35);
+        let events = window.events(&mut display, &mut state);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|evt| matches!(evt, InputEvent::Key(35, _)))
+                .count(),
+            2
+        );
+    }
+}
+
+#[test]
+fn remapped_shortcuts_consume_the_new_key_and_release_the_old_one() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.command("focus window 1").unwrap();
+    state.config.keymap =
+        crate::shortcuts::prepare(&state.config, [("Super+f".into(), "f2".into())].into()).unwrap();
+    let toggle = |state: &mut ServerState| {
+        let logo = Keycode::from(125u32 + 8);
+        state.keyboard_key(logo, KeyState::Pressed, 9);
+        key_pair(state, 33);
+        state.keyboard_key(logo, KeyState::Released, 12);
+    };
+    toggle(&mut state);
+    assert_eq!(state.desktop.current().fullscreen, None);
+    key_pair(&mut state, 60);
+    assert_eq!(state.desktop.current().fullscreen, Some(1));
+    let events = window.events(&mut display, &mut state);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, InputEvent::Key(33, _)))
+            .count(),
+        2
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, InputEvent::Key(60, _)))
+    );
+    state.config.keymap = Default::default();
+    key_pair(&mut state, 60);
+    assert_eq!(state.desktop.current().fullscreen, Some(1));
+    toggle(&mut state);
+    assert_eq!(state.desktop.current().fullscreen, None);
+}
+
+#[test]
 fn alt_tab_switches_recent_windows_without_forwarding_tab_or_starting_a_menu() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();
@@ -188,6 +305,104 @@ fn alt_tab_switches_recent_windows_without_forwarding_tab_or_starting_a_menu() {
 }
 
 #[test]
+fn settings_dropdown_can_use_its_press_once_after_release() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    state.pointer_button(LEFT, ButtonState::Pressed, 2);
+    window.events(&mut display, &mut state);
+    // Queue both requests with the serial GTK recorded on press.
+    state.pointer_button(LEFT, ButtonState::Released, 3);
+    let (_, _, _) = window.client.menu(&window.shell, true);
+    let (_, _, duplicate) = window.client.menu(&window.shell, true);
+    window.events(&mut display, &mut state);
+    assert_eq!(state.shell.menus.len(), 1);
+    assert_eq!(window.client.take_popup_done(), [duplicate]);
+    assert!(state.menu_press.is_none());
+}
+
+#[test]
+fn keyboard_menu_uses_the_focused_parent_once_even_with_the_pointer_outside() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    click(&mut state);
+    state.pointer_motion((600., 400.).into(), 2);
+    assert!(state.pointer.current_focus().is_none());
+    key_pair(&mut state, 127); // KEY_COMPOSE, usually the menu key.
+    window.events(&mut display, &mut state);
+    let (_, _, _) = window.client.menu(&window.shell, true);
+    let (_, _, replay) = window.client.menu(&window.shell, true);
+    window.events(&mut display, &mut state);
+    assert_eq!(state.shell.menus.len(), 1);
+    assert_eq!(window.client.take_popup_done(), [replay]);
+    assert!(state.menu_key.is_none());
+}
+
+#[test]
+fn a_menu_key_cannot_be_replayed_after_a_focus_round_trip_or_timeout() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    click(&mut state);
+    for switch in [false, true] {
+        key_pair(&mut state, 139);
+        window.events(&mut display, &mut state);
+        if switch {
+            state.command("workspace 2").unwrap();
+            state.command("workspace 1").unwrap();
+        } else {
+            state.menu_key.as_mut().unwrap().1 -= std::time::Duration::from_secs(2);
+        }
+        let (_, _, popup) = window.client.menu(&window.shell, true);
+        window.events(&mut display, &mut state);
+        assert!(state.shell.menus.is_empty());
+        assert_eq!(window.client.take_popup_done(), [popup]);
+    }
+}
+
+#[test]
+fn a_held_button_can_only_grab_one_menu_on_its_parent() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    state.pointer_button(RIGHT, ButtonState::Pressed, 2);
+    window.events(&mut display, &mut state);
+    let (_, _, _) = window.client.menu(&window.shell, true);
+    let (_, _, replay) = window.client.menu(&window.shell, true);
+    window.events(&mut display, &mut state);
+    assert_eq!(state.shell.menus.len(), 1);
+    assert_eq!(window.client.take_popup_done(), [replay]);
+}
+
+#[test]
+fn a_released_menu_click_expires_and_cannot_follow_the_pointer_outside() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    for leave in [false, true] {
+        state.pointer_motion((1., 1.).into(), 1);
+        state.pointer_button(LEFT, ButtonState::Pressed, 2);
+        window.events(&mut display, &mut state);
+        state.pointer_button(LEFT, ButtonState::Released, 3);
+        if leave {
+            state.pointer_leave();
+        } else {
+            let press = state.menu_press.as_mut().unwrap();
+            *press.released.as_mut().unwrap() -= std::time::Duration::from_secs(2);
+        }
+        let (_, _, popup) = window.client.menu(&window.shell, true);
+        window.events(&mut display, &mut state);
+        assert!(state.shell.menus.is_empty());
+        assert_eq!(window.client.take_popup_done(), [popup]);
+    }
+}
+
+#[test]
 fn workspace_change_dismisses_menus_before_the_next_click() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();
@@ -213,6 +428,41 @@ fn workspace_change_dismisses_menus_before_the_next_click() {
     assert_eq!(state.shell.views.len(), 1);
     state.pointer_motion((100., 110.).into(), 6);
     assert!(state.pointer.current_focus().is_none());
+    assert!(window.client.take_popup_done().is_empty());
+}
+
+#[test]
+fn ungrabbed_browser_popup_receives_full_click_without_blurring_its_owner() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    click(&mut state);
+    window.events(&mut display, &mut state);
+    let owner = state.keyboard.current_focus().unwrap();
+    let (menu, shell, _popup) = window.client.menu(&window.shell, false);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    shell.ack_configure(*window.client.configure_serials().last().unwrap());
+    let buffer = window.client.create_solid_buffer((150, 90), 0xff336699);
+    menu.attach(Some(&buffer), 0, 0);
+    menu.commit();
+    window.events(&mut display, &mut state);
+    state.pointer_motion((50., 60.).into(), 4);
+    click(&mut state);
+    let events = window.events(&mut display, &mut state);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, InputEvent::PointerEnter(s, ..) if *s == menu))
+    );
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed)));
+    assert!(events.contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Released)));
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, InputEvent::KeyboardLeave(_)))
+    );
+    assert_eq!(state.keyboard.current_focus(), Some(owner));
     assert!(window.client.take_popup_done().is_empty());
 }
 
@@ -498,6 +748,54 @@ fn disconnected_client_releases_its_window_and_grab() {
 fn click(state: &mut ServerState) {
     state.pointer_button(LEFT, ButtonState::Pressed, 1);
     state.pointer_button(LEFT, ButtonState::Released, 2);
+}
+
+#[test]
+fn floating_focus_border_blocks_clicks_on_the_window_and_title_below() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.effects.border = 2;
+    state.config.title_bar = crate::titlebar::Mode::Compact;
+    state.desktop.current_mut().title_bar = state.config.title_bar;
+    let mut back = Window::new(&mut display, &mut state, false);
+    let pixels = back.client.create_solid_buffer((480, 260), 0xff223344);
+    back.surface.attach(Some(&pixels), 0, 0);
+    back.surface.commit();
+    back.events(&mut display, &mut state);
+    let _front = Window::new(&mut display, &mut state, false);
+    state.command("focus window 2").unwrap();
+    state.command("floating").unwrap();
+    state.render_if_needed().unwrap();
+    let owner = state.keyboard.current_focus().unwrap();
+    // The left edge covers x = 320 and 321. The pixel immediately outside still goes through.
+    state.pointer_motion((320.5, 182.5).into(), 1);
+    assert!(state.pointer.current_focus().is_none());
+    click(&mut state);
+    assert_eq!(state.keyboard.current_focus(), Some(owner.clone()));
+    assert!(
+        !back
+            .events(&mut display, &mut state)
+            .iter()
+            .any(|e| matches!(e, InputEvent::Button(..)))
+    );
+    state.pointer_motion((319.5, 182.5).into(), 2);
+    click(&mut state);
+    assert!(
+        back.events(&mut display, &mut state)
+            .contains(&InputEvent::Button(LEFT, wl_pointer::ButtonState::Pressed))
+    );
+    state.command("focus window 2").unwrap();
+    let close = (1265., 0.5).into();
+    state.render_if_needed().unwrap();
+    assert!(state.title_hit(close).is_some());
+    state.command("move 640 -360").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(state.title_hit(close).is_none());
+    state.pointer_motion(close, 3);
+    click(&mut state);
+    back.events(&mut display, &mut state);
+    assert!(!back.client.close_requested());
+    assert_eq!(state.keyboard.current_focus(), Some(owner));
 }
 
 #[test]

@@ -14,7 +14,10 @@ use wayland_client::{
         wl_seat, wl_shm, wl_shm_pool, wl_surface,
     },
 };
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+use wayland_protocols::xdg::{
+    activation::v1::client::{xdg_activation_token_v1, xdg_activation_v1},
+    shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+};
 #[path = "desktop.rs"]
 mod desktop;
 #[path = "transfers.rs"]
@@ -54,12 +57,15 @@ struct State {
     done: bool,
     compositor: Option<wl_compositor::WlCompositor>,
     shell: Option<xdg_wm_base::XdgWmBase>,
+    activation: Option<xdg_activation_v1::XdgActivationV1>,
+    token: Option<String>,
     shm: Option<wl_shm::WlShm>,
     seat: Option<wl_seat::WlSeat>,
     seat_capabilities: Option<wl_seat::Capability>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     pointer_serial: Option<u32>,
+    menu_serial: u32,
     keymap_received: bool,
     enter_keys: Option<Vec<u8>>,
     input_events: Vec<InputEvent>,
@@ -128,6 +134,28 @@ impl XdgClient {
 
     pub fn configure_serials(&self) -> &[u32] {
         &self.state.configure_serials
+    }
+
+    pub fn request_token(&self) {
+        let token = self
+            .state
+            .activation
+            .as_ref()
+            .unwrap()
+            .get_activation_token(&self.queue.handle(), ());
+        token.commit();
+    }
+
+    pub fn take_token(&mut self) -> String {
+        self.state.token.take().unwrap()
+    }
+
+    pub fn activate(&self, token: &str, surface: &wl_surface::WlSurface) {
+        self.state
+            .activation
+            .as_ref()
+            .unwrap()
+            .activate(token.to_owned(), surface);
     }
 
     pub fn toplevel_configures(&self) -> usize {
@@ -294,6 +322,8 @@ impl Dispatch<wl_registry::WlRegistry, ()> for State {
                 state.compositor = Some(registry.bind(name, version.min(5), queue, ()));
             } else if interface == xdg_wm_base::XdgWmBase::interface().name {
                 state.shell = Some(registry.bind(name, version.min(6), queue, ()));
+            } else if interface == xdg_activation_v1::XdgActivationV1::interface().name {
+                state.activation = Some(registry.bind(name, 1, queue, ()));
             } else if interface == wl_shm::WlShm::interface().name {
                 state.shm = Some(registry.bind(name, 1, queue, ()));
             } else if interface == wl_seat::WlSeat::interface().name {
@@ -349,10 +379,14 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 state.input_events.push(InputEvent::KeyboardLeave(surface));
             }
             wl_keyboard::Event::Key {
+                serial,
                 key,
                 state: key_state,
                 ..
             } => {
+                if key_state == wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed) {
+                    state.menu_serial = serial;
+                }
                 state
                     .input_events
                     .push(InputEvent::Key(key, key_state.into_result().unwrap()));
@@ -404,6 +438,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 ..
             } => {
                 state.transfer.serial = serial;
+                if button_state == wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed) {
+                    state.menu_serial = serial;
+                }
                 state.input_events.push(InputEvent::Button(
                     button,
                     button_state.into_result().unwrap(),
@@ -527,6 +564,23 @@ delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_region::WlRegion);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(State: ignore xdg_activation_v1::XdgActivationV1);
+
+impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        request: &xdg_activation_token_v1::XdgActivationTokenV1,
+        event: xdg_activation_token_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_activation_token_v1::Event::Done { token } = event {
+            state.token = Some(token);
+            request.destroy();
+        }
+    }
+}
 
 use wayland_protocols::xdg::shell::client::{xdg_popup, xdg_positioner};
 impl Dispatch<xdg_popup::XdgPopup, ()> for State {
@@ -570,10 +624,7 @@ impl XdgClient {
         pos.set_gravity(xdg_positioner::Gravity::BottomRight);
         let popup = shell.get_popup(Some(parent), &pos, q, ());
         if grab {
-            popup.grab(
-                self.state.seat.as_ref().unwrap(),
-                self.state.transfer.serial,
-            );
+            popup.grab(self.state.seat.as_ref().unwrap(), self.state.menu_serial);
         }
         pos.destroy();
         surface.commit();

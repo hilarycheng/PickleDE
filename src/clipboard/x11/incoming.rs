@@ -5,7 +5,7 @@ use smithay::reexports::x11rb::{
     errors::ConnectionError,
     protocol::{Event, xproto::*},
 };
-use std::time::Instant;
+use std::{collections::VecDeque, time::Instant};
 
 pub(super) struct Read {
     window: Window,
@@ -15,6 +15,8 @@ pub(super) struct Read {
     minimum: Option<usize>,
     kind: Option<Atom>,
     bytes: Vec<u8>,
+    alternatives: VecDeque<Atom>,
+    text: Option<Item>,
     pub(super) deadline: Instant,
 }
 
@@ -57,6 +59,8 @@ impl Bridge {
             minimum: None,
             kind: None,
             bytes: Vec::new(),
+            alternatives: VecDeque::new(),
+            text: None,
             deadline: Instant::now() + TIMEOUT,
         };
         read.request(self)?;
@@ -64,32 +68,62 @@ impl Bridge {
         Ok(())
     }
 
-    pub(super) fn receive(
-        &mut self,
-        event: &Event,
-        text_only: bool,
-    ) -> Result<Option<Item>, ConnectionError> {
+    pub(super) fn receive(&mut self, event: &Event) -> Result<Option<Item>, ConnectionError> {
         let Some(mut read) = self.incoming.take() else {
             return Ok(None);
         };
-        let progress = if Instant::now() < read.deadline {
-            read.handle(self, event, text_only)?
-        } else {
-            Progress::Failed
-        };
-        if matches!(progress, Progress::Pending) {
-            self.incoming = Some(read);
+        if Instant::now() >= read.deadline {
+            self.conn.destroy_window(read.window)?;
             return Ok(None);
         }
+        let item = match read.handle(self, event)? {
+            Progress::Pending => {
+                self.incoming = Some(read);
+                return Ok(None);
+            }
+            Progress::Complete(item) if item.utf8 => {
+                // A text field can paste immediately. An optional image may take several round trips.
+                read.alternatives
+                    .retain(|&t| t == self.atoms.PNG || t == self.atoms.JPEG);
+                if item.bytes.len() < ITEM_LIMIT && read.next_target(self)? {
+                    read.text = Some(item.clone());
+                    self.incoming = Some(read);
+                    return Ok(Some(item));
+                }
+                Some(item)
+            }
+            Progress::Complete(item) => Some(if let Some(mut text) = read.text.take() {
+                text.image = Some(Box::new(item));
+                text
+            } else {
+                item
+            }),
+            // Some applications advertise UTF8_STRING and only implement a MIME target.
+            // Never mix in-flight INCR chunks from one target with another.
+            Progress::Failed if read.minimum.is_none() && read.next_target(self)? => {
+                self.incoming = Some(read);
+                return Ok(None);
+            }
+            Progress::Failed => None,
+        };
         self.conn.destroy_window(read.window)?;
-        Ok(match progress {
-            Progress::Complete(item) => Some(item),
-            _ => None,
-        })
+        Ok(item)
     }
 }
 
 impl Read {
+    fn next_target(&mut self, bridge: &Bridge) -> Result<bool, ConnectionError> {
+        let Some(target) = self.alternatives.pop_front() else {
+            return Ok(false);
+        };
+        self.target = target;
+        self.minimum = None;
+        self.kind = None;
+        self.bytes.clear();
+        self.request(bridge)?;
+        Ok(true)
+    }
+
     fn request(&self, bridge: &Bridge) -> Result<(), ConnectionError> {
         let a = &bridge.atoms;
         bridge.conn.convert_selection(
@@ -102,12 +136,7 @@ impl Read {
         Ok(())
     }
 
-    fn handle(
-        &mut self,
-        bridge: &Bridge,
-        event: &Event,
-        text_only: bool,
-    ) -> Result<Progress, ConnectionError> {
+    fn handle(&mut self, bridge: &Bridge, event: &Event) -> Result<Progress, ConnectionError> {
         let a = &bridge.atoms;
         match event {
             Event::SelectionNotify(n)
@@ -130,7 +159,8 @@ impl Read {
         }
 
         // GetProperty measures length in 32-bit units. Never allocate from the owner's reported size.
-        let remaining = ITEM_LIMIT - self.bytes.len();
+        let remaining =
+            ITEM_LIMIT - self.text.as_ref().map_or(0, |t| t.bytes.len()) - self.bytes.len();
         let words = if self.target == a.TARGETS {
             1024
         } else {
@@ -150,6 +180,12 @@ impl Read {
         else {
             return Ok(Progress::Failed);
         };
+        let starts_incr = self.minimum.is_none() && reply.type_ == a.INCR;
+        if starts_incr {
+            // Reading the header can already acknowledge it. Never reuse this property
+            // for a fallback target while the owner might still stream chunks.
+            self.minimum = Some(0);
+        }
         if reply.bytes_after != 0 {
             return Ok(Progress::Failed);
         }
@@ -161,33 +197,25 @@ impl Read {
                 return Ok(Progress::Failed);
             };
             let targets: Vec<_> = offered.collect();
-            let text = a
+            // Keep the candidate count bounded by our own allow-list, not the owner's list.
+            self.alternatives = a
                 .utf8_targets()
                 .into_iter()
-                .chain([AtomEnum::STRING.into()])
-                .find(|target| targets.contains(target));
-            let image = [a.PNG, a.JPEG]
-                .into_iter()
-                .find(|target| targets.contains(target));
-            let preferred = if text_only {
-                text.or(image)
-            } else {
-                image.or(text)
-            };
-            let Some(target) = preferred else {
+                .chain([a.URI_LIST, AtomEnum::STRING.into(), a.PNG, a.JPEG])
+                .filter(|target| targets.contains(target))
+                .collect();
+            if !self.next_target(bridge)? {
                 return Ok(Progress::Failed);
-            };
-            self.target = target;
-            self.request(bridge)?;
+            }
             return Ok(Progress::Pending);
         }
-        if reply.type_ == a.INCR && self.minimum.is_none() {
+        if starts_incr {
             let Some(mut words) = reply.value32() else {
                 return Ok(Progress::Failed);
             };
             // xclip 0.13 omits the size hint. Enforce the cap on every chunk either way.
             let size = words.next().unwrap_or(0) as usize;
-            if size > ITEM_LIMIT || words.next().is_some() {
+            if size > remaining || words.next().is_some() {
                 return Ok(Progress::Failed);
             }
             self.minimum = Some(size);
@@ -225,6 +253,26 @@ impl Read {
                 text.extend(bytes.into_iter().map(char::from));
                 bytes = text.into_bytes();
             }
+            if self.target == a.URI_LIST {
+                let Ok(text) = std::str::from_utf8(&bytes) else {
+                    return Ok(Progress::Failed);
+                };
+                let mut urls = String::with_capacity(bytes.len());
+                for url in text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.starts_with('#'))
+                {
+                    if !urls.is_empty() {
+                        urls.push('\n');
+                    }
+                    urls.push_str(url);
+                }
+                if urls.is_empty() {
+                    return Ok(Progress::Failed);
+                }
+                bytes = urls.into_bytes();
+            }
             "text/plain;charset=utf-8"
         };
         let item = Item::from_transfer(self.id, mime.into(), bytes);
@@ -241,6 +289,8 @@ impl Read {
         if self.target == a.PNG || self.target == a.JPEG {
             return self.target == kind;
         }
-        a.utf8_targets().contains(&kind) || kind == Atom::from(AtomEnum::STRING)
+        (self.target == a.URI_LIST && kind == a.URI_LIST)
+            || a.utf8_targets().contains(&kind)
+            || kind == Atom::from(AtomEnum::STRING)
     }
 }

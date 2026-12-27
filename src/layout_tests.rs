@@ -636,6 +636,88 @@ fn split_commands_resize_move_and_restore_focus() {
 }
 
 #[test]
+fn opening_frame_uses_the_mapped_size_before_the_first_buffer() {
+    for (app, title, expected, tiled, expanded) in [
+        ("org.picklede.Welcome", "Welcome", (796, 556), false, false),
+        (
+            "org.picklede.Preferences",
+            "PickleDE Settings",
+            (1276, 686),
+            false,
+            true,
+        ),
+        ("org.example.Tool", "Tool", (476, 316), false, false),
+        ("org.example.Editor", "Editor", (1256, 666), true, false),
+    ] {
+        let mut display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        let profile: crate::config::Config =
+            toml::from_str(include_str!("../session/config.toml")).unwrap();
+        state.config.rules = profile.rules;
+        state.config.rules.push(crate::placement::Rule {
+            app_id: "org.example.Tool*".into(),
+            floating: true,
+            floating_size: Some([480, 320]),
+            ..Default::default()
+        });
+        state.config.effects = crate::config::Effects {
+            border: 2,
+            border_style: Some(crate::config::BorderStyle::Thin3d),
+            outer_gap: 10,
+            animation: crate::config::Animation::SlideUp,
+            ..Default::default()
+        };
+        state.desktop.current_mut().effects = state.config.effects;
+        let (server, socket) = UnixStream::pair().unwrap();
+        display
+            .handle()
+            .insert_client(server, Arc::new(ClientState::default()))
+            .unwrap();
+        let mut client = XdgClient::new(Connection::from_socket(socket).unwrap());
+        client.discover_globals();
+        roundtrip(&mut client, &mut display, &mut state);
+        let bar = client.create_surface();
+        let _panel = client.panel(&bar, false);
+        roundtrip(&mut client, &mut display, &mut state);
+        let pixels = client.create_solid_buffer((1280, 30), 0xff334455);
+        bar.attach(Some(&pixels), 0, 0);
+        bar.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+
+        let surface = client.create_surface();
+        let (shell, role) = client.create_toplevel(&surface);
+        role.set_app_id(app.into());
+        role.set_title(title.into());
+        surface.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert_eq!(client.latest_size(), expected, "{app}");
+        assert_eq!(
+            client
+                .toplevel_states()
+                .contains(&(xdg_toplevel::State::TiledTop as u32)),
+            tiled,
+            "{app}"
+        );
+        assert_eq!(
+            client
+                .toplevel_states()
+                .contains(&(xdg_toplevel::State::Maximized as u32)),
+            expanded,
+            "{app}"
+        );
+        assert!(state.windows.is_empty() && state.placement.members.is_empty());
+        assert_eq!(state.desktop.current().focus, None);
+        shell.ack_configure(client.configure_serials()[0]);
+        let buffer = client.create_solid_buffer(expected, 0xff335599);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        roundtrip(&mut client, &mut display, &mut state);
+        assert_eq!(state.tiles[0].rect.size, expected.into(), "{app}");
+        assert_eq!(client.latest_size(), expected, "{app}");
+    }
+}
+
+#[test]
 fn fullscreen_before_mapping_respects_regions_and_resets_on_unmap() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();
@@ -754,6 +836,76 @@ fn state_requests_receive_configures_without_repeating_unacknowledged_replies() 
     roundtrip(&mut window.client, &mut display, &mut state);
     assert_eq!(window.client.toplevel_configures(), before + 1);
     assert!(!window.client.toplevel_states().contains(&fullscreen));
+}
+
+#[test]
+fn waybar_attention_follows_wayland_windows_without_moving_focus() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff3388cc, 0);
+    state.focus_window();
+    let urgent = |state: &ServerState| {
+        serde_json::from_str::<serde_json::Value>(&state.snapshot()).unwrap()["workspaces"][0]["urgent"]
+            == true
+    };
+    let request =
+        |window: &mut Window, display: &mut Display<ServerState>, state: &mut ServerState| {
+            window.client.request_token();
+            roundtrip(&mut window.client, display, state);
+            let token = window.client.take_token();
+            window.client.activate(&token, &window.surface);
+            roundtrip(&mut window.client, display, state);
+            token
+        };
+    request(&mut window, &mut display, &mut state);
+    assert!(!urgent(&state), "the active window marked itself urgent");
+    state.command("workspace 2").unwrap();
+    let mut other = Window::new(&mut display, &mut state);
+    other.paint(&mut display, &mut state, 0xff00ff00, 0);
+    state.focus_window();
+    let focus = state.keyboard.current_focus().unwrap();
+    let token = request(&mut window, &mut display, &mut state);
+    assert!(urgent(&state));
+    assert_eq!(state.desktop.active, 1);
+    assert_eq!(state.keyboard.current_focus(), Some(focus));
+    state.command("workspace 1").unwrap();
+    assert!(!urgent(&state));
+    state.command("workspace 2").unwrap();
+    window.client.activate(&token, &window.surface);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(!urgent(&state), "token replay changed the workspace");
+    request(&mut window, &mut display, &mut state);
+    assert!(urgent(&state));
+    window.surface.attach(None, 0, 0);
+    window.surface.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(state.urgent.is_empty());
+}
+
+#[test]
+fn waybar_attention_limits_pending_requests_and_clears_them_at_lock() {
+    use smithay::wayland::xdg_activation::XdgActivationHandler;
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff3388cc, 0);
+    state.command("workspace 2").unwrap();
+    for _ in 0..12 {
+        window.client.request_token();
+    }
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(state.activation_state().tokens().count(), 8);
+    state.isolate();
+    assert_eq!(state.activation_state().tokens().count(), 0);
+    window.client.request_token();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert_eq!(state.activation_state().tokens().count(), 0);
+    let token = window.client.take_token();
+    window.client.activate(&token, &window.surface);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(state.urgent.is_empty());
+    assert!(!state.snapshot().contains("workspaces"));
 }
 
 #[test]
@@ -1466,6 +1618,126 @@ fn desktop_protocols_show_application_menus_without_tiling_them() {
 }
 
 #[test]
+fn a_popup_can_extend_across_a_split_and_keeps_the_whole_click() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut app = Window::new(&mut display, &mut state);
+    app.paint(&mut display, &mut state, 0xff223344, 4);
+    let mut neighbor = Window::new(&mut display, &mut state);
+    neighbor.paint(&mut display, &mut state, 0xff115577, 0);
+    state.command("resize left 520").unwrap();
+    state.command("focus left").unwrap();
+    app.paint(&mut display, &mut state, 0xff223344, 4);
+    neighbor.paint(&mut display, &mut state, 0xff115577, 0);
+    assert_eq!(app.client.latest_size().0, 120);
+    let owner = state.keyboard.current_focus().unwrap();
+    let (surface, shell, popup) = app.client.menu(&app.shell, false);
+    roundtrip(&mut app.client, &mut display, &mut state);
+    shell.ack_configure(*app.client.configure_serials().last().unwrap());
+    let buffer = app.client.create_solid_buffer((150, 90), 0xff448866);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    roundtrip(&mut app.client, &mut display, &mut state);
+    let point = (190., 137.).into();
+    state.pointer_motion(point, 1);
+    state.pointer_button(0x110, ButtonState::Pressed, 2);
+    state.pointer_button(0x110, ButtonState::Released, 3);
+    roundtrip(&mut app.client, &mut display, &mut state);
+    let events = app.client.take_input_events();
+    assert!(events.contains(&InputEvent::PointerEnter(surface, 148., 87.)));
+    assert!(events.contains(&InputEvent::Button(0x110, wl_pointer::ButtonState::Pressed)));
+    assert!(events.contains(&InputEvent::Button(
+        0x110,
+        wl_pointer::ButtonState::Released
+    )));
+    assert_eq!(state.keyboard.current_focus(), Some(owner));
+    assert!(app.client.take_popup_done().is_empty());
+    state.pointer_motion((600., 180.).into(), 4);
+    state.pointer_button(0x110, ButtonState::Pressed, 5);
+    state.pointer_button(0x110, ButtonState::Released, 6);
+    roundtrip(&mut app.client, &mut display, &mut state);
+    roundtrip(&mut neighbor.client, &mut display, &mut state);
+    assert_eq!(app.client.take_popup_done(), [popup]);
+    assert_eq!(state.shell.views.len(), 2);
+    let events = neighbor.client.take_input_events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, InputEvent::Button(..)))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_floating_popup_can_outgrow_its_parent_but_stays_on_its_output() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.command("outputs 2").unwrap();
+    for origin in [0, 1280] {
+        if origin != 0 {
+            state.command("focus output 2").unwrap();
+        }
+        let mut app = Window::new(&mut display, &mut state);
+        app.paint(&mut display, &mut state, 0xff223344, 0);
+        state.command("floating").unwrap();
+        state.command("resize -540 -280").unwrap();
+        state.command("move 1280 720").unwrap();
+        app.paint(&mut display, &mut state, 0xff223344, 0);
+        assert_eq!(app.client.latest_size(), (100, 80));
+        let (surface, shell, _popup) = app.client.menu(&app.shell, false);
+        roundtrip(&mut app.client, &mut display, &mut state);
+        shell.ack_configure(*app.client.configure_serials().last().unwrap());
+        // The menu has a four-pixel shadow outside its window geometry.
+        shell.set_window_geometry(4, 4, 150, 90);
+        let buffer = app.client.create_solid_buffer((158, 98), 0xff448866);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        roundtrip(&mut app.client, &mut display, &mut state);
+        let view = state.shell.views.last().unwrap();
+        assert_eq!(
+            view.rect,
+            Rectangle::new((origin + 1130, 630).into(), (150, 90).into())
+        );
+        state.pointer_motion(((origin + 1131) as f64, 631.).into(), 1);
+        roundtrip(&mut app.client, &mut display, &mut state);
+        assert!(
+            app.client
+                .take_input_events()
+                .contains(&InputEvent::PointerEnter(surface, 5., 5.))
+        );
+    }
+}
+
+#[test]
+fn an_ungrabbed_menu_cannot_cover_an_unrelated_floating_window() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.focus_on_map = true;
+    let mut app = Window::new(&mut display, &mut state);
+    app.paint(&mut display, &mut state, 0xff223344, 0);
+    let mut foreground = Window::new(&mut display, &mut state);
+    foreground.paint(&mut display, &mut state, 0xff113355, 0);
+    state.command("floating").unwrap();
+    state.command("move -500 -350").unwrap();
+    foreground.paint(&mut display, &mut state, 0xff113355, 0);
+    app.paint(&mut display, &mut state, 0xff223344, 0);
+    let focus = state.keyboard.current_focus().unwrap();
+    let (surface, shell, _popup) = app.client.menu(&app.shell, false);
+    roundtrip(&mut app.client, &mut display, &mut state);
+    shell.ack_configure(*app.client.configure_serials().last().unwrap());
+    let buffer = app.client.create_solid_buffer((150, 90), 0xff448866);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.commit();
+    roundtrip(&mut app.client, &mut display, &mut state);
+    assert_eq!(state.shell.views.len(), 3);
+    assert_eq!(state.shell.views[2].surface, focus);
+    state.pointer_motion((52., 60.).into(), 1);
+    assert_eq!(state.pointer.current_focus(), Some(focus.clone()));
+    assert_eq!(state.keyboard.current_focus(), Some(focus));
+}
+
+#[test]
 fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();
@@ -1505,9 +1777,10 @@ fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
     );
     state.pointer_button(0x110, ButtonState::Pressed, 2);
     state.pointer_button(0x110, ButtonState::Released, 3);
+    // Both popups are ungrabbed. Only the pointer enters the nested surface.
     assert_eq!(
         state.keyboard.current_focus().unwrap(),
-        state.shell.views[2].surface
+        state.shell.views[0].surface
     );
     state.pointer_motion((725., 350.).into(), 4);
     assert!(state.pointer.current_focus().is_none());
@@ -1518,15 +1791,18 @@ fn nested_menus_stay_in_the_fullscreen_region_of_the_root_window() {
         roundtrip(&mut window.client, &mut display, &mut state);
         assert_eq!(
             state.keyboard.current_focus().as_ref(),
-            Some(&state.shell.views[menus.len()].surface)
+            Some(&state.shell.views[0].surface)
         );
     }
-    assert!(
-        window
-            .client
-            .take_input_events()
-            .contains(&InputEvent::KeyboardEnter(window.surface.clone()))
-    );
+    let events = window.client.take_input_events();
+    assert!(events.contains(&InputEvent::KeyboardEnter(window.surface.clone())));
+    assert!(!events.contains(&InputEvent::KeyboardLeave(window.surface.clone())));
+    for button in [
+        wl_pointer::ButtonState::Pressed,
+        wl_pointer::ButtonState::Released,
+    ] {
+        assert!(events.contains(&InputEvent::Button(0x110, button)));
+    }
 }
 
 #[test]
@@ -1556,6 +1832,108 @@ fn regional_fullscreen_preserves_a_disjoint_window_and_restores_tiling_on_click(
     state.render_if_needed().unwrap();
     assert_eq!(state.tiles.len(), 1);
     assert_eq!(state.tiles[0].rect.size, OUTPUT_SIZE.into());
+}
+
+#[test]
+fn gaming_mode_defers_passive_frames_and_resumes_without_restarting_the_client() {
+    use smithay::wayland::compositor::{SurfaceAttributes, with_states};
+    use wayland_client::Proxy;
+    use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff336699, 0);
+    let lower = window.client.create_surface();
+    let role = window.client.panel(&lower, false);
+    role.set_layer(Layer::Bottom);
+    role.set_exclusive_zone(0);
+    lower.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    let bar = window.client.create_solid_buffer((1280, 30), 0xff227766);
+    lower.attach(Some(&bar), 0, 0);
+    lower.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    state.command("fullscreen").unwrap();
+    window.paint(&mut display, &mut state, 0xff336699, 0);
+    assert!(!state.config.gaming_mode);
+    assert_eq!(state.shell.background_count, 1);
+    let passive = state.shell.views[0].surface.clone();
+    let frames = window.client.frames();
+    let serials = window.client.configure_serials().len();
+    state.config.gaming_mode = true;
+    state.repaint = true;
+    state.render_if_needed().unwrap();
+    assert_eq!(state.shell.background_count, 0);
+    assert!(state.shell.gaming_outputs[0]);
+    assert_eq!(state.shell.views.len(), 1);
+    assert_eq!(state.shell.views[0].rect.size, OUTPUT_SIZE.into());
+    window.client.request_frame(&lower);
+    lower.commit();
+    lower.backend().upgrade().unwrap().flush().unwrap();
+    display.dispatch_clients(&mut state).unwrap();
+    state.render_if_needed().unwrap();
+    with_states(&passive, |data| {
+        let mut attrs = data.cached_state.get::<SurfaceAttributes>();
+        assert_eq!(attrs.current().frame_callbacks.len(), 1);
+    });
+    // Switching off mid-game resumes the very same pending callback.
+    state.config_path = None;
+    state.command("reload").unwrap();
+    assert!(!state.config.gaming_mode);
+    assert!(state.repaint);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(!state.shell.gaming_outputs[0]);
+    assert_eq!(window.client.frames(), frames + 1);
+    assert_eq!(window.client.configure_serials().len(), serials);
+    assert_eq!(state.shell.views[0].surface, passive);
+    state.config.gaming_mode = true;
+    state.command("fullscreen").unwrap();
+    window.paint(&mut display, &mut state, 0xff336699, 0);
+    assert!(!state.shell.gaming_outputs[0]);
+    assert_eq!(state.shell.background_count, 1);
+}
+
+#[test]
+fn gaming_mode_tracks_only_visible_full_outputs_and_preserves_overlays() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.gaming_mode = true;
+    state.outputs(2, false).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff336699, 0);
+    let overlay = window.client.create_surface();
+    let _role = window.client.panel(&overlay, true);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    let bar = window.client.create_solid_buffer((1280, 30), 0xff227766);
+    overlay.attach(Some(&bar), 0, 0);
+    overlay.commit();
+    roundtrip(&mut window.client, &mut display, &mut state);
+    let top = state.shell.views.last().unwrap().surface.clone();
+    state.command("fullscreen").unwrap();
+    window.paint(&mut display, &mut state, 0xff336699, 0);
+    assert_eq!(&state.shell.gaming_outputs[..2], &[true, false]);
+    assert_eq!(state.shell.views.last().unwrap().surface, top);
+    let query: serde_json::Value = serde_json::from_str(&state.snapshot()).unwrap();
+    assert_eq!(query["gaming_outputs"], serde_json::json!([1]));
+    state.command("workspace 3").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(!state.shell.gaming_outputs.contains(&true));
+    state.command("workspace 1").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(state.shell.gaming_outputs[0]);
+    state.config.regions.insert("half".into(), [0, 0, 640, 720]);
+    state.command("lock region half").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(!state.shell.gaming_outputs.contains(&true));
+    state.command("unlock").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(state.shell.gaming_outputs[0]);
+    state.isolate();
+    state.render_if_needed().unwrap();
+    assert!(!state.shell.gaming_outputs.contains(&true));
+    assert!(state.shell.views.is_empty());
+    assert!(!state.snapshot().contains("gaming_mode"));
 }
 
 #[test]
@@ -1857,6 +2235,239 @@ fn added_outputs_fail_atomically_without_enough_unlocked_workspaces() {
 }
 
 #[test]
+fn raising_a_floating_parent_preserves_dialog_and_unrelated_window_order() {
+    let display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config = toml::from_str("[[rules]]\napp_id='app'\nfloating=true").unwrap();
+    for (id, parent) in [
+        (1, None),
+        (2, Some(1)),
+        (3, Some(2)),
+        (4, None),
+        (5, Some(1)),
+        (6, None),
+    ] {
+        // Windows 4 and 6 share a group with 1 but are not its dialogs.
+        state.place_app(id, "app".into(), parent, (id != 1).then_some(1), None, None);
+    }
+    let order = |s: &ServerState| {
+        s.desktop
+            .current()
+            .scene(Rectangle::from_size(OUTPUT_SIZE.into()))
+            .windows
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    };
+    state.desktop.select(1);
+    assert_eq!(order(&state), [4, 6, 1, 2, 3, 5]);
+    state.desktop.select(2);
+    assert_eq!(order(&state), [4, 6, 1, 5, 2, 3]);
+    state.desktop.select(6);
+    state.desktop.select(1);
+    assert_eq!(order(&state), [4, 6, 1, 5, 2, 3]);
+    state.desktop.select(5);
+    state.command("scratchpad hide").unwrap();
+    state.desktop.select(1);
+    assert_eq!(order(&state), [4, 6, 1, 2, 3]);
+    state.desktop.current_mut().set_fullscreen(1, true);
+    assert_eq!(order(&state), [1]);
+    state.desktop.current_mut().set_fullscreen(1, false);
+    state.desktop.transfer(2, 1);
+    state.desktop.transfer(2, 0);
+    state.desktop.select(1);
+    assert_eq!(order(&state), [4, 6, 1, 2, 3]);
+    state.desktop.transfer(2, 1);
+    state.desktop.unmap(1);
+    assert!(state.desktop.spaces[1].transient_for.is_empty());
+    assert_eq!(state.desktop.current().transient_for.len(), 1);
+    state.desktop.unmap(3);
+    assert!(state.desktop.current().transient_for.is_empty());
+}
+
+#[test]
+fn floating_windows_preserve_the_active_tab_and_maximized_tile() {
+    let display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let area = Rectangle::from_size(OUTPUT_SIZE.into());
+    state.config = toml::from_str("[[rules]]\napp_id='dialog'\nfloating=true").unwrap();
+    state
+        .desktop
+        .current_mut()
+        .set_default_layout(crate::tree::Mode::Tabbed);
+    let order = |s: &ServerState| {
+        s.desktop
+            .scene(&[area], &s.placement)
+            .windows
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>()
+    };
+    for (id, name) in [(1, "editor"), (2, "settings"), (3, "dialog")] {
+        state.place_app(id, name.into(), None, None, None, None);
+    }
+    assert_eq!(order(&state), [2, 3]);
+    state.desktop.select(2);
+    state.desktop.current_mut().maximized = Some(2);
+    state.place_app(4, "dialog".into(), None, None, None, None);
+    assert_eq!(state.desktop.current().maximized, Some(2));
+    assert_eq!(order(&state), [2, 3, 4]);
+    state.desktop.select(3);
+    assert_eq!(state.desktop.current().maximized, Some(2));
+    assert_eq!(order(&state), [2, 4, 3]);
+    state.desktop.current_mut().set_fullscreen(2, true);
+    assert_eq!(order(&state), [2]);
+    state.desktop.current_mut().set_fullscreen(2, false);
+    assert_eq!(order(&state), [2, 4, 3]);
+    state.desktop.select(2);
+    state.command("layout horizontal").unwrap();
+    let group = state.placement.members[&2];
+    state.placement.groups.get_mut(&group).unwrap().region =
+        Some(Rectangle::new((640, 0).into(), (640, 720).into()));
+    assert_eq!(order(&state), [2, 1, 4, 3]);
+    state.desktop.select(3);
+    state.command("scratchpad hide").unwrap();
+    assert_eq!(state.desktop.current().maximized, Some(2));
+    assert_eq!(order(&state), [2, 1, 4]);
+    state.desktop.select(1);
+    assert_eq!(state.desktop.current().maximized, None);
+    assert_eq!(order(&state), [1, 2, 4]);
+}
+
+#[test]
+fn preferences_float_initially_and_can_join_tabs_and_splits() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let profile: crate::config::Config =
+        toml::from_str(include_str!("../session/config.toml")).unwrap();
+    state
+        .desktop
+        .current_mut()
+        .set_default_layout(profile.default_layout);
+    state.desktop.current_mut().tab_height = profile.tab_height;
+    state.config.focus_on_map = profile.focus_on_map;
+    state.config.rules = profile.rules;
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff225566, 0);
+    let mut settings = Window::new(&mut display, &mut state);
+    settings.role.set_app_id("org.picklede.Preferences".into());
+    settings.role.set_title("PickleDE Settings".into());
+    settings.paint(&mut display, &mut state, 0xff123456, 0);
+    assert_eq!(state.desktop.current().focus, Some(2));
+    assert!(state.desktop.current().floating(2));
+    assert!(state.desktop.current().is_maximized(2));
+    assert_eq!(state.tiles.last().unwrap().toplevel, state.windows[1].1);
+    state.command("floating").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(!state.desktop.current().floating(2));
+    assert!(!state.desktop.current().is_maximized(2));
+    assert_eq!(state.headers.len(), 2);
+    assert_eq!(state.tiles.len(), 1);
+    assert_eq!(state.tiles[0].toplevel, state.windows[1].1);
+
+    let rects = |s: &ServerState| s.tiles.iter().map(|tile| tile.rect).collect::<Vec<_>>();
+    for split in [false, true] {
+        if split {
+            state.command("layout horizontal").unwrap();
+            state.command("resize left 80").unwrap();
+            state.render_if_needed().unwrap();
+            assert_eq!(state.tiles.len(), 2);
+            assert_ne!(state.tiles[0].rect.size.w, state.tiles[1].rect.size.w);
+        }
+        let original = rects(&state);
+        settings.role.set_maximized();
+        roundtrip(&mut settings.client, &mut display, &mut state);
+        assert_eq!(settings.client.latest_size(), OUTPUT_SIZE);
+        assert!(
+            settings
+                .client
+                .toplevel_states()
+                .contains(&(xdg_toplevel::State::Maximized as u32))
+        );
+        assert_eq!(state.desktop.current().maximized, Some(2));
+        assert!(state.headers.is_empty());
+        settings.role.unset_maximized();
+        roundtrip(&mut settings.client, &mut display, &mut state);
+        assert_eq!(state.desktop.current().maximized, None);
+        assert_eq!(rects(&state), original);
+    }
+
+    state.command("floating").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(state.desktop.current().floating(2));
+    assert!(!state.desktop.current().is_maximized(2));
+    settings.role.set_maximized();
+    roundtrip(&mut settings.client, &mut display, &mut state);
+    assert!(state.desktop.current().is_maximized(2));
+    state.command("floating").unwrap();
+    state.command("floating").unwrap();
+    assert!(state.desktop.current().floating(2));
+    assert!(!state.desktop.current().is_maximized(2));
+}
+
+#[test]
+fn preferences_with_an_explicit_floating_rule_restore_the_saved_size() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let profile: crate::config::Config = toml::from_str(
+        "[[rules]]\napp_id='org.picklede.Preferences'\nfloating=true\nfloating_size=[980,680]",
+    )
+    .unwrap();
+    state.config.rules = profile.rules;
+    let mut settings = Window::new(&mut display, &mut state);
+    settings.role.set_app_id("org.picklede.Preferences".into());
+    settings.role.set_title("PickleDE Settings".into());
+    settings.paint(&mut display, &mut state, 0xff123456, 0);
+    assert_eq!(settings.client.latest_size(), OUTPUT_SIZE);
+    assert!(state.desktop.current().is_maximized(1));
+    settings.role.unset_maximized();
+    roundtrip(&mut settings.client, &mut display, &mut state);
+    assert_eq!(settings.client.latest_size(), (980, 680));
+    assert!(!state.desktop.current().is_maximized(1));
+    settings.role.set_maximized();
+    roundtrip(&mut settings.client, &mut display, &mut state);
+    assert_eq!(settings.client.latest_size(), OUTPUT_SIZE);
+    assert!(state.desktop.current().is_maximized(1));
+}
+
+#[test]
+fn floating_settings_keep_their_own_maximize_state() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let profile: crate::config::Config = toml::from_str(
+        "[[rules]]\napp_id='org.picklede.Preferences'\nfloating=true\nfloating_size=[980,680]",
+    )
+    .unwrap();
+    state.config.rules = profile.rules;
+    state.config.focus_on_map = true;
+    let mut first = Window::new(&mut display, &mut state);
+    let mut second = Window::new(&mut display, &mut state);
+    for window in [&mut first, &mut second] {
+        window.role.set_app_id("org.picklede.Preferences".into());
+        window.role.set_title("PickleDE Settings".into());
+        window.paint(&mut display, &mut state, 0xff123456, 0);
+    }
+    assert!(state.desktop.current().is_maximized(1));
+    assert!(state.desktop.current().is_maximized(2));
+    second.role.unset_maximized();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    assert_eq!(second.client.latest_size(), (980, 680));
+    assert!(state.desktop.current().is_maximized(1));
+    second.role.set_maximized();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    state.desktop.transfer(2, 1);
+    assert!(state.desktop.spaces[1].is_maximized(2));
+    state.desktop.transfer(2, 0);
+    second.role.destroy();
+    roundtrip(&mut second.client, &mut display, &mut state);
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert_eq!(first.client.latest_size(), OUTPUT_SIZE);
+    assert_eq!(state.desktop.current().focus, Some(1));
+    assert!(state.desktop.current().is_maximized(1));
+    assert!(!state.desktop.current().is_maximized(2));
+}
+
+#[test]
 fn preferences_recalls_local_settings_before_switching_workspaces() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();
@@ -2016,4 +2627,413 @@ fn surface_output_events_follow_moves_and_visibility_without_duplicates() {
     roundtrip(&mut first.client, &mut display, &mut state);
     assert_eq!(first.client.take_output_changes(), [(false, one)]);
     assert_eq!(state.surface_outputs.len(), 1);
+}
+
+#[test]
+fn thin_title_bar_buttons_restore_the_split_and_follow_the_original_client() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.title_bar = crate::titlebar::Mode::Thin3d;
+    state.desktop.current_mut().title_bar = state.config.title_bar;
+    state.desktop.current_mut().tab_height = Some(36);
+    state.config.focus_on_map = true;
+    let mut first = Window::new(&mut display, &mut state);
+    first.role.set_title("First".into());
+    first.paint(&mut display, &mut state, 0xff225566, 0);
+    let panel = first.client.create_surface();
+    let _role = first.client.panel(&panel, false);
+    roundtrip(&mut first.client, &mut display, &mut state);
+    let buffer = first.client.create_solid_buffer((1280, 30), 0xff559955);
+    panel.attach(Some(&buffer), 0, 0);
+    panel.commit();
+    roundtrip(&mut first.client, &mut display, &mut state);
+    let mut second = Window::new(&mut display, &mut state);
+    second.role.set_title("Second".into());
+    second.paint(&mut display, &mut state, 0xff335577, 0);
+    state.command("resize left 80").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.headers.len(), 2);
+    assert_eq!(state.headers[0].1.size.h, 24);
+    let rects = |s: &ServerState| s.tiles.iter().map(|tile| tile.rect).collect::<Vec<_>>();
+    let original = rects(&state);
+    assert_eq!(original[0].loc.y, 54);
+    assert_ne!(original[0].size.w, original[1].size.w);
+    let right = f64::from(original[0].size.w);
+    let click = |s: &mut ServerState, x| {
+        s.pointer_motion((x, 42.).into(), 1);
+        s.pointer_button(0x110, ButtonState::Pressed, 2);
+        s.pointer_button(0x110, ButtonState::Released, 3);
+        s.render_if_needed().unwrap();
+    };
+    // The top bevel remains visible. The bottom edge matches the fill.
+    let bytes = ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap();
+    let luma = |y: usize| {
+        let start = 4 * (y * OUTPUT_SIZE.0 as usize + 180);
+        bytes[start..start + 3]
+            .iter()
+            .map(|v| u32::from(*v))
+            .sum::<u32>()
+    };
+    assert!(luma(30) > luma(31) && luma(31) == luma(52) && luma(52) == luma(53));
+    state.pointer_motion((right - 15., 42.).into(), 1);
+    state.render_if_needed().unwrap();
+    state.pointer_button(0x110, ButtonState::Pressed, 2);
+    assert!(state.decorations.pressed.is_some());
+    state.pointer_motion((right - 40., 42.).into(), 3);
+    state.pointer_button(0x110, ButtonState::Released, 4);
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert!(!first.client.close_requested());
+    assert_eq!(state.desktop.current().focus, Some(2));
+    assert_eq!(rects(&state), original);
+    click(&mut state, right - 40.);
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert_eq!(state.desktop.current().maximized, Some(1));
+    assert_eq!(state.headers.len(), 1);
+    assert_eq!(
+        state.tiles[0].rect,
+        Rectangle::new((0, 54).into(), (1280, 666).into())
+    );
+    assert!(
+        first
+            .client
+            .toplevel_states()
+            .contains(&(xdg_toplevel::State::Maximized as u32))
+    );
+    state.command("fullscreen").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(state.headers.is_empty() && state.tab_labels.is_empty());
+    assert_eq!(
+        state.tiles[0].rect,
+        Rectangle::from_size(OUTPUT_SIZE.into())
+    );
+    state.command("fullscreen").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.headers.len(), 1);
+    click(&mut state, 1240.);
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert!(
+        !first
+            .client
+            .toplevel_states()
+            .contains(&(xdg_toplevel::State::Maximized as u32))
+    );
+    assert_eq!(rects(&state), original);
+    click(&mut state, 1265.);
+    roundtrip(&mut second.client, &mut display, &mut state);
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert!(second.client.close_requested());
+    assert!(!first.client.close_requested());
+    assert_eq!(state.desktop.current().focus, Some(1));
+}
+
+#[test]
+fn compact_title_bar_reuses_deck_rows_and_reloads_without_resize_drift() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.title_bar = crate::titlebar::Mode::Compact;
+    state.desktop.current_mut().title_bar = state.config.title_bar;
+    state.desktop.current_mut().tab_height = Some(32);
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff225566, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff123456, 0);
+    for (mode, count, top) in [
+        ("vertical", 2, 32),
+        ("tabbed", 1, 32),
+        ("stacked", 1, 64),
+        ("horizontal", 2, 32),
+    ] {
+        state.command(&format!("layout {mode}")).unwrap();
+        state.render_if_needed().unwrap();
+        assert_eq!(state.headers.len(), 2);
+        assert_eq!(state.tab_labels.len(), 2);
+        assert_eq!(state.tiles.len(), count);
+        assert_eq!(state.tiles[0].rect.loc.y, top);
+    }
+    state.pointer_motion((1226., 14.).into(), 1);
+    state.pointer_button(0x110, ButtonState::Pressed, 2);
+    state.pointer_button(0x110, ButtonState::Released, 3);
+    state.render_if_needed().unwrap();
+    assert_eq!(state.desktop.current().maximized, Some(2));
+    let profile = tempfile::NamedTempFile::new().unwrap();
+    state.config_path = Some(profile.path().to_owned());
+    state.reload(true).unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.desktop.current().maximized, None);
+    assert_eq!(state.tiles.len(), 2);
+    assert_eq!(state.tiles[0].rect.loc.y, 0);
+    assert!(state.headers.is_empty() && state.tab_labels.is_empty());
+}
+
+#[test]
+fn title_bar_cancels_a_press_on_pointer_leave_lock_and_floating_overlap() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.title_bar = crate::titlebar::Mode::Thin3d;
+    state.desktop.current_mut().title_bar = state.config.title_bar;
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff112233, 0);
+    let at = (1265., 8.).into();
+    state.pointer_motion(at, 1);
+    state.pointer_button(0x110, ButtonState::Pressed, 2);
+    assert!(state.decorations.pressed.is_some());
+    state.pointer_leave();
+    // The nested seat clears this flag on pointer re-entry.
+    state.pointer_outside = false;
+    state.pointer_motion(at, 3);
+    state.pointer_button(0x110, ButtonState::Released, 4);
+    assert!(state.decorations.pressed.is_none());
+    state.pointer_button(0x110, ButtonState::Pressed, 5);
+    assert!(state.decorations.pressed.is_some());
+    state.shell.locked = true;
+    state.pointer_button(0x110, ButtonState::Released, 6);
+    state.shell.locked = false;
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff336699, 0);
+    state.command("floating").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.headers.len(), 1);
+    assert!(state.title_hit(at).is_some());
+    state.command("move 640 -360").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(
+        state
+            .tiles
+            .iter()
+            .any(|tile| tile.rect.to_f64().contains(at))
+    );
+    assert!(state.title_hit(at).is_none());
+    roundtrip(&mut first.client, &mut display, &mut state);
+    assert!(!first.client.close_requested());
+}
+
+#[test]
+fn painted_borders_reuse_their_edges_and_never_resize_on_focus_changes() {
+    use crate::{
+        config::{BorderStyle, Effects},
+        effects::BorderColors,
+    };
+    use smithay::backend::renderer::element::Element;
+
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.focus_on_map = true;
+    state.config.effects = Effects {
+        border: 2,
+        border_style: Some(BorderStyle::Thin3d),
+        inner_gap: 8,
+        outer_gap: 10,
+        ..Default::default()
+    };
+    state.desktop.current_mut().effects = state.config.effects;
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff101122, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff112244, 0);
+    first.paint(&mut display, &mut state, 0xff101122, 0);
+    let snapshot = |s: &ServerState| {
+        s.shell
+            .views
+            .iter()
+            .map(|view| {
+                let active = s.decorations.owner.as_ref() == Some(&view.surface);
+                let colors = BorderColors::new(None, false, active, BorderStyle::Thin3d);
+                view.border
+                    .unwrap()
+                    .edges(view, &colors)
+                    .map(|e| (e.id().clone(), e.current_commit(), e.geometry(1.0.into())))
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot(&state);
+    assert_eq!(before.len(), 2);
+    assert_eq!(before, snapshot(&state));
+    assert!(
+        before[0]
+            .iter()
+            .all(|a| before[1].iter().all(|b| a.0 != b.0))
+    );
+    state.command("focus window 1").unwrap();
+    state.render_if_needed().unwrap();
+    let after = snapshot(&state);
+    for (old, new) in before.iter().flatten().zip(after.iter().flatten()) {
+        assert_eq!(old.0, new.0);
+        assert_ne!(old.1, new.1);
+        assert_eq!(old.2, new.2);
+    }
+    state.shell.locked = true;
+    state.repaint = true;
+    state.render_if_needed().unwrap();
+    assert!(state.shell.views.iter().all(|view| view.border.is_none()));
+    let pixels = ServerState::framebuffer_bytes(&mut state.framebuffer, OUTPUT_SIZE).unwrap();
+    assert!(pixels.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]));
+}
+
+#[test]
+fn desktop_effects_follow_focus_gaps_and_fullscreen_without_resizing_on_focus() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let effects = crate::config::Effects {
+        border: 2,
+        inner_gap: 9,
+        outer_gap: 12,
+        smart_gaps: true,
+        ..Default::default()
+    };
+    state.config.effects = effects;
+    state.desktop.current_mut().effects = effects;
+    state.config.focus_on_map = true;
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xffff0000, 0);
+    assert_eq!(state.tiles[0].rect.loc, (2, 2).into());
+    let mut second = Window::new(&mut display, &mut state);
+    second.paint(&mut display, &mut state, 0xff0000ff, 0);
+    let rects: Vec<_> = state.tiles.iter().map(|t| t.rect).collect();
+    assert_eq!(rects[0].loc, (14, 14).into());
+    assert_eq!(rects[1].loc.x - rects[0].loc.x - rects[0].size.w, 9 + 4);
+    assert_eq!(rects[1].loc.x + rects[1].size.w, OUTPUT_SIZE.0 - 14);
+    let pixel = |s: &mut ServerState, x: i32, y: i32| {
+        let offset = ((y * OUTPUT_SIZE.0 + x) * 4) as usize;
+        let bytes = ServerState::framebuffer_bytes(&mut s.framebuffer, OUTPUT_SIZE).unwrap();
+        u32::from_ne_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    };
+    let accent = pixel(&mut state, rects[1].loc.x - 1, 24);
+    assert_ne!(accent, 0xff000000);
+    assert_eq!(pixel(&mut state, 13, 24), 0xff000000);
+    assert_eq!(pixel(&mut state, 14, 24), 0xffff0000);
+    state.command("focus window 1").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[0].rect, rects[0]);
+    assert_eq!(pixel(&mut state, 13, 24), accent);
+    assert_eq!(pixel(&mut state, rects[1].loc.x - 1, 24), 0xff000000);
+    state.pointer_motion((640., 24.).into(), 1);
+    assert!(state.pointer.current_focus().is_none());
+    state.pointer_button(0x110, ButtonState::Pressed, 2);
+    state.pointer_button(0x110, ButtonState::Released, 3);
+    state.render_if_needed().unwrap();
+    assert_eq!(pixel(&mut state, 13, 24), 0xff000000);
+    state.command("layout tabbed").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[0].rect.loc.x, 2);
+    assert_eq!(state.headers[0].1.loc.x, 0);
+    state.command("fullscreen").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(
+        state.tiles[0].rect,
+        Rectangle::from_size(OUTPUT_SIZE.into())
+    );
+    assert!(state.shell.views.iter().all(|view| view.border.is_none()));
+}
+
+#[test]
+fn desktop_effects_reveal_has_one_timer_and_keeps_client_geometry() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut first = Window::new(&mut display, &mut state);
+    first.paint(&mut display, &mut state, 0xff112233, 0);
+    let mut events = calloop::EventLoop::try_new().unwrap();
+    state.frames = Some(crate::frames::FrameClock::new(
+        events.handle(),
+        events.get_signal(),
+    ));
+    state.config.effects.animation = crate::config::Animation::Reveal;
+    state.begin_reveal(1);
+    let (_, clip, _) = state.reveal_clip().unwrap();
+    assert!(clip.loc.x > 0 && clip.loc.y > 0);
+    assert!(state.decorations.timer);
+    state.repaint = true;
+    state.render_if_needed().unwrap();
+    assert_eq!(state.tiles[0].rect.size, OUTPUT_SIZE.into());
+    state.decorations.opening = Some((
+        1,
+        std::time::Instant::now() - std::time::Duration::from_secs(1),
+    ));
+    let mut runtime = (display, state);
+    events
+        .dispatch(std::time::Duration::from_secs(1), &mut runtime)
+        .unwrap();
+    let state = &mut runtime.1;
+    assert!(!state.decorations.timer && state.decorations.opening.is_none());
+    assert!(!state.repaint);
+    assert_columns(state, &[(OUTPUT_SIZE.0 as usize, 0xff112233)]);
+    state.begin_reveal(1);
+    state.shell.locked = true;
+    assert!(state.reveal_clip().is_none());
+    assert!(state.decorations.opening.is_none());
+}
+
+#[test]
+fn desktop_effects_resize_nested_tiles_by_logical_pixels() {
+    use crate::{
+        space::{Space, parse},
+        tree::Rect,
+    };
+    let mut space = Space::default();
+    space.effects.inner_gap = 11;
+    space.effects.outer_gap = 30;
+    let area = Rect::new((0, 30).into(), (1280, 690).into());
+    let apply = |space: &mut Space, text: &str| {
+        space
+            .apply(
+                parse(&text.split_whitespace().collect::<Vec<_>>()).unwrap(),
+                area,
+            )
+            .unwrap();
+    };
+    space.insert(1);
+    apply(&mut space, "split horizontal");
+    space.insert(2);
+    apply(&mut space, "split horizontal");
+    space.insert(3);
+    let before = space.scene(area);
+    apply(&mut space, "resize left 80");
+    let after = space.scene(area);
+    assert_eq!(before.windows[0], after.windows[0]);
+    assert_eq!(before.windows[1].1.size.w - after.windows[1].1.size.w, 80);
+    assert_eq!(after.windows[2].1.size.w - before.windows[2].1.size.w, 80);
+    assert_eq!(after.windows[0].1.loc, (30, 60).into());
+    for pair in after.windows.windows(2) {
+        assert_eq!(pair[1].1.loc.x - pair[0].1.loc.x - pair[0].1.size.w, 11);
+    }
+}
+
+#[test]
+fn desktop_effects_slide_moves_input_with_pixels_and_stops_when_hidden() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state);
+    window.paint(&mut display, &mut state, 0xff234567, 0);
+    let events = calloop::EventLoop::try_new().unwrap();
+    state.frames = Some(crate::frames::FrameClock::new(
+        events.handle(),
+        events.get_signal(),
+    ));
+    state.config.effects.animation = crate::config::Animation::SlideUp;
+    state.config.effects.duration_ms = 180;
+    state.begin_reveal(1);
+    state.update_views();
+    let view = &state.shell.views[0];
+    let dy = view.origin.y;
+    assert!(dy > 0);
+    assert_eq!(view.rect.loc.y, dy);
+    assert_eq!(view.rect.size.h + dy, OUTPUT_SIZE.1);
+    assert_eq!(state.tiles[0].rect.loc.y, 0);
+    state.pointer_motion((50., f64::from(dy) - 1.).into(), 1);
+    assert!(state.pointer.current_focus().is_none());
+    window.client.take_input_events();
+    state.pointer_motion((50., f64::from(dy) + 4.).into(), 2);
+    roundtrip(&mut window.client, &mut display, &mut state);
+    assert!(
+        window
+            .client
+            .take_input_events()
+            .contains(&InputEvent::PointerEnter(window.surface.clone(), 50., 4.,))
+    );
+    state.command("workspace 2").unwrap();
+    state.render_if_needed().unwrap();
+    assert!(state.decorations.opening.is_none());
+    state.command("workspace 1").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.shell.views[0].origin.y, 0);
+    assert_eq!(state.shell.views[0].rect.size, OUTPUT_SIZE.into());
 }

@@ -394,12 +394,16 @@ impl ServerState {
             .filter(|_| parent.is_none())
             .map(|size| (self.work_area(self.desktop.assigned[ws]), size));
         let space = &mut self.desktop.spaces[ws];
-        space.insert(id);
+        if let Some(parent) = parent {
+            space.transient_for.insert(id, parent);
+        }
+        // Selection must know the window's layer before changing a maximized tile.
         if let Some((area, size)) = centered {
             space.float_centered(id, area, size);
         } else if rule.floating || parent.is_some() {
             space.float_window(id, Rect::from_size(output_size().into()))
         }
+        space.insert(id);
         if rule.fullscreen {
             space.set_fullscreen(id, true)
         }

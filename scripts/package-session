@@ -1,6 +1,5 @@
 #!/usr/bin/python3
 """Stage a local Ubuntu 24.04 package. This command never invokes a package installer."""
-import json
 import os
 from pathlib import Path
 import subprocess as sp
@@ -10,27 +9,36 @@ import tomllib
 
 repo = Path(__file__).resolve().parent.parent
 os.umask(0o022)
-version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"]
+version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"] + "-9"
 arch = sp.check_output(["dpkg", "--print-architecture"], text=True).strip()
-dest = Path(sys.argv[1]) if len(sys.argv) == 2 else repo / "target" / f"picklede_{version}_{arch}.deb"
+dest = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else repo / "dist" / f"picklede_{version}_{arch}.deb"
 dest.parent.mkdir(parents=True, exist_ok=True)
-panels = json.loads((repo / "session/panels.json").read_text())
-providers = {pkg for entry in panels.values() for pkg in entry["providers"]}
 required = set("""
-    libpixman-1-0 libpangocairo-1.0-0 libgcc-s1 libxkbcommon0 xkb-data python3-dbus python3-gi
-    dbus-user-session dbus-bin gsettings-desktop-schemas gnome-settings-daemon gir1.2-gtk-4.0
-    gnome-control-center sway swaybg swaylock xwayland waybar fuzzel slurp alacritty librsvg2-common
-    mako-notifier libnotify-bin polkitd policykit-1-gnome pipewire pipewire-pulse
-    wireplumber xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
+    libpixman-1-0 libwayland-client0 libwayland-egl1 libegl1 libgles2
+    libdrm2 libgbm1 libseat1 libudev1 libinput10 libxkbcommon0 xkb-data
+    libpango-1.0-0 libpangocairo-1.0-0 libgcc-s1 libcairo2 libgdk-pixbuf-2.0-0
+    libglib2.0-0t64 librsvg2-common libpulse0 libpulse-mainloop-glib0
+    libpam0g libpolkit-agent-1-0 libpolkit-gobject-1-0 polkitd
+    dbus-user-session dbus-daemon gsettings-desktop-schemas
+    pipewire pipewire-pulse wireplumber xwayland
+    xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
 """.split())
-suggested = set(panels["ubuntu"]["providers"])
-applets = {"network-manager-gnome", "blueman", "pasystray", "udiskie"}
-recommended = (providers | {"gir1.2-adw-1"}) - required - suggested - {"picklede"}
+recommended = set("""
+    alacritty libgl1-mesa-dri libegl-mesa0 libglx-mesa0 mesa-vulkan-drivers
+    network-manager bluez upower iputils-ping
+""".split())
+suggested = set("""
+    fcitx5 fcitx5-config-qt fcitx5-chinese-addons fcitx5-table-cangjie3 fcitx5-frontend-all
+    gnome-control-center network-manager-gnome pavucontrol playerctl blueman udiskie
+""".split())
+if not os.getenv("PICKLEDE_RELEASE_DIR"):
+    sp.run([repo / "scripts/build-session"], cwd=repo, check=True)
 with tempfile.TemporaryDirectory(prefix="picklede-package-") as tmp:
-    sp.run([repo / "scripts/install-session"], env=dict(os.environ, DESTDIR=tmp), check=True)
+    sp.run([repo / "scripts/install-session"], cwd=repo, env=dict(os.environ, DESTDIR=tmp), check=True)
     root = Path(tmp)
     root.chmod(0o755)
-    sp.run(["strip", "--strip-unneeded", root / "usr/bin/picklede"], check=True)
+    for program in (root / "opt/PickleDE/bin").iterdir():
+        sp.run(["strip", "--strip-unneeded", program], check=True)
     metadata = root / "DEBIAN"
     metadata.mkdir()
     control = f"""Package: picklede
@@ -39,11 +47,12 @@ Architecture: {arch}
 Section: x11
 Priority: optional
 Maintainer: PickleDE contributors <picklede@localhost>
-Depends: libc6 (>= 2.39), python3 (>= 3.11), {', '.join(sorted(required))}
+Depends: libc6 (>= 2.39), libgtk-4-1 (>= 4.10), {', '.join(sorted(required))}
 Recommends: {', '.join(sorted(recommended))}
-Suggests: {', '.join(sorted(suggested) + sorted(applets - suggested - recommended - required))}
-Description: Tiling Wayland desktop with a dedicated seat provider
- Includes the PickleDE compositor, session entry, desktop helpers and default configuration.
+Suggests: {', '.join(sorted(suggested))}
+Description: Independent tiling Wayland desktop in Rust
+ Includes the compositor, login session, panel, launcher, notifications,
+ settings, lock screen, authentication prompts and task manager.
 """
     (metadata / "control").write_text(control)
-    sp.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "-z3", "--build", tmp, dest], check=True)
+    sp.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "-z5", "--build", tmp, dest], check=True)

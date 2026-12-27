@@ -11,10 +11,20 @@ use smithay::{
 use std::time::{Duration, Instant};
 
 pub const REFRESH_MHZ: i32 = 60_000;
-const INTERVAL: Duration = Duration::from_nanos(1_000_000_000_000 / REFRESH_MHZ as u64);
+#[cfg(feature = "standalone")]
+pub static DIRECT_MHZ: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new(REFRESH_MHZ);
+
+pub fn refresh() -> i32 {
+    #[cfg(feature = "standalone")]
+    return DIRECT_MHZ.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "standalone"))]
+    REFRESH_MHZ
+}
 
 pub struct FrameClock {
-    handle: LoopHandle<'static, (Display<ServerState>, ServerState)>,
+    pub(crate) handle: LoopHandle<'static, (Display<ServerState>, ServerState)>,
+    stop: calloop::LoopSignal,
     next: Instant,
     armed: bool,
     pub visible: Vec<WlSurface>,
@@ -22,14 +32,52 @@ pub struct FrameClock {
 }
 
 impl FrameClock {
-    pub fn new(handle: LoopHandle<'static, (Display<ServerState>, ServerState)>) -> Self {
+    pub fn new(
+        handle: LoopHandle<'static, (Display<ServerState>, ServerState)>,
+        stop: calloop::LoopSignal,
+    ) -> Self {
         Self {
             handle,
+            stop,
             next: Instant::now(),
             armed: false,
             visible: Vec::new(),
             cursor: None,
         }
+    }
+
+    pub fn logout(&self) -> Result<(), String> {
+        // Let the private control socket acknowledge the confirmed request before teardown.
+        let stop = self.stop.clone();
+        self.handle
+            .insert_source(
+                Timer::from_duration(Duration::from_millis(100)),
+                move |_, _, (_, state)| {
+                    if !state.shell.locked {
+                        stop.stop();
+                    }
+                    TimeoutAction::Drop
+                },
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn schedule_reveal(&self, delay: Duration) -> Result<(), ()> {
+        self.handle
+            .insert_source(Timer::from_duration(delay), |_, _, (display, state)| {
+                state.decorations.timer = false;
+                if state.decorations.opening.is_some() || state.shell.animating_notice {
+                    state.repaint = true;
+                    if let Err(error) = state.render_if_needed() {
+                        eprintln!("window reveal: {error}");
+                    }
+                    let _ = display.flush_clients();
+                }
+                TimeoutAction::Drop
+            })
+            .map(|_| ())
+            .map_err(|_| ())
     }
 
     pub fn submit(&mut self, started: Instant) {
@@ -80,7 +128,7 @@ impl FrameClock {
                     callback.done(timestamp);
                 }
             });
-            self.next = now + INTERVAL;
+            self.next = now + Duration::from_nanos(1_000_000_000_000 / refresh() as u64);
         }
     }
 }
@@ -117,7 +165,7 @@ mod tests {
 
         // Hold a scheduled tick until each transition is complete, independent of scheduler delays.
         let events = calloop::EventLoop::try_new().unwrap();
-        let mut clock = FrameClock::new(events.handle());
+        let mut clock = FrameClock::new(events.handle(), events.get_signal());
         clock.armed = true;
         state.frames = Some(clock);
         let mut checked = false;

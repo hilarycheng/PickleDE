@@ -5,7 +5,7 @@ use smithay::{
     },
     desktop::{WindowSurfaceType, utils::under_from_surface_tree},
     input::{
-        keyboard::{FilterResult, Keycode},
+        keyboard::{FilterResult, Keycode, Keysym},
         pointer::{ButtonEvent, Focus, MotionEvent},
     },
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
@@ -15,7 +15,33 @@ use smithay::{
 
 use crate::ServerState;
 
+pub(super) struct MenuPress {
+    pub serial: smithay::utils::Serial,
+    pub owner: WlSurface,
+    pub released: Option<std::time::Instant>,
+}
+
 impl ServerState {
+    /// An ungrabbed popup accepts pointer events but leaves keyboard input with its owner.
+    /// A focus change can dismiss an extension panel before button release.
+    pub(super) fn menu_keyboard_target(&self, surface: &WlSurface) -> WlSurface {
+        let mut target = surface.clone();
+        let popups = self.xdg_shell.popup_surfaces();
+        for _ in 0..popups.len() {
+            let Some(menu) = popups.iter().find(|p| p.wl_surface() == &target) else {
+                break;
+            };
+            if self.shell.menus.contains(menu) {
+                break;
+            }
+            let Some(parent) = menu.get_parent_surface().and_then(|s| self.mapped_root(&s)) else {
+                break;
+            };
+            target = parent;
+        }
+        target
+    }
+
     pub(super) fn mapped_root(&self, surface: &WlSurface) -> Option<WlSurface> {
         let mut root = surface.clone();
         loop {
@@ -37,33 +63,80 @@ impl ServerState {
             .then_some(root)
     }
 
-    fn surface_under(
+    // A painted border belongs to the compositor, outside the client's input area.
+    pub(super) fn border_hit(&self, view: &crate::shell::View, at: Point<f64, Logical>) -> bool {
+        let Some(border) = self
+            .decorations
+            .visible_border(view, self.config.effects.style())
+        else {
+            return false;
+        };
+        if self.shell.locked || self.shell.blank || view.rect.to_f64().contains(at) {
+            return false;
+        }
+        let width = border.width;
+        let mut outer = view.rect;
+        outer.loc.x -= width;
+        outer.loc.y -= width;
+        outer.size.w += 2 * width;
+        outer.size.h += 2 * width;
+        outer.to_f64().contains(at)
+    }
+
+    pub(super) fn surface_under(
         &self,
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        self.shell.views.iter().rev().find_map(|tile| {
-            if !tile.rect.to_f64().contains(location) {
-                return None;
-            }
-            self.mapped_root(&tile.surface)?;
-            under_from_surface_tree(&tile.surface, location, tile.origin, WindowSurfaceType::ALL)
+        self.shell
+            .views
+            .iter()
+            .rev()
+            .take_while(|tile| !self.border_hit(tile, location))
+            .find_map(|tile| {
+                if !tile.rect.to_f64().contains(location) {
+                    return None;
+                }
+                self.mapped_root(&tile.surface)?;
+                under_from_surface_tree(
+                    &tile.surface,
+                    location,
+                    tile.origin,
+                    WindowSurfaceType::ALL,
+                )
                 .map(|(surface, origin)| (surface, origin.to_f64()))
-        })
+            })
     }
 
     pub(super) fn pointer_leave(&mut self) {
+        self.repaint |= self.title_hit(self.pointer.current_location()).is_some();
+        self.decorations.pressed = None;
+        self.menu_press = None;
         self.pointer_outside = true;
         self.refresh_input_focus(false);
     }
 
     pub(super) fn refresh_input_focus(&mut self, layout_changed: bool) {
+        if layout_changed
+            && self
+                .menu_press
+                .as_ref()
+                .is_some_and(|press| self.mapped_root(&press.owner).is_none())
+        {
+            self.menu_press = None;
+        }
         let keyboard = self.keyboard.clone();
         if keyboard
             .current_focus()
             .is_some_and(|surface| self.mapped_root(&surface).is_none())
         {
-            keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
-            self.clear_unfocused_clipboard();
+            // The Wayland surface can vanish before the X11 UnmapNotify arrives.
+            // Restore the visible owner before clearing the popup's X11 focus record.
+            if self.x11.popup_focused() && !self.shell.locked && self.shell.exclusive().is_none() {
+                self.focus_window();
+            } else {
+                keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
+                self.clear_unfocused_clipboard();
+            }
         }
         let pointer = self.pointer.clone();
         let time = self.started.elapsed().as_millis() as u32;
@@ -80,6 +153,8 @@ impl ServerState {
                 .and_then(|grab| grab.focus)
                 .is_some_and(|(surface, _)| self.mapped_root(&surface).is_none())
         {
+            #[cfg(feature = "standalone")]
+            self.track_motion_focus(None);
             if pointer.is_grabbed() {
                 pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
             }
@@ -116,6 +191,9 @@ impl ServerState {
                     != self.surface_under(location).map(|(surface, _)| surface))
         {
             self.pointer_motion(location, time);
+        } else {
+            #[cfg(feature = "standalone")]
+            self.refresh_constraints();
         }
     }
 
@@ -137,6 +215,7 @@ impl ServerState {
                 |_, _, _| FilterResult::Forward,
             );
         }
+        self.resize_mode = false;
         self.intercepted.clear();
         self.desktop.current_mut().finish_switch();
     }
@@ -152,32 +231,56 @@ impl ServerState {
         if self.shell.locked && self.keyboard.is_grabbed() {
             self.keyboard.clone().unset_grab(self)
         }
-        let action = self.keyboard.clone().input(
-            self,
-            key,
-            state,
-            SERIAL_COUNTER.next_serial(),
-            time,
-            |data, mods, sym| {
-                if state == KeyState::Released && !mods.alt {
-                    data.desktop.current_mut().finish_switch();
-                }
-                if let Some(i) = data.intercepted.iter().position(|k| *k == key) {
-                    if state == KeyState::Released {
-                        data.intercepted.swap_remove(i);
+        let passive_menu = !self.shell.locked
+            && self
+                .shell
+                .menus
+                .last()
+                .is_some_and(|menu| self.shell.passive_panel(menu.wl_surface()))
+            && self.shell.exclusive().is_none()
+            && !self.keyboard.is_grabbed();
+        let serial = SERIAL_COUNTER.next_serial();
+        let action =
+            self.keyboard
+                .clone()
+                .input(self, key, state, serial, time, |data, mods, sym| {
+                    if state == KeyState::Released && !mods.alt {
+                        data.desktop.current_mut().finish_switch();
                     }
-                    return FilterResult::Intercept(None);
-                }
-                if state == KeyState::Pressed
-                    && !data.shell.locked
-                    && let Some(cmd) = data.shortcut(mods, sym)
-                {
-                    data.intercepted.push(key);
-                    return FilterResult::Intercept(Some(cmd));
-                }
-                FilterResult::Forward
-            },
-        );
+                    if let Some(i) = data.intercepted.iter().position(|k| *k == key) {
+                        if state == KeyState::Released {
+                            data.intercepted.swap_remove(i);
+                        }
+                        return FilterResult::Intercept(None);
+                    }
+                    // The focused app must not receive the Escape that closes a passive popup.
+                    if passive_menu
+                        && state == KeyState::Pressed
+                        && !mods.ctrl
+                        && !mods.alt
+                        && !mods.logo
+                        && !mods.shift
+                        && sym.modified_sym() == Keysym::Escape
+                        && let Some(menu) = data.shell.menus.pop()
+                    {
+                        crate::shell::dismiss_menu(&menu);
+                        data.repaint = true;
+                        data.intercepted.push(key);
+                        return FilterResult::Intercept(None);
+                    }
+                    if state == KeyState::Pressed
+                        && !data.shell.locked
+                        && let Some(cmd) = data.shortcut(mods, sym)
+                    {
+                        data.intercepted.push(key);
+                        return FilterResult::Intercept(Some(cmd));
+                    }
+                    FilterResult::Forward
+                });
+        if state == KeyState::Pressed {
+            self.menu_key = (action.is_none() && !self.shell.locked && !self.keyboard.is_grabbed())
+                .then(|| (serial, std::time::Instant::now()));
+        }
         if let Some(Some(cmd)) = action {
             if let Err(error) = self.command(&cmd) {
                 eprintln!("shortcut: {error}");
@@ -194,7 +297,17 @@ impl ServerState {
             return;
         }
         let pointer = self.pointer.clone();
+        if self.config.title_bar.enabled() {
+            self.repaint |= self.title_hit(pointer.current_location()) != self.title_hit(location);
+        }
         let focus = self.surface_under(location);
+        #[cfg(feature = "standalone")]
+        if self.direct_motion.is_some() {
+            self.track_motion_focus(focus.as_ref());
+            if location == pointer.current_location() && self.refresh_constraints() {
+                return;
+            }
+        }
         pointer.motion(
             self,
             focus,
@@ -205,6 +318,8 @@ impl ServerState {
             },
         );
         pointer.frame(self);
+        #[cfg(feature = "standalone")]
+        self.refresh_constraints();
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -215,10 +330,20 @@ impl ServerState {
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         let was_grabbed = pointer.is_grabbed();
+        if button == 0x110
+            && state == ButtonState::Released
+            && let Some(start) = self.decorations.pressed.take()
+        {
+            self.title_release(start);
+            return;
+        }
         if state == ButtonState::Pressed {
+            self.menu_press = None;
+            self.menu_key = None;
             let focus = pointer
                 .current_focus()
-                .and_then(|surface| self.mapped_root(&surface));
+                .and_then(|surface| self.mapped_root(&surface))
+                .map(|surface| self.menu_keyboard_target(&surface));
             if let Some(menu) = self.shell.menus.last()
                 && focus.as_ref() != Some(menu.wl_surface())
                 // An exclusive layer above the menu needs the first press of a drag.
@@ -256,6 +381,21 @@ impl ServerState {
                 }
             }
             if !was_grabbed
+                && focus.is_none()
+                && let Some(border) = self
+                    .shell
+                    .views
+                    .iter()
+                    .rev()
+                    .find(|view| self.border_hit(view, pointer.current_location()))
+                    .and_then(|view| view.border)
+            {
+                if self.shell.exclusive().is_none() {
+                    self.select_window(border.id);
+                }
+                return;
+            }
+            if !was_grabbed
                 && !self.shell.locked
                 && self.shell.exclusive().is_none()
                 && !self
@@ -269,6 +409,12 @@ impl ServerState {
                     .iter()
                     .find(|(_, rect, _)| rect.to_f64().contains(pointer.current_location()))
             {
+                if button == 0x110
+                    && let Some(hit) = self.title_hit(pointer.current_location())
+                {
+                    self.decorations.pressed = Some(hit);
+                    return;
+                }
                 self.select_window(id);
                 return;
             }
@@ -276,7 +422,21 @@ impl ServerState {
                 return;
             }
             self.pressed_buttons.push(button);
-            let focus = self.shell.exclusive().or(focus);
+            let mut focus = self.shell.exclusive().or(focus);
+            if let Some((owner, accepts_keys)) =
+                focus.as_ref().and_then(|s| self.x11.popup_input(s))
+            {
+                if let Some(id) = owner {
+                    self.desktop.select(id);
+                    self.repaint = true;
+                }
+                if !accepts_keys {
+                    // Keep clipboard access with the application during menu actions.
+                    focus = owner
+                        .and_then(|id| self.x11.window(id)?.wl_surface())
+                        .or_else(|| self.keyboard.current_focus());
+                }
+            }
             if let Some((id, _)) = self
                 .x11
                 .views
@@ -304,6 +464,12 @@ impl ServerState {
                 return;
             };
             self.pressed_buttons.remove(index);
+            if self.pressed_buttons.is_empty()
+                && let Some(press) = &mut self.menu_press
+                && pointer.has_grab(press.serial)
+            {
+                press.released = Some(std::time::Instant::now());
+            }
         }
         pointer.button(
             self,
@@ -318,6 +484,16 @@ impl ServerState {
             && !was_grabbed
             && let Some(start) = pointer.grab_start_data()
         {
+            if !self.shell.locked
+                && let Some((surface, _)) = &start.focus
+                && let Some(owner) = self.mapped_root(surface)
+            {
+                self.menu_press = Some(MenuPress {
+                    serial,
+                    owner,
+                    released: None,
+                });
+            }
             pointer.set_grab(
                 self,
                 crate::input_grab::TilingGrab::new(start),

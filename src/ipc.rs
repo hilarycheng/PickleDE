@@ -2,12 +2,13 @@ use crate::{ServerState, output_size};
 use calloop::{Interest, LoopHandle, Mode, PostAction, channel, generic::Generic};
 use serde_json::json;
 use smithay::reexports::wayland_server::Display;
+mod workspaces;
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, Read, Write},
     os::fd::AsFd,
     os::unix::{
-        fs::{MetadataExt, PermissionsExt},
+        fs::{FileTypeExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::PathBuf,
@@ -34,11 +35,14 @@ pub struct DesktopStatus {
     blank: bool,
     active: usize,
     sharing: bool,
+    resize_mode: bool,
     vertical: bool,
     visible: [Option<usize>; crate::desktop::MAX_OUTPUTS],
     assigned: [usize; 10],
     focus: [Option<crate::tree::Id>; 10],
+    urgent: [bool; 10],
     wallpaper: Option<&'static str>,
+    x11_display: Option<u32>,
 }
 
 impl DesktopStatus {
@@ -55,11 +59,18 @@ impl DesktopStatus {
         Self {
             active: d.active,
             sharing: state.access.enabled,
+            resize_mode: state.resize_mode,
             vertical: d.visible.len() > 1 && d.vertical,
             visible: std::array::from_fn(|i| d.visible.get(i).copied()),
             assigned: d.assigned,
             focus: std::array::from_fn(|i| d.spaces[i].focus),
+            urgent: state.urgent_workspaces(),
             wallpaper: state.config.wallpaper,
+            x11_display: state
+                .x11
+                .display
+                .as_deref()
+                .and_then(|s| s.strip_prefix(':')?.parse().ok()),
             ..Self::default()
         }
     }
@@ -74,7 +85,7 @@ impl Drop for Control {
     }
 }
 
-fn path(name: &str) -> io::Result<PathBuf> {
+pub(crate) fn path(name: &str) -> io::Result<PathBuf> {
     let runtime = env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -213,7 +224,7 @@ fn watch_connected(input: &impl AsFd, peer: &impl AsFd) -> io::Result<bool> {
     }
 }
 
-fn waybar_label(message: &str) -> Result<String, serde_json::Error> {
+fn waybar_label(message: &str, buttons: bool) -> Result<String, serde_json::Error> {
     #[derive(serde::Deserialize)]
     struct Workspace {
         id: u8,
@@ -224,6 +235,7 @@ fn waybar_label(message: &str) -> Result<String, serde_json::Error> {
     struct Status {
         locked: Option<bool>,
         sharing: Option<bool>,
+        resize_mode: Option<bool>,
         active: Option<u8>,
         #[serde(default)]
         workspaces: Vec<Workspace>,
@@ -233,6 +245,23 @@ fn waybar_label(message: &str) -> Result<String, serde_json::Error> {
     if state.locked == Some(true) {
         return Ok("Locked".into());
     }
+    if state.resize_mode == Some(true) {
+        return Ok(if state.sharing == Some(true) {
+            "Resize · Esc  • Sharing enabled"
+        } else {
+            "Resize · Esc"
+        }
+        .into());
+    }
+    if buttons {
+        // Keep the picker and sharing indicator beside the native workspace buttons.
+        return Ok(if state.sharing == Some(true) {
+            "▦  • Sharing enabled"
+        } else {
+            "▦"
+        }
+        .into());
+    }
     let mut label = String::new();
     for ws in state.workspaces {
         if ws.visible || ws.focus.is_some() {
@@ -240,9 +269,9 @@ fn waybar_label(message: &str) -> Result<String, serde_json::Error> {
                 label.push_str("  ");
             }
             if Some(ws.id) == state.active {
-                label.push_str(&format!("[{}]", ws.id));
+                label.push_str(&format!("[{}]", ws.id % 10));
             } else {
-                label.push_str(&ws.id.to_string());
+                label.push_str(&(ws.id % 10).to_string());
             }
         }
     }
@@ -254,8 +283,9 @@ fn waybar_label(message: &str) -> Result<String, serde_json::Error> {
 
 pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let name = env::var("WAYLAND_DISPLAY")?;
-    let waybar = args == ["waybar"];
-    let mut request = if waybar {
+    let buttons = args == ["waybar", "buttons"];
+    let panel = buttons || args == ["waybar"] || args == ["status"];
+    let mut request = if panel {
         "watch desktop".to_owned()
     } else if matches!(args.first().map(String::as_str), Some("exec")) {
         format!(
@@ -327,8 +357,8 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             io::stdout().write_all(data)?;
             return Ok(());
         }
-        if waybar {
-            let label = waybar_label(&line)?;
+        if panel {
+            let label = waybar_label(&line, buttons)?;
             if previous.as_ref() != Some(&label) {
                 let mut out = io::stdout().lock();
                 writeln!(out, "{}", json!({"text":label}))?;
@@ -366,7 +396,16 @@ fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()>
     let timeout = Duration::from_secs(2);
     let reply = || ControlWriter::new(&stream);
     let mut msg = String::new();
-    BufReader::new(ControlReader::new(&stream, timeout).take(8194)).read_line(&mut msg)?;
+    let mut input = BufReader::new(ControlReader::new(&stream, timeout));
+    if input.fill_buf()?.first() == Some(&b'i') {
+        input.by_ref().take(6).read_line(&mut msg)?;
+        if msg == "i3-ipc" {
+            return workspaces::serve(&stream, input, tx);
+        }
+    }
+    if !msg.ends_with('\n') {
+        input.take(8194 - msg.len() as u64).read_line(&mut msg)?;
+    }
     if !msg.ends_with('\n') || msg.len() > 8193 || msg.contains(['\0', '\r']) {
         return writeln!(reply(), "error invalid request");
     }
@@ -442,12 +481,35 @@ fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()>
     result
 }
 
+// The corresponding Wayland display lock is already held. A killed compositor
+// can leave its control socket behind even when the display name is free again.
+fn bind_control(path: &std::path::Path) -> io::Result<UnixListener> {
+    let occupied = match UnixListener::bind(path) {
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => error,
+        result => return result,
+    };
+    let previous = fs::symlink_metadata(path)?;
+    if !previous.file_type().is_socket()
+        || previous.uid() != smithay::reexports::rustix::process::geteuid().as_raw()
+        || !connect(path.to_owned(), "previous control socket")
+            .is_err_and(|error| error.kind() == io::ErrorKind::ConnectionRefused)
+    {
+        return Err(occupied);
+    }
+    let current = fs::symlink_metadata(path)?;
+    if (previous.dev(), previous.ino()) != (current.dev(), current.ino()) {
+        return Err(occupied);
+    }
+    fs::remove_file(path)?;
+    UnixListener::bind(path)
+}
+
 pub fn attach(
     handle: &LoopHandle<'static, (Display<ServerState>, ServerState)>,
     name: &str,
 ) -> Result<Control, Box<dyn std::error::Error>> {
     let path = path(name)?;
-    let listener = UnixListener::bind(&path)?;
+    let listener = bind_control(&path)?;
     let guard = Control(path.clone(), fs::symlink_metadata(&path)?.ino());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     listener.set_nonblocking(true)?;
@@ -493,7 +555,12 @@ pub fn attach(
                 return;
             }
             let result = match msg.as_str() {
+                "health" if !state.shell.locked => Ok(Arc::new(state.session_health())),
                 "clipboard usage" if !state.shell.locked => Ok(Arc::new(state.clipboard.usage())),
+                "shortcuts" if !state.shell.locked => Ok(Arc::new(crate::shortcuts::inventory(
+                    &state.config,
+                    state.preferences.as_ref().map(|prefs| &prefs.shortcuts),
+                ))),
                 "query" | "watch" | "watch desktop" => {
                     let desktop_only = msg == "watch desktop";
                     let snapshot = state.snapshot_for(desktop_only);
@@ -538,6 +605,16 @@ pub fn attach(
 }
 
 impl ServerState {
+    fn urgent_workspaces(&self) -> [bool; 10] {
+        let mut flags = [false; 10];
+        for id in &self.urgent {
+            if let Some(ws) = self.desktop.locate(*id) {
+                flags[ws] = true;
+            }
+        }
+        flags
+    }
+
     pub fn snapshot(&self) -> Arc<String> {
         self.snapshot_for(false)
     }
@@ -559,14 +636,22 @@ impl ServerState {
                 json!({"id":i+1,"x":x,"y":y,"width":width,"height":height,"workspace":ws+1})
             })
             .collect();
-        let workspaces:Vec<_>=d.spaces.iter().enumerate().map(|(i,s)|json!({
-            "id":i+1,"output":d.assigned[i]+1,"visible":d.visible.contains(&i),"focus":s.focus
-        })).collect();
+        let urgent = self.urgent_workspaces();
+        let workspaces:Vec<_>=d.spaces.iter().enumerate().map(|(i,s)| {
+            let mut ws = json!({
+                "id":i+1,"output":d.assigned[i]+1,"visible":d.visible.contains(&i),"focus":s.focus
+            });
+            if urgent[i] {
+                ws["urgent"] = true.into();
+            }
+            ws
+        }).collect();
         if desktop_only {
             return Arc::new(
                 json!({
-                    "active":d.active+1, "sharing":self.access.enabled,
-                    "outputs":outputs, "workspaces":workspaces, "wallpaper":self.config.wallpaper
+                    "active":d.active+1, "sharing":self.access.enabled, "resize_mode":self.resize_mode,
+                    "outputs":outputs, "workspaces":workspaces, "wallpaper":self.config.wallpaper,
+                    "x11_display":self.x11.display
                 })
                 .to_string(),
             );
@@ -586,7 +671,7 @@ impl ServerState {
                     json!({"id":id,"app_id":app_id,"title":title,"group":self.placement.members.get(id),
                     "locked":self.placement.group(*id).is_some_and(|g|g.locked),
                     "workspace":ws+1,"rect":rect,"floating":s.floating(*id),
-                "fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}),
+                    "maximized":s.is_maximized(*id),"fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}),
                 )
             })
             .collect();
@@ -601,14 +686,24 @@ impl ServerState {
             let s = &d.spaces[ws];
             windows.push(json!({"id":id,"x11":true,"app_id":window.class(),"title":window.title(),
                 "group":self.placement.members.get(id),"locked":self.placement.group(*id).is_some_and(|g|g.locked),
-                "workspace":ws+1,"rect":rect,"floating":s.floating(*id),"fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}));
+                "workspace":ws+1,"rect":rect,"floating":s.floating(*id),"maximized":s.maximized==Some(*id),
+                "fullscreen":s.fullscreen==Some(*id),"scratchpad":s.hidden(*id)}));
         }
         Arc::new(
             json!({"active":d.active+1,"default_layout":self.config.default_layout,"sharing":self.access.enabled,
             "xwayland":self.x11.enabled.unwrap_or(false),"x11_display":self.x11.display,
             "xwayland_configured":self.config.xwayland,
             "xwayland_next_login":self.config.xwayland && !self.config.wayland_only,
+            "backend":if self.host.is_some(){"nested"}else if self.output_model()=="DRM/KMS"{"direct"}else if self.native{"lease"}else{"headless"},
+            "refresh_mhz":crate::frames::refresh(),
+            "renderer":if self.gpu.is_some(){"gles"}else{"pixman"},
+            "graphics_driver":self.gpu.as_ref().map(|gpu| &gpu.driver),
+            "dmabuf":self.gpu.as_ref().is_some_and(|gpu|gpu.dmabuf.is_some()),
+            "x11_dri3":self.x11.dri3,
             "login_size":self.config.login_size,
+            "sway_shortcuts":self.config.sway_shortcuts,
+            "managed_input_method":self.config.managed_input_method,
+            "resize_mode":self.resize_mode,
             "region_extent":self.config.region_extent,
             "windows":windows,"outputs":outputs,
             "theme":self.config.theme.as_ref().map(|t| &t.name),
@@ -616,6 +711,10 @@ impl ServerState {
             "wallpaper":self.config.wallpaper,
             "hidden_modules":self.config.hidden_modules,
             "tab_height":d.current().tab_height(),
+            "title_bar":self.config.title_bar,
+            "effects": self.config.effects,
+            "gaming_mode":self.config.gaming_mode,
+            "gaming_outputs":(0..d.visible.len()).filter(|&i| self.shell.gaming_outputs[i]).map(|i| i+1).collect::<Vec<_>>(),
             "workspaces":workspaces,"regions":self.config.regions,"plugins":self.plugins.keys().collect::<Vec<_>>()})
             .to_string(),
         )
@@ -663,15 +762,50 @@ mod tests {
                 {"id":3,"visible":false},{"id":4,"visible":true}]
         });
         assert_eq!(
-            super::waybar_label(&state.to_string()).unwrap(),
+            super::waybar_label(&state.to_string(), false).unwrap(),
             "1  [2]  4  • Sharing enabled"
         );
+        assert_eq!(
+            super::waybar_label(&state.to_string(), true).unwrap(),
+            "▦  • Sharing enabled"
+        );
         state["locked"] = true.into();
-        assert_eq!(super::waybar_label(&state.to_string()).unwrap(), "Locked");
-        assert!(super::waybar_label("{").is_err());
+        for buttons in [true, false] {
+            assert_eq!(
+                super::waybar_label(&state.to_string(), buttons).unwrap(),
+                "Locked"
+            );
+            assert!(super::waybar_label("{", buttons).is_err());
+        }
     }
 
     use super::*;
+
+    #[test]
+    fn control_reclaims_only_an_abandoned_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("picklede-0.ctl");
+        let live = bind_control(&path).unwrap();
+        let inode = fs::symlink_metadata(&path).unwrap().ino();
+        assert_eq!(
+            bind_control(&path).unwrap_err().kind(),
+            io::ErrorKind::AddrInUse
+        );
+        assert_eq!(fs::symlink_metadata(&path).unwrap().ino(), inode);
+        drop(live);
+        let recovered = bind_control(&path).unwrap();
+        let _client = UnixStream::connect(&path).unwrap();
+        recovered.accept().unwrap();
+        drop(recovered);
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, b"keep").unwrap();
+        assert!(bind_control(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"keep");
+        let link = dir.path().join("picklede-1.ctl");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert!(bind_control(&link).is_err());
+        assert_eq!(fs::read_link(&link).unwrap(), path);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -799,8 +933,16 @@ mod tests {
                 assert_eq!(compact.as_object().unwrap().len(), 3);
                 assert_eq!(compact["locked"], true);
             } else {
-                assert_eq!(compact.as_object().unwrap().len(), 5);
-                for key in ["active", "outputs", "workspaces", "sharing", "wallpaper"] {
+                assert_eq!(compact.as_object().unwrap().len(), 7);
+                for key in [
+                    "active",
+                    "outputs",
+                    "workspaces",
+                    "sharing",
+                    "wallpaper",
+                    "x11_display",
+                    "resize_mode",
+                ] {
                     assert_eq!(compact[key], complete[key]);
                 }
                 assert!(compact.get("windows").is_none());
@@ -810,6 +952,10 @@ mod tests {
             assert!(brief.try_recv().is_err());
             assert!(full.try_recv().is_err());
         };
+        check(&mut state);
+        state.x11.display = Some(":1234".into());
+        check(&mut state);
+        state.x11.display = None;
         check(&mut state);
         state.command("outputs 1 vertical").unwrap();
         state.publish();

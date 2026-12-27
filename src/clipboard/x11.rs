@@ -44,7 +44,7 @@ x11rb::atom_manager! {
         UTF8_UPPER: b"text/plain;charset=UTF-8",
         UTF8_SPACED: b"text/plain; charset=utf-8",
         UTF8_SPACED_UPPER: b"text/plain; charset=UTF-8",
-        PNG: b"image/png", JPEG: b"image/jpeg",
+        PNG: b"image/png", JPEG: b"image/jpeg", URI_LIST: b"text/uri-list",
     }
 }
 
@@ -120,6 +120,18 @@ enum Data {
 }
 
 impl Selection {
+    pub fn detach(&mut self) {
+        self.focus(false);
+        self.bridge = None;
+        // A server crash skips the owner's normal exit notification. Only offer a completed copy.
+        if self.imported {
+            if let Some(item) = &self.cached {
+                self.formats = item.formats();
+            }
+            self.imported = false;
+        }
+    }
+
     pub fn attach(
         &mut self,
         handle: LoopHandle<'static, ServerState>,
@@ -167,8 +179,7 @@ impl Selection {
             |_, _, state| {
                 if let Err(error) = Self::dispatch(state) {
                     eprintln!("X11 clipboard disconnected: {error}");
-                    state.clipboard.x11.focus(false);
-                    state.clipboard.x11.bridge = None;
+                    state.clipboard.x11.detach();
                     return Ok(PostAction::Remove);
                 }
                 Ok(PostAction::Continue)
@@ -224,7 +235,7 @@ impl Selection {
     ) -> Option<Item> {
         if let Some(item) = &self.cached {
             self.wayland_closed = None;
-            self.formats = vec![item.mime.clone()];
+            self.formats = item.formats();
             return Some(item.clone());
         }
         if (self.capture.is_some() && reading)
@@ -253,7 +264,7 @@ impl Selection {
         self.wayland_closed = None;
         self.capture = None;
         self.cached = Some(item.clone());
-        self.formats = vec![item.mime.clone()];
+        self.formats = item.formats();
         self.publish();
     }
 
@@ -390,7 +401,7 @@ impl Selection {
                             && let Some(item) = &selection.cached
                         {
                             // Only reclaim a completed copy when the owner disappears.
-                            selection.formats = vec![item.mime.clone()];
+                            selection.formats = item.formats();
                             bridge.claim(bridge.window, event.timestamp);
                         } else if !local && !selection.formats.is_empty() {
                             selection.republish_on_focus = true;
@@ -403,7 +414,7 @@ impl Selection {
                         if selection.imported
                             && let Some(item) = &selection.cached
                         {
-                            selection.formats = vec![item.mime.clone()];
+                            selection.formats = item.formats();
                         }
                         selection.republish_on_focus = !selection.formats.is_empty();
                         selection.imported = false;
@@ -427,12 +438,13 @@ impl Selection {
                     state: Property::NEW_VALUE,
                     ..
                 }) => {
-                    let item = bridge.receive(&event, clipboard.text_only)?;
+                    let item = bridge.receive(&event)?;
                     if bridge.incoming.is_none()
-                        && let Some(mime) = bridge.finish_save(item.as_ref())?
+                        && let Some(formats) =
+                            bridge.finish_save(item.as_ref().or(selection.cached.as_ref()))?
                     {
                         selection.imported = false;
-                        selection.formats = vec![mime];
+                        selection.formats = formats;
                     }
                     if let Some(item) = item {
                         selection.cached = Some(item.clone());
@@ -447,13 +459,13 @@ impl Selection {
                 {
                     if !selection.focused || state.shell.locked {
                         bridge.notify(request, false)?;
-                    } else if let Some(mime) = bridge.manager_request(
+                    } else if let Some(formats) = bridge.manager_request(
                         request,
                         selection.imported,
                         selection.cached.as_ref(),
                     )? {
                         selection.imported = false;
-                        selection.formats = vec![mime];
+                        selection.formats = formats;
                     }
                 }
                 Event::SelectionRequest(mut request)
@@ -657,7 +669,7 @@ impl Bridge {
         if self.outgoing.len() >= 4 || self.find(request.requestor).is_some() {
             return self.notify(request, false);
         }
-        if let Some(item) = cached.filter(|item| &item.mime == mime) {
+        if let Some(item) = cached.and_then(|item| item.payload(mime)) {
             return self.deliver(request, item);
         }
         if Arc::strong_count(jobs) > 4 {

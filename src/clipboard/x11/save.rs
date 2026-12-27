@@ -37,7 +37,7 @@ impl Bridge {
         mut request: SelectionRequestEvent,
         imported: bool,
         item: Option<&Item>,
-    ) -> Result<Option<String>, ConnectionError> {
+    ) -> Result<Option<Vec<String>>, ConnectionError> {
         let a = &self.atoms;
         let list = request.property != x11rb::NONE;
         if !list {
@@ -110,7 +110,7 @@ impl Bridge {
     pub(super) fn finish_save(
         &mut self,
         item: Option<&Item>,
-    ) -> Result<Option<String>, ConnectionError> {
+    ) -> Result<Option<Vec<String>>, ConnectionError> {
         let Some(save) = self.save.take() else {
             return Ok(None);
         };
@@ -126,6 +126,13 @@ impl Bridge {
             _ if item.utf8 => a.utf8_targets().to_vec(),
             _ => Vec::new(),
         };
+        if let Some(image) = &item.image {
+            saved.push(if image.mime == "image/png" {
+                a.PNG
+            } else {
+                a.JPEG
+            });
+        }
         if item.latin1_len().is_some() {
             saved.push(AtomEnum::STRING.into());
         }
@@ -146,6 +153,6 @@ impl Bridge {
             &saved,
         )?;
         self.notify(request, true)?;
-        Ok(Some(item.mime.clone()))
+        Ok(Some(item.formats()))
     }
 }

@@ -6,6 +6,8 @@ edition = "2024"
 [features]
 native-drm = ["smithay/backend_drm"]
 native-input = ["dep:libc"]
+standalone = ["native-drm", "smithay/backend_gbm", "smithay/backend_session_libseat",
+              "smithay/backend_libinput", "smithay/backend_udev", "dep:gdk-pixbuf"]
 
 [dependencies]
 calloop = { version = "0.14.5", features = ["signals"] }
@@ -17,10 +19,12 @@ shlex = "2"
 toml = "0.5.11"
 png = "0.18"
 pangocairo = "0.21.5"
+gdk-pixbuf = { version = "0.21.5", optional = true }
 tempfile = "3.27.0"
 wayland-client = "0.31.15"
+wayland-backend = { version = "0.3.17", features = ["client_system"] }
 wayland-protocols = { version = "0.32.13", features = ["client"] }
-smithay = { version = "=0.7.0", default-features = false, features = ["wayland_frontend", "renderer_pixman", "desktop", "xwayland"] }
+smithay = { version = "=0.7.0", default-features = false, features = ["wayland_frontend", "renderer_pixman", "renderer_gl", "desktop", "xwayland"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { version = "=0.2.191", optional = true }

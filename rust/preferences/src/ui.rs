@@ -1,0 +1,691 @@
+use crate::{appearance, config, pages, panel, shortcuts, startup, system, theme};
+use anyhow::Result;
+use gtk::{Align, Orientation, gdk, gio, glib, prelude::*};
+use serde_json::{Value, json};
+use std::{cell::RefCell, rc::Rc};
+
+pub type Model = Rc<Editor>;
+
+pub struct Editor {
+    pub draft: RefCell<Value>,
+    pub saved: RefCell<Value>,
+    pub state: RefCell<Value>,
+    pub changes: RefCell<appearance::Changes>,
+    pub window: glib::WeakRef<gtk::ApplicationWindow>,
+    stack: glib::WeakRef<gtk::Stack>,
+    message: gtk::Label,
+    style: gtk::CssProvider,
+}
+
+pub fn vbox(spacing: i32) -> gtk::Box {
+    gtk::Box::new(Orientation::Vertical, spacing)
+}
+pub fn hbox(spacing: i32) -> gtk::Box {
+    gtk::Box::new(Orientation::Horizontal, spacing)
+}
+pub fn label(text: &str, class: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.set_xalign(0.);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    if !class.is_empty() {
+        label.add_css_class(class);
+    }
+    label
+}
+
+pub fn icon(name: &str, title: &str) -> gtk::Button {
+    let button = gtk::Button::from_icon_name(name);
+    button.set_tooltip_text(Some(title));
+    button.update_property(&[gtk::accessible::Property::Label(title)]);
+    button.add_css_class("icon");
+    button
+}
+
+pub fn button(text: &str, call: impl Fn() + 'static) -> gtk::Button {
+    let button = gtk::Button::with_label(text);
+    button.connect_clicked(move |_| call());
+    button
+}
+
+pub fn row(
+    area: &gtk::Box,
+    title: &str,
+    detail: &str,
+    control: &impl IsA<gtk::Widget>,
+) -> gtk::Box {
+    let row = hbox(12);
+    row.add_css_class("pref-row");
+    let words = vbox(3);
+    words.set_hexpand(true);
+    words.set_valign(Align::Center);
+    let caption = label(title, "heading");
+    caption.set_mnemonic_widget(Some(control));
+    words.append(&caption);
+    if !detail.is_empty() {
+        let note = label(detail, "muted");
+        note.set_max_width_chars(84);
+        words.append(&note);
+    }
+    control.set_valign(Align::Center);
+    row.append(&words);
+    row.append(control);
+    area.append(&row);
+    row
+}
+
+pub fn heading(area: &gtk::Box, title: &str, detail: &str) {
+    let name = label(title, "headline");
+    area.append(&name);
+    if !detail.is_empty() {
+        let note = label(detail, "hint");
+        note.set_margin_bottom(5);
+        area.append(&note);
+    }
+}
+
+pub fn dropdown(names: &[&str], selected: usize) -> gtk::DropDown {
+    let list = gtk::DropDown::from_strings(names);
+    list.set_selected(selected as u32);
+    list.set_enable_search(names.len() > 7);
+    let factory = gtk::SignalListItemFactory::new();
+    let min_chars = names
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or_default()
+        .min(12) as i32;
+    factory.connect_setup(move |_, obj| {
+        let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
+        let text = gtk::Label::builder()
+            .width_chars(min_chars)
+            .max_width_chars(18)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .xalign(0.)
+            .build();
+        item.set_child(Some(&text));
+    });
+    factory.connect_bind(|_, obj| {
+        let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
+        if let (Some(child), Some(value)) = (
+            item.child().and_downcast::<gtk::Label>(),
+            item.item().and_downcast::<gtk::StringObject>(),
+        ) {
+            child.set_label(&value.string());
+            child.set_tooltip_text(Some(&value.string()));
+        }
+    });
+    list.set_factory(Some(&factory));
+    list
+}
+
+pub fn empty(area: &gtk::Box) {
+    while let Some(widget) = area.first_child() {
+        area.remove(&widget);
+    }
+}
+
+pub fn load_style(provider: &gtk::CssProvider, colors: &theme::Colors) {
+    let [base, text, accent, surface] = colors;
+    provider.load_from_data(
+        &include_str!("style.css")
+            .replace("BASE", base)
+            .replace("INK", text)
+            .replace("ACCENT", accent)
+            .replace("SURFACE", surface)
+            .replace("CONTRAST", theme::contrast(accent)),
+    );
+}
+
+impl Editor {
+    pub fn get(&self, key: &str, default: Value) -> Value {
+        self.draft.borrow().pointer(key).cloned().unwrap_or(default)
+    }
+
+    pub fn set(&self, key: &str, value: Value) {
+        let mut opts = self.draft.borrow_mut();
+        let parts = key.strip_prefix('/').expect("absolute option path");
+        if let Some((section, field)) = parts.split_once('/') {
+            if value.is_null() {
+                if let Some(group) = opts.get_mut(section).and_then(Value::as_object_mut) {
+                    group.remove(field);
+                    if group.is_empty() {
+                        opts.as_object_mut().unwrap().remove(section);
+                    }
+                }
+            } else {
+                opts[section][field] = value;
+            }
+        } else if value.is_null() {
+            opts.as_object_mut().unwrap().remove(parts);
+        } else {
+            opts[parts] = value;
+        }
+    }
+
+    pub fn note(&self, text: &str, error: bool) {
+        if error {
+            self.message.add_css_class("danger");
+        } else {
+            self.message.remove_css_class("danger");
+        }
+        self.message.set_label(text);
+        self.message.set_visible(!text.is_empty());
+    }
+    pub fn report(&self, result: Result<()>) {
+        if let Err(e) = result {
+            self.note(&format!("{e:#}"), true);
+        }
+    }
+    pub fn go(&self, name: &str) {
+        if let Some(stack) = self.stack.upgrade() {
+            stack.set_visible_child_name(name);
+        }
+    }
+    pub fn colors(&self) -> theme::Colors {
+        theme::selected(&self.draft.borrow(), appearance::light())
+    }
+    pub fn restyle(&self) {
+        load_style(&self.style, &self.colors());
+    }
+
+    pub fn choose(
+        self: &Rc<Self>,
+        area: &gtk::Box,
+        key: &'static str,
+        title: &str,
+        detail: &str,
+        default: Value,
+        values: Vec<(Value, String)>,
+    ) -> gtk::DropDown {
+        let current = self.get(key, default);
+        let index = values.iter().position(|(v, _)| *v == current).unwrap_or(0);
+        let menu = dropdown(
+            &values.iter().map(|v| v.1.as_str()).collect::<Vec<_>>(),
+            index,
+        );
+        menu.set_widget_name(key.trim_start_matches('/'));
+        let ui = self.clone();
+        menu.connect_selected_notify(move |m| {
+            if let Some((value, _)) = values.get(m.selected() as usize) {
+                ui.set(key, value.clone());
+            }
+        });
+        row(area, title, detail, &menu);
+        menu
+    }
+
+    pub fn choice(
+        self: &Rc<Self>,
+        area: &gtk::Box,
+        key: &'static str,
+        title: &str,
+        detail: &str,
+        items: &[(&str, &str)],
+    ) -> gtk::DropDown {
+        let values = items
+            .iter()
+            .map(|&(id, title)| (json!(id), title.to_owned()))
+            .collect();
+        self.choose(area, key, title, detail, json!(items[0].0), values)
+    }
+
+    pub fn switch(
+        self: &Rc<Self>,
+        area: &gtk::Box,
+        key: &'static str,
+        title: &str,
+        detail: &str,
+        default: bool,
+    ) -> gtk::Switch {
+        let toggle = gtk::Switch::builder()
+            .active(self.get(key, json!(default)) == true)
+            .build();
+        toggle.set_widget_name(key.trim_start_matches('/'));
+        let ui = self.clone();
+        toggle.connect_active_notify(move |w| ui.set(key, w.is_active().into()));
+        row(area, title, detail, &toggle);
+        toggle
+    }
+
+    pub fn number(
+        self: &Rc<Self>,
+        area: &gtk::Box,
+        key: &'static str,
+        title: &str,
+        detail: &str,
+        range: (i32, i32, i32),
+    ) -> gtk::SpinButton {
+        let (initial, min, max) = range;
+        let field = gtk::SpinButton::with_range(min as f64, max as f64, 1.);
+        field.set_value(
+            self.get(key, json!(initial))
+                .as_f64()
+                .unwrap_or(initial as f64),
+        );
+        field.set_widget_name(key.trim_start_matches('/'));
+        let ui = self.clone();
+        field.connect_value_changed(move |w| ui.set(key, json!(w.value_as_int())));
+        row(area, title, detail, &field);
+        field
+    }
+
+    pub fn action(
+        self: &Rc<Self>,
+        area: &gtk::Box,
+        title: &str,
+        detail: &str,
+        label: &str,
+        args: &'static [&'static str],
+    ) {
+        let ui = self.clone();
+        let launch = button(label, move || ui.report(config::launch(args)));
+        let missing = if glib::find_program_in_path(config::program(args[0])).is_none() {
+            Some(args[0])
+        } else if let ["picklede-tools", "system-panel", panel] = args {
+            let (fallback, choices) = match *panel {
+                "network" | "wifi" => (
+                    "nm-connection-editor",
+                    "GNOME Control Center or NetworkManager's connection editor",
+                ),
+                "bluetooth" => ("blueman-manager", "GNOME Control Center or Blueman"),
+                "sound" => ("pavucontrol", "GNOME Control Center or pavucontrol"),
+                _ => ("gnome-control-center", "GNOME Control Center"),
+            };
+            ["gnome-control-center", fallback]
+                .iter()
+                .all(|name| glib::find_program_in_path(name).is_none())
+                .then_some(choices)
+        } else {
+            None
+        };
+        launch.set_sensitive(!config::preview() && missing.is_none());
+        let reason = if config::preview() {
+            " Unavailable in a preview.".into()
+        } else if let Some(tool) = missing {
+            format!(" Install {tool} to use this action.")
+        } else {
+            String::new()
+        };
+        row(area, title, &format!("{detail}{reason}"), &launch);
+    }
+
+    pub fn refresh(self: &Rc<Self>) {
+        let Some(stack) = self.stack.upgrade() else {
+            return;
+        };
+        let Some(child) = stack.visible_child().and_downcast::<gtk::ScrolledWindow>() else {
+            return;
+        };
+        let Some(page) = stack.visible_child_name() else {
+            return;
+        };
+        let area = vbox(9);
+        area.set_margin_top(14);
+        area.set_margin_start(16);
+        area.set_margin_end(16);
+        area.set_margin_bottom(14);
+        child.set_child(Some(&area));
+        child.vadjustment().set_value(0.);
+        self.note("", false);
+        match page.as_str() {
+            "Layout" => pages::layout(self, &area),
+            "Desktop" => pages::desktop(self, &area),
+            "Themes" => pages::themes(self, &area),
+            "Wallpaper" => pages::wallpaper(self, &area),
+            "GTK & GNOME" => appearance::page(self, &area),
+            "Panel" => panel::page(self, &area),
+            "Applets" => startup::page(self, &area, true),
+            "Startup apps" => startup::page(self, &area, false),
+            "Clipboard" => pages::clipboard(self, &area),
+            "Notifications" => pages::notifications(self, &area),
+            "Sound" => system::sound(self, &area),
+            "Network" => system::network(self, &area),
+            "Bluetooth" => system::bluetooth(self, &area),
+            "Input Method" => system::input(self, &area),
+            "Shortcuts" => shortcuts::page(self, &area),
+            "Session health" => system::health(self, &area),
+            _ => {}
+        }
+    }
+
+    pub fn save(self: &Rc<Self>) {
+        if let Some(win) = self.window.upgrade() {
+            gtk::prelude::GtkWindowExt::set_focus(&win, gtk::Widget::NONE);
+        }
+        let before = self.saved.borrow().clone();
+        let mut after = self.draft.borrow().clone();
+        appearance::remember(&before, &mut after);
+        let result = config::apply(&before, &after, &self.changes.borrow());
+        match result {
+            Ok(()) => {
+                self.draft.replace(after.clone());
+                self.saved.replace(after);
+                self.changes.borrow_mut().clear();
+                if let Ok(state) = config::query(&["query"]) {
+                    self.state.replace(state);
+                }
+                self.restyle();
+                let current = self.stack.upgrade().and_then(|s| s.visible_child_name());
+                if matches!(current.as_deref(), Some("Shortcuts" | "GTK & GNOME")) {
+                    self.refresh();
+                }
+                let text = if config::preview() {
+                    "Applied to this preview."
+                } else if [
+                    "login_size",
+                    "applications",
+                    "applets",
+                    "applet_apps",
+                    "wayland_only",
+                    "software_renderer",
+                ]
+                .iter()
+                .any(|k| before[*k] != self.saved.borrow()[*k])
+                {
+                    "Saved. Login settings take effect at the next sign-in."
+                } else {
+                    "Changes applied."
+                };
+                self.note(text, false);
+            }
+            Err(error) => self.note(&format!("{error:#}"), true),
+        }
+    }
+}
+
+pub const SECTIONS: &[(&str, &str)] = &[
+    ("Layout", "view-grid-symbolic"),
+    ("Desktop", "video-display-symbolic"),
+    ("Themes", "applications-graphics-symbolic"),
+    ("Wallpaper", "image-x-generic-symbolic"),
+    ("GTK & GNOME", "preferences-desktop-font-symbolic"),
+    ("Panel", "view-more-horizontal-symbolic"),
+    ("Applets", "application-x-addon-symbolic"),
+    ("Startup apps", "system-run-symbolic"),
+    ("Clipboard", "edit-paste-symbolic"),
+    ("Notifications", "preferences-system-notifications-symbolic"),
+    ("Sound", "audio-volume-high-symbolic"),
+    ("Network", "network-wired-symbolic"),
+    ("Bluetooth", "bluetooth-symbolic"),
+    ("Input Method", "input-keyboard-symbolic"),
+    (
+        "Shortcuts",
+        "preferences-desktop-keyboard-shortcuts-symbolic",
+    ),
+    ("Session health", "utilities-system-monitor-symbolic"),
+];
+
+pub fn show(
+    app: &gtk::Application,
+    state: Value,
+    opts: Value,
+    target: &str,
+    display: &str,
+) -> Model {
+    let win = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("PickleDE Settings")
+        .default_width(980)
+        .default_height(680)
+        .build();
+    win.add_css_class("preferences");
+    let bar = gtk::HeaderBar::builder().show_title_buttons(false).build();
+    win.set_titlebar(Some(&bar));
+    let close = icon("window-close-symbolic", "Close");
+    close.connect_clicked(glib::clone!(
+        #[weak]
+        win,
+        move |_| win.close()
+    ));
+    let size = icon("window-maximize-symbolic", "Maximize");
+    size.set_widget_name("settings-size");
+    size.connect_clicked(glib::clone!(
+        #[weak]
+        win,
+        move |_| {
+            if win.is_maximized() {
+                win.unmaximize()
+            } else {
+                win.maximize()
+            }
+        }
+    ));
+    win.connect_maximized_notify(glib::clone!(
+        #[weak]
+        size,
+        move |win| {
+            let max = win.is_maximized();
+            size.set_icon_name(if max {
+                "window-restore-symbolic"
+            } else {
+                "window-maximize-symbolic"
+            });
+            size.set_tooltip_text(Some(if max { "Restore" } else { "Maximize" }));
+        }
+    ));
+    let guide = gtk::Button::with_label("Welcome");
+    guide.set_widget_name("welcome-guide");
+    bar.pack_start(&close);
+    bar.pack_start(&size);
+    bar.pack_start(&guide);
+    let title = label("PickleDE Settings", "heading");
+    bar.set_title_widget(Some(&title));
+    let save = gtk::Button::with_label("Apply");
+    save.set_tooltip_text(Some("Apply changes · Ctrl + Enter"));
+    save.add_css_class("suggested-action");
+    bar.pack_end(&save);
+    let compact = dropdown(&SECTIONS.iter().map(|&(n, _)| n).collect::<Vec<_>>(), 0);
+    compact.update_property(&[gtk::accessible::Property::Label("Settings section")]);
+    let content = hbox(0);
+    win.set_child(Some(&content));
+    let nav = vbox(4);
+    nav.add_css_class("rail");
+    nav.set_width_request(207);
+    let side = gtk::ScrolledWindow::builder()
+        .child(&nav)
+        .visible(false)
+        .propagate_natural_width(true)
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .build();
+    content.append(&side);
+    let right = vbox(0);
+    right.set_hexpand(true);
+    content.append(&right);
+    let message = label("", "message");
+    message.set_widget_name("settings-message");
+    message.set_visible(false);
+    right.append(&message);
+    let stack = gtk::Stack::builder()
+        .vhomogeneous(false)
+        .hhomogeneous(false)
+        .vexpand(true)
+        .build();
+    right.append(&stack);
+    let style = gtk::CssProvider::new();
+    gtk::style_context_add_provider_for_display(
+        &gdk::Display::default().unwrap(),
+        &style,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+    let ui = Rc::new(Editor {
+        draft: RefCell::new(opts.clone()),
+        saved: RefCell::new(opts),
+        state: RefCell::new(state),
+        changes: RefCell::new(appearance::Changes::default()),
+        style,
+        message,
+        stack: stack.downgrade(),
+        window: win.downgrade(),
+    });
+    ui.restyle();
+    let mut links: Vec<gtk::ToggleButton> = Vec::new();
+    for (i, &(name, symbol)) in SECTIONS.iter().enumerate() {
+        if let Some(group) = match i {
+            0 => Some("Appearance"),
+            5 => Some("Session"),
+            10 => Some("System"),
+            _ => None,
+        } {
+            let caption = label(&group.to_uppercase(), "category");
+            if i > 0 {
+                caption.set_margin_top(10);
+            }
+            nav.append(&caption);
+        }
+        let link = gtk::ToggleButton::new();
+        link.set_group(links.first());
+        let line = hbox(10);
+        line.append(&gtk::Image::from_icon_name(symbol));
+        line.append(&label(name, ""));
+        link.set_child(Some(&line));
+        link.connect_clicked(glib::clone!(
+            #[strong]
+            ui,
+            move |_| ui.go(name)
+        ));
+        nav.append(&link);
+        links.push(link);
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        stack.add_named(&scroll, Some(name));
+    }
+    if config::preview() {
+        let preview = label("Preview session\nChanges clear on exit.", "muted");
+        preview.set_vexpand(true);
+        preview.set_valign(Align::End);
+        nav.append(&preview);
+    }
+    let initial = SECTIONS
+        .iter()
+        .position(|&(name, _)| name == target)
+        .unwrap_or(0);
+    links[initial].set_active(true);
+    compact.set_selected(initial as u32);
+    ui.go(target);
+    compact.connect_selected_notify(glib::clone!(
+        #[strong]
+        ui,
+        move |menu| {
+            if let Some(&(name, _)) = SECTIONS.get(menu.selected() as usize) {
+                ui.go(name);
+            }
+        }
+    ));
+    stack.connect_visible_child_name_notify(glib::clone!(
+        #[strong]
+        ui,
+        #[strong]
+        compact,
+        move |stack| {
+            if let Some(name) = stack.visible_child_name()
+                && let Some(i) = SECTIONS.iter().position(|&(n, _)| name == n)
+            {
+                links[i].set_active(true);
+                compact.set_selected(i as u32);
+                for &(old, _) in SECTIONS {
+                    if old != name
+                        && let Some(scroll) = stack
+                            .child_by_name(old)
+                            .and_downcast::<gtk::ScrolledWindow>()
+                    {
+                        scroll.set_child(gtk::Widget::NONE);
+                    }
+                }
+                ui.refresh();
+            }
+        }
+    ));
+    win.connect_realize(glib::clone!(
+        #[weak]
+        side,
+        #[weak]
+        bar,
+        #[weak]
+        guide,
+        move |win| {
+            if let Some(surface) = win.surface() {
+                surface.connect_layout(glib::clone!(
+                    #[strong]
+                    title,
+                    #[strong]
+                    compact,
+                    #[weak]
+                    side,
+                    #[weak]
+                    bar,
+                    #[weak]
+                    guide,
+                    move |_, width, _| {
+                        let wide = width >= 770;
+                        side.set_visible(wide);
+                        guide.set_visible(width >= 560);
+                        let target: &gtk::Widget = if wide {
+                            title.upcast_ref()
+                        } else {
+                            compact.upcast_ref()
+                        };
+                        if bar.title_widget().as_ref() != Some(target) {
+                            bar.set_title_widget(Some(target));
+                        }
+                    }
+                ));
+            }
+        }
+    ));
+    guide.connect_clicked(glib::clone!(
+        #[strong]
+        ui,
+        move |_| ui.report(config::launch(&["picklede-preferences", "--welcome"]))
+    ));
+    save.connect_clicked(glib::clone!(
+        #[strong]
+        ui,
+        move |_| ui.save()
+    ));
+    let apply = gio::SimpleAction::new("apply", None);
+    apply.connect_activate(glib::clone!(
+        #[strong]
+        ui,
+        move |_, _| ui.save()
+    ));
+    let quit = gio::SimpleAction::new("close", None);
+    quit.connect_activate(glib::clone!(
+        #[weak]
+        win,
+        move |_, _| win.close()
+    ));
+    win.add_action(&apply);
+    win.add_action(&quit);
+    app.set_accels_for_action("win.apply", &["<Control>Return"]);
+    app.set_accels_for_action("win.close", &["Escape", "<Control>w"]);
+    if let Some(bus) = app.dbus_connection() {
+        let subscription = bus.subscribe_to_signal(
+            None,
+            Some(crate::APP),
+            None,
+            Some(crate::OBJECT),
+            Some(display),
+            gio::DBusSignalFlags::NONE,
+            glib::clone!(
+                #[strong]
+                ui,
+                move |signal| {
+                    if let Some((_, _, name)) = crate::LINKS
+                        .iter()
+                        .find(|(_, s, _)| signal.signal_name == *s)
+                    {
+                        ui.go(name);
+                    }
+                }
+            ),
+        );
+        win.connect_destroy(move |_| {
+            let _keep_until_destroy = &subscription;
+        });
+    }
+    ui.refresh();
+    win.present();
+    ui
+}

@@ -1,9 +1,188 @@
 # Desktop speed and memory
 
+Start with **Settings → Session health** for the renderer and driver.
+Record the backend from the session query before comparing two sessions.
+The [Settings guide](settings.md#renderer-and-updates) explains how to change renderers.
+For the measurements available for a specific package, check its accompanying `dist/Verification.md`.
+
+## Identify the graphics path
+
+In the test session, run `picklede --ctl query` while unlocked.
+
+| Field | Interpretation |
+| --- | --- |
+| `backend` | Direct login owns the display seat. Nested presentation also depends on a parent compositor. Headless tests use virtual outputs. |
+| `renderer` | `gles` uses OpenGL ES. `pixman` uses CPU composition. Automatic selection can fall back to Pixman. |
+| `graphics_driver` | Check the actual driver. Mesa llvmpipe renders in software. An unavailable name leaves acceleration unconfirmed. |
+| `dmabuf` | Compatible clients can submit shared buffers when this capability is available. Individual applications choose their buffer paths. |
+| `x11_dri3` | XWayland reports extension availability when the probe succeeds. An unknown result leaves the X11 path unconfirmed. |
+
+A successful GLES test on software Mesa validates rendering behavior. It cannot establish hardware performance.
+An available DMA-BUF or DRI3 path alone says little about a particular game or video decoder.
+For a slow remote viewer, compare its frame rate against the same stream, resolution and decoder on the same hardware.
+Check CPU use in the viewer, XWayland and the compositor separately. Keep display scale and refresh rate fixed.
+
+## Account for memory
+
+The [direct backend](../src/direct/output.rs) keeps two scanout buffers per active output.
+The table gives raw storage at four bytes per pixel. It excludes stride padding and device-specific allocation overhead.
+
+| Physical mode | One buffer | Two buffers |
+| --- | ---: | ---: |
+| 1920 × 1080 | 7.91 MiB | 15.82 MiB |
+| 3840 × 2160 | 31.64 MiB | 63.28 MiB |
+
+These estimates cover only scanout. Clients, rendering targets, wallpaper, textures and screenshots can need additional buffers.
+Driver allocations can live in graphics memory or shared system memory. Avoid adding them to process RSS without checking ownership.
+Task Manager displays RSS per process. Summing RSS can count shared pages more than once.
+For an isolated test, read `Pss` from each test process's `/proc/PID/smaps_rollup` and report the included processes.
+Record graphics memory separately when driver counters are available. Mark missing counters as unavailable.
+
+## Reduce idle and background work
+
+- Close Settings, Task Manager and the launcher after use. They run on demand.
+- In Task Manager, use **Pause**, the five-second interval or **Performance** to reduce process sampling.
+- Review **Panel** and **Applets**. Disable unused monitors, external providers and login utilities.
+- Set a smaller **Clipboard** memory limit. Zero disables saved history. Active clipboard transfers can still need memory.
+- Use **Desktop → Gaming mode** for fullscreen applications. Check `gaming_outputs` to see where it applies.
+- Compare opening effects with **Off**. Shorter animations reduce animation time without changing decoder speed.
+
+[Gaming mode](settings.md#gaming-mode) skips wallpaper and opening effects on covered outputs.
+It also defers selected background callbacks. Independent panel sampling and application timers continue.
+
+## Compare reproducible runs
+
+Run `bash scripts/headless measure` from the repository root for the debug workloads.
+The [test harness](validation.md#isolated-compositor-checks) uses a private home and software rendering.
+These workloads cover cases such as idle operation, callback requests, workspace switches and clipboard transfers.
+Use matching release builds for desktop comparisons. Record the archive hash, features, display modes, clients and sampling period.
+
+1. Let startup finish. Sample the idle desktop before opening any monitoring windows.
+2. Exercise one change per run. Separate opening, typing, switching workspaces, scrolling and fullscreen playback.
+3. Close test clients and repeat the idle sample. Compare retained memory and service counts across runs.
+4. Report elapsed time and CPU time separately. State whether 100% means one core or the entire machine.
+5. Include the parent compositor only when measuring the whole nested stack. Record any excluded services.
+
+## Measure the staged desktop
+
+Build the release tools and compositor together. Use the same release directory for all comparisons.
+The following commands run without a visible preview or a login session.
+
+```bash
+bash scripts/build-session
+export PICKLEDE_RELEASE_DIR="${CARGO_TARGET_DIR:-$PWD/target}/release"
+for mode in desktop desktop-nested desktop-x11 desktop-settings desktop-launcher desktop-capture
+do
+    bash scripts/headless "$mode" "$PICKLEDE_RELEASE_DIR/picklede" || break
+done
+```
+
+Use a prepared `PICKLEDE_RELEASE_DIR` instead of rebuilding when testing a staged release.
+The [measurement driver](../tests/desktop_usage.py) uses Python 3, PyGObject and GdkPixbuf.
+It reads process counters from Linux procfs and emits JSON records.
+The common 1920×1080 profile uses software rendering, the native panel, notifications and the settings bridge.
+It excludes login authentication, physical devices, personal startup apps and external account feeds.
+
+| Mode | Additional checks |
+| --- | --- |
+| `desktop` | Open and close Settings twice. Cycle the two wallpapers and solid color. |
+| `desktop-nested` | Use a separate headless PickleDE parent. Switch workspaces 48 times and compare three rendered panel frames. |
+| `desktop-x11` | Repeat the nested run with a private software XWayland server. This requires XWayland. |
+| `desktop-settings` | Verify focus recovery, an explicit second Settings window and buffer use during 16 border changes. |
+| `desktop-launcher` | Open and close the application picker six times through both launch paths. Check for remaining helpers. |
+| `desktop-capture` | Record three full PNG captures, their encoded sizes and the compositor's peak RSS. |
+
+Each run reports the desktop process tree's proportional memory in KiB.
+The preview and desktop measurements let GTK select its renderer while Mesa runs in software.
+Forcing Cairo on GTK 4.14.5 retained shared-memory pools during repeated window resizes in a private test.
+The Settings measurement reports compositor file descriptors and GDK mappings after four and sixteen border changes.
+Separate GTK checks still exercise Cairo. Renderer choice affects both initial memory and memory after resizing.
+The idle sample records CPU ticks, ticks per second and elapsed time over roughly three seconds.
+Zero ticks means the sample detected no change at that resolution. Use longer observations for idle power estimates.
+The private bus, measurement driver and parent stay outside the desktop total. Nested runs report the parent separately.
+Window mapping times include IPC and polling. They cannot establish physical input latency.
+
+## Historical measurements
+
+The following records describe earlier implementations and specific test machines.
+They include hosted sessions, earlier helpers and old launch commands. Keep them for comparison with their original baselines.
+Their measurements do not establish speed, RAM usage or stability for the native login package.
+Use the procedures above for current builds.
+
+<details>
+<summary>Archived benchmarks and earlier test procedures</summary>
+
 The measurements below use private Linux displays and cover specific workloads.
 The original runs used CPU 2, nice 19, idle CPU and I/O scheduling, one build job and one test thread.
 The original release samples used all Cargo features. The X11 clipboard release builds used default features.
 Each paired comparison used the same logical CPU and workload for both versions.
+
+## Session recovery
+
+The [validated release](validation.md#session-recovery-on-2026-12-27) ran at 1920×1080 on private headless Sway with software rendering.
+Both packages used CPU 6 with idle scheduling and nice 19.
+Each profile used two independent logins. Measurements began after a 4.5-second warmup and lasted 25 seconds.
+The order was previous, current, current, previous, then two Wayland-only samples.
+
+| Profile | Resident processes | Desktop PSS | Anonymous PSS | Compositor PSS | Compositor CPU per 25 s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous package | 11 | 95.80 MiB | 43.59 MiB | 25.06 MiB | 2.21 ms |
+| Recovery package | 11 | 95.86 MiB | 43.59 MiB | 24.97 MiB | 2.07 ms |
+| Recovery package, X11 disabled | 10 | 90.01 MiB | 40.02 MiB | 24.88 MiB | 2.34 ms |
+
+Values are two-run means. Desktop totals include Sway, PickleDE, session scripts, the panel, workspace feed and surviving desktop helpers.
+The totals exclude test tools, D-Bus daemons, PipeWire and the authentication agent, which exited without logind.
+PSS apportions shared pages. Small differences depend on concurrent library use.
+The new default session used 95.78 and 95.94 MiB PSS. Disabling X11 saved about 5.85 MiB here.
+Keep X11 enabled for applications that need it.
+
+Process clocks recorded no extra 10 ms ticks during these samples.
+The table uses scheduler runtimes for the same compositor threads at both endpoints.
+The new compositor consumed 1.14 and 3.00 ms, averaging about 0.008% of one logical CPU.
+Several helper threads exited between readings. Endpoint samples cannot estimate full desktop CPU accurately.
+Recovery adds no resident process. The compositor reuses child notifications and existing idle checks.
+
+A longer check gave each default profile 34.5 seconds to settle.
+It sampled the same 11 processes six times over 125 seconds.
+
+| Profile | Starting anonymous PSS | Ending anonymous PSS | File descriptors | Scheduler time across live threads |
+| --- | ---: | ---: | ---: | ---: |
+| Previous | 44,632 KiB | 44,636 KiB | 143 | 11.58 ms |
+| Recovery | 44,644 KiB | 44,644 KiB | 143 | 9.83 ms |
+
+Both profiles kept 32 threads at each sample. Runtime includes the headless Sway host and all remaining desktop helpers.
+Short-lived threads between reads can escape measurement.
+The recovery sample used about 0.008% of one logical CPU across the measured desktop processes.
+One longer run per package cannot establish an improvement.
+
+### Window switching and fullscreen
+
+A Wayland terminal and X11 event viewer shared one output below a 30-pixel panel.
+Each 48-command run checked 24 focus changes, 12 fullscreen entries and 12 exits.
+Each profile repeated the run twice after eight warmup commands.
+The recovery runs followed an XWayland failure with the X11 window in fullscreen.
+
+| Profile | Verified operations | Median reply | 95th percentile | Mean compositor CPU per run |
+| --- | ---: | ---: | ---: | ---: |
+| Previous package | 96 | 3.04 ms | 10.59 ms | 365 ms |
+| Recovery package | 96 | 2.92 ms | 11.12 ms | 370 ms |
+| After XWayland recovery | 96 | 3.44 ms | 9.86 ms | 365 ms |
+
+Reply timing includes opening the local control socket, checking the peer and receiving the compositor acknowledgement.
+A separate query checked focus and geometry after each command. Each run took about 6.3 seconds.
+These timings exclude display scanout. The samples cannot establish a speedup or predict game latency.
+
+### Recovery resources
+
+- The same native window survived 24 XWayland restarts. Each sample recorded 47 file descriptors and five compositor threads.
+- Anonymous compositor PSS rose from 10,040 to 10,080 KiB. The final five readings matched.
+- A child closed its readiness pipe and stayed alive for 1.47 seconds. The compositor consumed 20 ms of CPU during that check.
+- A stalled startup returned to a retryable state after 12.42 seconds. The compositor consumed 130 ms during repeated diagnostics.
+- First opening Session health added 232 KiB of anonymous PSS in the Settings process.
+- After 48 more refreshes, anonymous PSS remained 28,028 KiB. The process retained 11 descriptors and six threads.
+- Page entry and 48 clicks triggered exactly 49 checks. The hidden page sent no additional requests before Settings closed.
+
+These bounded checks cannot rule out slower memory growth. Hardware validation remains separate.
 
 ## Settings that affect memory
 
@@ -13,17 +192,352 @@ Each paired comparison used the same logical CPU and workload for both versions.
 | Layout → Login resolution | Adjusts the virtual output size at the next login. The 1080p preview keeps its fixed size. |
 | Startup apps → X11 compatibility | Turning this off skips XWayland at the next login. Keep it on for legacy clients. |
 | Applets and Startup apps | Empty lists skip the login helper. Each selected application can add a resident process. |
-| Panel → Usage | CPU, RAM and Disk run inside Waybar. They start disabled and report system usage. |
+| Panel → Usage | CPU and RAM run inside Waybar by default. Disk is optional. |
+| Panel → Mini usage charts | Keep 16 byte-sized readings per meter. Existing label updates drive redraws without a sampling timer. |
+| Network | Run a bounded device query when the page opens or refreshes. There is no background polling. |
+| Input Method | Use the existing Fcitx5 profile. Off stops the service managed by PickleDE. |
+| Task Manager | Close the window to release the process. Pause stops automatic polling. Performance skips per-process sampling. |
+| Panel → Tooltip delay | One timer serves the current widget. The popup uses the existing reading. Off keeps highlights and skips the timer. |
+| Desktop → Monitors | Each selected `waybar-sysmon` widget runs a helper. No monitor helpers start by default. |
+| Desktop → Workspace buttons | Waybar subscribes to workspace events. All buttons share one module. |
+| Desktop → Opening | Off minimizes redraws. Both animation styles stop their timer when the window finishes opening. |
+| Desktop → Gaming mode | Defer passive background frames on fullscreen outputs. See [measured callbacks](#gaming-mode-in-fullscreen). |
+| Desktop → Title bar | Standard avoids additional title labels in horizontal and vertical tiles. Thin 3D caps the strip at 24 pixels. |
 | Panel → Desktop shortcuts | The optional lower row runs in the existing Waybar process. |
 | Clipboard | Set a 0–16 MiB limit or keep only text. A zero limit skips history reads. |
 | Settings | Reopening Settings brings back the existing window. Use `--new-window` only when you need another copy. |
+| Session health | Checks run on demand. The compositor reuses its existing child notifications and one-second idle checks. |
 
 The resolution picker estimates the size of three 32-bit buffers per output.
 The nested session can use one offscreen image and two shared presentation buffers.
 At 1280×720 these hold 10.5 MiB. At 1920×1080 they hold 23.7 MiB. At 3840×2160 they hold 94.9 MiB.
 The estimate excludes applications, wallpaper and parent compositor memory. Actual resident and shared memory vary.
 
+## Task Manager resource use
+
+The packaged GTK 3 application ran on a private 1440×900 Wayland desktop with software rendering.
+The test started with 457 visible processes. It kept the default two-second update interval.
+It measured only Task Manager after startup. The shell and other desktop processes are separate.
+
+| View | Time | Mean CPU, one logical processor | Median private memory | Median PSS | Median RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Processes | 30 s | 1.27% | 13.14 MiB | 20.99 MiB | 46.70 MiB |
+| Performance | 30 s | 0.33% | 13.43 MiB | 21.37 MiB | 47.17 MiB |
+| Performance, paused | 16 s | 0.00% | 15.55 MiB | 22.43 MiB | 47.17 MiB |
+| Processes, revisited | 20 s | 1.35% | 15.14 MiB | 23.00 MiB | 48.76 MiB |
+
+The test sampled `/proc/PID/smaps_rollup` once per second. PSS apportions shared pages across processes. RSS counts each shared page in full.
+The CPU clock recorded 100 ticks per second. The paused interval recorded no additional ticks.
+PSS depends on other applications sharing libraries and display buffers. Pausing retains the current window and history.
+All four intervals had nine open descriptors per sample. Closing the window ended the process.
+The application keeps up to 60 system samples and one record per visible Linux process.
+The measurements do not predict physical GPU use or memory on other systems.
+
+## Gaming mode in fullscreen
+
+The release package ran on one private 1920×1080 software output with an idle Weston Terminal.
+A 256×128 background surface requested another frame on each callback and damaged a 64×64 area.
+The same two clients stayed connected through all five samples.
+Only the Gaming mode switch or fullscreen state changed between samples.
+
+| State | Fullscreen | Background callbacks in 3 seconds | Compositor CPU time |
+| --- | --- | ---: | ---: |
+| Off | Yes | 179 | 0.04 s |
+| On | Yes | 0 | Below 0.01 s resolution |
+| Exit fullscreen | No | 179 | 0.04 s |
+| Enter again | Yes | 0 | Below 0.01 s resolution |
+| Switch off while fullscreen | Yes | 179 | 0.05 s |
+
+The compositor kept 22 file descriptors throughout.
+Anonymous PSS stayed at 9,600 KiB and 9,612 KiB during the two suspended intervals.
+The probe counts background callbacks. It does not measure game frame rates, physical GPU usage or power consumption.
+Static backgrounds with no frame requests can show little change.
+See [Gaming mode](settings.md#gaming-mode) for activation rules and limitations.
+
+## Waybar tooltip memory
+
+The managed GTK 3 module reuses one popup within the panel. It reads the existing widget's tooltip markup.
+Leaving a widget cancels its timer. No polling thread runs while the pointer stays still.
+
+Two private Waybar builds alternated between Settings and Session every visit.
+The driver used a 100 ms timer and checked the popup and highlight on all 200 visits per build.
+The table compares anonymous PSS at visits 20 and 200.
+
+| Waybar | New GTK window per visit | Reused popup | Open descriptors |
+| --- | ---: | ---: | ---: |
+| 0.15.0 | +420 KiB | +36 KiB | 13 |
+| 0.9.24 | +416 KiB | +36 KiB | 11 |
+
+With popups disabled, anonymous PSS stayed at 8,884 KiB across 300 visits on Waybar 0.15.0.
+A separate GTK 3 client loaded the packaged module under LeakSanitizer.
+It reported 68,783 bytes across 2,608 Fontconfig allocations after 20, 300 and 1,000 popups.
+The disabled control reported identical totals. This check cannot explain all memory changes in Waybar.
+
+Before the accessibility fix, the packaged module completed 2,000 alternating visits in one Waybar 0.15.0 process.
+The driver verified both icons and all 400 exits. It sampled both processes after every 20 visits.
+An earlier attempt ended with status 143 after sample 1,220. Its private socket disappeared during capture.
+The interruption source remains unknown. The table reports the complete repeat from zero.
+
+| Process | Anonymous PSS at 20 | At 1,000 | At 2,000 | After 8 s idle | Open descriptors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Waybar | 8,972 KiB | 9,140 KiB | 9,324 KiB | 9,324 KiB | 13 |
+| PickleDE | 12,408 KiB | 12,412 KiB | 12,412 KiB | 12,412 KiB | 26 |
+
+Waybar retained an additional 352 KiB from visit 20. The last 1,000 visits added 184 KiB.
+PickleDE's anonymous PSS stayed unchanged during the final 1,000 visits.
+
+### Repeated GTK signal connections
+
+A trace of the same popup found a new `destroy` handler on each show.
+Twenty visits retained 20 signal connections and 20 closures after another 20 visits.
+The two allocations per visit requested 56 and 72 bytes, totalling 2,560 bytes for that batch.
+These allocations remained reachable from the live window.
+
+The [GTK 3.24.41 accessibility watcher](https://github.com/GNOME/gtk/blob/3.24.41/gtk/a11y/gtktoplevelaccessible.c#L204-L218) skips windows with the tooltip role.
+The module now sets `ATK_ROLE_TOOL_TIP` before showing the reused popup.
+The corresponding batch retained no signal allocations in the second trace.
+The trace found no repeated destroy handlers across 60 visits.
+
+Separate runs without tracing checked 100 alternating visits and 20 exits per configuration.
+Each popup and hover highlight appeared with a configured delay of 100 ms.
+
+| Waybar | Tooltip role | Anonymous PSS at 20 | At 100 | Change | Open descriptors |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0.15.0 | Before | 8,972 KiB | 8,984 KiB | +12 KiB | 13 |
+| 0.15.0 | After | 8,980 KiB | 8,984 KiB | +4 KiB | 13 |
+| 0.9.24 | After | 9,024 KiB | 9,028 KiB | +4 KiB | 11 |
+
+The 0.15.0 runs ended at the same anonymous PSS.
+These short samples confirm the handler fix but cannot attribute the entire historical increase to it.
+
+## Opening and closing windows with Waybar
+
+The 2026-12-26 run used the extracted amd64 package, a private 1920×1080 output and one idle-priority CPU.
+Waybar 0.15.0 displayed numbered workspaces and eleven static monitor samples on a 36 px panel.
+The session used horizontal tiling, Thin 3D titles, 2 px borders and 8 px gaps.
+One terminal stayed open while the driver launched 1,950 terminals and 50 Settings windows.
+Each of five stages ran 400 cycles.
+They covered Off, Reveal at 80 and 180 ms, and Slide up at 120 and 180 ms.
+The driver requested 1,500 closes immediately after mapping and delayed 500 by 230 ms.
+
+All 2,000 clients exited normally. Each close restored the reference window's identity, geometry and keyboard focus.
+The median close request to verified restoration took 35.21 ms. The 95th percentile took 68.62 ms.
+The maximum was 177.76 ms. These intervals exclude physical display refresh.
+
+| Process | PSS at 20 | PSS at 1,000 | PSS at 2,000 | Change over last 1,000 | Mean CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PickleDE | 21.51 MiB | 21.74 MiB | 21.76 MiB | +20 KiB | 9.48% |
+| Waybar | 26.62 MiB | 26.63 MiB | 26.63 MiB | +2 KiB | 1.08% |
+
+CPU figures cover 386.22 seconds on one logical processor, including waits. They exclude external monitor helpers.
+All 100 restored samples had 31 compositor descriptors and six threads. Waybar had 16 descriptors and nine threads.
+Compositor PSS increased by 255 KiB from cycle 20. Its empty baseline rose by 3,456 KiB after the reference terminal closed.
+Retained allocations and library sharing affect PSS. These measurements cannot exclude a slow leak.
+
+The compositor used Pixman. System GPU usage included unrelated work.
+A separate test used 50 offscreen OpenGL ES clients on an AMD Radeon RX 6600.
+Each drew six 640×360 buffers, then submitted its final image through Wayland shared memory.
+All 50 displayed the expected center pixel and exited normally.
+Median GPU engine time was 1.329 ms per client. Hardware composition and scanout remain unmeasured.
+
+### Nested run with tooltip activity
+
+The release package repeated the 2,000 launches on a private 1920×1080 Sway host.
+Each twentieth client stayed open while the pointer hovered over Settings or Session.
+The driver checked popup pixels and keyboard focus, closed the client and moved the pointer away.
+All 100 tooltips appeared and cleared. All 2,000 closes restored the reference window and keyboard focus.
+The median close took 39.28 ms. The 95th percentile took 73.05 ms. The maximum was 196.81 ms.
+
+| Process | PSS at 20 | PSS at 1,000 | PSS at 2,000 | Mean CPU |
+| --- | ---: | ---: | ---: | ---: |
+| PickleDE | 27.95 MiB | 29.64 MiB | 28.64 MiB | 12.91% |
+| Waybar | 21.09 MiB | 21.16 MiB | 19.86 MiB | 0.95% |
+
+These percentages use one logical CPU. The parent Sway host and test driver have separate counters.
+Other tests shared library pages at different points. A drop in attributed PSS can reflect sharing.
+All restored samples showed 36 compositor descriptors and 16 Waybar descriptors.
+The compositor had six threads except at cycle 800, when it had seven. Waybar had nine throughout.
+The nested output and pointer activity both changed between runs. The differences cannot isolate tooltip cost.
+
+## Title bars at idle
+
+Nine private sessions compared two tiled Weston Terminal clients at 1920×1080 on logical CPU 6.
+Each session used a fresh compositor, a 2 px border, 8 px gaps and the Mist · Steel palette.
+Slide up ran for 180 ms when each window opened. The test waited 1.5 seconds before each ten-second sample.
+The table reports medians across three runs per style. The order rotated between runs.
+
+| Title bar | Effective strip | Compositor PSS | Anonymous PSS | Main thread CPU per 10 s |
+| --- | ---: | ---: | ---: | ---: |
+| Standard | None | 23.96 MiB | 9,560 KiB | 0.414 ms |
+| Compact | 32 px | 26.26 MiB | 11,056 KiB | 0.366 ms |
+| Thin 3D | 24 px | 26.39 MiB | 11,044 KiB | 0.461 ms |
+
+Linux scheduler runtime measures the main thread. Process counters recorded zero 10 ms ticks except one tick in one Compact run.
+These small differences do not establish a speed ranking.
+Both decorated styles cache visible text and a small button texture. The bevel uses two clipped one-pixel lines.
+No title bar timer runs at idle.
+
+Another run closed every window between 500 terminal launches in one compositor.
+It changed styles every 100 launches. All empty samples had 16 open descriptors.
+The first decorated title increased PSS by 4,354 KiB, including 2,874 KiB of file-backed pages.
+The first 100 Thin 3D launches ended 30 KiB above that first decorated sample.
+Anonymous PSS stayed at 11,160 KiB across the final 100 launches.
+File sharing affects PSS. These short observations cannot exclude slower growth.
+
+## Window effects at idle
+
+Four private 1280×720 sessions each displayed two static GTK windows.
+The test build used CPU 6 at idle priority and no panel or wallpaper helper.
+Both animation runs used a 2 px border, 12 px inner gap, 16 px outer gap and smart gaps.
+Both animations lasted 120 ms. The two control runs used the default settings.
+Each sample covered ten seconds after the windows settled.
+
+| Run | Effects | Compositor PSS (KiB) | Anonymous PSS (KiB) | CPU ticks |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Off | 19,112 | 5,364 | 0 |
+| 2 | Reveal | 18,945 | 5,368 | 0 |
+| 3 | Slide up | 18,872 | 5,364 | 0 |
+| 4 | Off | 19,101 | 5,364 | 0 |
+
+The CPU counter resolves 10 ms ticks, so smaller costs can go undetected.
+A second set used the all-features release build at 1920×1080 with the same windows, timing and effects.
+The Linux process CPU clock captured activity below one tick.
+
+| Run | Effects | Compositor PSS (KiB) | Anonymous PSS (KiB) | CPU time in 10 seconds |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Off | 24,459 | 9,544 | 0.381 ms |
+| 2 | Reveal | 24,175 | 9,548 | 0.330 ms |
+| 3 | Slide up | 24,143 | 9,544 | 0.344 ms |
+| 4 | Off | 24,442 | 9,548 | 0.322 ms |
+
+Each compositor held 24 file descriptors and one thread.
+Shared library usage can change total PSS. These samples do not establish a memory saving.
+They exclude opening frames, active applications, panel widgets and physical display drivers.
+
+The compositor stores four solid strips for the focus border and one pending animation.
+Both effects clip the existing surface. Slide up moves its input region with the visible pixels.
+One timer requests updates every 30 ms during opening. The last update restores the full view.
+The animation schedules no more frames after completion.
+Battery, brightness and media are opt-in Waybar modules.
+Battery updates every 60 seconds and brightness every 10 seconds.
+Media follows player events and refreshes every five seconds to clear stale titles on Waybar 0.9.24.
+
+## Window opening CPU time
+
+A private 1920×1080 output ran the all-features release build on CPU 6 at idle priority.
+Each trial opened one static GTK window in a 980×680 floating frame with a 2 px border.
+The test rotated the order after each round and discarded the first round to warm up the renderer.
+It read the compositor's process CPU clock before starting GTK and 300 ms after the client's ready signal.
+The client sent that signal 160 ms after presenting the window.
+
+| Opening style | Median compositor CPU time over nine openings |
+| --- | ---: |
+| Off | 3.600 ms |
+| Reveal, 120 ms | 6.504 ms |
+| Slide up, 120 ms | 6.752 ms |
+
+A second run compared all durations on the same setup, with seven measured openings per combination.
+The median with opening animations disabled was 3.986 ms in this run.
+
+| Opening style | 80 ms | 120 ms | 180 ms |
+| --- | ---: | ---: | ---: |
+| Reveal | 6.222 ms | 7.203 ms | 9.027 ms |
+| Slide up | 5.973 ms | 6.962 ms | 9.394 ms |
+
+Choose 80 ms for fewer animation frames. Off used the least CPU in both runs.
+The order of the two styles changed between runs at 120 ms.
+These times include mapping and drawing the window. They exclude client CPU time.
+Window visibility latency requires a separate wall clock measurement.
+Other clients, output sizes and display drivers can change the results.
+
+## Workspace buttons
+
+The numbered buttons share Waybar's workspace module and one event subscription.
+An attention request updates the relevant workspace without starting a timer.
+The compositor keeps at most eight pending Wayland activation requests per client and 64 in total.
+It rejects requests older than five seconds, consumes each token once and discards pending tokens on lock.
+
+The panel disables GTK transitions on workspace buttons and their labels. Window opening animations remain independent.
+Four fresh 1920×1080 sessions compared the original transitions with immediate changes in each scene.
+The run order was original, immediate, immediate, original. Each value averages two runs.
+After eight warm-up changes, the driver switched between two workspaces 60 times at 75 ms intervals.
+It allowed 250 ms for the final draw. Process CPU clocks included all threads.
+Totals include the software compositor, Waybar 0.9.24 and the workspace label process.
+They exclude the driver, terminal clients and optional monitors.
+
+| Scene | Original CPU time | Immediate CPU time | Reduction |
+| --- | ---: | ---: | ---: |
+| Empty workspaces | 560.0 ms | 255.3 ms | 54% |
+| One static terminal per workspace | 654.5 ms | 428.0 ms | 35% |
+
+With two terminals, Waybar alone used 210.8 ms with transitions and 63.4 ms without them.
+These figures describe repeated workspace switches on a software output. They do not measure whole-session CPU savings.
+
+### Numbered buttons compared with the text label
+
+The extracted amd64 package ran four more 1080p sessions with one static terminal on each workspace.
+The first and last sessions used the default label. The middle two used numbered buttons and the compact picker.
+Each session included eight warm-up switches, a 3.5-second pause, a 15-second idle sample and 60 switches.
+Each row averages two samples from the same three processes described above.
+The memory totals use Linux proportional set size (PSS) at the end of the idle interval.
+
+| Workspace display | Idle PSS | CPU time in 15 s idle | CPU time for 60 switches |
+| --- | ---: | ---: | ---: |
+| Default text label | 53.49 MiB | 0.53 ms | 545.3 ms |
+| Numbered buttons | 53.97 MiB | 0.54 ms | 481.9 ms |
+
+The numbered buttons added approximately 0.48 MiB PSS. Both configurations used less than one millisecond of idle CPU time.
+Active times varied from 519.7 to 570.8 ms with the text label and 436.1 to 527.6 ms with buttons.
+These ranges overlap. The measurements cannot establish which display will use less CPU on a different machine.
+
+### Settings window on the packaged desktop
+
+The separate `desktop-settings` check used the packaged executable at 1920×1080 with the default workspace label.
+It included Waybar, the workspace helper, wallpaper and settings bridge. It excluded hardware indicators and external monitors.
+The idle session used 61.40 MiB PSS. Opening Settings raised the total to 122.24 MiB.
+Ten requests from another workspace returned to the original window. An explicit second window raised PSS to 169.85 MiB.
+Closing Settings returned the session to 61.50 MiB.
+Switching from Nightfall to a solid background reduced PSS from 62.49 to 56.56 MiB in the final pair.
+These are single-machine observations. A full login with device services and XWayland will use additional memory.
+
+## Optional panel widgets
+
+CPU and RAM start enabled. Select Disk for root filesystem usage. Clear any checkbox to stop that reading.
+Studio and Compact draw small line charts. Classic draws bars. Each chart stores up to 16 percentage values.
+The GTK module uses existing Waybar label updates, without a separate process or additional sampling timer.
+The Settings preview uses fixed examples. Disabling **Mini usage charts** keeps the selected numeric readings.
+The detailed monitors add I/O rates, temperature, GPU statistics or richer tooltips.
+Select only the extra readings you use. **Clear monitors** switches these helpers off on Apply.
+Detailed network, CPU, memory and volume monitors suppress duplicate native indicators.
+Disk space and disk throughput measure different things and can appear together.
+
+**Local only** selects seven helper modes. **Waybar preset** selects eleven.
+The latter includes Codex, which starts its own app server, and ping, which starts short-lived probes.
+Volume listens to audio events. Tibo and weather refresh from external services.
+These choices do not change the applications selected for startup.
+The figures below cover the built-in modules and exclude the external monitor helpers.
+
+A private 1280×720 nested session ran the packaged compositor with Waybar 0.9.24 on a software Sway output.
+Each run started Waybar with a static label and the listed modules. Each interval lasted 31 seconds after startup.
+The usage meters read CPU, memory and root disk usage at their standard intervals.
+The test player kept the same track active. The private bus ran playerctld 2.4.1.
+
+| Modules | Waybar CPU | Waybar PSS | Waybar threads | Compositor CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Static label only | 0.080 ms | 21,643 KiB | 6 | 1.080 ms |
+| CPU, RAM and Disk | 9.257 ms | 21,867 KiB | 9 | 4.602 ms |
+| Media controls | 14.168 ms | 22,188 KiB | 7 | 2.648 ms |
+| Static label after media | 0.068 ms | 21,725 KiB | 6 | 0.846 ms |
+
+Media controls also activated `playerctld`. It used 2.472 ms of CPU and 715 KiB of PSS during the sample.
+The track disappeared 4.15 seconds after the player exited.
+The shared service remained available after removing the widget. It held 723 KiB of PSS during the final sample.
+The table excludes the parent compositor, player, D-Bus and test driver.
+These single samples illustrate the cost of each group. Track changes and other panel modules can change the results.
+
 ## Reproduce the samples
+
+The following commands cover the standard desktop workloads. The window and widget measurements above used separate private clients.
 
 Build once, then run these commands separately from the repository root.
 The runners use temporary profiles and independent buses. They leave running sessions alone.
@@ -490,3 +1004,5 @@ Each mapping reserves 16 MiB of address space. Dropping it releases the written 
 Small captures have a cost. Five paired runs timed 256 socket requests per size in each build.
 The median of the per-run medians rose from 319 to 329 µs for one pixel.
 For 64×64 crops it rose from 484 to 488 µs.
+
+</details>

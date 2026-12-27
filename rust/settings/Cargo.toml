@@ -1,0 +1,17 @@
+[package]
+name = "picklede-settings"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1"
+futures-util = "0.3"
+gio = "0.21.5"
+glib = "0.21.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3.27.0"
+
+[profile.release]
+opt-level = "s"
+strip = "debuginfo"

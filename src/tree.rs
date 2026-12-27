@@ -103,7 +103,7 @@ impl Tree {
         }
     }
 
-    pub fn insert(&mut self, id: Id, near: Option<Id>) {
+    pub fn insert(&mut self, id: Id, near: Option<Id>, floating: bool) {
         if let Some(group) = near.and_then(|other| self.container(other)) {
             group.children.push(Node::Leaf(id));
             group.weights.clear();
@@ -111,7 +111,10 @@ impl Tree {
             self.children.push(Node::Leaf(id));
             self.weights.clear();
         }
-        self.select(id);
+        // A float keeps its place for retiling without changing the tab behind it.
+        if !floating {
+            self.select(id);
+        }
     }
 
     pub fn remove(&mut self, id: Id) {
@@ -151,6 +154,18 @@ impl Tree {
         Ok(())
     }
 
+    pub fn toggle_split(&mut self, id: Id) -> Result<(), &'static str> {
+        let group = self.container(id).ok_or("window not found")?;
+        group.mode = if group.mode == Mode::Horizontal {
+            Mode::Vertical
+        } else {
+            Mode::Horizontal
+        };
+        group.weights.clear();
+        self.select(id);
+        Ok(())
+    }
+
     fn active(&self, skip: &[Id]) -> Option<Id> {
         self.selected
             .filter(|i| !skip.contains(i))
@@ -180,7 +195,14 @@ impl Tree {
             .collect()
     }
 
-    pub fn arrange(&self, area: Rect, skip: &[Id], scene: &mut Scene, tab_height: i32) {
+    // Split odd gaps consistently for layout and resize calculations.
+    fn gap_insets(pos: usize, count: usize, gap: i32) -> (i32, i32) {
+        let before = if pos == 0 { 0 } else { gap / 2 };
+        let after = if pos + 1 == count { 0 } else { gap - gap / 2 };
+        (before, after)
+    }
+
+    pub fn arrange(&self, area: Rect, skip: &[Id], scene: &mut Scene, tab_height: i32, gap: i32) {
         let indices = self.visible(skip);
         if indices.is_empty() || area.is_empty() {
             return;
@@ -221,12 +243,23 @@ impl Tree {
                 rect.loc.x += start;
                 rect.size.w = extent;
             }
+            if !deck && gap > 0 && extent > 0 {
+                let (before, after) = Self::gap_insets(pos, indices.len(), gap);
+                let inset = (before + after).min(extent - 1);
+                if vertical {
+                    rect.loc.y += before.min(inset);
+                    rect.size.h -= inset;
+                } else {
+                    rect.loc.x += before.min(inset);
+                    rect.size.w -= inset;
+                }
+            }
             if rect.is_empty() {
                 continue;
             }
             match node {
                 Node::Leaf(id) => scene.windows.push((*id, rect)),
-                Node::Group(child) => child.arrange(rect, skip, scene, tab_height),
+                Node::Group(child) => child.arrange(rect, skip, scene, tab_height, gap),
             }
         }
     }
@@ -238,7 +271,7 @@ impl Tree {
         delta: i32,
         area: Rect,
         skip: &[Id],
-        tab_height: i32,
+        (tab_height, gap): (i32, i32),
     ) -> bool {
         let Some(i) = self.index(id) else {
             return false;
@@ -251,16 +284,18 @@ impl Tree {
         let spans = self.spans(&indices, if horizontal { area.size.w } else { area.size.h });
         if let Node::Group(child) = &mut self.children[i] {
             let mut rect = area;
+            let (before, after) = Self::gap_insets(pos, indices.len(), gap);
+            let length = (spans[pos].1 - before - after).max(1);
             match self.mode {
-                Mode::Horizontal => rect.size.w = spans[pos].1,
-                Mode::Vertical => rect.size.h = spans[pos].1,
+                Mode::Horizontal => rect.size.w = length,
+                Mode::Vertical => rect.size.h = length,
                 Mode::Tabbed => rect.size.h = (area.size.h - tab_height).max(1),
                 Mode::Stacked => {
                     let rows = indices.len() as i32;
                     rect.size.h -= rows * tab_height.min((area.size.h - 1) / rows);
                 }
             }
-            if child.resize(id, dir, delta, rect, skip, tab_height) {
+            if child.resize(id, dir, delta, rect, skip, (tab_height, gap)) {
                 return true;
             }
         }
@@ -316,7 +351,7 @@ impl Tree {
             group.weights.clear();
             self.select(id);
         } else {
-            self.insert(id, None);
+            self.insert(id, None, false);
         }
     }
 }

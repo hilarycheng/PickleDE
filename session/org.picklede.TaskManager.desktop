@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Task Manager
+Comment=View processes and system performance
+Exec=picklede-tools tasks
+TryExec=picklede-task-manager
+Icon=utilities-system-monitor
+Categories=System;Monitor;
+Keywords=Processes;CPU;Memory;Disk;Network;Startup;

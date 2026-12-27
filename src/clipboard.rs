@@ -82,6 +82,8 @@ pub struct Item {
     bytes: Arc<Vec<u8>>,
     utf8: bool,
     latin1_len: OnceLock<Option<usize>>,
+    // Only a live mixed X selection keeps an image beside its searchable text.
+    image: Option<Box<Item>>,
 }
 
 impl Item {
@@ -97,11 +99,26 @@ impl Item {
             bytes: Arc::new(bytes),
             utf8,
             latin1_len: OnceLock::new(),
+            image: None,
+        }
+    }
+
+    fn formats(&self) -> Vec<String> {
+        std::iter::once(self.mime.clone())
+            .chain(self.image.as_ref().map(|i| i.mime.clone()))
+            .collect()
+    }
+
+    fn payload(&self, mime: &str) -> Option<&Item> {
+        if self.mime == mime || (self.utf8 && TEXT_TYPES.contains(&mime)) {
+            Some(self)
+        } else {
+            self.image.as_deref().filter(|i| i.mime == mime)
         }
     }
 
     fn offers(&self) -> Vec<String> {
-        let mut types = vec![self.mime.clone()];
+        let mut types = self.formats();
         if self.utf8 {
             for mime in TEXT_TYPES {
                 if mime != self.mime {
@@ -144,6 +161,14 @@ impl Clipboard {
             c.get_data::<ClientState>()
                 .is_some_and(|s| s.ime.load(Ordering::Acquire))
         });
+        // Fcitx forwards unhandled keys on the virtual keyboard paired with input-method-v2.
+        smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState::new::<ServerState, _>(
+            display,
+            |c| {
+                c.get_data::<ClientState>()
+                    .is_some_and(|s| s.ime.load(Ordering::Acquire))
+            },
+        );
         let (sender, receiver) = mpsc::sync_channel(4);
         Self {
             device: DataDeviceState::new::<ServerState>(display),
@@ -184,6 +209,16 @@ impl Clipboard {
     }
 
     fn offer_item(&mut self, display: &DisplayHandle, item: Item) {
+        if item.image.is_some()
+            && self.active.as_ref().is_some_and(|old| {
+                old.id == item.id && old.image.is_none() && Arc::ptr_eq(&old.bytes, &item.bytes)
+            })
+        {
+            // Adding a second target must not invalidate pending receives of the same text.
+            set_data_device_selection(display, &self.seat, item.offers(), self.offer_serial);
+            self.active = Some(item);
+            return;
+        }
         self.active = Some(item);
         self.refresh_offer(display);
     }
@@ -282,7 +317,8 @@ impl Clipboard {
         .to_string()
     }
 
-    fn insert(&mut self, item: Item) {
+    fn insert(&mut self, mut item: Item) {
+        item.image = None;
         if item.bytes.is_empty()
             || item.bytes.len() > ITEM_LIMIT.min(self.history_limit)
             || (self.text_only && !text_type(&item.mime))
@@ -565,13 +601,17 @@ impl SelectionHandler for ServerState {
         _: Seat<Self>,
         serial: &u64,
     ) {
-        let Some(item) = &self.clipboard.active else {
+        let Some(item) = self
+            .clipboard
+            .active
+            .as_ref()
+            .and_then(|offer| offer.payload(&mime))
+        else {
             return;
         };
         if self.shell.locked
             || target != SelectionTarget::Clipboard
             || *serial != self.clipboard.offer_serial
-            || (mime != item.mime && !(item.utf8 && TEXT_TYPES.contains(&mime.as_str())))
             || Arc::strong_count(&self.clipboard.jobs) > 4
         {
             return;
@@ -646,6 +686,7 @@ impl InputMethodHandler for ServerState {
 }
 delegate_data_device!(ServerState);
 delegate_input_method_manager!(ServerState);
+smithay::delegate_virtual_keyboard_manager!(ServerState);
 delegate_text_input_manager!(ServerState);
 
 #[cfg(test)]
@@ -784,6 +825,7 @@ mod tests {
             bytes: bytes.clone(),
             utf8: true,
             latin1_len: OnceLock::new(),
+            image: None,
         });
         let mut jobs: Vec<_> = (0..4)
             .map(|_| state.clipboard.search_snapshot().unwrap())
@@ -845,6 +887,7 @@ mod tests {
             bytes: Arc::new(b"private".to_vec()),
             utf8: true,
             latin1_len: OnceLock::new(),
+            image: None,
         };
         state.clipboard.insert(item.clone());
         state.clipboard.pending = Some("text/plain".into());
@@ -894,6 +937,7 @@ mod tests {
             bytes: Arc::new(text.as_bytes().to_vec()),
             utf8: true,
             latin1_len: OnceLock::new(),
+            image: None,
         };
         for entry in [item(2, "other"), item(3, "repeat")] {
             state.clipboard.sender.try_send(entry).unwrap();
@@ -927,6 +971,7 @@ mod tests {
                 bytes: Arc::new(bytes),
                 utf8: true,
                 latin1_len: OnceLock::new(),
+                image: None,
             });
         }
         let start = Instant::now();
@@ -1067,6 +1112,7 @@ mod tests {
                 bytes: Arc::new(vec![id as u8]),
                 utf8: true,
                 latin1_len: OnceLock::new(),
+                image: None,
             });
         }
         assert_eq!(history.history.len(), COUNT);
@@ -1078,6 +1124,7 @@ mod tests {
                 bytes: Arc::new(vec![id as u8; ITEM_LIMIT]),
                 utf8: false,
                 latin1_len: OnceLock::new(),
+                image: None,
             });
         }
         history.insert(Item {
@@ -1086,6 +1133,7 @@ mod tests {
             bytes: Arc::new(vec![0; ITEM_LIMIT + 1]),
             utf8: false,
             latin1_len: OnceLock::new(),
+            image: None,
         });
         assert_eq!(history.history.len(), 4);
         assert_eq!(history.history.front().unwrap().id, 46);

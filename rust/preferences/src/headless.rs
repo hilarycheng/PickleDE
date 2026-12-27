@@ -1,0 +1,489 @@
+//! Integration checks require a dedicated software compositor and disposable XDG directories.
+use super::*;
+use gtk::glib;
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+fn pump() {
+    let context = glib::MainContext::default();
+    let end = Instant::now() + Duration::from_millis(100);
+    while Instant::now() < end {
+        context.iteration(false);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn child(parent: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    if parent.widget_name() == name {
+        return Some(parent.clone());
+    }
+    let mut next = parent.first_child();
+    while let Some(w) = next {
+        if let Some(found) = child(&w, name) {
+            return Some(found);
+        }
+        next = w.next_sibling();
+    }
+    None
+}
+
+fn find<T: IsA<gtk::Widget>>(win: &gtk::ApplicationWindow, name: &str) -> T {
+    child(win.upcast_ref(), name)
+        .unwrap_or_else(|| panic!("missing {name}"))
+        .downcast::<T>()
+        .unwrap()
+}
+
+fn desktop_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
+    let original = editor.draft.borrow().clone();
+    editor.go("Desktop");
+    pump();
+    for name in ["window-borders", "window-spacing"] {
+        let card = find::<gtk::Box>(win, name);
+        let minimum = card.measure(gtk::Orientation::Horizontal, -1).0;
+        let compact = card.measure(gtk::Orientation::Vertical, 320).0;
+        let wide = card.measure(gtk::Orientation::Vertical, 800).0;
+        assert!(minimum <= 320, "{name} needs {minimum} px");
+        assert!(compact > wide, "{name} must stack at 320 px");
+    }
+    let borders = find::<gtk::Box>(win, "window-borders")
+        .compute_bounds(win)
+        .unwrap();
+    for name in ["preview-single", "preview-opening", "reset-windows"] {
+        let button = child(win.upcast_ref(), name).unwrap();
+        let bounds = button.compute_bounds(win).unwrap();
+        assert!(bounds.width() > 0. && bounds.x() >= 0.);
+        assert!(
+            bounds.x() + bounds.width() <= win.width() as f32,
+            "{name} clipped"
+        );
+        assert!(
+            bounds.y() + bounds.height() < borders.y(),
+            "{name} overlaps window controls"
+        );
+    }
+    let menu = |key| find::<gtk::DropDown>(win, key);
+    let number = |key| find::<gtk::SpinButton>(win, key);
+    let style = menu("effects/border_style");
+    let width = number("effects/border");
+    assert_eq!(style.selected(), 0);
+    assert!(!width.is_sensitive());
+    assert_eq!(width.range(), (1., 6.));
+    style.set_selected(1);
+    assert!(width.is_sensitive());
+    assert_eq!(editor.draft.borrow()["effects"]["border"], 1);
+    width.set_value(4.);
+    style.set_selected(0);
+    assert!(!width.is_sensitive());
+    assert_eq!(editor.draft.borrow()["effects"]["border"], 4);
+    assert_eq!(editor.draft.borrow()["effects"]["border_style"], "none");
+    style.set_selected(2);
+    assert_eq!(editor.draft.borrow()["effects"]["border_style"], "all");
+    style.set_selected(3);
+    assert_eq!(width.value_as_int(), 4);
+    number("effects/inner_gap").set_value(7.);
+    number("effects/outer_gap").set_value(12.);
+    find::<gtk::Switch>(win, "effects/smart_gaps").set_active(true);
+    find::<gtk::ToggleButton>(win, "preview-single").set_active(true);
+    let play = find::<gtk::Button>(win, "preview-opening");
+    assert!(!play.is_sensitive());
+    menu("effects/animation").set_selected(2);
+    menu("effects/duration_ms").set_selected(0);
+    assert!(play.is_sensitive());
+    play.emit_clicked();
+    assert!(!play.is_sensitive());
+    let until = Instant::now() + Duration::from_secs(2);
+    while !play.is_sensitive() && Instant::now() < until {
+        pump();
+    }
+    assert!(play.is_sensitive());
+    assert_eq!(
+        editor.draft.borrow()["effects"],
+        json!({
+            "border_style":"thin_3d","border":4,"inner_gap":7,"outer_gap":12,"smart_gaps":true,
+            "animation":"slide_up","duration_ms":80
+        })
+    );
+    menu("title_bar").set_selected(2);
+    find::<gtk::Button>(win, "reset-windows").emit_clicked();
+    assert_eq!(*editor.draft.borrow(), original);
+    assert_eq!(menu("effects/border_style").selected(), 0);
+    assert!(!number("effects/border").is_sensitive());
+    assert_eq!(number("effects/inner_gap").value_as_int(), 0);
+    assert_eq!(number("effects/outer_gap").value_as_int(), 0);
+    assert!(!find::<gtk::Button>(win, "preview-opening").is_sensitive());
+    editor.set("/effects/border", json!(5));
+    editor.refresh();
+    assert_eq!(menu("effects/border_style").selected(), 1);
+    assert_eq!(number("effects/border").value_as_int(), 5);
+    assert_eq!(editor.draft.borrow()["effects"], json!({"border":5}));
+    find::<gtk::Button>(win, "reset-windows").emit_clicked();
+    assert_eq!(*editor.draft.borrow(), original);
+    assert_eq!(config::read().unwrap(), original);
+}
+
+#[test]
+#[ignore = "Run only inside a disposable PickleDE preview with the memory GSettings backend"]
+fn isolated_settings_and_welcome() {
+    let dir = PathBuf::from(env::var_os("PICKLEDE_PREVIEW_DIR").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert!(dir.starts_with("/tmp") && dir != std::path::Path::new("/tmp"));
+    for name in [
+        "HOME",
+        "XDG_RUNTIME_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+    ] {
+        assert!(
+            PathBuf::from(env::var_os(name).unwrap())
+                .canonicalize()
+                .unwrap()
+                .starts_with(&dir)
+        );
+    }
+    assert!(env::var_os("DISPLAY").is_none());
+    assert_eq!(env::var("GSETTINGS_BACKEND").unwrap(), "memory");
+    let display = env::var("WAYLAND_DISPLAY").unwrap();
+    assert_eq!(display, "picklede-0");
+    assert!(dir.join("picklede-0.ctl").exists());
+    assert!(
+        env::var("DBUS_SESSION_BUS_ADDRESS")
+            .unwrap()
+            .starts_with(&format!("unix:path={}", dir.display()))
+    );
+    let state = config::query(&["query"]).unwrap();
+    assert_eq!(state["windows"], json!([]));
+    let opts = config::read().unwrap();
+    assert_eq!(opts, json!({"theme":"Cinder"}));
+    gtk::init().unwrap();
+    let app = gtk::Application::builder()
+        .application_id(APP)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let editor = ui::show(&app, state, opts.clone(), "Layout", &display);
+    let win = editor.window.upgrade().unwrap();
+    for &(name, _) in ui::SECTIONS {
+        editor.go(name);
+        pump();
+        assert!(win.is_visible());
+        assert_eq!(
+            *editor.draft.borrow(),
+            opts,
+            "Opening {name} must not edit the user's preferences"
+        );
+    }
+    desktop_controls(&editor, &win);
+    editor.go("Shortcuts");
+    find::<gtk::Button>(&win, "shortcut-Super+return").emit_clicked();
+    pump();
+    find::<gtk::ToggleButton>(&win, "shortcut-ctrl").set_active(true);
+    editor.go("Panel");
+    let holidays = find::<gtk::Switch>(&win, "hk_holidays");
+    assert!(!holidays.is_active());
+    holidays.set_active(true);
+    assert_eq!(editor.draft.borrow()["hk_holidays"], true);
+    assert!(config::read().unwrap().get("hk_holidays").is_none());
+    find::<gtk::Button>(&win, "arrange-widgets").emit_clicked();
+    pump();
+    let lane = find::<gtk::Box>(&win, "modules-left");
+    let controls = lane.observe_controllers();
+    let target = (0..controls.n_items())
+        .find_map(|i| controls.item(i).and_downcast::<gtk::DropTarget>())
+        .unwrap();
+    let clock = glib::BoxedValue("clock".to_value());
+    assert!(target.emit_by_name::<bool>("drop", &[&clock, &5f64, &5f64]));
+    pump();
+    assert!(
+        editor.draft.borrow()["panel"]["positions"]["modules-left"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("clock"))
+    );
+    editor.go("Sound");
+    find::<gtk::Switch>(&win, "follow-output").set_active(true);
+    let settings = gio::Settings::new("org.gnome.desktop.interface");
+    let previous = settings.string("gtk-theme");
+    editor.go("Themes");
+    let follow = find::<gtk::Switch>(&win, "follow-gtk");
+    assert!(follow.is_sensitive());
+    follow.set_active(true);
+    let gtk_settings = gtk::Settings::default().unwrap();
+    assert_eq!(theme::builtin().len(), 48);
+    for (name, colors) in theme::builtin() {
+        let tile = find::<gtk::CheckButton>(&win, &format!("theme-{name}"));
+        tile.set_active(true);
+        assert_eq!(editor.draft.borrow()["theme"], *name);
+        assert_eq!(editor.colors(), *colors);
+    }
+    for (palette, slot) in [("Cinder", "PickleDE-A"), ("Paper", "PickleDE-B")] {
+        find::<gtk::CheckButton>(&win, &format!("theme-{palette}")).set_active(true);
+        editor.save();
+        let saved = config::read().unwrap();
+        assert_eq!(saved["gtk_palette"], true);
+        assert_eq!(saved["follow_output"], true);
+        assert_eq!(saved["hk_holidays"], true);
+        assert_eq!(saved["theme"], palette);
+        assert_eq!(settings.string("gtk-theme"), slot);
+        gtk_settings.set_gtk_theme_name(Some(slot));
+        pump();
+    }
+    follow.set_active(false);
+    editor.go("GTK & GNOME");
+    let restored = find::<gtk::DropDown>(&win, "gtk-theme")
+        .selected_item()
+        .and_downcast::<gtk::StringObject>()
+        .unwrap();
+    assert_eq!(restored.string(), previous);
+    assert_eq!(settings.string("gtk-theme"), "PickleDE-B");
+    editor.save();
+    assert_eq!(settings.string("gtk-theme"), previous);
+    assert!(config::read().unwrap().get("gtk_palette").is_none());
+    gtk_settings.set_gtk_theme_name(Some(previous.as_str()));
+    win.close();
+    pump();
+    welcome::show(&app, &config::read().unwrap(), true);
+    pump();
+    let guide = app
+        .active_window()
+        .unwrap()
+        .downcast::<gtk::ApplicationWindow>()
+        .unwrap();
+    let next = find::<gtk::Button>(&guide, "welcome-next");
+    next.emit_clicked();
+    next.emit_clicked();
+    pump();
+    assert_eq!(next.label().unwrap(), "Configure shortcuts");
+    find::<gtk::Button>(&guide, "welcome-finish").emit_clicked();
+    pump();
+    assert!(config::root().join("welcome-v1").is_file());
+}
+
+#[test]
+#[ignore = "Requires a private PickleDE display, bus and directory for simulated devices"]
+fn isolated_device_controls() {
+    use gtk::glib::variant::ObjectPath;
+    use std::{cell::Cell, collections::HashMap, fs, os::unix::fs::PermissionsExt, rc::Rc};
+
+    let dir = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert!(
+        dir.parent() == Some(std::path::Path::new("/tmp"))
+            && dir
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("picklede-devices.")
+    );
+    for name in ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {
+        assert!(
+            PathBuf::from(env::var_os(name).unwrap())
+                .canonicalize()
+                .unwrap()
+                .starts_with(&dir)
+        );
+    }
+    assert!(!config::preview() && env::var_os("DISPLAY").is_none());
+    assert_eq!(env::var("GSETTINGS_BACKEND").unwrap(), "memory");
+    assert_eq!(env::var("GDK_BACKEND").unwrap(), "wayland");
+    let display = env::var("WAYLAND_DISPLAY").unwrap();
+    assert_eq!(display, "picklede-0");
+    assert!(dir.join("picklede-0.ctl").exists());
+    for var in ["DBUS_SYSTEM_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS"] {
+        assert!(
+            env::var(var)
+                .unwrap()
+                .starts_with(&format!("unix:path={}/bus,", dir.display()))
+        );
+    }
+    assert_eq!(PathBuf::from(env::var_os("PATH").unwrap()), dir.join("bin"));
+    let nm = dir.join("bin/nmcli");
+    assert!(!nm.exists());
+    fs::write(&nm,r#"#!/bin/sh
+set -eu
+case "$*" in
+    *"device show") printf 'GENERAL.DEVICE:wlp2s0\nGENERAL.TYPE:wifi\nIP4.ADDRESS[1]:192.0.2.8/24\n' ;;
+    *"general permissions")
+        perm=yes
+        if [ -f "$HOME/denied" ]; then perm=no; fi
+        echo org.freedesktop.NetworkManager.network-control:$perm ;;
+    *"connection show")
+        current=:
+        if [ -f "$HOME/active" ]; then current=/org/freedesktop/NetworkManager/ActiveConnection/9:wlp2s0; fi
+        printf '12345678-abcd-1234-5678-abcdef012345:wifi:%s:Fixture\\:Wi-Fi\n' "$current" ;;
+    *"connection up uuid 12345678-abcd-1234-5678-abcdef012345")
+        echo up >>"$HOME/actions"
+        if [ -f "$HOME/fail" ]; then echo 'Permission denied' >&2; exit 1; fi
+        echo active >"$HOME/active" ;;
+    *"connection down apath /org/freedesktop/NetworkManager/ActiveConnection/9")
+        echo down >>"$HOME/actions"
+        /bin/rm -f -- "$HOME/active" ;;
+    *) exit 2 ;;
+esac
+"#).unwrap();
+    fs::set_permissions(&nm, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(glib::find_program_in_path("nmcli").unwrap(), nm);
+
+    let bus = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).unwrap();
+    let name = bus
+        .call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "RequestName",
+            Some(&("org.bluez", 4u32).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            1000,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+    assert_eq!(name.get::<(u32,)>(), Some((1,)));
+    let info = gio::DBusNodeInfo::for_xml(r#"<node>
+      <interface name="org.freedesktop.DBus.ObjectManager">
+        <method name="GetManagedObjects"><arg type="a{oa{sa{sv}}}" direction="out"/></method>
+      </interface>
+      <interface name="org.bluez.Device1"><method name="Connect"/><method name="Disconnect"/></interface>
+    </node>"#).unwrap();
+    let connected = Rc::new(Cell::new(false));
+    let denied = Rc::new(Cell::new(false));
+    let active = connected.clone();
+    let device = "/org/bluez/hci0/dev_02_00_00_00_00_01";
+    let manager = bus
+        .register_object(
+            "/",
+            &info
+                .lookup_interface("org.freedesktop.DBus.ObjectManager")
+                .unwrap(),
+        )
+        .method_call(move |_, _, _, _, _, _, call| {
+            let adapter = ObjectPath::try_from("/org/bluez/hci0").unwrap();
+            let items = HashMap::from([
+                (
+                    adapter.clone(),
+                    HashMap::from([(
+                        "org.bluez.Adapter1",
+                        HashMap::from([("Powered", true.to_variant())]),
+                    )]),
+                ),
+                (
+                    ObjectPath::try_from(device).unwrap(),
+                    HashMap::from([(
+                        "org.bluez.Device1",
+                        HashMap::from([
+                            ("Adapter", adapter.to_variant()),
+                            ("Alias", "Test headset".to_variant()),
+                            ("Address", "02:00:00:00:00:01".to_variant()),
+                            ("Paired", true.to_variant()),
+                            ("Connected", active.get().to_variant()),
+                        ]),
+                    )]),
+                ),
+            ]);
+            call.return_value(Some(&(items,).to_variant()));
+        })
+        .build()
+        .unwrap();
+    let device_id = bus
+        .register_object(device, &info.lookup_interface("org.bluez.Device1").unwrap())
+        .method_call(glib::clone!(
+            #[strong]
+            connected,
+            #[strong]
+            denied,
+            move |_, _, _, _, method, _, call| {
+                if denied.get() {
+                    call.return_dbus_error(
+                        "org.bluez.Error.NotAuthorized",
+                        "Denied by private device",
+                    );
+                    return;
+                }
+                connected.set(method == "Connect");
+                call.return_value(None);
+            }
+        ))
+        .build()
+        .unwrap();
+    gtk::init().unwrap();
+    let app = gtk::Application::builder()
+        .application_id(APP)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let state = config::query(&["query"]).unwrap();
+    assert_eq!(state["windows"], json!([]));
+    let ui = ui::show(&app, state, json!({}), "Network", &display);
+    let win = ui.window.upgrade().unwrap();
+    let button = |id: &str| {
+        for _ in 0..35 {
+            pump();
+            if let Some(w) = child(win.upcast_ref(), id) {
+                return w.downcast::<gtk::Button>().unwrap();
+            }
+        }
+        panic!("Missing control {id}");
+    };
+    let message = || {
+        for _ in 0..35 {
+            pump();
+            let text = find::<gtk::Label>(&win, "settings-message").text();
+            if text.contains("permission") {
+                return;
+            }
+        }
+        panic!("Expected a permission error");
+    };
+    let connect = button("network-connect");
+    assert!(!dir.join("actions").exists());
+    connect.emit_clicked();
+    let disconnect = button("network-disconnect");
+    assert_eq!(fs::read_to_string(dir.join("actions")).unwrap(), "up\n");
+    disconnect.emit_clicked();
+    let connect = button("network-connect");
+    assert_eq!(
+        fs::read_to_string(dir.join("actions")).unwrap(),
+        "up\ndown\n"
+    );
+    fs::write(dir.join("fail"), "").unwrap();
+    connect.emit_clicked();
+    message();
+    fs::write(dir.join("denied"), "").unwrap();
+    button("network-refresh").emit_clicked();
+    assert!(!button("network-connect").is_sensitive());
+    assert!(
+        focus(
+            &config::query(&["query"]).unwrap(),
+            APP,
+            &display,
+            "--bluetooth"
+        )
+        .unwrap()
+    );
+    let connect = button("bluetooth-connect");
+    assert!(!connected.get());
+    connect.emit_clicked();
+    let disconnect = button("bluetooth-disconnect");
+    assert!(connected.get());
+    disconnect.emit_clicked();
+    let connect = button("bluetooth-connect");
+    assert!(!connected.get());
+    denied.set(true);
+    connect.emit_clicked();
+    message();
+    assert!(!connected.get());
+    let state = config::query(&["query"]).unwrap();
+    assert_eq!(state["windows"].as_array().unwrap().len(), 1);
+    assert!(focus(&state, APP, &display, "--input-method").unwrap());
+    pump();
+    find::<gtk::Entry>(&win, "input-method-test");
+    assert_eq!(*ui.draft.borrow(), json!({}));
+    win.close();
+    pump();
+    bus.unregister_object(device_id).unwrap();
+    bus.unregister_object(manager).unwrap();
+}

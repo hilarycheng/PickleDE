@@ -5,10 +5,16 @@ pub struct Space {
     tree: Tree,
     default_layout: Mode,
     pub tab_height: Option<i32>,
+    pub effects: crate::config::Effects,
+    pub title_bar: crate::titlebar::Mode,
+    pub maximized: Option<Id>,
+    // Each floating editor keeps its own Restore state, including across workspace moves.
+    pub expanded_settings: std::collections::BTreeSet<Id>,
     order: Vec<Id>,
     recent: Vec<Id>,
     switching: Option<Id>,
     floats: Vec<(Id, Rect)>,
+    pub(super) transient_for: std::collections::BTreeMap<Id, Id>,
     scratch: Vec<Id>,
     pub focus: Option<Id>,
     pub fullscreen: Option<Id>,
@@ -29,8 +35,17 @@ pub fn fit(mut rect: Rect, area: Rect) -> Rect {
 }
 
 impl Space {
+    pub fn is_maximized(&self, id: Id) -> bool {
+        self.maximized == Some(id) || self.expanded_settings.contains(&id)
+    }
+
     pub fn tab_height(&self) -> i32 {
-        self.tab_height.unwrap_or(18)
+        let height = self.tab_height.unwrap_or(18);
+        if self.title_bar == crate::titlebar::Mode::Thin3d {
+            height.min(24)
+        } else {
+            height
+        }
     }
 
     pub fn set_default_layout(&mut self, mode: Mode) {
@@ -76,7 +91,7 @@ impl Space {
     }
     pub fn insert(&mut self, id: Id) {
         let near = self.focus.filter(|i| !self.floating(*i));
-        self.tree.insert(id, near);
+        self.tree.insert(id, near, self.floating(id));
         self.order.push(id);
         if self.fullscreen.is_none() {
             self.select(id);
@@ -87,12 +102,19 @@ impl Space {
 
     fn fallback(&mut self) {
         self.focus = None;
-        if let Some(id) = self.order.iter().rev().find(|i| !self.hidden(**i)).copied() {
+        if let Some(id) = self
+            .maximized
+            .or_else(|| self.order.iter().rev().find(|i| !self.hidden(**i)).copied())
+        {
             self.select(id);
         }
     }
 
     pub fn remove(&mut self, id: Id) {
+        self.expanded_settings.remove(&id);
+        if self.maximized == Some(id) {
+            self.maximized = None;
+        }
         self.tree.remove(id);
         self.order.retain(|i| *i != id);
         self.recent.retain(|i| *i != id);
@@ -117,11 +139,17 @@ impl Space {
         let previous_focus = target.focus;
         let float = self.floats.iter().find(|(i, _)| *i == id).copied();
         let fullscreen = self.fullscreen == Some(id);
+        if self.expanded_settings.contains(&id) {
+            target.expanded_settings.insert(id);
+        }
+        if let Some(parent) = self.transient_for.remove(&id) {
+            target.transient_for.insert(id, parent);
+        }
         self.remove(id);
-        target.insert(id);
         if let Some(pair) = float {
             target.floats.push(pair)
         }
+        target.insert(id);
         if hidden {
             target.scratch.push(id);
             if let Some(previous) = previous_focus {
@@ -147,7 +175,22 @@ impl Space {
         if let Some(i) = self.floats.iter().position(|(i, _)| *i == id) {
             let pair = self.floats.remove(i);
             self.floats.push(pair);
+            // Raise the parent's dialogs in their existing order. Each link points to an older window.
+            if self.transient_for.values().any(|&parent| parent == id) {
+                self.floats.sort_by_key(|&(mut child, _)| {
+                    while let Some(&parent) = self.transient_for.get(&child) {
+                        if parent == id {
+                            return true;
+                        }
+                        child = parent;
+                    }
+                    false
+                });
+            }
         } else {
+            if self.maximized != Some(id) {
+                self.maximized = None;
+            }
             self.tree.select(id);
         }
     }
@@ -205,19 +248,77 @@ impl Space {
             scene.windows.push((id, area));
             return scene;
         }
+        if let Some(id) = self.maximized {
+            // Keep the tree intact so restoring also recovers unequal split ratios.
+            let mut scene = Scene::default();
+            let mut body = area;
+            if self.title_bar.enabled() {
+                self.title_strip(id, &mut body, &mut scene.headers);
+            }
+            scene.windows.push((id, body));
+            self.append_floats(area, &mut scene);
+            return scene;
+        }
         self.regular_scene(area)
+    }
+
+    fn title_strip(&self, id: Id, body: &mut Rect, headers: &mut Vec<(Id, Rect, bool)>) {
+        let height = self.tab_height().min(body.size.h - 1);
+        if height >= 16 {
+            let mut strip = *body;
+            strip.size.h = height;
+            headers.push((id, strip, self.focus == Some(id)));
+            body.loc.y += height;
+            body.size.h -= height;
+        }
     }
 
     pub fn regular_scene(&self, area: Rect) -> Scene {
         let mut scene = Scene::default();
+        let skipped = self.skipped();
+        let outer = i32::from(self.effects.outer_gap);
+        let inner = i32::from(self.effects.inner_gap);
+        let tiles = if self.effects.smart_gaps && self.order.len() == 1 {
+            area
+        } else {
+            crate::effects::inset(area, outer)
+        };
         self.tree
-            .arrange(area, &self.skipped(), &mut scene, self.tab_height());
-        for &(i, rect) in &self.floats {
-            if !self.hidden(i) {
-                scene.windows.push((i, fit(rect, area)))
+            .arrange(tiles, &skipped, &mut scene, self.tab_height(), inner);
+        if self.effects.smart_gaps && tiles != area && scene.windows.len() == 1 {
+            scene.windows.clear();
+            scene.headers.clear();
+            self.tree
+                .arrange(area, &skipped, &mut scene, self.tab_height(), inner);
+        }
+        if self.title_bar.enabled() {
+            // A tab or stack row already provides a title for that window.
+            let existing = scene.headers.len();
+            for (id, body) in &mut scene.windows {
+                if !scene.headers[..existing]
+                    .iter()
+                    .any(|(owner, _, _)| owner == id)
+                {
+                    self.title_strip(*id, body, &mut scene.headers);
+                }
             }
         }
+        self.append_floats(area, &mut scene);
         scene
+    }
+
+    fn append_floats(&self, area: Rect, scene: &mut Scene) {
+        for &(i, rect) in &self.floats {
+            if !self.hidden(i) {
+                // Keep the saved floating rectangle for Restore.
+                let bounds = if self.expanded_settings.contains(&i) {
+                    area
+                } else {
+                    fit(rect, area)
+                };
+                scene.windows.push((i, bounds))
+            }
+        }
     }
 
     pub fn set_fullscreen(&mut self, id: Id, enable: bool) {
@@ -270,13 +371,20 @@ impl Space {
             Fullscreen => self.set_fullscreen(id, self.fullscreen.is_none()),
             Hide => {
                 self.fullscreen = None;
+                if self.maximized == Some(id) {
+                    self.maximized = None;
+                }
                 self.scratch.push(id);
                 self.fallback();
             }
             Float => {
                 if let Some(at) = self.floats.iter().position(|(i, _)| *i == id) {
                     self.floats.remove(at);
+                    self.expanded_settings.remove(&id);
                 } else {
+                    if self.maximized == Some(id) {
+                        self.maximized = None;
+                    }
                     self.float_window(id, area);
                 }
                 self.select(id);
@@ -303,6 +411,16 @@ impl Space {
                     .or_else(|| self.nearest(id, dir, area));
                 self.select(next.ok_or("no window in that direction")?);
             }
+            ToggleFocus => {
+                let next = self
+                    .recent
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&other| !self.hidden(other) && self.floating(other) != self.floating(id))
+                    .ok_or("no window in the other layer")?;
+                self.select(next);
+            }
             Cycle => {
                 let next = self
                     .order
@@ -316,6 +434,7 @@ impl Space {
                 self.select(next);
             }
             _ if self.floating(id) => return Err("window is floating"),
+            ToggleSplit => self.tree.toggle_split(id)?,
             Layout(mode, split) => self.tree.set_mode(id, mode, split)?,
             Move(dir) => {
                 let target = self
@@ -329,10 +448,9 @@ impl Space {
                 );
             }
             Resize(dir, amount) => {
-                if !self
-                    .tree
-                    .resize(id, dir, amount, area, &skip, self.tab_height())
-                {
+                let bounds = crate::effects::inset(area, self.effects.outer_gap.into());
+                let spacing = (self.tab_height(), self.effects.inner_gap.into());
+                if !self.tree.resize(id, dir, amount, bounds, &skip, spacing) {
                     return Err("invalid size or missing neighbor");
                 }
             }
@@ -345,6 +463,8 @@ impl Space {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
     Layout(Mode, bool),
+    ToggleSplit,
+    ToggleFocus,
     Focus(Direction),
     Move(Direction),
     Resize(Direction, i32),
@@ -369,6 +489,8 @@ pub fn parse(words: &[&str]) -> Result<Command, &'static str> {
     };
     let number = |s: &str| s.parse().map_err(|_| "expected an integer pixel count");
     Ok(match words {
+        ["layout", "toggle"] => ToggleSplit,
+        ["focus", "mode_toggle"] => ToggleFocus,
         ["layout" | "split", mode] => Layout(
             match *mode {
                 "horizontal" => Mode::Horizontal,

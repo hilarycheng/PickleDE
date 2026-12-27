@@ -1,0 +1,19 @@
+{
+  "style": "compact",
+  "monitor_style": "compact",
+  "clock_format": "long",
+  "workspace_buttons": true,
+  "workspace_only": true,
+  "monitors": [
+    "tibo", "codex", "network", "disk", "gpu", "cpu", "temperature", "memory", "ping", "volume", "weather"
+  ],
+  "positions": {
+    "modules-left": ["sway/workspaces"],
+    "modules-center": [],
+    "modules-right": [
+      "custom/tibo", "custom/codex", "custom/eno1_io", "custom/md_io", "custom/amdgpu",
+      "custom/cpu_stats", "custom/cpu_temp", "custom/memory_info", "custom/ping",
+      "custom/volume", "custom/weather", "clock", "tray", "custom/settings", "custom/power"
+    ]
+  }
+}

@@ -21,7 +21,57 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - Use bounded waits and clean up test clients, processes, and temporary files.
 - Reuse fixtures and cover representative behavior, important failures, and regressions.
 - Treat physical GPU, device, and suspend behavior as separate hardware validation.
-- Record hardware limitations explicitly; headless results alone do not prove hardware compatibility.
+- Record hardware limitations explicitly. Headless results alone cannot establish hardware compatibility.
+
+## Native login and release acceptance
+
+The current package uses a direct Rust compositor and native desktop helpers.
+Use the [Settings guide](docs/settings.md) for current controls and the [validation guide](docs/validation.md) for release checks.
+The release report in `dist/Verification.md` records the tested archive and any skipped cases.
+
+### Isolated component checks
+
+- [x] Exercise the Settings pages, keyboard editor, panel placement and first login guide on a private display.
+- [x] Check the 48 supplied palettes and opt-in GTK theme changes in a temporary account profile.
+- [x] Check application search, placement, window selection, workspace selection, clipboard and session menus.
+- [x] Check the authentication library interface and isolated prompt behavior with a mock conversation.
+- [x] Test native sound controls on two silent outputs and check saved network connections and paired Bluetooth devices with service doubles.
+- [x] Confirm power actions, permission failures and cancellation against a private login service.
+- [x] Exercise nested menus, narrow tiles, floating windows, output boundaries and workspace changes.
+- [x] Check four window border styles, spacing, focus changes and fullscreen across Wayland and XWayland.
+- [x] Check the clock calendar, month navigation, keyboard focus and dismissal with a private Wayland seat.
+- [x] Check the opt-in 1823 calendar, daily retry limit, offline dates and selection of marked holidays.
+- [x] Verify left-aligned notification images with a private Firefox profile and wide previews for PickleDE captures.
+- [x] Check stale login hints, abandoned sockets and settings bridge shutdown after an abrupt compositor exit.
+- [x] Check final GPU and Pixman output, partial updates and cursor alignment at all four display corners.
+- [x] Check text, links and mixed clipboard formats across XWayland and Wayland with synthetic data.
+- [x] Check XWayland recovery while keeping native applications open and preserving a completed selection.
+- [x] Load the previous packaged profile and verify custom placement rules survive migration.
+
+### Release checks for each build
+
+- Inspect the package contents. Verify the runtime directory and the two system discovery files.
+- Run the default and standalone compositor suites, then exercise the extracted archive in isolation.
+- Compare nested GLES and Pixman output. Check missing-driver recovery with software rendering.
+- Validate direct seat startup, output and input in a disposable virtual machine.
+- Record resource measurements with the tested workload, driver and display mode.
+- Report unsupported checks separately. Retain the package checksum with each report.
+
+### Physical checks still required
+
+- [ ] Verify the real display manager, session selection and recovery from a failed login.
+- [ ] Confirm hardware acceleration, physical display modes, hotplug and mixed-output pointer alignment.
+- [ ] Check fullscreen game coordinates and remote video playback with representative applications.
+- [ ] Confirm authentication, locking, suspend and resume on a dedicated machine.
+- [ ] Test device reconnection, audio routing, input methods and portal consent in a separate test account.
+
+## Historical implementation checklist
+
+The original checklist below tracks earlier builds. Its status markers belong to those implementations.
+Some older entries refer to hosted sessions or retired helpers. Use the current acceptance checks for native releases.
+
+<details>
+<summary>Original project phases and recorded completion status</summary>
 
 ## 1. Compositor foundation
 
@@ -108,6 +158,9 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - [x] Add idle locking and display power management.
 - [x] Lock the session before suspend.
 - [x] Restore session state after resume.
+- [x] Bound automatic retries for Waybar, Mako and the settings bridge without adding another daemon.
+- [x] Check service states and tool availability in Settings. Retry one stopped service without applying other changes.
+- [x] Recover XWayland manually after disconnection while keeping native windows and completed clipboard data.
 
 ## 7. GNOME Control Center
 
@@ -177,12 +230,12 @@ Keep each scenario focused and reuse the same headless fixtures.
 
 ## 12. Tabbed desktop and user preferences
 
-- [x] Start login and preview workspaces with labeled tabs and focus the newly opened window.
+- [x] Start login workspaces in Tabbed mode. Keep the split preview and focus new windows.
 - [x] Keep nested labels independent and refresh titles for Wayland and XWayland clients.
 - [x] Configure the default layout and tab height without regrouping occupied workspaces.
 - [x] Open PickleDE Settings from Waybar, Fuzzel and the keyboard.
 - [x] Select Waybar indicators, optional tray applets and installed startup applications separately.
-- [x] Choose among 28 palettes and restore the desktop profile from the quick chooser.
+- [x] Choose among 48 palettes and restore the desktop profile from Settings → Themes.
 - [x] Preserve settings across failed reloads and reject stale edits.
 - [x] Exercise the 1080p launcher, terminal input, tab selection and cleanup on a private software seat.
 - [x] Verify scaled tab clicks after moving and resizing the preview, with an optional fullscreen mode.
@@ -196,6 +249,9 @@ Keep each scenario focused and reuse the same headless fixtures.
 
 - [x] Edit custom palettes and stage GTK and GNOME changes until the compositor accepts the settings.
 - [x] Share one built-in wallpaper texture across outputs and offer a solid color without a texture.
+- [x] Pause passive background callbacks on fullscreen outputs with optional Gaming mode.
+- [x] Verify XWayland click coordinates after fullscreen transitions, including clicks without pointer motion.
+- [x] Reuse the Waybar tooltip with its accessible role and check repeated signal connections.
 - [x] Tune Waybar height, fonts, icons, palette, spacing, borders and corners with a live preview.
 - [x] Offer optional desktop shortcuts in the existing Waybar process and test all five preview actions.
 - [x] Add and remove installed tray applications and avoid duplicate login launches.
@@ -229,3 +285,5 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Copy narrow nested updates into size-sealed shared buffers and verify the resulting parent pixels.
 - [x] Launch Fuzzel directly from the panel and shortcut while preserving terminal and placement choices.
 - [x] Switch between recent windows on the current workspace with Alt+Tab and Alt+Shift+Tab.
+
+</details>

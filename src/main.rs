@@ -6,7 +6,14 @@ mod clipboard;
 mod config;
 mod damage;
 mod desktop;
+#[cfg(feature = "standalone")]
+mod direct;
+mod effects;
 mod frames;
+mod gpu;
+mod network;
+use smithay::backend::renderer::gles::GlesRenderer;
+mod health;
 mod host;
 mod input;
 mod input_grab;
@@ -18,11 +25,16 @@ mod native;
 mod native_input;
 mod output_info;
 mod placement;
+#[cfg(test)]
+#[path = "../tests/support/seat_driver.rs"]
+mod seat_driver;
 mod seat_timeout;
 mod settings;
 mod shell;
+mod shortcuts;
 mod space;
 mod tabs;
+mod titlebar;
 mod tree;
 mod wallpaper;
 mod x11;
@@ -83,7 +95,11 @@ pub(crate) fn output_size() -> (i32, i32) {
     *RUNTIME_OUTPUT_SIZE.get().unwrap_or(&OUTPUT_SIZE)
 }
 
-fn configure_output_size(native: bool, profile: Option<&std::path::Path>) -> std::io::Result<()> {
+fn configure_output_size(
+    native: bool,
+    nested: bool,
+    profile: Option<&std::path::Path>,
+) -> std::io::Result<()> {
     let size = match std::env::var("PICKLEDE_OUTPUT_SIZE") {
         Ok(value) => {
             let (width, height) = value.split_once('x').ok_or_else(|| {
@@ -116,7 +132,7 @@ fn configure_output_size(native: bool, profile: Option<&std::path::Path>) -> std
             (width, height)
         }
         Err(std::env::VarError::NotPresent) if !native => {
-            config::login_size(profile).unwrap_or(OUTPUT_SIZE)
+            config::login_size(profile, nested).unwrap_or(OUTPUT_SIZE)
         }
         Err(std::env::VarError::NotPresent) => OUTPUT_SIZE,
         Err(error) => return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error)),
@@ -139,8 +155,11 @@ struct ServerState {
     pointer: PointerHandle<Self>,
     pointer_outside: bool,
     pressed_buttons: Vec<u32>,
+    menu_press: Option<input::MenuPress>,
+    menu_key: Option<(Serial, Instant)>,
     tiles: Vec<layout::Tile>,
     windows: Vec<(tree::Id, ToplevelSurface)>,
+    urgent: std::collections::BTreeSet<tree::Id>,
     next_id: tree::Id,
     desktop: desktop::Desktop,
     config: config::Config,
@@ -148,13 +167,21 @@ struct ServerState {
     placement: placement::Placement,
     config_path: Option<std::path::PathBuf>,
     socket_name: Option<String>,
+    pending_startup: bool,
     children: Vec<std::process::Child>,
     plugins: std::collections::BTreeMap<String, config::Plugin>,
+    health: health::Health,
     listeners: Vec<(ipc::Sink, std::sync::Weak<()>)>,
     last_snapshot: Option<Arc<String>>,
     last_desktop_status: Option<ipc::DesktopStatus>,
     handle: DisplayHandle,
     native: bool,
+    gpu: Option<gpu::Gpu>,
+    #[cfg(feature = "standalone")]
+    direct: Option<direct::Backend>,
+    #[cfg(feature = "standalone")]
+    direct_motion: Option<direct::Motion>,
+    dmabuf: smithay::wayland::dmabuf::DmabufState,
     host: Option<host::Host>,
     globals: Vec<smithay::reexports::wayland_server::backend::GlobalId>,
     bound_outputs: Vec<(usize, wl_output::WlOutput)>,
@@ -163,6 +190,7 @@ struct ServerState {
     headers: Vec<(tree::Id, tree::Rect, bool)>,
     tab_labels: tabs::Labels,
     background: wallpaper::Background,
+    resize_mode: bool,
     intercepted: Vec<smithay::input::keyboard::Keycode>,
     keys_across_lock: std::collections::HashSet<smithay::input::keyboard::Keycode>,
     shm: ShmState,
@@ -170,16 +198,30 @@ struct ServerState {
     framebuffer: Image<'static, 'static>,
     frame_damage: Option<OutputDamageTracker>,
     frames: Option<frames::FrameClock>,
+    decorations: effects::Decorations,
     #[cfg(all(feature = "native-drm", target_os = "linux"))]
     native_output: Option<native::NativeOutput>,
     repaint: bool,
     started: Instant,
 }
 
+smithay::backend::renderer::element::render_elements! {
+    DesktopElement<=PixmanRenderer>;
+    Window=CropRenderElement<WaylandSurfaceRenderElement<PixmanRenderer>>,
+    Edge=smithay::backend::renderer::element::solid::SolidColorRenderElement,
+}
+
+smithay::backend::renderer::element::render_elements! {
+    GpuElement<=GlesRenderer>;
+    Window=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Edge=smithay::backend::renderer::element::solid::SolidColorRenderElement,
+}
+
 impl ServerState {
     fn new(display: &DisplayHandle) -> Result<Self, Box<dyn std::error::Error>> {
         let mut renderer = PixmanRenderer::new()?;
-        let framebuffer = renderer.create_buffer(Fourcc::Argb8888, output_size().into())?;
+        // A hardware session never needs a second desktop-sized image in CPU memory.
+        let framebuffer = renderer.create_buffer(Fourcc::Argb8888, (1, 1).into())?;
         let mut seats = SeatState::new();
         let mut seat = seats.new_wl_seat(display, "headless");
         let keyboard = seat.add_keyboard(
@@ -211,8 +253,11 @@ impl ServerState {
             pointer,
             pointer_outside: false,
             pressed_buttons: Vec::new(),
+            menu_press: None,
+            menu_key: None,
             tiles: Vec::new(),
             windows: Vec::new(),
+            urgent: Default::default(),
             next_id: 1,
             desktop: desktop::Desktop::default(),
             config: config::Config::default(),
@@ -220,13 +265,21 @@ impl ServerState {
             placement: placement::Placement::default(),
             config_path: None,
             socket_name: None,
+            pending_startup: false,
             children: Vec::new(),
             plugins: Default::default(),
+            health: Default::default(),
             listeners: Vec::new(),
             last_snapshot: None,
             last_desktop_status: None,
             handle: display.clone(),
             native: false,
+            gpu: None,
+            #[cfg(feature = "standalone")]
+            direct: None,
+            #[cfg(feature = "standalone")]
+            direct_motion: None,
+            dmabuf: smithay::wayland::dmabuf::DmabufState::new(),
             host: None,
             globals: Vec::new(),
             bound_outputs: Vec::new(),
@@ -235,6 +288,7 @@ impl ServerState {
             headers: Vec::new(),
             tab_labels: Default::default(),
             background: Default::default(),
+            resize_mode: false,
             intercepted: Vec::new(),
             keys_across_lock: Default::default(),
             shm: ShmState::new::<Self>(display, []),
@@ -242,6 +296,7 @@ impl ServerState {
             framebuffer,
             frame_damage: None,
             frames: None,
+            decorations: Default::default(),
             #[cfg(all(feature = "native-drm", target_os = "linux"))]
             native_output: None,
             repaint: true,
@@ -254,7 +309,7 @@ impl ServerState {
     fn framebuffer_bytes<'a>(
         image: &'a mut Image<'static, 'static>,
         (width, height): (i32, i32),
-    ) -> std::io::Result<&'a [u8]> {
+    ) -> std::io::Result<&'a mut [u8]> {
         if image.width() != width as usize
             || image.height() != height as usize
             || image.stride() != width as usize * 4
@@ -264,16 +319,88 @@ impl ServerState {
         // SAFETY: Our offscreen buffers are initialized, packed Pixman ARGB images.
         // This borrow excludes drawing or resizing until the synchronous consumer returns.
         Ok(unsafe {
-            std::slice::from_raw_parts(image.data().cast(), image.stride() * image.height())
+            std::slice::from_raw_parts_mut(image.data().cast(), image.stride() * image.height())
         })
+    }
+
+    fn start_login_apps(&mut self) {
+        // An X11 entry launched before the server is ready would inherit no DISPLAY.
+        if self.pending_startup && !self.shell.locked && self.x11.status() != "starting" {
+            self.pending_startup = false;
+            if let Err(error) = self.command("exec picklede-preferences --startup") {
+                eprintln!("Desktop startup: {error}");
+            }
+        }
+    }
+
+    fn ready_to_lock(&self) -> bool {
+        #[cfg(feature = "standalone")]
+        if let Some(direct) = &self.direct {
+            return direct.lock_visible();
+        }
+        true
+    }
+
+    pub(crate) fn output_name(&self, index: usize) -> String {
+        #[cfg(feature = "standalone")]
+        if let Some(direct) = &self.direct {
+            return direct.name(index);
+        }
+        if self.native {
+            "LEASE-1".into()
+        } else {
+            format!("HEADLESS-{}", index + 1)
+        }
+    }
+
+    pub(crate) fn output_model(&self) -> &'static str {
+        #[cfg(feature = "standalone")]
+        if self.direct.is_some() {
+            return "DRM/KMS";
+        }
+        if self.native { "DRM lease" } else { "Headless" }
+    }
+
+    pub(crate) fn send_mode(&self, output: &wl_output::WlOutput, _index: usize) {
+        let refresh = frames::refresh();
+        #[cfg(feature = "standalone")]
+        let refresh = self.direct.as_ref().map_or(refresh, |d| d.refresh(_index));
+        // Each head displays one logical viewport. Scanout alone scales it to the hardware mode.
+        output.mode(
+            wl_output::Mode::Current | wl_output::Mode::Preferred,
+            output_size().0,
+            output_size().1,
+            refresh,
+        );
     }
 
     // Return whether this frame already published the latest state to IPC subscribers.
     fn render_if_needed(&mut self) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        #[cfg(feature = "standalone")]
+        if self.direct.is_some() {
+            if self.direct.as_ref().is_some_and(|d| d.paused) {
+                return Ok(false);
+            }
+            match self.draw_frame() {
+                Err(e) if self.gpu.is_some() => {
+                    self.recover_graphics(&e.to_string())?;
+                    return self.draw_frame();
+                }
+                result => return result,
+            }
+        }
+        self.draw_frame()
+    }
+
+    fn draw_frame(&mut self) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
         if !self.shell.locked {
             self.clipboard.fetch(&self.handle)
         }
         if !self.repaint {
+            #[cfg(feature = "standalone")]
+            if self.direct.as_ref().is_some_and(|d| d.scanout) {
+                self.present_pending()?;
+            }
             self.update_cursor()?;
             return Ok(false);
         }
@@ -306,191 +433,330 @@ impl ServerState {
         } else {
             self.shell.background_count
         };
+        let border_style = self.config.effects.style();
+        let mut border_colors = [None, None];
         let (background, foreground) = self.shell.views.split_at(split);
-        let mut elements = |views: &[shell::View]| -> Vec<
-            CropRenderElement<WaylandSurfaceRenderElement<PixmanRenderer>>,
-        > {
-            views
-                .iter()
-                .filter(|_| !self.shell.blank)
-                .rev()
-                .flat_map(|tile| {
-                    render_elements_from_surface_tree(
-                        &mut self.renderer,
-                        &tile.surface,
-                        tile.origin.to_physical(1),
-                        1.0,
-                        1.0,
-                        Kind::Unspecified,
-                    )
-                    .into_iter()
-                    .filter_map(|element| {
-                        CropRenderElement::from_element(element, 1.0, tile.rect.to_physical(1))
-                    })
-                })
-                .collect()
-        };
-        let underneath = elements(background);
-        let elements = elements(foreground);
         let screen_size = self.desktop.size();
-        let show_background = !self.shell.locked && !self.shell.blank;
-        // The offscreen buffer always holds the last complete frame. Discard history on
-        // lock, blank or any failed render. Neither side of a lock may reuse the other.
-        let mut tracker = self.frame_damage.take();
-        let whole = Rectangle::from_size(screen_size.into());
-        let mut regions = damage::Damage::default();
-        if show_background {
-            let age = usize::from(tracker.is_some());
-            let history = tracker.get_or_insert_with(|| {
-                OutputDamageTracker::new(screen_size, 1.0, Transform::Normal)
-            });
-            let surfaces: Vec<_> = elements.iter().chain(&underneath).collect();
-            let (changed, _) = history.damage_output(age, &surfaces)?;
-            // Preserve the strip on client-only updates, including terminal cursor blinks.
-            // Include both sets of positions when tabs move or change appearance.
-            for region in changed
-                .into_iter()
-                .flatten()
-                .copied()
-                .chain(
-                    old_headers
-                        .iter()
-                        .chain(&self.headers)
-                        .filter(|_| tabs_changed)
-                        .map(|(_, r, _)| r.to_physical(1)),
-                )
-                .filter_map(|region| region.intersection(whole))
-            {
-                regions.add(region);
-            }
-        } else {
-            tracker = None;
-            regions.add(whole);
-        }
-        let damage = regions.as_slice();
-        let mut target = self.renderer.bind(&mut self.framebuffer)?;
-        let mut frame = self
-            .renderer
-            .render(&mut target, screen_size.into(), Transform::Normal)?;
-        let clear = if show_background && self.config.wallpaper == Some("solid") {
-            let [r, g, b] = self.config.theme.as_ref().map_or([28, 26, 25], |t| t.base);
-            Color32F::new(r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.)
-        } else {
-            Color32F::BLACK
-        };
-        if !damage.is_empty() {
-            frame.clear(clear, damage)?;
-        }
-        if self.background.ready() && show_background && !damage.is_empty() {
-            // Opaque tiles usually cover most of the wallpaper. Bound the clipping work for complex windows.
-            let covered: Vec<_> = elements
-                .iter()
-                .chain(&underneath)
-                .flat_map(|element| {
-                    let origin = element.geometry(1.0.into()).loc;
-                    element
-                        .opaque_regions(1.0.into())
-                        .into_iter()
-                        .map(move |mut region| {
-                            region.loc += origin;
-                            region
-                        })
-                })
-                .take(16)
-                .collect();
-            for index in 0..self.desktop.visible.len() {
-                let area = Rectangle::new(self.desktop.origin(index).into(), output_size().into());
-                for &dirty in damage {
-                    self.background.draw(&mut frame, area, dirty, &covered)?;
-                }
-            }
-        }
-        draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &underneath, damage)?;
-        for (index, (id, rect, active)) in self.headers.iter().enumerate() {
-            if self.shell.locked || self.shell.blank || damage.is_empty() {
-                break;
-            }
-            let mut bar = rect.to_physical(1);
-            bar.size.w -= 1;
-            bar.size.h -= 1;
-            if bar.size.w <= 0 || bar.size.h <= 0 {
-                continue;
-            }
-            for dirty in damage.iter().filter_map(|&area| bar.intersection(area)) {
-                let light = self.preferences.as_ref().is_some_and(|p| p.light);
-                let (base, accent) = if let Some(theme) = &self.config.theme {
-                    (theme.base, theme.accent)
-                } else if light {
-                    ([246, 242, 233], [145, 67, 43])
-                } else {
-                    ([28, 26, 25], [230, 183, 134])
+        // Both backends use the same damage, clipping, chrome and lock-screen rules.
+        macro_rules! render_scene {
+            ($kind:ident, $element:ident, $renderer:expr, $buffer:expr, $background:expr, $labels:expr) => {{
+                let mut elements = |views: &[shell::View]| -> Vec<$element> {
+                    let mut result = Vec::new();
+                    for tile in views.iter().rev().filter(|_| !self.shell.blank) {
+                        result.extend(
+                            render_elements_from_surface_tree::<
+                                $kind,
+                                WaylandSurfaceRenderElement<$kind>,
+                            >(
+                                &mut $renderer,
+                                &tile.surface,
+                                tile.origin.to_physical(1),
+                                1.0,
+                                1.0,
+                                Kind::Unspecified,
+                            )
+                            .into_iter()
+                            .filter_map(|element| {
+                                CropRenderElement::from_element(element, 1.0, tile.rect.to_physical(1))
+                                    .map($element::Window)
+                            }),
+                        );
+                        if !self.shell.locked
+                            && let Some(border) = self.decorations.visible_border(tile, border_style)
+                        {
+                            let active = self.decorations.owner.as_ref() == Some(&tile.surface);
+                            let colors = border_colors[usize::from(active)].get_or_insert_with(|| {
+                                effects::BorderColors::new(
+                                    self.config.theme.as_ref(),
+                                    self.preferences.as_ref().is_some_and(|p| p.light),
+                                    active,
+                                    border_style,
+                                )
+                            });
+                            result.extend(border.edges(tile, colors).map($element::Edge));
+                        }
+                    }
+                    result
                 };
-                let rgb =
-                    |[r, g, b]: [u8; 3]| [r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.];
-                let mut color = rgb(base);
-                if *active {
-                    for (channel, highlight) in color[..3].iter_mut().zip(rgb(accent)) {
-                        *channel = *channel * 0.86 + highlight * 0.14;
+                let underneath = elements(background);
+                let elements = elements(foreground);
+                let show_background = !self.shell.locked && !self.shell.blank;
+                // The offscreen buffer always holds the last complete frame. Discard history on
+                // lock, blank or any failed render. Neither side of a lock may reuse the other.
+                let mut tracker = self.frame_damage.take();
+                let whole = Rectangle::from_size(screen_size.into());
+                let mut regions = damage::Damage::default();
+                if show_background {
+                    let age = usize::from(tracker.is_some());
+                    let history = tracker.get_or_insert_with(|| {
+                        OutputDamageTracker::new(screen_size, 1.0, Transform::Normal)
+                    });
+                    let surfaces: Vec<_> = elements.iter().chain(&underneath).collect();
+                    let (changed, _) = history.damage_output(age, &surfaces)?;
+                    // Preserve the strip on client-only updates, including terminal cursor blinks.
+                    // Include both sets of positions when tabs move or change appearance.
+                    for region in changed
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .chain(
+                            old_headers
+                                .iter()
+                                .chain(&self.headers)
+                                .filter(|_| tabs_changed)
+                                .map(|(_, r, _)| r.to_physical(1)),
+                        )
+                        .filter_map(|region| region.intersection(whole))
+                    {
+                        regions.add(region);
+                    }
+                } else {
+                    tracker = None;
+                    regions.add(whole);
+                }
+                let damage = regions.as_slice();
+                let mut target = $renderer.bind(&mut $buffer)?;
+                let mut frame = $renderer.render(&mut target, screen_size.into(), Transform::Normal)?;
+                let clear = if show_background && self.config.wallpaper == Some("solid") {
+                    let [r, g, b] = self.config.theme.as_ref().map_or([28, 26, 25], |t| t.base);
+                    Color32F::new(r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.)
+                } else {
+                    Color32F::BLACK
+                };
+                if !damage.is_empty() {
+                    frame.clear(clear, damage)?;
+                }
+                if self.background.ready()
+                    && show_background
+                    && !damage.is_empty()
+                    && self.shell.gaming_outputs[..self.desktop.visible.len()].contains(&false)
+                {
+                    // Opaque tiles usually cover most of the wallpaper. Bound the clipping work for complex windows.
+                    let covered: Vec<_> = elements
+                        .iter()
+                        .chain(&underneath)
+                        .flat_map(|element| {
+                            let origin = element.geometry(1.0.into()).loc;
+                            element
+                                .opaque_regions(1.0.into())
+                                .into_iter()
+                                .map(move |mut region| {
+                                    region.loc += origin;
+                                    region
+                                })
+                        })
+                        .take(16)
+                        .collect();
+                    for index in 0..self.desktop.visible.len() {
+                        if self.shell.gaming_outputs[index] {
+                            continue;
+                        }
+                        let area = Rectangle::new(self.desktop.origin(index).into(), output_size().into());
+                        for &dirty in damage {
+                            $background.draw(&mut frame, area, dirty, &covered, screen_size)?;
+                        }
                     }
                 }
-                // Clip every pass so a small translucent overlay cannot erase the rest of the strip.
-                frame.clear(color.into(), &[dirty])?;
-                if *active && bar.size.h >= 12 {
-                    let mut mark = bar;
-                    mark.loc.y += mark.size.h - 2;
-                    mark.size.h = 2;
-                    if let Some(mark) = mark.intersection(dirty) {
-                        frame.clear(rgb(accent).into(), &[mark])?;
+                draw_render_elements::<$kind, _, _>(&mut frame, 1.0, &underneath, damage)?;
+                for (index, (id, rect, active)) in self.headers.iter().enumerate() {
+                    if self.shell.locked || self.shell.blank || damage.is_empty() {
+                        break;
                     }
-                }
-                if let Some(label) = self.tab_labels.get(&(index, *id)) {
-                    let mut glyphs = label.bounds;
-                    glyphs.loc += bar.loc;
-                    let Some(area) = dirty.intersection(glyphs) else {
+                    let mut bar = rect.to_physical(1);
+                    bar.size.w -= 1;
+                    if bar.size.w <= 0 || bar.size.h <= 0 {
                         continue;
-                    };
-                    frame.render_texture_at(
-                        &label.texture,
-                        glyphs.loc,
-                        1,
-                        1.0,
-                        Transform::Normal,
-                        &[Rectangle::new(area.loc - glyphs.loc, area.size)],
-                        &[],
-                        1.0,
-                    )?;
+                    }
+                    for dirty in damage.iter().filter_map(|&area| bar.intersection(area)) {
+                        let light = self.preferences.as_ref().is_some_and(|p| p.light);
+                        let (base, accent) = if let Some(theme) = &self.config.theme {
+                            (theme.base, theme.accent)
+                        } else if light {
+                            ([246, 242, 233], [145, 67, 43])
+                        } else {
+                            ([28, 26, 25], [230, 183, 134])
+                        };
+                        let rgb =
+                            |[r, g, b]: [u8; 3]| [r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.];
+                        let mut color = rgb(base);
+                        if *active {
+                            for (channel, highlight) in color[..3].iter_mut().zip(rgb(accent)) {
+                                *channel = *channel * 0.86 + highlight * 0.14;
+                            }
+                        }
+                        // Clip every pass so a small translucent overlay cannot erase the rest of the strip.
+                        frame.clear(color.into(), &[dirty])?;
+                        if self.config.title_bar == titlebar::Mode::Thin3d && bar.size.h >= 14 {
+                            let mut line = bar;
+                            line.size.h = 1;
+                            if let Some(line) = line.intersection(dirty) {
+                                let mut edge = color;
+                                for channel in &mut edge[..3] {
+                                    *channel += (1. - *channel) * 0.26;
+                                }
+                                frame.clear(edge.into(), &[line])?;
+                            }
+                        }
+                        if self.config.title_bar.enabled() && bar.size.h >= 14 && bar.size.w >= 96 {
+                            if *active {
+                                let mut mark = bar;
+                                mark.loc.x += 9;
+                                mark.loc.y += (bar.size.h - 14) / 2;
+                                mark.size = (3, 14).into();
+                                if let Some(mark) = mark.intersection(dirty) {
+                                    frame.clear(rgb(accent).into(), &[mark])?;
+                                }
+                            }
+                        }
+                        if let Some(label) = $labels.get(&(index, *id)) {
+                            if let Some(buttons) = &label.buttons {
+                                let mut bounds = buttons.bounds;
+                                bounds.loc += bar.loc;
+                                if let Some(area) = dirty.intersection(bounds) {
+                                    frame.render_texture_at(
+                                        &buttons.texture,
+                                        bounds.loc,
+                                        1,
+                                        1.0,
+                                        Transform::Normal,
+                                        &[Rectangle::new(area.loc - bounds.loc, area.size)],
+                                        &[],
+                                        1.0,
+                                    )?;
+                                }
+                            }
+                            let mut glyphs = label.bounds;
+                            glyphs.loc += bar.loc;
+                            let Some(area) = dirty.intersection(glyphs) else {
+                                continue;
+                            };
+                            frame.render_texture_at(
+                                &label.texture,
+                                glyphs.loc,
+                                1,
+                                1.0,
+                                Transform::Normal,
+                                &[Rectangle::new(area.loc - glyphs.loc, area.size)],
+                                &[],
+                                1.0,
+                            )?;
+                        }
+                    }
+                }
+                draw_render_elements::<$kind, _, _>(&mut frame, 1.0, &elements, damage)?;
+                let sync = frame.finish()?;
+                (regions, tracker, sync)
+            }};
+        }
+        #[cfg(feature = "standalone")]
+        if let Some(direct) = &mut self.direct {
+            direct.prepare(
+                self.pointer.current_location(),
+                &mut self.renderer,
+                self.shell.locked || self.shell.blank,
+                self.preferences.as_ref(),
+                &mut self.frames,
+            );
+        }
+        if let Some(gpu) = &mut self.gpu {
+            gpu.prepare(
+                &mut self.renderer,
+                screen_size,
+                &self.background,
+                &self.tab_labels,
+                tabs_changed,
+            )?;
+            let (regions, tracker, _sync) = render_scene!(
+                GlesRenderer,
+                GpuElement,
+                gpu.renderer,
+                gpu.screen,
+                gpu.background,
+                gpu.labels
+            );
+            if let Some(host) = &mut self.host
+                && (!regions.as_slice().is_empty() || host.deferred)
+            {
+                let locking = self.shell.pending.is_some();
+                let changed = if host.deferred || locking {
+                    &[][..]
+                } else {
+                    regions.as_slice()
+                };
+                if host.prepare_gpu(locking) {
+                    gpu.present(screen_size, changed)?;
+                    host.flush_gpu(false)?;
                 }
             }
-        }
-        draw_render_elements::<PixmanRenderer, _, _>(&mut frame, 1.0, &elements, damage)?;
-        let sync = frame.finish()?;
-        self.renderer.wait(&sync)?;
-        if let Some(host) = &mut self.host
-            && (!damage.is_empty() || host.deferred)
-        {
-            if host.ready() {
-                host.present(
-                    screen_size,
-                    Self::framebuffer_bytes(&mut self.framebuffer, screen_size)?,
-                    self.shell.pending.is_some(),
+            #[cfg(feature = "standalone")]
+            if let Some(direct) = &mut self.direct {
+                direct.present(
+                    &self.desktop,
+                    direct::Source::Gpu(gpu),
+                    regions.as_slice(),
+                    self.shell.locked,
+                    self.shell.blank,
+                )?;
+            }
+            self.frame_damage = tracker;
+        } else {
+            if (self.framebuffer.width(), self.framebuffer.height())
+                != (screen_size.0 as usize, screen_size.1 as usize)
+            {
+                self.framebuffer = self
+                    .renderer
+                    .create_buffer(Fourcc::Argb8888, screen_size.into())?;
+            }
+            let (regions, tracker, sync) = render_scene!(
+                PixmanRenderer,
+                DesktopElement,
+                self.renderer,
+                self.framebuffer,
+                self.background,
+                self.tab_labels
+            );
+            let damage = regions.as_slice();
+            self.renderer.wait(&sync)?;
+            if let Some(host) = &mut self.host
+                && (!damage.is_empty() || host.deferred)
+            {
+                if host.ready() {
+                    host.present(
+                        screen_size,
+                        Self::framebuffer_bytes(&mut self.framebuffer, screen_size)?,
+                        self.shell.pending.is_some(),
+                        damage,
+                    )?;
+                } else {
+                    host.deferred = true;
+                }
+            }
+            #[cfg(all(feature = "native-drm", target_os = "linux"))]
+            if let Some(output) = self.native_output.as_mut()
+                && !damage.is_empty()
+            {
+                output.present(
+                    Self::framebuffer_bytes(&mut self.framebuffer, output_size())?,
                     damage,
                 )?;
-            } else {
-                host.deferred = true;
             }
+            #[cfg(feature = "standalone")]
+            if let Some(direct) = &mut self.direct {
+                direct.present(
+                    &self.desktop,
+                    direct::Source::Cpu(Self::framebuffer_bytes(
+                        &mut self.framebuffer,
+                        screen_size,
+                    )?),
+                    damage,
+                    self.shell.locked,
+                    self.shell.blank,
+                )?;
+            }
+            self.frame_damage = tracker;
         }
-        #[cfg(all(feature = "native-drm", target_os = "linux"))]
-        if let Some(output) = self.native_output.as_mut()
-            && !damage.is_empty()
-        {
-            output.present(
-                Self::framebuffer_bytes(&mut self.framebuffer, output_size())?,
-                damage,
-            )?;
-        }
-        self.frame_damage = tracker;
         self.repaint = false;
-        if self.host.is_none() {
+        if self.host.is_none() && self.ready_to_lock() {
             self.confirm_lock()
         }
 
@@ -606,6 +872,14 @@ impl SeatHandler for ServerState {
         &mut self.seats
     }
     fn cursor_image(&mut self, _: &smithay::input::Seat<Self>, image: CursorImageStatus) {
+        #[cfg(feature = "standalone")]
+        if !self.shell.locked
+            && let Some(direct) = &mut self.direct
+        {
+            direct.cursor.set(image);
+            self.repaint = true;
+            return;
+        }
         if !self.shell.locked
             && let Some(host) = &mut self.host
         {
@@ -617,11 +891,12 @@ impl SeatHandler for ServerState {
         _seat: &smithay::input::Seat<Self>,
         focused: Option<&wl_surface::WlSurface>,
     ) {
+        self.menu_key = None;
         let client = focused
             .filter(|_| !self.shell.locked)
             .and_then(Resource::client);
         self.activate_toplevel(focused);
-        let x11_focus = self.x11.activate(focused);
+        let x11_focus = self.x11.activate(focused, &mut self.urgent);
         self.clipboard.x11.focus(x11_focus && !self.shell.locked);
         self.clipboard.set_focus(&self.handle, client);
     }
@@ -646,6 +921,10 @@ impl CompositorHandler for ServerState {
         {
             if let Some(host) = &mut self.host {
                 host.cursor_changed(surface, false);
+            }
+            #[cfg(feature = "standalone")]
+            if let Some(direct) = &mut self.direct {
+                self.repaint |= direct.cursor.committed(surface, false);
             }
             return;
         }
@@ -676,6 +955,10 @@ impl CompositorHandler for ServerState {
     }
 
     fn destroyed(&mut self, surface: &wl_surface::WlSurface) {
+        #[cfg(feature = "standalone")]
+        if let Some(direct) = &mut self.direct {
+            direct.cursor.committed(surface, true);
+        }
         if let Some(host) = &mut self.host {
             host.cursor_changed(surface, true);
         }
@@ -714,7 +997,34 @@ impl XdgShellHandler for ServerState {
         if self.shell.menus.contains(&popup) {
             return;
         }
-        if self.pointer.has_grab(serial) && !self.shell.locked && !shell::menu_dismissed(&popup) {
+        let parent = popup.get_parent_surface();
+        let keyboard = self.keyboard.current_focus();
+        // A menu key belongs to the focused parent, regardless of the pointer location.
+        let via_key = parent.is_some()
+            && parent == keyboard
+            && self.menu_key.is_some_and(|(key, at)| {
+                key == serial && at.elapsed() < std::time::Duration::from_secs(1)
+            });
+        // GtkDropDown can ask on release, using the preceding press serial.
+        let via_pointer = self.menu_press.as_ref().is_some_and(|press| {
+            press.serial == serial
+                && parent.as_ref() == Some(&press.owner)
+                && (self.pointer.has_grab(serial)
+                    || (press
+                        .released
+                        .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1))
+                        && self
+                            .pointer
+                            .current_focus()
+                            .and_then(|s| self.mapped_root(&s))
+                            .as_ref()
+                            == Some(&press.owner)
+                        && (keyboard.as_ref() == Some(&self.menu_keyboard_target(&press.owner))
+                            || self.shell.passive_panel(&press.owner))))
+        });
+        if (via_pointer || via_key) && !self.shell.locked && !shell::menu_dismissed(&popup) {
+            self.menu_press = None;
+            self.menu_key = None;
             self.shell.menus.push(popup);
         } else {
             shell::dismiss_menu(&popup);
@@ -750,11 +1060,11 @@ impl XdgShellHandler for ServerState {
 
     // Keep the tiling policy and tell the client which state to draw.
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        layout::reply_to_state_request(&surface, None);
+        self.settings_size(&surface, true);
     }
 
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        layout::reply_to_state_request(&surface, None);
+        self.settings_size(&surface, false);
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<wl_output::WlOutput>) {
@@ -784,7 +1094,6 @@ impl GlobalDispatch<wl_output::WlOutput, usize> for ServerState {
         state.bound_outputs.retain(|(_, o)| o.is_alive());
         state.bound_outputs.push((*index, output.clone()));
         state.repaint = true;
-        let native = &state.native;
         let (x, y) = state.desktop.origin(*index);
         output.geometry(
             x,
@@ -793,24 +1102,17 @@ impl GlobalDispatch<wl_output::WlOutput, usize> for ServerState {
             0,
             wl_output::Subpixel::Unknown,
             "PickleDE".into(),
-            if *native { "DRM lease" } else { "Headless" }.into(),
+            state.output_model().into(),
             wl_output::Transform::Normal,
         );
-        output.mode(
-            wl_output::Mode::Current | wl_output::Mode::Preferred,
-            output_size().0,
-            output_size().1,
-            frames::REFRESH_MHZ,
-        );
+        state.send_mode(&output, *index);
         if output.version() >= 4 {
-            output.name(if *native {
-                "LEASE-1".into()
-            } else {
-                format!("HEADLESS-{}", index + 1)
-            });
+            output.name(state.output_name(*index));
             output.description(
-                if *native {
+                if state.native {
                     "PickleDE leased DRM output"
+                } else if state.output_model() == "DRM/KMS" {
+                    "PickleDE physical output"
                 } else {
                     "PickleDE virtual output"
                 }
@@ -840,10 +1142,14 @@ impl Dispatch<wl_output::WlOutput, ()> for ServerState {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
-    const USAGE: &str = "usage: picklede [--serve [--config PATH] [--nested] [--drm-lease-stdin] [--keyboard-fd FD] [--pointer-fd FD] | --ctl COMMAND ...]";
+    const USAGE: &str = "usage: picklede [--serve [--config PATH] [--direct | --nested] [--drm-lease-stdin] [--keyboard-fd FD] [--pointer-fd FD] | --ctl COMMAND ...]";
     let serve = match args.next() {
         None => false,
         Some(arg) if arg == "--serve" => true,
+        Some(arg) if arg == "--network-monitor" => {
+            let args: Vec<_> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+            return network::monitor(&args);
+        }
         Some(arg) if arg == "--ctl" => {
             return ipc::cli(
                 args.map(|s| s.into_string().map_err(|_| "expected UTF-8 command"))
@@ -854,12 +1160,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut native = false;
     let mut nested = false;
+    let mut direct = false;
     let mut config_path = None;
     let mut keyboard_fd = None;
     let mut pointer_fd = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--nested") if !nested => nested = true,
+            Some("--direct") if !direct => direct = true,
             Some("--drm-lease-stdin") if !native => native = true,
             Some("--config") if config_path.is_none() => {
                 config_path = Some(std::path::PathBuf::from(args.next().ok_or(USAGE)?))
@@ -888,6 +1196,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let display = Display::<ServerState>::new()?;
     if serve {
+        if direct && (nested || native || keyboard_fd.is_some() || pointer_fd.is_some()) {
+            return Err("--direct manages its own display and input devices".into());
+        }
         if nested && (native || keyboard_fd.is_some() || pointer_fd.is_some()) {
             return Err("--nested uses the host display and seat".into());
         }
@@ -898,6 +1209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pointer_fd,
             config_path,
             nested,
+            direct,
         )?;
     } else {
         println!("PickleDE foundation");
@@ -912,10 +1224,27 @@ fn run_server(
     pointer_fd: Option<i32>,
     config_path: Option<std::path::PathBuf>,
     nested: bool,
+    direct: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let required = config_path.is_some();
     let config_path = config_path.or_else(config::path);
-    configure_output_size(native, config_path.as_deref())?;
+    #[cfg(not(feature = "standalone"))]
+    if direct {
+        return Err("--direct requires a standalone build".into());
+    }
+    #[cfg(feature = "standalone")]
+    let seat = if direct {
+        let seat = direct::Seat::open(config::login_size(config_path.as_deref(), false))?;
+        RUNTIME_OUTPUT_SIZE
+            .set(seat.size())
+            .map_err(|_| "output size already set")?;
+        Some(seat)
+    } else {
+        None
+    };
+    if !direct {
+        configure_output_size(native, nested, config_path.as_deref())?;
+    }
     let signals = Signals::new(&[Signal::SIGINT, Signal::SIGTERM, Signal::SIGHUP])?;
     let children = Signals::new(&[Signal::SIGCHLD])?;
     let mut state = ServerState::new(&display.handle())?;
@@ -962,7 +1291,16 @@ fn run_server(
     state.outputs(1, false)?;
     let mut event_loop = EventLoop::<(Display<ServerState>, ServerState)>::try_new()?;
     let handle = event_loop.handle();
-    state.frames = Some(frames::FrameClock::new(handle.clone()));
+    #[cfg(test)]
+    seat_driver::attach(&handle, event_loop.get_signal())?;
+    state.frames = Some(frames::FrameClock::new(
+        handle.clone(),
+        event_loop.get_signal(),
+    ));
+    #[cfg(feature = "standalone")]
+    if let Some(seat) = seat {
+        seat.attach(&handle, &mut state)?;
+    }
     if nested {
         state.host = Some(host::attach(&handle, event_loop.get_signal())?);
         state.pointer_outside = true;
@@ -977,8 +1315,21 @@ fn run_server(
     state.socket_name = Some(name);
     state.config_path = config_path;
     state.reload(required)?;
+    #[cfg(feature = "standalone")]
+    if direct {
+        state.start_direct().map_err(std::io::Error::other)?;
+    }
+    if nested {
+        state.start_gpu();
+    }
     if state.x11.enabled == Some(true) {
-        x11::attach(&handle, &display.handle())?;
+        state.x11.event_loop = Some(handle.clone());
+        if let Err(error) = state.start_xwayland() {
+            if std::env::var("PICKLEDE_SESSION").as_deref() != Ok("1") {
+                return Err(error.into());
+            }
+            eprintln!("XWayland unavailable: {error}");
+        }
     }
     handle.insert_source(children, |_, _, (_, state)| {
         state.reap();
@@ -994,6 +1345,8 @@ fn run_server(
         ),
         |_, _, (display, state)| {
             display.dispatch_clients(state)?;
+            // Retire an early XWayland disconnect before its closed readiness pipe can spin.
+            state.check_xwayland();
             state.render_if_needed().map_err(std::io::Error::other)?;
             display.flush_clients()?;
             Ok(PostAction::Continue)
@@ -1055,6 +1408,11 @@ fn run_server(
         calloop::timer::Timer::from_duration(std::time::Duration::from_secs(1)),
         |_, _, (display, state)| {
             state.idle();
+            #[cfg(feature = "standalone")]
+            state.check_outputs();
+            state.check_xwayland();
+            state.start_login_apps();
+            state.recover_services(Instant::now());
             state.clipboard.x11.expire();
             if state.repaint || (!state.shell.locked && state.clipboard.x11.source_closed()) {
                 if let Err(e) = state.render_if_needed() {
@@ -1069,17 +1427,38 @@ fn run_server(
 
     println!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
     std::io::stdout().flush()?;
-    // Start user-selected applications only once per login, never on config reload.
-    if std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+    // Only the login entry opts into the first-run guide. Never show it on reload.
+    if std::env::var("PICKLEDE_FIRST_LOGIN").as_deref() == Ok("1")
+        && std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
         && std::env::var("PICKLEDE_AUTOSTART").as_deref() == Ok("1")
         && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
-        && state.config.startup
-        && let Err(error) = state.command("exec picklede-preferences --startup")
+        && let Err(error) = state.command("exec picklede-preferences --welcome-login")
     {
-        eprintln!("Desktop startup: {error}");
+        eprintln!("Welcome guide: {error}");
     }
+    // Start user-selected applications only once per login, never on config reload.
+    state.pending_startup = std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+        && std::env::var("PICKLEDE_AUTOSTART").as_deref() == Ok("1")
+        && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
+        && state.config.startup;
+    state.start_login_apps();
     let mut runtime = (display, state);
-    event_loop.run(None, &mut runtime, |_| {})?;
+    event_loop.run(None, &mut runtime, |_runtime| {
+        #[cfg(feature = "standalone")]
+        {
+            let (display, state) = _runtime;
+            if let Some(direct) = &state.direct {
+                if (state.repaint || direct.scanout)
+                    && let Err(error) = state.render_if_needed()
+                {
+                    eprintln!("PickleDE console: {error}");
+                }
+                if let Err(e) = display.flush_clients() {
+                    eprintln!("PickleDE flush: {e}");
+                }
+            }
+        }
+    })?;
     if runtime.1.host.is_some_and(|host| host.configure_timed_out) {
         return Err("Wayland parent initial configure timed out after 8s".into());
     }

@@ -4,10 +4,10 @@ use smithay::wayland::shell::xdg::{
 };
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
-    delegate_layer_shell, delegate_session_lock, delegate_viewporter,
+    delegate_layer_shell, delegate_session_lock, delegate_viewporter, delegate_xdg_activation,
     desktop::{PopupKind, find_popup_root_surface},
     reexports::wayland_server::{
-        DisplayHandle,
+        DisplayHandle, Resource,
         protocol::{wl_output::WlOutput, wl_surface::WlSurface},
     },
     utils::{Logical, Point, SERIAL_COUNTER},
@@ -19,6 +19,9 @@ use smithay::{
             LayerSurfaceCachedState, WlrLayerShellHandler, WlrLayerShellState,
         },
         viewporter::ViewporterState,
+        xdg_activation::{
+            XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
+        },
     },
 };
 use std::{
@@ -32,6 +35,7 @@ pub struct View {
     pub surface: WlSurface,
     pub rect: Rect,
     pub origin: Point<i32, Logical>,
+    pub border: Option<crate::effects::Border>,
     pub exclusive: bool,
     panel_keyboard: Option<KeyboardInteractivity>,
 }
@@ -41,6 +45,7 @@ impl View {
             surface: surface.clone(),
             rect,
             origin: rect.loc,
+            border: None,
             exclusive,
             panel_keyboard: None,
         }
@@ -57,8 +62,11 @@ enum LockerRecovery {
 
 pub struct Shell {
     pub menus: Vec<PopupSurface>,
+    activation: XdgActivationState,
     layers: WlrLayerShellState,
     panels: Vec<(LayerSurface, usize)>,
+    notices: Vec<(WlSurface, Option<Instant>)>,
+    pub animating_notice: bool,
     manager: SessionLockManagerState,
     surfaces: Vec<(LockSurface, usize)>,
     pub locked: bool,
@@ -68,6 +76,7 @@ pub struct Shell {
     pub pending: Option<SessionLocker>,
     pub views: Vec<View>,
     pub background_count: usize,
+    pub gaming_outputs: [bool; crate::desktop::MAX_OUTPUTS],
     pub last_input: Instant,
     pub blank: bool,
     pub retry: Option<Instant>,
@@ -78,8 +87,11 @@ impl Shell {
         dh.create_global::<ServerState,smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1,_>(3,());
         Self {
             layers: WlrLayerShellState::new::<ServerState>(dh),
+            activation: XdgActivationState::new::<ServerState>(dh),
             menus: Vec::new(),
             panels: Vec::new(),
+            notices: Vec::new(),
+            animating_notice: false,
             manager: SessionLockManagerState::new::<ServerState, _>(dh, |client| {
                 client
                     .get_data::<ClientState>()
@@ -93,6 +105,7 @@ impl Shell {
             pending: None,
             views: Vec::new(),
             background_count: 0,
+            gaming_outputs: [false; crate::desktop::MAX_OUTPUTS],
             last_input: Instant::now(),
             blank: false,
             retry: None,
@@ -153,18 +166,80 @@ impl WlrLayerShellHandler for ServerState {
         surface: LayerSurface,
         output: Option<WlOutput>,
         _: Layer,
-        _: String,
+        namespace: String,
     ) {
         let head = self
             .bound_outputs
             .iter()
             .find(|(_, o)| Some(o) == output.as_ref())
             .map_or(self.desktop.assigned[self.desktop.active], |(i, _)| *i);
+        if namespace == "picklede-notifications"
+            && let Some(child) = self.plugins.get("notifications")
+            && surface
+                .wl_surface()
+                .client()
+                .and_then(|c| c.get_credentials(&self.handle).ok())
+                .is_some_and(|cred| cred.pid as u32 == child.child.id())
+        {
+            self.shell
+                .notices
+                .push((surface.wl_surface().clone(), None));
+        }
         self.shell.panels.push((surface, head));
     }
     fn layer_destroyed(&mut self, surface: LayerSurface) {
+        self.shell
+            .notices
+            .retain(|(s, _)| s != surface.wl_surface());
         self.shell.panels.retain(|(s, _)| s != &surface);
         self.repaint = true;
+    }
+}
+
+const ATTENTION_LIFETIME: Duration = Duration::from_secs(5);
+
+impl XdgActivationHandler for ServerState {
+    fn activation_state(&mut self) -> &mut XdgActivationState {
+        &mut self.shell.activation
+    }
+
+    fn token_created(&mut self, _: XdgActivationToken, data: XdgActivationTokenData) -> bool {
+        if self.shell.locked || data.app_id.as_ref().is_some_and(|id| id.len() > 256) {
+            return false;
+        }
+        // Bound pending requests without a periodic wakeup.
+        let mut client_count = 0;
+        let mut total = 0;
+        self.shell.activation.retain_tokens(|_, existing| {
+            if existing.timestamp.elapsed() >= ATTENTION_LIFETIME {
+                return false;
+            }
+            total += 1;
+            client_count += usize::from(existing.client_id == data.client_id);
+            true
+        });
+        total < 64 && client_count < 8
+    }
+
+    fn request_activation(
+        &mut self,
+        token: XdgActivationToken,
+        data: XdgActivationTokenData,
+        surface: WlSurface,
+    ) {
+        self.shell.activation.remove_token(&token);
+        // Activation requests can light the workspace button, never change focus or placement.
+        if !self.shell.locked
+            && data.timestamp.elapsed() < ATTENTION_LIFETIME
+            && self.decorations.owner.as_ref() != Some(&surface)
+            && let Some((id, _)) = self
+                .windows
+                .iter()
+                .find(|(_, top)| top.wl_surface() == &surface)
+            && self.desktop.locate(*id).is_some()
+        {
+            self.repaint |= self.urgent.insert(*id);
+        }
     }
 }
 
@@ -191,6 +266,12 @@ impl SessionLockHandler for ServerState {
         if let Some(host) = &mut self.host {
             host.discard_scroll();
             host.set_cursor(smithay::input::pointer::CursorImageStatus::default_named());
+        }
+        #[cfg(feature = "standalone")]
+        if let Some(direct) = &mut self.direct {
+            direct
+                .cursor
+                .set(smithay::input::pointer::CursorImageStatus::default_named());
         }
         self.shell.locked = false;
         self.shell.recovery = LockerRecovery::Available;
@@ -263,16 +344,64 @@ impl ServerState {
         self.position_menu(popup, position);
     }
 
+    fn menu_window(&self, surface: &WlSurface) -> Option<(crate::tree::Id, usize)> {
+        let id = self
+            .windows
+            .iter()
+            .find(|(_, w)| w.wl_surface() == surface)
+            .map(|(id, _)| *id)
+            .or_else(|| {
+                self.x11
+                    .views
+                    .iter()
+                    .find(|(_, v)| &v.surface == surface)
+                    .map(|(id, _)| *id)
+            })?;
+        Some((id, self.desktop.locate(id)?))
+    }
+
+    // A menu can span several tiles. Its root window determines the output and any region lock.
+    fn menu_area(&self, popup: &PopupSurface) -> Option<(Rect, bool)> {
+        let root = find_popup_root_surface(&PopupKind::Xdg(popup.clone())).ok()?;
+        let (mut area, index, tiled) = if let Some((id, ws)) = self.menu_window(&root) {
+            let space = &self.desktop.spaces[ws];
+            let index = self.desktop.assigned[ws];
+            let area = self
+                .placement
+                .group(id)
+                .and_then(|g| g.region)
+                .unwrap_or_else(|| {
+                    if space.fullscreen == Some(id) {
+                        Rect::from_size(output_size().into())
+                    } else {
+                        self.work_area(index)
+                    }
+                });
+            (area, index, !space.floating(id))
+        } else {
+            let (_, index) = self
+                .shell
+                .panels
+                .iter()
+                .find(|(s, _)| s.wl_surface() == &root)?;
+            (Rect::from_size(output_size().into()), *index, false)
+        };
+        area.loc += Point::from(self.desktop.origin(index));
+        Some((area, tiled))
+    }
+
     pub fn position_menu(&self, popup: &PopupSurface, position: PositionerState) {
         let parent = popup
             .get_parent_surface()
             .and_then(|s| self.shell.views.iter().find(|v| v.surface == s));
-        let rect = parent.map_or_else(
-            || position.get_geometry(),
-            |parent| {
-                position.get_unconstrained_geometry(Rect::new((0, 0).into(), parent.rect.size))
-            },
-        );
+        let rect = if let Some(parent) = parent
+            && let Some((mut area, _)) = self.menu_area(popup)
+        {
+            area.loc -= parent.rect.loc;
+            position.get_unconstrained_geometry(area)
+        } else {
+            position.get_geometry()
+        };
         popup.with_pending_state(|s| {
             s.positioner = position;
             s.geometry = rect;
@@ -280,7 +409,8 @@ impl ServerState {
     }
 
     fn add_menus(&self, views: &mut Vec<View>) {
-        for popup in self.xdg_shell.popup_surfaces() {
+        let popups = self.xdg_shell.popup_surfaces();
+        for popup in popups {
             if !popup.alive()
                 || menu_dismissed(popup)
                 || !mapped(popup.wl_surface())
@@ -314,29 +444,39 @@ impl ServerState {
                 (rect, offset)
             });
             rect.loc += parent.rect.loc;
-            // Keep an application menu inside the assigned region, including during fullscreen.
-            let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(popup.clone())) else {
+            let Some((bounds, tiled)) = self.menu_area(popup) else {
                 continue;
             };
-            let bounds = self
-                .tiles
-                .iter()
-                .find(|t| t.toplevel.wl_surface() == &root)
-                .map_or_else(|| Rect::from_size(self.desktop.size().into()), |t| t.rect);
             let mut view = View::new(popup.wl_surface(), crate::space::fit(rect, bounds), false);
+            // A pointer-only panel and its popups leave typing and clipboard focus with the app.
+            if parent.panel_keyboard == Some(KeyboardInteractivity::None) {
+                view.panel_keyboard = parent.panel_keyboard;
+            }
             view.origin -= offset;
-            // Keep menus below an exclusive selector, including menus nested in other menus.
+            // A tiled menu can overlap its neighbors. Floating windows and overlays stay above it.
             let index = views
                 .iter()
                 .enumerate()
                 .skip(parent_index + 1)
-                .find(|(_, v)| v.exclusive)
+                .find(|(_, v)| {
+                    if popups.iter().any(|p| p.wl_surface() == &v.surface) {
+                        return false;
+                    }
+                    !tiled
+                        || self
+                            .menu_window(&v.surface)
+                            .is_none_or(|(id, ws)| self.desktop.spaces[ws].floating(id))
+                })
                 .map_or(views.len(), |(index, _)| index);
             views.insert(index, view);
         }
     }
 
     pub fn isolate(&mut self) {
+        self.menu_press = None;
+        self.menu_key = None;
+        self.decorations.pressed = None;
+        self.shell.activation.retain_tokens(|_, _| false);
         for menu in self.shell.menus.drain(..).rev() {
             dismiss_menu(&menu);
         }
@@ -345,6 +485,11 @@ impl ServerState {
         self.revoke_sharing();
         self.shell.locked = true;
         self.shell.lock_confirmed = false;
+        self.frame_damage = None;
+        #[cfg(feature = "standalone")]
+        if let Some(direct) = &mut self.direct {
+            direct.begin_lock();
+        }
         self.shell.views.clear();
         if let Some(clock) = &mut self.frames {
             clock.visible.clear();
@@ -379,7 +524,7 @@ impl ServerState {
             .as_ref()
             .map_or([28, 26, 25], |theme| theme.base);
         let color = format!("{r:02x}{g:02x}{b:02x}");
-        self.shell.locker = Some(self.launch(&["swaylock".into(), "-c".into(), color])?);
+        self.shell.locker = Some(self.launch(&["picklede-lock".into(), "-c".into(), color])?);
         Ok(())
     }
 
@@ -448,6 +593,24 @@ impl ServerState {
         let mut views = Vec::new();
         self.shell.background_count = 0;
         let output = output_size();
+        // A region-locked game can leave other windows on the same output visible.
+        let mut gaming = [false; crate::desktop::MAX_OUTPUTS];
+        if self.config.gaming_mode && !self.shell.locked && !self.shell.blank {
+            for (i, &ws) in self.desktop.visible.iter().enumerate() {
+                if let Some(id) = self.desktop.spaces[ws].fullscreen {
+                    gaming[i] = self
+                        .placement
+                        .group(id)
+                        .and_then(|group| group.region)
+                        .is_none_or(|region| region == Rect::from_size(output.into()));
+                }
+            }
+        }
+        if gaming != self.shell.gaming_outputs {
+            // The wallpaper can change behind an unchanged transparent client.
+            self.frame_damage = None;
+            self.shell.gaming_outputs = gaming;
+        }
         if self.shell.locked {
             self.shell.surfaces.retain(|(s, _)| s.alive());
             for (s, i) in &self.shell.surfaces {
@@ -472,6 +635,13 @@ impl ServerState {
                 let data = with_states(s.wl_surface(), |st| {
                     *st.cached_state.get::<LayerSurfaceCachedState>().current()
                 });
+                // Excluded surfaces stop receiving frame callbacks until this output resumes.
+                if gaming[*i]
+                    && matches!(data.layer, Layer::Background | Layer::Bottom)
+                    && data.keyboard_interactivity == KeyboardInteractivity::None
+                {
+                    continue;
+                }
                 if data.layer == Layer::Top
                     && matches!(data.exclusive_zone, ExclusiveZone::Exclusive(_))
                     && data.keyboard_interactivity != KeyboardInteractivity::Exclusive
@@ -485,6 +655,18 @@ impl ServerState {
                     continue;
                 }
                 let mut rect = panel_rect(data);
+                // Keep managed notifications and their input regions clear of reserved panels.
+                if self
+                    .shell
+                    .notices
+                    .iter()
+                    .any(|(surface, _)| surface == s.wl_surface())
+                    && self.desktop.spaces[self.desktop.visible[*i]]
+                        .fullscreen
+                        .is_none()
+                {
+                    rect = crate::space::fit(rect, self.work_area(*i));
+                }
                 rect.loc += Point::from(self.desktop.origin(*i));
                 let mut view = View::new(
                     s.wl_surface(),
@@ -503,13 +685,21 @@ impl ServerState {
                 }
             }
             self.shell.background_count = views.len();
+            // Merge both protocols in scene order for rendering and pointer hit testing.
+            let mut x11 = self.x11.views.iter().map(|(_, view)| view.clone());
+            let mut consumed = 0;
             for tile in &self.tiles {
+                if tile.x11_before > consumed {
+                    views.extend(x11.by_ref().take(tile.x11_before - consumed));
+                    consumed = tile.x11_before;
+                }
                 let mut view = View::new(tile.toplevel.wl_surface(), tile.rect, false);
                 view.origin = tile.origin;
+                view.border = tile.border;
                 views.push(view);
             }
-            views.extend(self.x11.views.iter().map(|(_, v)| v.clone()));
-            views.extend(self.x11.overlays());
+            views.extend(x11);
+            self.x11.add_overlays(&mut views);
             upper.sort_by_key(|(layer, _)| *layer);
             views.extend(upper.into_iter().map(|(_, v)| v));
             self.add_menus(&mut views);
@@ -550,6 +740,48 @@ impl ServerState {
                     false,
                 ))
             }
+        }
+        if let Some((surface, clip, dy)) = self.reveal_clip()
+            && let Some(view) = views.iter_mut().find(|view| view.surface == surface)
+        {
+            view.rect = clip;
+            view.origin.y += dy;
+        }
+        self.shell.animating_notice = false;
+        let duration = Duration::from_millis(self.config.effects.duration_ms.into());
+        for (surface, start) in &mut self.shell.notices {
+            let Some(view) = views.iter_mut().find(|v| v.surface == *surface) else {
+                *start = None;
+                continue;
+            };
+            let elapsed = start.get_or_insert_with(Instant::now).elapsed();
+            if !self.config.notification_motion
+                || elapsed >= duration
+                || self.shell.locked
+                || self.shell.blank
+                || self.config.effects.animation == crate::config::Animation::Off
+            {
+                continue;
+            }
+            if !self.decorations.timer {
+                let Some(clock) = &self.frames else { continue };
+                if clock
+                    .schedule_reveal((duration - elapsed).min(Duration::from_millis(16)))
+                    .is_err()
+                {
+                    continue;
+                }
+                self.decorations.timer = true;
+            }
+            self.shell.animating_notice = true;
+            let (clip, dy) = crate::effects::opening_view(
+                view.rect,
+                crate::config::Animation::SlideUp,
+                elapsed,
+                duration,
+            );
+            view.rect = clip;
+            view.origin.y += dy;
         }
         let changed = views != self.shell.views;
         let restore = self.shell.exclusive().is_some()
@@ -619,3 +851,4 @@ impl ServerState {
 delegate_layer_shell!(ServerState);
 delegate_session_lock!(ServerState);
 delegate_viewporter!(ServerState);
+delegate_xdg_activation!(ServerState);

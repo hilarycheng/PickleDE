@@ -1,150 +1,549 @@
-# GNOME Control Center integration
+# PickleDE Settings
 
-Open GNOME Control Center with Super + comma or right-click **Settings** in Waybar.
-Run `picklede-tools settings sound` to open an individual panel.
-Left-click **Settings** or press Super + Alt + Space for [PickleDE Settings](../README.md#picklede-settings).
-Only the control center process receives the GNOME desktop identifier.
-The session keeps the PickleDE identifier for portal selection.
+Press **Ctrl + Super + Space**, **Super + Alt + Space** or click the panel gear.
+Run `picklede --ctl preferences` to bring Settings forward from a terminal in this session.
+The login profile opens Settings as a floating Wayland window. **Super + Shift + Space** toggles floating.
+The header contains close, maximize or restore, **Welcome** and **Apply**.
+At narrow widths, use the section selector in the header.
 
-[The panel inventory](../session/panels.json) lists 27 panel entry points and their dependencies.
-Use `picklede-tools doctor` to list missing commands, settings schemas and D-Bus names without starting services.
-Use `picklede-tools doctor system users` to check one entry.
-The package builder reads the same provider list. Core packages are required. Additional services are recommended.
-The Ubuntu panel requires GNOME Shell and its dock in a GNOME session. Those packages are suggestions only.
-An activatable bus name counts as available. This check cannot verify credentials, hardware or service health.
-Both bus connections and their name queries share a two-second deadline.
-If one bus stalls, the report keeps the other bus's replies and lists unconfirmed names as missing.
-A timeout warning on stderr identifies the affected bus.
+Use **Apply** or **Ctrl + Enter** to save. **Escape** or **Ctrl + W** closes the editor.
+Page changes retain pending edits. Closing the window discards unsaved edits.
+External editors, service restarts and confirmed clipboard clearing act independently.
+A second editor can open with `picklede-preferences --new-window`.
+Each floating editor keeps its own maximize state when another editor opens, closes or moves to a different workspace.
+If another editor saves first, reopen the older window before applying changes.
 
-| Panel | Implementation | Limits |
+## Where settings live
+
+The login session reads `$XDG_CONFIG_HOME/picklede/config.toml` if present.
+Otherwise it uses `/opt/PickleDE/config/config.toml`. The default configuration root is `~/.config`.
+The selected profile controls input bindings, rules, regions and session services.
+Copy the [supplied profile](../session/config.toml) into your personal configuration directory before login to customize those defaults.
+
+Settings writes `picklede/desktop.json` under that configuration root.
+It keeps unrelated fields and checks for conflicting edits. The file must fit within 64 KiB.
+Apply requests a compositor reload. If the compositor rejects the file, Settings restores the previous version.
+The editor never rewrites the TOML profile.
+Use [the IPC guide](../README.md#configuration-and-ipc) for scripting and [Session health](#session-health) for service recovery.
+
+## First login and keyboard shortcuts
+
+**Welcome** opens on your first login with this version of PickleDE.
+Use **Next** and **Back** to explore the launcher, panel, window layouts and everyday shortcuts.
+The guide uses your active PickleDE shortcuts. It omits commands that your profile replaces or disables.
+**Configure shortcuts** opens the keyboard editor in Settings. Existing Settings windows keep their pending changes.
+**Finish**, **Skip** and closing the guide also complete the tour.
+Previews only show the guide on request.
+
+Reopen the guide with **Settings → Welcome** or `picklede-preferences --welcome`.
+The login session records completion in `$XDG_CONFIG_HOME/picklede/welcome-v1`.
+The default path is `~/.config/picklede/welcome-v1`. Manual tours leave this file alone.
+The guide exits when you close it. No background tutorial process stays running.
+
+### Change a keyboard shortcut
+
+1. Open **Settings → Shortcuts** or run `picklede-preferences --shortcuts`. **Layout → Edit shortcuts** opens the same page.
+2. Search by action or key combination. Select the current keys beside the action.
+3. Choose modifiers and a key. The editor checks for conflicts as you edit.
+4. Choose **Use shortcut**, then **Apply**. The new shortcut works immediately.
+
+Use **Cancel** to discard the current edit. **Reset** restores one action.
+**Restore defaults** clears remaps for the selected profile after **Apply**.
+It leaves panel shortcuts, custom TOML bindings and GNOME settings intact.
+
+Choose **Sway** or **PickleDE** under **Shortcut profile**. Press **Apply** to switch and load the matching action list.
+New profiles use the Sway shortcut layout. Existing changes without a profile selection retain the PickleDE bindings.
+Each profile stores its own changes. The selector leaves your Sway configuration untouched.
+The Sway profile covers common commands. Parent container focus with Super + A remains unavailable.
+In resize mode, use H, J, K, L or the arrow keys. Exit with Escape or Enter.
+The packaged profile groups actions under Applications, Windows, Layout, Tools and Audio.
+**Audio** includes the volume keys and mute toggle. Assign these hardware keys directly.
+Letters, numbers and navigation keys require Super, Ctrl or Alt. Function keys F1 through F12 and Print can stand alone.
+Existing profile bindings, original shortcuts and workspace controls remain reserved.
+GNOME custom shortcuts take priority. Change those in GNOME Control Center.
+
+Settings stores only changed key combinations under `keyboard_shortcuts` in `desktop.json`.
+For example, `{"Super+d": "Super+Ctrl+r"}` moves the launcher to Super + Ctrl + R.
+The compositor resolves the action from the active profile. Settings never rewrites `config.toml`.
+If a profile change removes a saved action, restore defaults before choosing new keys.
+Run `picklede --ctl shortcuts` to inspect available actions and reserved keys without exposing command lines.
+
+## Layout and desktop
+
+In **Layout**, choose Tabbed, Stacked, Horizontal tiles or Vertical tiles.
+The supplied login profile starts in Tabbed mode. A new default affects empty workspaces.
+Use the [window shortcuts](../README.md#window-shortcuts) to change the current layout immediately.
+**Layout → Login resolution** and **Renderer** take effect at the next login.
+Keep **Automatic · Native** for the monitor's preferred mode. Manual modes require support from the display.
+
+### Window borders and spacing
+
+Open **Settings → Desktop**. Choose a **Window border** style, adjust **Window spacing** and press **Apply**.
+The supplied profile starts with borders and spacing off. Tabs share one tile.
+To see a gap, open two tiled applications and press **Super + E** to split them.
+Press **Super + W** to return to tabs.
+
+| Style and screenshot | `effects.border_style` | Appearance |
 | --- | --- | --- |
-| Displays | The settings helper owns org.gnome.Mutter.DisplayConfig on the dedicated session bus. | One to four virtual outputs share the compositor's startup size and follow connector order. |
-| Keyboard | GSettings input sources, key repeat and custom media-key bindings feed the XKB seat. | The selected XKB source takes priority. Configure an IME plugin for other methods. |
-| Mouse and touchpad | The session sends speed, natural scrolling, handedness, tapping and event settings to Sway. | Requires the dedicated seat provider. |
-| Appearance | GTK apps read desktop preferences. The profile follows the color scheme for tabs and stacks. | Preview 28 built-in palettes and personal colors. Local GNOME wallpaper files use swaybg. |
-| Networking and Wi-Fi | NetworkManager exposes connection state and settings. The GNOME rfkill helper supports radio controls. | Mobile data also requires ModemManager. |
-| Bluetooth | BlueZ supplies adapters, pairing and device status. | Radio controls depend on the rfkill helper. |
-| Sound | The panel and bar use PulseAudio compatibility. Media keys use wpctl. | Requires PipeWire, pipewire-pulse and WirePlumber. |
-| Power and locking | Session idle delay and screensaver lock delay control swaylock. The seat powers down 30 seconds later. | Requires lock confirmation. Zero idle delay disables automatic locking. |
-| Suspend | The helper requests a lock and waits for `lock_confirmed` before releasing logind's delay inhibitor. | On timeout the helper retains the inhibitor. logind controls the final deadline. |
-| Resume | The bridge reacquires its inhibitor and restores output power and preferences. | Workspaces remain in the existing compositor process. Restart recovery is unavailable. |
+| [None](screenshots/border-none.png) | `none` | Removes the compositor frame and remembers the last width. |
+| [Focused only](screenshots/border-focused.png) | `focused` | Draws only the focused frame. The other tiles reserve the same space to avoid resizing on focus changes. |
+| [All windows](screenshots/border-all.png) | `all` | Uses the theme accent on the focused window and a quieter color on the others. |
+| [Thin 3D](screenshots/border-thin_3d.png) | `thin_3d` | Adds light top and left edges and darker bottom and right edges. |
 
-The lock check, lock request and confirmation share one three-second deadline before sleep.
-Each command uses at most two seconds of the remaining time.
-The helper retains the inhibitor if confirmation arrives late.
+**Border width** accepts 1–6 px. Selecting **None** disables this control.
+Profiles without `border_style` retain their original behavior. A positive width selects **Focused only** and zero selects **None**.
+Fullscreen hides the compositor frame. Applications can still draw their own decorations.
+Clicking a visible frame focuses its window. **Title bar** has a separate style control.
 
-GSettings persists preferences in the user session. Supported changes apply after a short debounce.
-The bridge requests the DisplayConfig bus name after activation setup and the initial sleep inhibitor request finish.
-It waits up to two seconds for a private session bus connection before starting the power watch.
-The name request has its own two-second deadline. A failed request closes the private connection without joining a name queue.
-The power watch stays active after a name conflict or session bus disconnection.
-A late connection cannot publish DisplayConfig. The single background connection attempt ends when the bus responds or the bridge exits.
-Wallpaper URI conversion and socket monitoring use local files without starting a remote filesystem service.
-The bridge allows two seconds for the asynchronous logind connection and two seconds for the Inhibit request.
-It skips automatic introspection. If the system bus is unavailable, it warns and continues without a sleep inhibitor.
-Losing that bus does not terminate the display service.
-This keeps synchronous startup work ahead of the first display query.
-Custom shortcuts override TOML bindings and launch an argument vector without shell expansion.
-The bridge retries deferred preferences after unlocking.
-It subscribes to `watch desktop` directly through a nonblocking local socket.
-The initial reply and each incomplete event have five seconds to finish. Desktop events are limited to 64 KiB.
-Complete idle subscriptions have no read timer. Older compositors can still use the CLI compatibility path.
-If a watch stream closes, the bridge keeps its sleep inhibitor and resubscribes to the same compositor.
-Retries back off from 250 ms to four seconds.
-The bridge checks the control socket before each subscription and before applying each event.
-It monitors the socket path even while the subscription is idle.
-If file monitoring fails, it checks the path once per second.
-If the socket disappears or changes, the bridge discards pending events and closes the subscription.
-Display verification rejects stale serials, unsupported modes, mirroring, rotation and scaling.
-DisplayConfig reports the output dimensions from the compositor, including a custom `PICKLEDE_OUTPUT_SIZE`.
-Managed logins can save `"login_size": [1920, 1080]` in `desktop.json`.
-The width range is 800–3840 pixels. The height range is 600–2160 pixels.
-The default remains 1280×720. An explicit `PICKLEDE_OUTPUT_SIZE` takes priority.
-Previews and the experimental DRM backend ignore this preference.
-The compositor reads the saved size before advertising outputs. Reload leaves existing modes and client geometry intact.
-`picklede --ctl query` reports the saved `login_size`, current `outputs` and minimum bounds of fixed regions in `region_extent`.
-Fixed regions must fit the next mode. Automatic halves follow the chosen width and height.
-If a later configuration edit conflicts with a saved size, startup expands the default dimensions to fit valid fixed regions.
-Saved rows and columns use the new dimensions after a restart. The saved file contains only the count and direction.
-The bridge checks changed output geometry against a fresh query before advancing the display serial.
-It ignores delayed events that describe an older layout. Locked sessions deny display queries and changes.
-Permanent changes use `$XDG_CONFIG_HOME/picklede/outputs.json` or the matching path under `~/.config`.
-The helper writes a temporary file before requesting a permanent layout change.
-It replaces the saved layout only after the compositor accepts the change.
-If the final rename fails, the live layout can differ from the saved layout until the next login.
-Create additional virtual outputs with `picklede --ctl outputs 2 horizontal` before arranging them.
+**Between windows** sets the gap between adjacent tiles. **Screen edges** sets the space around the usable area.
+These distances are independent. With 8 px between windows and 10 px at the edges, adjacent frames sit 8 px apart.
+Each accepts 0–48 px. **Smart gaps** removes the outer space when only one tile is visible.
+Select **One window** in the preview to check that case. The two-window view highlights the right tile.
 
-System panels depend on AccountsService, polkit, hostnamed, localed and timedated.
-Other panels use installed services such as CUPS, colord, GOA, AT-SPI and desktop portals.
-The inventory records their individual interfaces and restrictions.
-GNOME Shell extensions, desktop search providers, workspace settings, tablet mapping and color transforms remain incomplete.
-Mako handles notifications independently of GNOME per-application filters.
-The test suite checks service doubles, private D-Bus serialization and in-memory settings changes.
-It does not run an interactive GNOME session or make changes to real devices.
+Choose **Off**, **Reveal** or **Slide up** under **Opening animation**.
+Animations support 80, 120 and 180 ms. Press **Play** to preview the opening.
+Compare [Slide up and Reveal](screenshots/opening-animations.mp4) at 180 ms in real time and at quarter speed.
+**Reset** restores the default borders, spacing, title bar, animation and Gaming mode. Press **Apply** to save.
+
+The [1080p recording](screenshots/window-borders.mp4) uses a temporary horizontal layout with Settings and Welcome tiled side by side.
+Both normally open as floating windows. To reproduce the final look, use these fields in your existing `desktop.json`.
+
+```json
+{
+  "effects": {
+    "border_style": "thin_3d",
+    "border": 2,
+    "inner_gap": 8,
+    "outer_gap": 10,
+    "smart_gaps": false,
+    "animation": "slide_up",
+    "duration_ms": 120
+  }
+}
+```
+
+### Application menus
+
+Wayland menus can extend across a split when a tile is too small.
+They stay on their parent's output and respect its locked region.
+Floating windows and desktop overlays keep their position above tiled menus.
+Clicking an ungrabbed menu sends pointer events to the menu and keeps its owner active.
+Changing applications dismisses the previous application's menus. A temporary screenshot overlay preserves them.
+
+## Window title bars
+
+Use **Desktop → Title bar** to preview a style beside the border, gap and opening controls.
+**Layout → Title bar** edits the same choice. Press **Apply** to update open windows.
+**Reset** on the Desktop page restores Standard and preserves panel widgets.
+
+| Style | Value in `desktop.json` | Behaviour |
+| --- | --- | --- |
+| Standard | `standard` or omitted | Tiles have no extra strip. Tabs and stacks keep their existing labels. |
+| Compact | `compact` | A flat title bar shows a focus marker, maximize or restore, and close. |
+| Thin 3D | `thin_3d` | Highlighted edges and raised controls use at most 24 pixels of height. |
+
+**Layout → Title height** saves 18–48 pixels in `tab_height`. Switching away from Thin 3D restores that saved height.
+Very narrow rows hide text first. Rows without room for controls keep normal header selection.
+Floating windows use application decorations. Fullscreen hides compositor title bars.
+
+## Gaming mode
+
+Open **PickleDE Settings → Desktop**, enable **Gaming mode** and press **Apply**.
+The switch starts off. **Reset** on the Desktop page switches it off again.
+The preference uses `"gaming_mode": true` in `desktop.json`.
+
+Any application covering a whole output in fullscreen activates the mode on that output.
+Maximized windows and fullscreen windows confined to smaller regions leave it inactive.
+Other displays, overlays and lock screens keep their usual behavior.
+
+PickleDE skips wallpaper drawing and window opening effects on affected outputs.
+It defers frame callbacks for background and bottom layers without keyboard interaction.
+A transparent fullscreen window may show a solid color behind it.
+Switching off the setting or leaving fullscreen restores drawing and pending callbacks automatically.
+The mode leaves independent application timers, panel sampling, graphics drivers and power settings alone.
+
+While unlocked, `picklede --ctl query` reports the preference in `gaming_mode`.
+The `gaming_outputs` list contains active output numbers starting at 1. An empty list means no output is affected.
+
+## Themes and wallpaper
+
+Use **Themes** or `picklede-preferences --theme` to see 48 built-in palettes.
+Filter by name, light, dark or custom. Selecting a swatch previews its colors in Settings.
+Choose **Profile default** to remove the saved desktop palette.
+**Edit a copy** opens four color pickers for background, text, accent and selection.
+Use a unique name of 1–40 letters, numbers, spaces, underscores or hyphens. Save up to 32 custom palettes.
+Choose **Use theme** and then **Apply**. Each palette stores four six-digit RGB values in `custom_themes`.
+
+The compositor draws the wallpaper. **Follow desktop** chooses Nightfall for dark colors and Daybreak for light colors.
+Choose either wallpaper explicitly or select **Solid theme color** to avoid retaining a wallpaper image.
+**Use system wallpaper** follows the local GNOME background setting when the settings bridge supplies it.
+The preview defaults to **Follow desktop**. An ordinary login can retain the system background.
 
 ## Application appearance
 
-Open **PickleDE Settings → GTK & GNOME**. Available controls follow the installed GNOME interface schema.
-Apply writes only explicit changes to the account's GNOME settings. Other sessions using that account can see them.
-The private preview uses a temporary settings backend and discards its changes on exit.
+**Follow PickleDE** is optional. Find it in **Themes**, in the final Welcome step or under **GTK & GNOME → GTK theme**.
+Selecting a desktop palette alone leaves shared GTK preferences unchanged.
+Enabling palette sync updates GTK settings for this account, including other desktops using that account.
+The preview uses a temporary settings backend.
+
+- PickleDE generates named GTK 3 and GTK 4 themes under `$XDG_DATA_HOME/themes`, normally `~/.local/share/themes`.
+- The names `PickleDE-A` and `PickleDE-B` alternate so compatible open windows can reload.
+- Existing unrelated theme files are protected. PickleDE leaves global GTK CSS files alone.
+- Supported GNOME applications receive a light or dark preference and the nearest available accent.
+- Some apps use their own styles or require reopening. Libadwaita support depends on the application and library version.
+
+Turn **Follow PickleDE** off and press **Apply** to restore saved account choices while a generated theme remains active.
+A manually selected GTK theme remains available through the same page.
+Settings stages these changes until the compositor accepts the desktop update.
 
 | Control | Behavior |
 | --- | --- |
-| Color scheme | Choose Default, Light, Dark or Follow desktop. Following the palette also works from the quick chooser. |
+| Color scheme | Choose Default, Light, Dark or Follow desktop. The Themes page previews your selection. |
 | GTK theme and accent | Select a local GTK theme. The GNOME accent control appears when available. App support varies. |
 | Icons and cursor | Choose installed themes and adjust cursor size. A compositor can supply its own pointer. |
 | Fonts and text scale | Choose interface, document and monospace fonts. Text scale ranges from 0.5 to 3.0. |
 | Animations | Change the GNOME animation preference for applications that honor it. |
 | Restore defaults | Stage schema defaults for writable controls on this page. Click Apply to confirm. |
 
-Palette previews stay inside Settings until Apply. A failed compositor reload discards staged GTK changes.
-Some apps need a restart. PickleDE does not install themes or write global GTK CSS.
-The theme editor accepts six-digit RGB values. Use a unique name of up to 40 characters.
-Switching themes saves generated assets under the PickleDE config directory.
-Two alternating directories keep the previous panel files available if a reload fails.
+## Panel and widgets
 
-The preview starts with **Wallpaper → Follow desktop**. A normal login keeps the GNOME wallpaper by default.
-Choose **Solid theme color** for the lowest memory use. Switch back to **Use GNOME wallpaper** to display a local image.
-The built-in scenes use a centered crop on each output. Locking or blanking suppresses the desktop background.
+**Panel** shows a sample bar. **Studio** is the default. **Compact** fits more readings and **Classic** uses simpler styling.
+Choose the desktop palette or a separate panel theme. Set height, font size, icon size, tray spacing, corners and border.
+**Clock format** offers a date with seconds, date with minutes or time alone.
+Use **Workspace buttons** for numbered workspaces. The tenth button reads **0**.
+**Buttons only on the left** hides the launcher icon and workspace picker.
+
+1. Enable the widgets you need and open **Arrange widgets**.
+2. Drag a widget before or after another widget. Drop into **Left**, **Center** or **Right** to change sections.
+3. To move without dragging, click the widget and use the section selector and arrow buttons.
+4. Choose **Reset positions** to return to the normal order, or **Apply** to keep your arrangement.
+
+**Reset panel** restores the panel defaults. **Desktop shortcuts** can add a row of color or symbolic icons.
+CPU and RAM indicators start enabled. **Mini charts** displays recent readings. **Storage** shows filesystem use.
+Other options include battery, brightness, media controls and the system tray.
+**Tooltip delay** accepts 100, 200, 400 or 700 ms. The default is 200 ms. **Off** keeps hover feedback without popups.
+
+| Target | Primary action | Other controls |
+| --- | --- | --- |
+| Launcher | Search apps | Right-click for placement |
+| Workspace | Select a number or open the workspace picker | Right-click for windows. Scroll to switch. |
+| CPU, RAM, storage, GPU or temperature | Open Task Manager | Hover for details |
+| Network or traffic | Open Network | Right-click for saved connections, including Wi-Fi |
+| Bluetooth | Open Bluetooth | Connect or disconnect a paired device |
+| Audio | Open sound settings | Scroll for volume. Right-click to mute. |
+| Media | Play or pause | Scroll to change tracks. Right-click for next and middle-click for previous. |
+| Battery or brightness | Open the session menu | Requires a compatible device |
+| Tibo | Ask the provider to open the latest post | Hover for details |
+| Clock | Open or close the calendar | Right-click to open Panel settings |
+| Gear | Show PickleDE Settings | Right-click for Session health |
+| Power | Show session actions | Confirm power changes separately |
+| Active sharing indicator | Stop sharing | Super + Shift + P also revokes access |
+
+### Calendar
+
+Click the clock to show the current month. The circle marks today in the clock's local time zone.
+Use **‹** and **›** to browse months. **Today** returns to the current month.
+The calendar follows the panel palette and leaves typing in the focused application.
+Press **Esc**, click outside, click the clock again or change workspaces to close it.
+
+![PickleDE clock and calendar](screenshots/calendar.png)
+
+### Hong Kong public holidays
+
+Open **Settings → Panel**, turn on **Hong Kong holidays** and press **Apply**.
+The switch starts off. The panel contacts [1823](https://www.1823.gov.hk/en/hong-kong-public-holidays-ical) only when you open the calendar.
+It checks the [English iCal feed](https://www.1823.gov.hk/common/ical/en.ics) at most once every 24 hours, including failed attempts.
+The panel reads the feed in the background. The calendar needs no separate service.
+
+A dot marks each holiday in the selected month. Click a marked day to read its English name.
+**Today** also resets your selection. **Saved** identifies older dates when a refresh is due or fails.
+An unavailable year has a different message from a month without holidays.
+
+![December calendar with the holiday on 26 December selected](screenshots/hong-kong-holidays.png)
+
+The switch stores `hk_holidays` at the top level of `desktop.json`.
+The panel keeps the last valid `en.ics` and a `last-check` timestamp under `$XDG_CACHE_HOME/picklede/1823/`.
+The default cache root is `~/.cache`. Turning the switch off stops future checks and hides the dates.
+Isolated previews can use cached dates without making requests.
+
+### Optional monitors
+
+**System monitors** includes Tibo, Codex, network I/O, disk I/O, GPU and CPU details.
+It also offers temperature, memory details, ping, volume and weather.
+**Load Sway layout** stages an optional compact preset with all eleven monitors. It does not import or run another desktop.
+Review the choices before pressing **Apply**. A personal layout stays in `desktop.json`.
+Existing widget identifiers remain readable. The native panel draws the widgets and handles input.
+
+The Tibo, Codex and weather feeds require an optional provider.
+The panel checks for `picklede-monitor` and then the standalone `waybar-sysmon` in `~/.local/bin` and PATH.
+These feeds and ping can use the network. Codex may access your account through the selected provider.
+A missing provider leaves those readings unavailable. Core CPU and RAM indicators work independently.
+Dense layouts shorten monitor text and keep details in tooltips.
+Use **Default route** for automatic network selection, or choose an interface from the list.
+
+## Notifications
+
+The native notification service handles desktop notifications. In **Notifications**, choose one of six positions.
+Adjust text size, width and corner radius. **Hide after** defaults to five seconds and overrides application timeout requests.
+Choose three, eight or twelve seconds, or **Until dismissed**.
+Click **×** at the upper right to dismiss a notification. The body invokes the app's default action when available.
+
+The small header icon identifies the sender. App images appear beside the title and message.
+Clicking the image has the same effect as clicking the message.
+Firefox can supply a site image through Linux desktop notifications. Websites choose which image to send.
+
+![Firefox notification from a local test page](screenshots/notification-firefox.png)
+
+PickleDE uses a wide preview below the filename for **Print** and **Shift + Print** captures.
+The service accepts RGB or RGBA pixel data and local PNG or JPEG files. It never downloads remote image URLs.
+The attachment limit is 8 MiB, with 8,192 pixels per side and 8,847,360 pixels overall.
+Unsupported images leave the notification text and controls available within the message size limit.
+
+![PickleDE screenshot preview](screenshots/notification-screenshot.png)
+
+## Sound
+
+Click the volume indicator or run `picklede-preferences --sound`.
+Under **Output device**, select your speakers, headphones or HDMI receiver.
+Output, volume and mute changes take effect immediately. The slider preserves the channel balance.
+The page follows changes from other mixers while visible. Closing it releases the mixer connection.
+An existing application stream can retain an earlier output even after the default changes.
+
+Enable **Follow system output for all apps** and press **Apply** to route ordinary playback to the system default.
+The Rust settings bridge listens for output changes, reconnections and new playback through PulseAudio compatibility.
+It preserves stream volumes and microphone routing. It skips filters, virtual monitor streams, passthrough formats and streams marked immovable.
+Changing the default again follows that choice. Disable the option for independent per-app routing.
+Disabling it stops future corrections and leaves current routes in place.
+
+**Sound → Volume step** and **Panel → Volume step** share one setting.
+Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
+The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
+
+## Network, Bluetooth and input method
+
+Open **Network** for device status, active profiles, IP addresses, gateways and DNS servers.
+**Refresh** reads the current NetworkManager device information through `nmcli`.
+Choose **Connect** or **Disconnect** under **Saved connections**. Changes take effect immediately.
+PickleDE uses each profile's identifier. It requires no particular network interface name.
+PickleDE requests no connection secrets. It runs no background network checks for this page.
+**Network** and **Wi-Fi** open the corresponding system editors when available.
+**Edit connections** opens `nm-connection-editor` for wired, wireless and VPN profiles.
+Ubuntu supplies this editor in `network-manager-gnome`. Some VPN types need extra NetworkManager plugins.
+The external editors save their own changes. Opening this page leaves your connections unchanged.
+
+Open **Bluetooth → Paired devices** to connect or disconnect a device through BlueZ.
+Disconnecting a keyboard or mouse can interrupt input. Use **Refresh** after pairing in an external tool.
+Device controls stay disabled in a preview.
+
+Open **Input Method** to review the default Fcitx5 input method and its first trigger key.
+**Automatic** follows an existing Fcitx5 profile or the Fcitx environment at login.
+**Fcitx5** requests the service explicitly. **Off** stops the PickleDE-managed service.
+Select **Apply** after changing the service. A custom plugin retains control of its own command.
+PickleDE checks for an existing Fcitx5 service on the login bus before starting another copy.
+**Configure** opens `fcitx5-configtool`. Choose **Keyboard** for system keyboard settings.
+The typing field keeps test text out of PickleDE preferences.
+For a Cangjie 3 profile with Ctrl + Space, press Ctrl + Space, then A and Space.
+Press Ctrl + Space again to return to English. Your Fcitx5 shortcuts and dictionaries stay intact.
+Optional Ubuntu packages include `fcitx5`, `fcitx5-config-qt`, `fcitx5-table-cangjie3` and `fcitx5-frontend-all`.
+
+## Session menu
+
+Press **Super + Shift + Escape**, click Power or run `picklede-tools power`.
+The login session checks logind permissions for **Suspend**, **Restart** and **Shut Down**.
+Each action opens a confirmation with **Cancel** selected. Save your work before restarting or shutting down.
+Suspend requires a confirmed lock. PickleDE leaves the computer awake if it cannot secure the session.
+The preview offers **Close Preview** and cannot power off the host.
+
+View the [session menu](screenshots/session.png) and the [shutdown confirmation](screenshots/confirm.png) from an isolated test session.
+
+## GNOME Control Center integration
+
+Press **Super + comma** to open PickleDE Settings. Right-click the gear to open **Session health**.
+`picklede-tools settings sound` opens PickleDE's own Sound page.
+Use `picklede-tools system-panel sound` to request an external editor such as GNOME Control Center.
+The helper supplies the GNOME desktop identifier only to that process.
+PickleDE retains its own desktop identifier and [portal selection](../session/picklede-portals.conf).
+
+Without GNOME Control Center, the tools use `nm-connection-editor` for network and Wi-Fi settings when available.
+Sound can use `pavucontrol` and Bluetooth can use `blueman-manager`. Remaining actions return to PickleDE Settings.
+These editors depend on installed system services. Installing the desktop does not install every optional editor.
+
+| Area | Native integration and limits |
+| --- | --- |
+| Displays | The settings bridge exposes a limited `org.gnome.Mutter.DisplayConfig` interface. It represents outputs as virtual connectors. |
+| Output arrangement | Choose a contiguous row or column in connector order. The first output stays primary. No mirroring, rotation or independent scale controls. |
+| Resolution | Use PickleDE **Layout** for the next login mode. The bridge reports the shared logical workspace size. |
+| Keyboard | XKB sources, options, repeat settings and custom GNOME shortcuts feed the compositor. |
+| Mouse and touchpad | The direct backend applies supported libinput preferences, including speed, handedness, natural scrolling and tapping. |
+| Network and Bluetooth | NetworkManager and BlueZ provide devices. Radio switches and mobile data can require additional services. |
+| Appearance | Shared GTK choices affect this account. Apps decide which settings they support. |
+| Sound | PipeWire and its PulseAudio compatibility layer supply playback and device control. |
+| Idle lock | Idle delay plus the screensaver lock delay determines locking when enabled. A zero idle delay disables it. |
+| Blanking | With managed lock settings, the bridge requests blanking 30 seconds after the lock delay. Physical power behavior depends on the backend. |
+| Suspend | The bridge requests a lock and waits for `lock_confirmed` before releasing its logind delay inhibitor. Logind controls the final deadline. |
+
+The [panel inventory](../session/panels.json) lists GNOME panel entry points and suggested dependencies.
+Run `picklede-tools doctor` to inspect missing commands, schemas and D-Bus names.
+Use `picklede-tools doctor system users` for an individual panel.
+An activatable name only indicates service availability. Some GNOME panels need GNOME Shell or distribution-specific extensions.
 
 ## Login services and applets
 
-The [login profile](../session/config.toml) starts XWayland, Waybar, Mako, the authentication agent, the settings bridge, gsd-rfkill and the screencast backend.
-Starting the backend leaves screen sharing disabled until you grant access.
-The settings bridge starts swaybg when a local wallpaper is available.
-The dedicated Sway host supplies display and input access.
+The packaged profile starts the native panel, notifications, settings bridge and polkit agent.
+It also enables XWayland and configures a screencast portal and automatic input method selection.
+A running portal does not grant capture access. See [locking and capture](../README.md#layers-locking-and-capture).
 
-Users of native Wayland apps can turn off **X11 compatibility** in **Startup apps** to reduce idle memory.
-The setting saves `"wayland_only": true` in `desktop.json` and applies at the next login.
-It never closes running X11 applications. Re-enable it before using legacy applications or X11-only applets.
-The packaged login profile enables compatibility by default. The 1080p preview omits XWayland and hides the switch.
-In `picklede --ctl query`, `xwayland` describes the current session and `xwayland_next_login` includes pending preferences.
-The profile's `xwayland` field still requires a session restart when changed directly.
-
-Waybar hosts StatusNotifierItem icons. GNOME Shell extensions require GNOME Shell.
-Use **Panel** to hide a duplicate indicator. Leave **System tray** enabled for applet icons.
-Choose the optional **Usage** checkboxes for CPU, RAM and root disk usage.
-These show system percentages. They do not measure PickleDE's own processes.
-Waybar polls only the selected modules. **Reset appearance** disables all three.
-Use **Applets** to select optional programs for the next login.
-Use **Add applet** to search installed applications. Choose one that supplies a StatusNotifierItem.
-The launcher cannot add a tray icon to an application lacking tray support.
-Choose **Remove** to drop an entry, including an unavailable application. This leaves the installed program intact.
-The selection uses desktop file IDs. Login skips missing and hidden entries.
+In **Startup apps**, search by name or desktop file ID and select up to 64 applications.
+**Applets** lists common tray utilities and up to 32 additional desktop entries.
+PickleDE skips missing and hidden entries. An application on both lists starts once.
+Remove it from both lists to stop automatic launches. These changes leave running programs alone.
+The tray supports StatusNotifierItem icons. Applications without tray support do not gain an icon by joining this list.
 
 | Applet | Ubuntu package | Login command |
 | --- | --- | --- |
 | NetworkManager | `network-manager-gnome` | `nm-applet --indicator` |
 | Blueman | `blueman` | `blueman-applet` |
 | Volume | `pasystray` | `pasystray` |
-| Removable drives | `udiskie` | `udiskie --tray --no-automount` |
 
-Missing programs show the Ubuntu package name. A previously selected missing applet can still be disabled.
-If the tray is hidden, choose **Show tray** in **Applets** and press **Apply** to display icons.
-**Startup apps** lists desktop entries visible to PickleDE. Search by application name or desktop file ID.
-The lists start empty. An empty configuration skips the startup helper.
-An application selected in both lists starts once. Remove it from both lists to prevent startup.
-Editing the lists leaves running processes alone.
-When Waybar starts, the login helper waits up to three seconds for the tray watcher before launching selected applets.
-Hiding the tray skips that wait. The desktop remains usable while the helper waits.
-The 1080p preview uses a temporary home and skips both lists. Its Waybar excludes the three hardware indicators.
+A missing applet can still be deselected. If the tray is hidden, use **Applets → Show tray**, then **Apply**.
+When applets need the tray, startup waits up to three seconds for its watcher.
+The preview skips both startup lists.
+
+Use **Layout → Wayland only** to disable XWayland at the next login.
+The switch appears when the active profile allows XWayland. Older applications or X11 tray utilities can require it.
+Inspect `xwayland` and `xwayland_next_login` in `picklede --ctl query` for the current and requested state.
+
+## Clipboard and launcher
+
+Press **Super + C** for history. Filter previews or press **Ctrl + F** to search full text.
+Press **Enter** to restore a selected entry. Escape exits without changing the selection.
+**Clipboard → Keep images** controls image history. The memory limit accepts 0–16 MiB. Zero disables history.
+**Clear history… → Clear now** discards saved entries immediately. The current selection can remain available.
+See [clipboard limits](../README.md#clipboard-and-input-methods) for compatible formats and X11 behavior.
+
+Open **Super + D** for applications or **Super + Tab** for windows.
+Type to search. Arrow keys move the selection. **Enter** chooses it and **Escape** closes the picker.
+**Super + Shift + D** opens the placement menu. Choose a workspace, display, position and grouping rule.
+Use **Back** to revisit an earlier step. Apps offering only D-Bus activation can launch without placement.
+
+## Task Manager
+
+Open **Task Manager** from the launcher or press **Ctrl + Shift + Escape**.
+You can also click a CPU or RAM indicator on the managed panel.
+Custom bindings can run `picklede-tools tasks`. Task Manager uses an ordinary tiled or tabbed window by default.
+It can float manually. Opening it again focuses the existing window.
+Closing Task Manager stops its process. Only the End task confirmation interrupts the action.
+
+| Control | Action |
+| --- | --- |
+| **Processes** | Search by process name, PID or user. Select **My processes** to filter by owner. |
+| Column heading | Sort by that column. Click again to reverse the order. |
+| **Performance** | View up to 60 system samples. This page skips per-process polling. |
+| **Startup apps** | Open the login list in Settings. Apply changes for the next login. |
+| Update interval | Choose one, two or five seconds. The default is two seconds. |
+| **Pause** and **Resume** | Stop or restart automatic updates on both pages. |
+| **Ctrl + F** | Switch to Processes and focus the search field. |
+| **F5** | Take one sample, including while paused. |
+| **Ctrl + W** | Close the window. |
+
+CPU use is a percentage of total processor capacity. Process memory shows resident memory (RSS), including shared pages.
+System memory uses the kernel's available-memory estimate. Process names come from Linux and may be abbreviated.
+Disk totals cover underlying block devices. Network totals include all interfaces except loopback.
+Virtual interfaces can count the same traffic twice. The two charts separate the incoming and outgoing rates.
+A dash indicates a missing reading. Rates need two samples and average the time between them.
+
+**End task** sends a termination request (SIGTERM) after confirmation. Save your work first.
+An application can ignore this request. Task Manager never escalates to a forced kill.
+Only eligible processes under your own non-root account can receive the request.
+The manager checks the process identity again and uses a Linux process descriptor to avoid targeting a reused PID.
+Preview mode disables **End task**. The manager never reads process arguments or environments.
+
+## Renderer and updates
+
+**Layout → Renderer → Automatic · GPU first** requests hardware composition in the direct login session.
+The compositor uses GBM, EGL and OpenGL ES when available. Compatible applications can submit DMA-BUF buffers.
+**CPU · Pixman** requests software rendering. A renderer change takes effect at the next login.
+**Session health** shows the active renderer, graphics driver and X11 acceleration status.
+Use [the performance guide](performance.md) to interpret these values.
+
+| Change | When it takes effect |
+| --- | --- |
+| Layout, theme, panel, notifications and keyboard shortcuts | Press **Apply**. Occupied workspaces retain their existing layout. |
+| Manual profile or `desktop.json` edit | Run `picklede --ctl reload`. The original profile path remains selected. |
+| Updated Settings, launcher or Task Manager executable | Close the affected tool and reopen it. |
+| Updated panel, notifications or settings bridge executable | Use **Session health → Restart** for the affected component. |
+| Login resolution, renderer, X11 compatibility, applets and startup list | At the next sign-in |
+| Updated compositor, login wrapper or active session architecture | Save work and start a new login. |
+
+A reload keeps the current compositor process. Killing it disconnects its Wayland clients.
+Restarting notifications clears the current popups. Restarting the panel can briefly remove the tray and its reserved space.
+After an upgrade from a hosted session, use the new login entry to start the direct backend.
+
+### Recovering after a crash
+
+Install the updated package from a working session. Save your work and choose **PickleDE** at the login screen.
+The login entry discards obsolete display names. Manual launches still reject an active desktop.
+Startup checks ownership and connection status before replacing a stale control socket.
+Leave the runtime directory intact. A running session may still use its sockets.
+If login fails again, check the session journal before retrying.
+
+```bash
+journalctl -b --since "10 minutes ago" --grep='picklede|PickleDE|amdgpu'
+```
+
+## Session health
+
+Open **Session health** and press **Refresh** to update service states and missing tools.
+**Running** means a process exists. It cannot confirm device access, authentication or service responses.
+Service actions apply immediately. They do not save pending preference changes.
+
+| State | Action |
+| --- | --- |
+| Running | The managed panel, notifications and settings bridge support **Restart**. |
+| Starting or waiting | Let the start or scheduled retry complete, then refresh. |
+| Stopped or failed | Choose **Retry** where available. |
+| Missing | Restore the executable or dependency and refresh. |
+| Disabled | Check the active profile. X11 compatibility changes require another login. |
+
+The compositor supervises the managed panel, notifications and settings bridge.
+After an unexpected failure, it schedules retries after 1, 2 and 4 seconds.
+The next idle check runs each retry.
+Running for 60 seconds resets the count. Manual recovery also starts a new sequence.
+Clean exits, SIGINT, SIGTERM and missing executables do not schedule retries.
+Removing a plugin cancels pending work. Preview sessions disable automatic recovery.
+Locking pauses scheduled retries and blocks health queries and manual retries.
+
+After an XWayland disconnect, select **Retry** beside **XWayland** and reopen affected applications.
+Native windows remain open. Disconnected X11 clients can lose unsaved work.
+An old terminal may retain a stale `DISPLAY` value. Start a fresh terminal from the launcher.
+
+Use `picklede-tools doctor session` for installed tools and `picklede --ctl health` for running service details.
+Run `picklede --ctl restart bar` for a running managed panel, or `picklede --ctl retry bar` after a failure.
+Other service names include `notifications`, `settings`, `xwayland`, `authentication`, `screencast` and `input-method`.
+Check `can_restart` and `can_retry` in the response. Locked sessions restrict these actions.
+
+### Authentication and locking
+
+The native `picklede-auth` service registers for the current login through the system [polkit listener](https://www.freedesktop.org/software/polkit/docs/latest/PolkitAgentListener.html).
+It uses [PolkitAgentSession](https://www.freedesktop.org/software/polkit/docs/latest/PolkitAgentSession.html) for the authentication conversation.
+The prompt shows the requested action and offered account. Cancel a request you do not recognize.
+`picklede-auth --check` checks the library interface without starting an authentication exchange.
+It cannot verify login registration or an actual grant.
+
+The separate `picklede-lock` client checks the login account through PAM.
+An interrupted locker can leave the session locked. Keep a recovery login available during hardware evaluation.
+
+### Before using PickleDE as your main desktop
+
+Keep your current desktop available in the login manager. Use a separate test account or device for these checks.
+
+1. Sign in twice. Confirm the welcome guide appears only once and your shortcuts survive the second login.
+2. Check **Session health** and test an actual notification, a safe authentication prompt and an audio device change.
+3. Lock and unlock with the real account. Check suspend and resume with the screen locked.
+4. Reconnect an external display. Check placement, pointer alignment and reachability on each physical output.
+5. Verify screen sharing starts only after consent. Stop sharing and confirm the application loses access.
+6. Test your normal Wayland and X11 applications. Check fullscreen menu clicks in any games you use.
+
+Login prefers GPU composition. Check the renderer in Session health after signing in.
+Virtual outputs and software XWayland tests cannot establish physical GPU or game compatibility.
+Keep an alternative session available until the checks relevant to your hardware pass.

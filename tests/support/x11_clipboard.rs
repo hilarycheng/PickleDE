@@ -8,6 +8,9 @@ use smithay::reexports::x11rb::{
 };
 use std::io::Read;
 
+#[path = "x11_clipboard/browser.rs"]
+mod browser;
+
 struct Desktop {
     _server: Server,
     dir: tempfile::TempDir,
@@ -132,7 +135,7 @@ impl Desktop {
         // Reuse the private lock client from the nested desktop test in its unlockable mode.
         let path = self.dir.path();
         fs::write(path.join("confirmed"), []).unwrap();
-        let locker = path.join("swaylock");
+        let locker = path.join("picklede-lock");
         fs::write(&locker, "#!/bin/sh\nexec \"$PICKLEDE_TEST_LOCKER\" --exact nested_frame_reaches_a_private_parent_and_closes_cleanly\n").unwrap();
         fs::set_permissions(locker, fs::Permissions::from_mode(0o700)).unwrap();
         self.control(&["lock-session"]);

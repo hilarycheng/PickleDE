@@ -87,17 +87,29 @@ impl ServerState {
         if self.shell.locked {
             return Err("session locked".into());
         }
+        if matches!(command, "resize-mode" | "resize-end") {
+            self.resize_mode = command == "resize-mode" && !self.resize_mode;
+            self.publish();
+            return Ok(());
+        }
+        if command == "logout" {
+            if std::env::var("PICKLEDE_SESSION").as_deref() != Ok("1")
+                || std::env::var_os("PICKLEDE_PREVIEW_DIR").is_some()
+            {
+                return Err("Not a login session".into());
+            }
+            return self.frames.as_ref().ok_or("No login event loop")?.logout();
+        }
         if command == "lock-session" {
             return self.start_locker();
         }
         if command == "preferences" {
-            // Match the GTK launcher's policy without starting Python or serializing all windows.
+            // Match the GTK launcher's policy without serializing all windows.
             let existing = self
                 .windows
                 .iter()
                 .filter_map(|(id, top)| {
-                    let (app, title) = crate::placement::metadata(top);
-                    if app != "org.picklede.Preferences" || title != "PickleDE Settings" {
+                    if !Self::settings_window(top) {
                         return None;
                     }
                     Some((*id, self.desktop.locate(*id)?))
@@ -135,6 +147,9 @@ impl ServerState {
         }
         match words.as_slice() {
             ["reload"] => return self.reload(true),
+            ["retry", "xwayland"] => return self.start_xwayland(),
+            ["retry", name] => return self.retry_service(name),
+            ["restart", name] => return self.restart_service(name),
             ["launcher"] | ["exec", ..] => {
                 let args = if words[0] == "launcher" {
                     self.config.launcher()
@@ -177,21 +192,88 @@ impl ServerState {
             top.send_close();
             return Ok(());
         }
-        self.desktop
-            .current_mut()
-            .apply(action, Rectangle::from_size(output_size().into()))?;
+        let effects = self.config.effects;
+        let area = if matches!(action, Command::Resize(..))
+            && (effects.inner_gap > 0 || effects.outer_gap > 0)
+        {
+            self.work_area(self.desktop.assigned[self.desktop.active])
+        } else {
+            Rectangle::from_size(output_size().into())
+        };
+        if self.config.sway_shortcuts
+            && let Command::Move(direction) = action
+            && self
+                .desktop
+                .current()
+                .focus
+                .is_some_and(|id| self.desktop.current().floating(id))
+        {
+            use crate::tree::Direction::*;
+            let (dx, dy) = match direction {
+                Left => (-10, 0),
+                Right => (10, 0),
+                Up => (0, -10),
+                Down => (0, 10),
+            };
+            self.desktop
+                .current_mut()
+                .apply(Command::Offset(dx, dy), area)?;
+        } else if self.resize_mode
+            && let Command::Resize(dir, delta) = action
+        {
+            use crate::tree::Direction::*;
+            let space = self.desktop.current_mut();
+            if space.focus.is_some_and(|id| space.floating(id)) {
+                let size = if matches!(dir, Left | Right) {
+                    Command::Size(delta, 0)
+                } else {
+                    Command::Size(0, delta)
+                };
+                space.apply(size, area)?;
+            } else if space.apply(action, area).is_err() {
+                let opposite = match dir {
+                    Left => Right,
+                    Right => Left,
+                    Up => Down,
+                    Down => Up,
+                };
+                space.apply(Command::Resize(opposite, delta), area)?;
+            }
+        } else {
+            self.desktop.current_mut().apply(action, area)?;
+        }
         self.focus_window();
         Ok(())
     }
 
     pub fn shortcut(&self, mods: &ModifiersState, key: KeysymHandle<'_>) -> Option<String> {
         let name = xkb::keysym_get_name(key.raw_latin_sym_or_raw_current_sym()?);
+        if self.resize_mode && !mods.ctrl && !mods.alt && !mods.logo && !mods.shift {
+            let cmd = match name.as_str() {
+                "h" | "Left" => "resize left -10",
+                "l" | "Right" => "resize right 10",
+                "j" | "Down" => "resize down 10",
+                "k" | "Up" => "resize up -10",
+                "Escape" | "Return" => "resize-end",
+                _ => return None,
+            };
+            return Some(cmd.into());
+        }
         if let Some(command) = self
             .preferences
             .as_ref()
             .and_then(|p| p.shortcuts.get(&crate::config::binding(mods, &name)))
         {
             return Some(command.clone());
+        }
+        if !self.config.keymap.dispatch.is_empty()
+            && let Some(command) = self
+                .config
+                .keymap
+                .dispatch
+                .get(&crate::config::binding(mods, &name))
+        {
+            return (command != "disabled").then(|| command.clone());
         }
         if let Some(cmd) = self
             .config
@@ -223,7 +305,7 @@ impl ServerState {
             ("l", false) => "lock-session",
             ("u", true) => "unlock",
             ("l", true) => "lock workspace",
-            ("d", false) => "exec fuzzel",
+            ("d", false) => "launcher",
             ("r", true) => "reload",
             ("0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9", shift) => {
                 let cmd = if shift { "move workspace" } else { "workspace" };

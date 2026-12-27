@@ -1,0 +1,91 @@
+{
+  "name": "picklede-studio",
+  "layer": "top",
+  "position": "top",
+  "height": 30,
+  "exclusive": true,
+  "modules-left": [
+    "custom/start",
+    "custom/workspace"
+  ],
+  "modules-center": [
+    "clock"
+  ],
+  "modules-right": [
+    "cpu",
+    "memory",
+    "tray",
+    "network",
+    "bluetooth",
+    "pulseaudio",
+    "custom/settings",
+    "custom/power"
+  ],
+  "custom/start": {
+    "format": "<span size=\"12288\">▦</span>",
+    "tooltip-format": "Applications • Right-click for placement",
+    "on-click": "picklede --ctl launcher || picklede-tools launch",
+    "on-click-right": "picklede-tools place"
+  },
+  "custom/workspace": {
+    "exec": "exec picklede --ctl waybar",
+    "return-type": "json",
+    "restart-interval": 2,
+    "on-click": "picklede-tools workspace",
+    "on-click-right": "picklede-tools windows",
+    "tooltip-format": "Switch workspace • Right-click to find a window"
+  },
+  "clock": {
+    "format": "<span alpha=\"82%\">{0:%a %Y-%m-%d}</span>   <b>{0:%H:%M:%S}</b>",
+    "interval": 1,
+    "tooltip-format": "{:%F}"
+  },
+  "tray": {
+    "icon-size": 16,
+    "spacing": 7
+  },
+  "network": {
+    "format-wifi": "{essid}  {signalStrength}%",
+    "format-ethernet": "{ifname}",
+    "format-disconnected": " ",
+    "on-click": "picklede-tools settings network",
+    "on-click-right": "picklede-tools settings wifi",
+    "tooltip-format-disconnected": "Network offline",
+    "max-length": 16
+  },
+  "bluetooth": {
+    "format": " ",
+    "format-connected": "{num_connections}",
+    "on-click": "picklede-tools settings bluetooth",
+    "tooltip-format": "Bluetooth · {status}"
+  },
+  "pulseaudio": {
+    "format": "{volume}%",
+    "format-muted": " ",
+    "on-click": "picklede-tools settings sound",
+    "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "scroll-step": 5,
+    "tooltip-format": "{desc} · {volume}%"
+  },
+  "custom/settings": {
+    "format": "<span size=\"12288\">⚙</span>",
+    "on-click": "picklede-preferences",
+    "on-click-right": "picklede-tools settings",
+    "tooltip-format": "Settings • Right-click for GNOME Settings"
+  },
+  "custom/power": {
+    "format": "<span size=\"12288\">⏻</span>",
+    "tooltip-format": "Session",
+    "on-click": "picklede-tools power"
+  },
+  "cpu": {
+    "format": "CPU {usage}%",
+    "interval": 5,
+    "on-click": "picklede-tools tasks"
+  },
+  "memory": {
+    "format": "RAM {percentage}%",
+    "interval": 10,
+    "on-click": "picklede-tools tasks"
+  }
+}

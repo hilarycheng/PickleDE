@@ -1,0 +1,23 @@
+@define-color canvas #BASE;
+@define-color ink #INK;
+@define-color key #ACCENT;
+@define-color line alpha(@ink,.16);
+window.agent {
+  background: @canvas; color: @ink; margin: 0; padding: 21px 23px;
+  border: 1px solid @line; border-radius: 12px; box-shadow: none;
+  font-family: "Inter", "Cantarell", sans-serif; font-size: 15px;
+}
+.agent .headline { font-weight: 700; font-size: 1.4em; }
+.agent .accent { color: @key; }
+.agent .secondary { font-size: .9em; color: alpha(@ink,.76); }
+.agent .error { color: mix(@ink,#ed5050,.75); }
+.agent .identity { font-weight: 650; }
+.agent entry, .agent button, .agent passwordentry {
+  box-shadow: none; background: mix(@canvas,@ink,.05); color: @ink;
+  border: 1px solid @line; border-radius: 8px; padding: 6px 14px; min-height: 24px;
+}
+.agent button.suggested-action { color: CONTRAST; background: @key; font-weight: 650; }
+.agent button:hover { border-color: @key; }
+.agent entry:focus-within, .agent passwordentry:focus-within { border-color: @key; outline: none; }
+.agent button:disabled { opacity: .6; }
+

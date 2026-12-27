@@ -7,14 +7,19 @@ trap 'rm -rf -- "$picklede_test_dir"' EXIT
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XAUTHORITY
 unset XKB_DEFAULT_RULES XKB_DEFAULT_MODEL XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS
 unset PICKLEDE_TEST_LAUNCHED_CLIENT PICKLEDE_TEST_LOCKER SWAYSOCK PICKLEDE_SESSION
-unset PICKLEDE_TEST_PACKAGE
+unset PICKLEDE_TEST_PACKAGE PICKLEDE_RENDERER PICKLEDE_PRIVATE_SEAT_DRIVER PICKLEDE_TEST_SEAT
 unset PICKLEDE_PREVIEW_DIR PICKLEDE_OUTPUT_SIZE PICKLEDE_AUTOSTART PICKLEDE_FUZZEL_CONFIG
 export TMPDIR="$picklede_test_dir"
+# Keep the offline toolchain available without loading the user's fonts or desktop profile.
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+export HOME="$TMPDIR/home"
+mkdir "$HOME"
 export XDG_CONFIG_HOME="$TMPDIR/config" XDG_CACHE_HOME="$TMPDIR/cache" XDG_DATA_HOME="$TMPDIR/data"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TMPDIR/target}"
 export CARGO_INCREMENTAL=0 CARGO_NET_OFFLINE=true
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$TMPDIR/no-system-bus"
 export GSETTINGS_BACKEND=memory LIBGL_ALWAYS_SOFTWARE=1
+export PULSE_SERVER="unix:$TMPDIR/no-pulse" LP_NUM_THREADS=2
 if command -v Xwayland >/dev/null; then
     mkdir "$TMPDIR/bin"
     ln -s "$(command -v Xwayland)" "$TMPDIR/bin/Xwayland.real"
@@ -35,20 +40,38 @@ run_headless() {
     bash scripts/low-priority timeout --kill-after=5s "${PICKLEDE_TEST_TIMEOUT:-300s}" dbus-run-session --config-file=tests/session-bus.conf -- \
         "${test_command[@]}" "$@" -- --test-threads=1 "${report[@]}"
 }
+seat_driver() {
+    local json="$TMPDIR/fixtures.json"
+    bash scripts/low-priority cargo test --locked --offline --bin picklede --no-run \
+        --features standalone --message-format=json > "$json" || {
+        tail -12 "$json" >&2
+        return 1
+    }
+    PICKLEDE_PRIVATE_SEAT_DRIVER=$(/usr/bin/python3 -c '
+import sys, json
+paths = [msg["executable"] for msg in map(json.loads, sys.stdin) if msg.get("executable")]
+[path] = paths
+print(path)
+' < "$json")
+    test -x "$PICKLEDE_PRIVATE_SEAT_DRIVER"
+    export PICKLEDE_PRIVATE_SEAT_DRIVER
+}
 report=()
 case "${1:-suite}" in
     suite)
+        seat_driver
         run_headless
         run_headless --features native-drm
         run_headless --features native-input
         run_headless --all-features
         ;;
-    default) run_headless ;;
+    standalone) run_headless --features standalone --bin picklede --test smoke --test wayland ;;
+    default) seat_driver; run_headless ;;
     unit) run_headless --bin picklede "${2:-}" ;;
     x11) run_headless --test wayland private_xwayland ;;
     nested) run_headless --test wayland nested_frame ;;
     session) run_headless --test session ;;
-    interactive) run_headless --test interactive "${2:-}" ;;
+    interactive) seat_driver; run_headless --features standalone --test interactive "${2:-}" ;;
     package)
         archive=$(realpath -e -- "${2:?Supply the trusted local PickleDE .deb}")
         if [[ $(dpkg-deb --field "$archive" Package) != picklede ]]; then
@@ -56,9 +79,20 @@ case "${1:-suite}" in
             exit 2
         fi
         export PICKLEDE_TEST_PACKAGE="$archive"
+        seat_driver
         bash scripts/low-priority sha256sum "$archive"
         report=(--show-output)
-        run_headless --test session --test interactive
+        run_headless --features standalone --test session --test interactive
+        ;;
+    gpu)
+        binary=$(realpath -e -- "${2:-target/release/picklede}")
+        # Use only software Mesa, a private parent and an isolated bus.
+        bash scripts/low-priority timeout --kill-after=5s 100s env -i PATH=/usr/bin:/bin \
+            HOME="$TMPDIR" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR/config" \
+            XDG_DATA_HOME="$TMPDIR/data" XDG_CACHE_HOME="$TMPDIR/cache" DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SYSTEM_BUS_ADDRESS" \
+            GSETTINGS_BACKEND=memory GDK_BACKEND=wayland GSK_RENDERER=cairo GTK_A11Y=none LIBGL_ALWAYS_SOFTWARE=1 \
+            WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 LP_NUM_THREADS=2 \
+            dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -B tests/gpu.py "$binary"
         ;;
     measure) report=(--show-output); run_headless headless_workload ;;
     desktop|desktop-nested|desktop-capture|desktop-x11|desktop-settings|desktop-launcher)
@@ -67,9 +101,10 @@ case "${1:-suite}" in
             HOME="$TMPDIR" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR/config" \
             XDG_DATA_HOME="$TMPDIR/data" XDG_CACHE_HOME="$TMPDIR/cache" DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SYSTEM_BUS_ADDRESS" \
             GSETTINGS_BACKEND=memory DESTDIR="$TMPDIR" PICKLEDE_BIN="$binary" \
+            PICKLEDE_RELEASE_DIR="${PICKLEDE_RELEASE_DIR:-$(dirname -- "${2:-target/release/picklede}")}" \
             dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -B tests/desktop_usage.py "$1"
         ;;
     protocols) run_headless --bin picklede desktop_protocols ;;
-    all) run_headless --all-features ;;
+    all) seat_driver; run_headless --all-features ;;
     *) exit 2 ;;
 esac

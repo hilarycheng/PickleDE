@@ -1,0 +1,44 @@
+@define-color canvas #BASE;
+@define-color ink #INK;
+@define-color key #ACCENT;
+@define-color picked #SURFACE;
+@define-color line alpha(@ink,.12);
+window.launcher {
+    margin: 0; border: 1px solid @line; border-radius: 12px;
+    padding: 0; box-shadow: none; color: @ink; background: @canvas;
+    font-family: "Inter", "Cantarell", sans-serif; font-size: 15px;
+}
+window.launcher .head { padding: 12px 13px 0; }
+window.launcher .heading { font-size: 1.15em; font-weight: 700; }
+window.launcher .muted { font-size: .88em; color: alpha(@ink,.72); }
+window.launcher .accent { color: @key; }
+window.launcher .danger { color: mix(@ink,#e55555,.7); }
+window.launcher button { background: transparent; color: @ink; border: 1px solid transparent; box-shadow: none; padding: 3px 6px; }
+window.launcher button:hover { background: @picked; border-color: @line; }
+window.launcher entry {
+    color: @ink; background: mix(@ink,@canvas,.95); caret-color: @key;
+    border-radius: 8px; border: 1px solid @line; min-height: 36px; padding: 1px 12px; box-shadow: none;
+}
+window.launcher entry:focus-within { border-color: alpha(@key,.77); outline: none; box-shadow: none; }
+window.launcher entry image { color: @key; padding: 0 9px 0 0; }
+window.launcher entry selection { background: @key; color: @canvas; }
+window.launcher listview { background: transparent; color: @ink; margin: 1px 8px; }
+window.launcher listview row {
+    padding: 6px 12px; margin: 1px; min-height: 39px;
+    border-radius: 8px; color: @ink; background: transparent; outline: none; box-shadow: none;
+}
+window.launcher listview row:hover { background: alpha(@ink,.065); }
+window.launcher listview row:selected { background: @picked; color: @ink; }
+window.launcher listview row:selected image { color: @key; }
+window.launcher listview.session row { padding: 3px 12px; min-height: 36px; }
+window.launcher .review { padding: 17px 12px 24px; }
+window.launcher .question { font-size: 1.55em; font-weight: 700; }
+window.launcher listview.confirmation row {
+    margin: 4px 22px; padding: 12px 18px; border: 1px solid @line; border-radius: 12px;
+}
+window.launcher listview.confirmation row:selected { border-color: alpha(@key,.66); }
+window.launcher .match { font-weight: 600; }
+window.launcher .footer { padding: 6px 15px 10px; border-top: 1px solid @line; }
+window.launcher scrollbar, window.launcher scrollbar trough { background: transparent; border: 0; }
+window.launcher scrollbar slider { background: alpha(@ink,.22); min-width: 4px; }
+

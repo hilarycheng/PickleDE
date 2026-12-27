@@ -1,0 +1,14 @@
+#!/bin/sh
+# Build the optional GTK 3 module outside the system GTK search path.
+set -eu
+cd "$(dirname "$0")/.."
+if ! command -v cc >/dev/null || ! pkg-config --exists gtk+-3.0; then
+    echo "GTK 3 development files unavailable. Waybar will use its native tooltip timing." >&2
+    exit 0
+fi
+prefix=${1:?Supply the installation prefix}
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cc -std=c11 -O2 -fPIC -shared -Wall -Wextra -Wl,-z,defs,-z,relro,-z,now \
+    -o "$work/waybar-tooltips.so" session/waybar-tooltips.c $(pkg-config --cflags --libs gtk+-3.0)
+install -Dm644 "$work/waybar-tooltips.so" "$prefix/lib/picklede/waybar-tooltips.so"

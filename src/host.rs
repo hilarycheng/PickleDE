@@ -1,5 +1,5 @@
-//! Wayland presentation on a dedicated seat or in a preview window.
-mod cursor;
+//! Nested Wayland presentation for development and previews.
+pub(crate) mod cursor;
 use crate::{ServerState, damage::Damage, output_size};
 use calloop::{Interest, LoopHandle, LoopSignal, Mode, PostAction, generic::Generic};
 use smithay::{
@@ -27,6 +27,148 @@ use wayland_protocols::{
     wp::viewporter::client::{wp_viewport, wp_viewporter},
     xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
+
+// Discover the parent directly through Wayland for a nested development window.
+pub(crate) fn login_mode() -> Option<(i32, i32)> {
+    use wayland_client::protocol::wl_output::{Event, Mode, WlOutput};
+    #[derive(Default)]
+    struct Probe(Vec<serde_json::Value>);
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Probe {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+    impl Dispatch<WlOutput, usize> for Probe {
+        fn event(
+            s: &mut Self,
+            _: &WlOutput,
+            event: Event,
+            index: &usize,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            let info = &mut s.0[*index];
+            match event {
+                Event::Geometry {
+                    x, y, transform, ..
+                } => {
+                    info["rect"]["x"] = x.into();
+                    info["rect"]["y"] = y.into();
+                    info["rotate"] = (u32::from(transform) % 2 != 0).into();
+                }
+                Event::Scale { factor } => info["scale"] = factor.max(1).into(),
+                Event::Mode {
+                    width,
+                    height,
+                    flags: WEnum::Value(flags),
+                    ..
+                } if flags.contains(Mode::Current) => {
+                    info["active"] = true.into();
+                    info["rect"]["width"] = width.into();
+                    info["rect"]["height"] = height.into();
+                }
+                _ => (),
+            }
+        }
+    }
+    let conn = Connection::connect_to_env().ok()?;
+    let (globals, mut queue) = registry_queue_init::<Probe>(&conn).ok()?;
+    let mut state = Probe::default();
+    for item in globals
+        .contents()
+        .clone_list()
+        .iter()
+        .filter(|g| g.interface == "wl_output")
+        .take(16)
+    {
+        let index = state.0.len();
+        state
+            .0
+            .push(serde_json::json!({"active":false,"scale":1.0,"rect":{"x":0,"y":0}}));
+        let _: WlOutput =
+            globals
+                .registry()
+                .bind(item.name, item.version.min(3), &queue.handle(), index);
+    }
+    queue.roundtrip(&mut state).ok()?;
+    for info in &mut state.0 {
+        if info["active"] != true {
+            continue;
+        }
+        let mut w = info["rect"]["width"].as_i64()?;
+        let mut h = info["rect"]["height"].as_i64()?;
+        if info["rotate"] == true {
+            std::mem::swap(&mut w, &mut h);
+        }
+        let scale = info["scale"].as_f64()?;
+        info["rect"]["width"] = ((w as f64 / scale).round() as i64).into();
+        info["rect"]["height"] = ((h as f64 / scale).round() as i64).into();
+    }
+    screen_extent(&serde_json::Value::Array(state.0))
+}
+
+fn screen_extent(outputs: &serde_json::Value) -> Option<(i32, i32)> {
+    let mut left = i64::MAX;
+    let mut top = i64::MAX;
+    let mut right = i64::MIN;
+    let mut bottom = i64::MIN;
+    let mut scale: Option<f64> = None;
+    for output in outputs.as_array()?.iter().filter(|o| o["active"] == true) {
+        // The fullscreen host surface spans all active output rectangles.
+        let rect = &output["rect"];
+        let x = rect["x"].as_i64()?;
+        let y = rect["y"].as_i64()?;
+        let w = rect["width"].as_i64()?;
+        let h = rect["height"].as_i64()?;
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x.checked_add(w)?);
+        bottom = bottom.max(y.checked_add(h)?);
+        let factor = output["scale"].as_f64().unwrap_or(1.0);
+        if !(0.25..=8.0).contains(&factor) {
+            return None;
+        }
+        scale = Some(if scale.is_none_or(|s| s == factor) {
+            factor
+        } else {
+            1.0
+        });
+    }
+    let scale = scale?;
+    let width = (right.checked_sub(left)? as f64 * scale).round();
+    let height = (bottom.checked_sub(top)? as f64 * scale).round();
+    // Preserve the aspect ratio if a large desktop exceeds the framebuffer budget.
+    let ratio = (3840.0 / width).min(2160.0 / height).min(1.0);
+    let w = (width * ratio).round() as i32;
+    let h = (height * ratio).round() as i32;
+    ((1..=3840).contains(&w) && (1..=2160).contains(&h)).then_some((w, h))
+}
+
+#[test]
+fn login_uses_active_output_pixels_and_global_bounds() {
+    use serde_json::json;
+    let mut outputs = json!([{"active":false}, {"active":true, "scale":1,
+        "rect":{"x":0, "y":0, "width":1920, "height":1080}}]);
+    assert_eq!(screen_extent(&outputs), Some((1920, 1080)));
+    outputs[1]["scale"] = json!(2);
+    assert_eq!(screen_extent(&outputs), Some((3840, 2160)));
+    outputs[1]["scale"] = json!(1);
+    outputs[0] = json!({"active":true,"rect":{"x":-1920,"y":0,"width":1920,"height":1080}});
+    assert_eq!(screen_extent(&outputs), Some((3840, 1080)));
+    assert_eq!(screen_extent(&json!([])), None);
+    assert_eq!(screen_extent(&json!([{"active":true}])), None);
+    outputs[1]["rect"]["width"] = json!(0);
+    assert_eq!(screen_extent(&outputs), None);
+}
 
 enum Input {
     Key(u32, KeyState, u32),
@@ -236,10 +378,11 @@ impl HostPixels {
 }
 
 pub struct Host {
+    pub(super) connection: Connection,
     queue: EventQueue<Events>,
     events: Events,
     pointer_position: Option<(f64, f64)>,
-    surface: wl_surface::WlSurface,
+    pub(super) surface: wl_surface::WlSurface,
     viewport: wp_viewport::WpViewport,
     shm: wl_shm::WlShm,
     buffers: [Option<Buffer>; 2],
@@ -306,6 +449,29 @@ impl Host {
         Some((x * dw as f64 / w as f64, y * dh as f64 / h as f64))
     }
 
+    pub(super) fn prepare_gpu(&mut self, locking: bool) -> bool {
+        self.deferred = !self.events.configured;
+        if self.deferred {
+            return false;
+        }
+        let (w, h) = self.events.size;
+        self.viewport.set_destination(w, h);
+        if locking && self.events.lock_frame == LockFrame::Idle {
+            self.surface.frame(&self.queue.handle(), true);
+            self.events.lock_frame = LockFrame::Waiting;
+        }
+        true
+    }
+
+    pub(super) fn flush_gpu(&self, startup: bool) -> io::Result<()> {
+        // EGL can read our configure or input into libwayland's queue before calloop
+        // sees a readable FD. Wake the normal dispatcher without blocking for a reply.
+        if startup || self.queue.prepare_read().is_none() {
+            self.connection.display().sync(&self.queue.handle(), false);
+        }
+        self.queue.flush().map_err(io::Error::other)
+    }
+
     pub fn ready(&self) -> bool {
         self.events.configured && self.events.busy.contains(&false)
     }
@@ -359,7 +525,7 @@ impl Host {
             self.surface.damage(0, 0, w, h);
         }
         if locking && self.events.lock_frame == LockFrame::Idle {
-            self.surface.frame(&self.queue.handle(), ());
+            self.surface.frame(&self.queue.handle(), true);
             self.events.lock_frame = LockFrame::Waiting;
         }
         self.surface.commit();
@@ -516,6 +682,7 @@ pub fn attach(
                 match event {
                     Input::Key(key, s, t) => state.keyboard_key(Keycode::from(key + 8), s, t),
                     Input::Leave => {
+                        state.resize_mode = false;
                         let t = state.started.elapsed().as_millis() as u32;
                         for key in state.keyboard.pressed_keys() {
                             state.keyboard_key(key, KeyState::Released, t)
@@ -549,6 +716,7 @@ pub fn attach(
         },
     )?;
     Ok(Host {
+        connection,
         queue,
         events,
         pointer_position: None,
@@ -561,16 +729,18 @@ pub fn attach(
     })
 }
 
-impl Dispatch<wl_callback::WlCallback, ()> for Events {
+impl Dispatch<wl_callback::WlCallback, bool> for Events {
     fn event(
         state: &mut Self,
         _: &wl_callback::WlCallback,
         _: wl_callback::Event,
-        _: &(),
+        locking: &bool,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        state.lock_frame = LockFrame::Done;
+        if *locking {
+            state.lock_frame = LockFrame::Done;
+        }
     }
 }
 

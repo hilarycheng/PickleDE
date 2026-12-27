@@ -1,0 +1,736 @@
+#!/usr/bin/python3
+"""Apply desktop preferences to the PickleDE session and its private seat provider."""
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import threading
+import time
+
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop, threads_init
+from gi.repository import Gio, GLib
+
+MUTTER = "org.gnome.Mutter.DisplayConfig"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+MEDIA = "org.gnome.settings-daemon.plugins.media-keys"
+WATCH_REPLY_MS = 5000
+WATCH_REPLY_BYTES = 64 * 1024
+SCHEMAS = ("desktop.input-sources", "desktop.peripherals.keyboard",
+           "desktop.peripherals.mouse", "desktop.peripherals.touchpad",
+           "desktop.interface", "desktop.background", "desktop.session", "desktop.screensaver",
+           "settings-daemon.plugins.media-keys")
+ERRORS = (OSError, sp.SubprocessError, dbus.DBusException, GLib.Error, ValueError, KeyError)
+
+
+def warn(error):
+    print(f"picklede-settings: {error}", file=sys.stderr, flush=True)
+
+
+def ctl(*args, timeout=2):
+    return sp.check_output(["picklede", "--ctl", *args], text=True, timeout=timeout)
+
+
+def host(command):
+    if os.getenv("PICKLEDE_SESSION") == "1" and os.getenv("SWAYSOCK"):
+        sp.run(["swaymsg", "-q", command], check=True, timeout=2)
+
+
+def pointer_commands(mouse, pad):
+    def flag(enabled):
+        return "enabled" if enabled else "disabled"
+
+    for kind, prefs in [("pointer", mouse), ("touchpad", pad)]:
+        if not prefs:
+            continue
+        prefix = f"input type:{kind} "
+        if "speed" in prefs:
+            yield prefix + f"pointer_accel {prefs['speed']:.3f}"
+        if "natural-scroll" in prefs:
+            yield prefix + "natural_scroll " + flag(prefs["natural-scroll"])
+        left = prefs.get("left-handed")
+        if kind == "touchpad":
+            left = {"mouse": (mouse or {}).get("left-handed", False), "left": True, "right": False}.get(left)
+            if "tap-to-click" in prefs:
+                yield prefix + "tap " + flag(prefs["tap-to-click"])
+            events = {"enabled": "enabled", "disabled": "disabled",
+                      "disabled-on-external-mouse": "disabled_on_external_mouse"}
+            event_mode = events.get(prefs.get("send-events"))
+            if event_mode:
+                yield prefix + "events " + event_mode
+        if left is not None:
+            yield prefix + "left_handed " + flag(left)
+
+
+def preferences(settings, custom):
+    inputs = settings.get("input-sources", {})
+    sources = inputs.get("sources", [])
+    index = inputs.get("current", 0)
+    names = [name for kind, name in sources[index:] + sources[:index] if kind == "xkb"]
+    layout, _, variant = (names or ["us"])[0].partition("+")
+    keys = settings.get("keyboard", {})
+    interval = max(4, keys.get("repeat-interval", 40))
+    rate = max(1, round(1000 / interval)) if keys.get("repeat", True) else 0
+    idle = settings.get("session", {}).get("idle-delay", 300)
+    saver = settings.get("screensaver", {})
+    lock = idle + saver.get("lock-delay", 0) if idle and saver.get("lock-enabled", True) else 0
+    shortcuts = {}
+    for item in custom:
+        key = item["binding"]
+        for name, replacement in {"Super": "Super", "Primary": "Ctrl", "Control": "Ctrl",
+                                  "Shift": "Shift", "Alt": "Alt"}.items():
+            key = key.replace(f"<{name}>", replacement + "+")
+        if re.fullmatch(r"(?:Super\+|Shift\+|Ctrl\+|Alt\+)*[a-zA-Z0-9_]+", key) and item["command"]:
+            shortcuts[key] = item["command"]
+    return dict(layout=layout, variant=variant, options=",".join(inputs.get("xkb-options", [])),
+                delay=min(10000, keys.get("delay", 200)), rate=rate, shortcuts=shortcuts,
+                light=settings.get("interface", {}).get("color-scheme", "") != "prefer-dark",
+                idle_lock=lock, idle_blank=lock + 30 if lock else 0)
+
+
+class Settings:
+    def __init__(self):
+        self.items = {}
+        self.custom = {}
+        self.pending = False
+        self.applied = None
+        self.inputs = None
+        self.wallpaper = None
+        self.desktop_wallpaper = os.environ.pop("PICKLEDE_WALLPAPER", None)
+        self.picture = None
+        source = Gio.SettingsSchemaSource.get_default()
+        for suffix in SCHEMAS:
+            schema = source.lookup("org.gnome." + suffix, True) if source else None
+            if schema:
+                item = Gio.Settings.new_full(schema, None, None)
+                item.connect("changed", self.changed)
+                self.items[suffix.rsplit(".", 1)[1]] = item
+            else:
+                warn("Missing settings schema " + suffix)
+        self.custom_schema = source.lookup(MEDIA + ".custom-keybinding", True) if source else None
+
+    def changed(self, *_):
+        if not self.pending:
+            self.pending = True
+            GLib.timeout_add(120, self.apply)
+
+    def apply(self):
+        self.pending = False
+        media = self.items.get("media-keys")
+        paths = media.get_strv("custom-keybindings")[:64] if media and self.custom_schema else []
+        for path in list(self.custom):
+            if path not in paths:
+                del self.custom[path]
+        for path in paths:
+            if path not in self.custom and re.fullmatch(r"/(?:[a-zA-Z0-9_-]+/)+", path):
+                item = Gio.Settings.new_full(self.custom_schema, None, path)
+                item.connect("changed", self.changed)
+                self.custom[path] = item
+        values = {name: {k: item.get_value(k).unpack() for k in item.props.settings_schema.list_keys()}
+                  for name, item in self.items.items() if name != "media-keys"}
+        shortcuts = ({"binding": item.get_string("binding"), "command": item.get_string("command")}
+                     for item in self.custom.values())
+        prefs = preferences(values, shortcuts)
+        background = values.get("background", {})
+        uri = background.get("picture-uri-dark") if not prefs["light"] else None
+        uri = uri or background.get("picture-uri", "")
+        # URI conversion must not activate a remote filesystem or wait for the session bus.
+        image = None
+        if uri.startswith("file://"):
+            try:
+                path, hostname = GLib.filename_from_uri(uri)
+                if not hostname or hostname.lower() == "localhost":
+                    image = path
+            except GLib.Error as error:
+                warn(error)
+        mode = {"none": None, "zoom": "fill", "scaled": "fit", "centered": "center",
+                "stretched": "stretch", "wallpaper": "tile"}.get(background.get("picture-options"), "fill")
+        if self.desktop_wallpaper:
+            # The compositor draws the built-in scene on all outputs.
+            image = mode = None
+        if os.getenv("PICKLEDE_SESSION") == "1" and self.picture != (image, mode):
+            try:
+                if self.wallpaper:
+                    self.wallpaper.terminate()
+                    self.wallpaper.wait(timeout=1)
+                    self.wallpaper = None
+                if image and mode and Path(image).is_file():
+                    # A replacement bridge must not leave the previous wallpaper process behind.
+                    command = ["swaybg", "-i", image, "-m", mode]
+                    if Path("/usr/bin/setpriv").is_file():
+                        command[:0] = ["/usr/bin/setpriv", "--pdeathsig", "TERM", "--"]
+                    self.wallpaper = sp.Popen(command)
+                self.picture = (image, mode)
+            except ERRORS as error:
+                warn(error)
+        try:
+            if prefs != self.applied:
+                ctl("settings", json.dumps(prefs, separators=(",", ":")))
+                self.applied = prefs
+        except ERRORS as error:
+            warn(error)
+        commands = list(pointer_commands(values.get("mouse", {}), values.get("touchpad", {})))
+        if commands and commands != self.inputs:
+            try:
+                host("; ".join(commands))
+                self.inputs = commands
+            except ERRORS as error:
+                warn(error)
+        return False
+
+
+def arrangement(logical, size=(1280, 720)):
+    if not 1 <= len(logical) <= 4:
+        raise ValueError("Expected one to four outputs")
+    width, height = size
+    positions = {}
+    for x, y, scale, transform, primary, monitors in logical:
+        if len(monitors) != 1 or scale != 1 or transform != 0:
+            raise ValueError("Mirroring, scaling and rotation are unavailable")
+        connector, mode, options = monitors[0]
+        if mode != f"{width}x{height}@60" or options:
+            raise ValueError("Unsupported mode or properties")
+        positions[str(connector)] = (x, y, bool(primary))
+    for direction, dx, dy in [("horizontal", width, 0), ("vertical", 0, height)]:
+        expected = {f"HEADLESS-{i+1}": (i*dx, i*dy, i == 0) for i in range(len(logical))}
+        if positions == expected:
+            return len(logical), direction
+    raise ValueError("Outputs require a contiguous row or column in connector order")
+
+
+def display_file():
+    return Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "picklede" / "outputs.json"
+
+
+def restore_outputs():
+    path = display_file()
+    if not path.is_file():
+        return
+    try:
+        layout = json.loads(path.read_text())
+    except RecursionError as error:
+        raise ValueError("Invalid saved output layout") from error
+    if (not isinstance(layout, list) or len(layout) != 2 or type(layout[0]) is not int
+            or not 1 <= layout[0] <= 4 or layout[1] not in ("horizontal", "vertical")):
+        raise ValueError("Invalid saved output layout")
+    ctl("outputs", str(layout[0]), layout[1])
+
+
+class Displays(dbus.service.Object):
+    def __init__(self, bus):
+        # A rejected name or a lost bus must not terminate the GLib power watch.
+        bus.set_exit_on_disconnect(False)
+        # BusName uses the library's default timeout even after a successful handshake.
+        try:
+            owner = bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                      "org.freedesktop.DBus", "RequestName", "su",
+                                      (MUTTER, dbus.bus.NAME_FLAG_DO_NOT_QUEUE), timeout=2)
+            if owner not in (dbus.bus.REQUEST_NAME_REPLY_PRIMARY_OWNER,
+                             dbus.bus.REQUEST_NAME_REPLY_ALREADY_OWNER):
+                raise dbus.exceptions.NameExistsException(MUTTER)
+            super().__init__(bus, "/org/gnome/Mutter/DisplayConfig")
+        except dbus.DBusException:
+            # Close the private connection so a late reply cannot leave the name reserved.
+            bus.close()
+            raise
+        self.serial = 0
+        self.heads = []
+        self.size = (1280, 720)
+
+    @dbus.service.signal(MUTTER)
+    def MonitorsChanged(self):
+        pass
+
+    def update(self, event=None):
+        # Watch events can predate the last synchronous DisplayConfig request.
+        def geometry(outputs):
+            first = outputs[0] if outputs else {}
+            size = first.get("width", 1280), first.get("height", 720)
+            return [(o["x"], o["y"]) for o in outputs], size
+        if event is not None and geometry(event) == (self.heads, self.size):
+            return
+        snapshot = json.loads(ctl("query"))
+        if snapshot.get("locked"):
+            if event is not None:
+                return
+            raise dbus.DBusException("Session locked", name="org.freedesktop.DBus.Error.AccessDenied")
+        heads, size = geometry(snapshot["outputs"])
+        if (self.heads, self.size) != (heads, size):
+            self.heads, self.size = heads, size
+            self.serial += 1
+            self.MonitorsChanged()
+
+    @dbus.service.method(MUTTER, in_signature="",
+                         out_signature="ua((ssss)a(siiddada{sv})a{sv})a(iiduba(ssss)a{sv})a{sv}")
+    def GetCurrentState(self):
+        self.update()
+        monitors, logical = [], []
+        width, height = self.size
+        for i, (x, y) in enumerate(self.heads):
+            spec = (f"HEADLESS-{i+1}", "PickleDE", "Virtual", str(i+1))
+            mode = (f"{width}x{height}@60", width, height, 60.0, 1.0, [1.0],
+                    {"is-current": True, "is-preferred": True})
+            monitors.append((spec, [mode], {"display-name": f"Virtual output {i+1}"}))
+            logical.append((x, y, 1.0, 0, i == 0, [spec], {}))
+        return self.serial, monitors, logical, {"layout-mode": dbus.UInt32(1),
+                                               "supports-mirroring": False}
+
+    @dbus.service.method(MUTTER, in_signature="uua(iiduba(ssa{sv}))a{sv}", out_signature="")
+    def ApplyMonitorsConfig(self, serial, method, logical, properties):
+        self.update()
+        if serial != self.serial or method not in (0, 1, 2) or properties.get("layout-mode", 1) != 1:
+            raise dbus.DBusException("Unsupported or stale monitor configuration")
+        count, direction = arrangement(logical, self.size)
+        if method == 0:
+            return
+        if method == 2:
+            path = display_file()
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
+            try:
+                # Finish writing before a layout change can disconnect active streams.
+                with tmp:
+                    json.dump([count, direction], tmp)
+                ctl("outputs", str(count), direction)
+                os.replace(tmp.name, path)
+            except ERRORS:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise
+        else:
+            ctl("outputs", str(count), direction)
+        self.update()
+
+    @dbus.service.method(PROPERTIES, in_signature="s", out_signature="a{sv}")
+    def GetAll(self, interface):
+        return {"ApplyMonitorsConfigAllowed": True, "NightLightSupported": False} if interface == MUTTER else {}
+
+    @dbus.service.method(PROPERTIES, in_signature="ss", out_signature="v")
+    def Get(self, interface, prop):
+        return self.GetAll(interface)[prop]
+
+def login_proxy(bus_type=Gio.BusType.SYSTEM):
+    # Bound the connection handshake too. A stalled system bus must not block DisplayConfig.
+    loop = GLib.MainLoop()
+    cancel = Gio.Cancellable()
+    result = None
+
+    def connected(_, reply):
+        nonlocal result
+        result = reply
+        loop.quit()
+
+    def expired():
+        cancel.cancel()
+        loop.quit()
+        return False
+
+    timer = GLib.timeout_add(2000, expired)
+    try:
+        Gio.DBusProxy.new_for_bus(bus_type, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES, None,
+                                  "org.freedesktop.login1", "/org/freedesktop/login1",
+                                  "org.freedesktop.login1.Manager", cancel, connected)
+        loop.run()
+    finally:
+        if not cancel.is_cancelled():
+            GLib.source_remove(timer)
+    if cancel.is_cancelled():
+        raise TimeoutError("System bus connection to logind timed out")
+    proxy = Gio.DBusProxy.new_for_bus_finish(result)
+    # Losing the optional system bus must not terminate the session settings bridge.
+    proxy.get_connection().set_exit_on_close(False)
+    return proxy
+
+
+class Power:
+    def __init__(self, settings, login):
+        self.settings = settings
+        self.login = login
+        self.fd = None
+        self.blank = False
+        self.locked = False
+        if login:
+            try:
+                login.connect("g-signal", self.login_signal)
+                self.inhibit()
+            except ERRORS as error:
+                warn(error)
+                self.login = None
+
+    def login_signal(self, proxy, sender, name, args):
+        if name == "PrepareForSleep" and args.get_type_string() == "(b)":
+            self.sleep(args[0])
+
+    def inhibit(self):
+        if self.login and self.fd is None:
+            try:
+                request = GLib.Variant("(ssss)", ("sleep", "PickleDE", "Lock before sleep", "delay"))
+                reply, fds = self.login.call_with_unix_fd_list_sync(
+                    "Inhibit", request, Gio.DBusCallFlags.NONE, 2000, None, None)
+                if reply.get_type_string() != "(h)" or not fds or not 0 <= reply[0] < fds.get_length():
+                    raise ValueError("Missing logind inhibitor descriptor")
+                self.fd = fds.get(reply[0])
+            except ERRORS as error:
+                warn(error)
+
+    def update(self, snapshot):
+        if "wallpaper" in snapshot and self.settings.desktop_wallpaper != snapshot["wallpaper"]:
+            self.settings.desktop_wallpaper = snapshot["wallpaper"]
+            self.settings.changed()
+        blank = snapshot.get("blank", False)
+        if self.blank != blank:
+            try:
+                host("output * power " + ("off" if blank else "on"))
+                self.blank = blank
+            except ERRORS as error:
+                warn(error)
+        locked = snapshot.get("locked", False)
+        if self.locked and not locked:
+            self.settings.apply()
+        self.locked = locked
+
+    def sleep(self, preparing):
+        if not preparing:
+            self.inhibit()
+            self.update({"locked": self.locked})
+            self.settings.inputs = None
+            self.settings.applied = None
+            if not self.locked:
+                self.settings.apply()
+            return
+        until = time.monotonic() + 3
+
+        def remaining():
+            left = until - time.monotonic()
+            if left <= 0:
+                raise ValueError("No lock confirmation before the sleep deadline")
+            return min(2, left)
+
+        try:
+            snapshot = json.loads(ctl("query", timeout=remaining()))
+            if not snapshot.get("locked"):
+                ctl("lock-session", timeout=remaining())
+                snapshot = json.loads(ctl("query", timeout=remaining()))
+            while not (snapshot.get("locked") and snapshot.get("lock_confirmed")):
+                time.sleep(min(0.05, remaining()))
+                snapshot = json.loads(ctl("query", timeout=remaining()))
+            # A query may finish just as the deadline expires.
+            remaining()
+            self.locked = True
+        except ERRORS as error:
+            warn(error)
+            # Keep the delay inhibitor until logind's own deadline on failure.
+            return
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+
+
+def watch(displays, power):
+    runtime, name = Path(os.environ["XDG_RUNTIME_DIR"]), os.environ["WAYLAND_DISPLAY"]
+    if not runtime.is_absolute() or not name or "/" in name:
+        warn("Invalid compositor endpoint")
+        return
+    path = runtime / (name + ".ctl")
+    try:
+        original = path.stat()
+    except OSError as error:
+        warn(error)
+        return
+    loop = GLib.MainLoop()
+    delay = 250
+    current = None
+    direct = stat.S_ISSOCK(original.st_mode)
+    channel = readable = deadline = None
+    data = bytearray()
+
+    def retry():
+        nonlocal delay, pending
+        pending = GLib.timeout_add(delay, subscribe)
+        delay = min(delay * 2, 4000)
+
+    def same_session():
+        # A display name can be reused while the old watch still has buffered events.
+        try:
+            return os.path.samestat(original, path.stat())
+        except OSError:
+            return False
+
+    def close_channel():
+        nonlocal channel, readable, deadline
+        if readable:
+            GLib.source_remove(readable)
+        if deadline:
+            GLib.source_remove(deadline)
+        if channel:
+            channel.close()
+        channel = readable = deadline = None
+        data.clear()
+
+    def expired():
+        nonlocal deadline
+        deadline = None
+        close_channel()
+        retry()
+        return False
+
+    def read_desktop(fd, _condition):
+        nonlocal direct, deadline
+        try:
+            chunk = os.read(fd, 8192)
+        except BlockingIOError:
+            return True
+        except OSError:
+            chunk = b""
+        if not chunk:
+            close_channel()
+            retry()
+            return False
+        data.extend(chunk)
+        while b"\n" in data:
+            if not same_session():
+                loop.quit()
+                return True
+            end = data.index(b"\n")
+            line = bytes(data[:end])
+            del data[:end + 1]
+            if deadline:
+                GLib.source_remove(deadline)
+                deadline = None
+            if line.startswith(b"error ") or len(line) > WATCH_REPLY_BYTES:
+                # Let the CLI negotiate the full stream with older compositors.
+                if line in (b"error unknown window command or wrong argument count", b"error session locked"):
+                    direct = False
+                close_channel()
+                retry()
+                return False
+            if not update(line):
+                close_channel()
+                retry()
+                return False
+        if len(data) > WATCH_REPLY_BYTES:
+            close_channel()
+            retry()
+            return False
+        # Idle subscriptions have no timer. Fragments share a single deadline.
+        if data and not deadline:
+            deadline = GLib.timeout_add(WATCH_REPLY_MS, expired)
+        return True
+
+    def subscribe():
+        nonlocal current, pending, channel, readable, deadline
+        pending = None
+        if not same_session():
+            loop.quit()
+            return False
+        try:
+            if direct:
+                channel = Gio.Socket.new(Gio.SocketFamily.UNIX, Gio.SocketType.STREAM, Gio.SocketProtocol.DEFAULT)
+                channel.set_blocking(False)
+                channel.connect(Gio.UnixSocketAddress.new(str(path)), None)
+                fd = channel.get_fd()
+                request = b"watch desktop\n"
+                if os.write(fd, request) != len(request):
+                    raise OSError("Incomplete desktop subscription")
+                readable = GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT,
+                                             GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, read_desktop)
+                deadline = GLib.timeout_add(WATCH_REPLY_MS, expired)
+                return False
+            current = Gio.Subprocess.new(["picklede", "--ctl", "watch", "desktop"], Gio.SubprocessFlags.STDOUT_PIPE)
+            reader = Gio.DataInputStream.new(current.get_stdout_pipe())
+            reader.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, current)
+        except (GLib.Error, OSError) as error:
+            warn(error)
+            close_channel()
+            if current:
+                current.force_exit()
+                current = None
+            retry()
+        return False
+
+    def receive(stream, result, launcher):
+        nonlocal current
+        try:
+            line, _ = stream.read_line_finish_utf8(result)
+        except GLib.Error as error:
+            warn(error)
+            line = None
+        if launcher is not current:
+            return
+        if not same_session():
+            loop.quit()
+            return
+        if line is None:
+            launcher.force_exit()
+            current = None
+            retry()
+            return
+        update(line)
+        stream.read_line_async(GLib.PRIORITY_DEFAULT, None, receive, launcher)
+
+    def update(line):
+        nonlocal delay
+        try:
+            snapshot = json.loads(line)
+            if not isinstance(snapshot, dict):
+                raise ValueError("Invalid desktop snapshot")
+            delay = 250
+            power.update(snapshot)
+            if displays and "outputs" in snapshot:
+                displays.update(snapshot["outputs"])
+            return True
+        except ERRORS + (RecursionError, TypeError) as error:
+            warn(error)
+            return False
+
+    def check_socket(*_):
+        if not same_session():
+            loop.quit()
+        return True
+
+    # An idle watch can stay open indefinitely after the socket is replaced.
+    monitor = fallback = None
+    try:
+        endpoint = Gio.Vfs.get_local().get_file_for_path(str(path))
+        monitor = endpoint.monitor_file(Gio.FileMonitorFlags.NONE, None)
+        monitor.connect("changed", check_socket)
+    except GLib.Error as error:
+        warn(error)
+        fallback = GLib.timeout_add_seconds(1, check_socket)
+    pending = GLib.idle_add(subscribe)
+    try:
+        loop.run()
+    finally:
+        if monitor:
+            monitor.cancel()
+        if fallback:
+            GLib.source_remove(fallback)
+        if pending:
+            GLib.source_remove(pending)
+        close_channel()
+        if current:
+            current.force_exit()
+            current = None
+
+
+def display_bus():
+    # dbus-python has no connect timeout. Only the main thread may publish DisplayConfig.
+    reply = queue.SimpleQueue()
+
+    def connect():
+        try:
+            reply.put(dbus.SessionBus(private=True))
+        except ERRORS as error:
+            reply.put(error)
+
+    threading.Thread(target=connect, name="display-bus", daemon=True).start()
+    try:
+        result = reply.get(timeout=2)
+    except queue.Empty:
+        raise TimeoutError("Session bus connection for DisplayConfig timed out") from None
+    if isinstance(result, Exception):
+        raise result
+    return result
+
+
+class Playback:
+    """Activate the in-process PulseAudio subscriber only when explicitly enabled."""
+
+    def __init__(self):
+        self.path = Path(GLib.get_user_config_dir()) / "picklede/desktop.json"
+        self.follow = None
+        self.pending = None
+        source = Gio.Vfs.get_local().get_file_for_path(str(self.path))
+        self.monitor = source.monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self.monitor.connect("changed", self.changed)
+        self.apply()
+
+    def changed(self, *_):
+        # Settings replaces desktop.json atomically and can roll back a rejected reload.
+        if self.pending is None:
+            self.pending = GLib.timeout_add(250, self.apply)
+
+    def apply(self):
+        self.pending = None
+        try:
+            with self.path.open("rb") as source:
+                data = source.read(65537)
+            options = json.loads(data) if len(data) <= 65536 else {}
+            enabled = isinstance(options, dict) and options.get("follow_output") is True
+        except FileNotFoundError:
+            enabled = False
+        except (OSError, ValueError, RecursionError) as error:
+            warn(error)
+            return False
+        if enabled and self.follow is None:
+            import ctypes
+            try:
+                library = Path(__file__).resolve().parents[1] / "lib/picklede/playback.so"
+                self.follow = ctypes.CDLL(str(library)).picklede_follow_output
+                self.follow.argtypes = [ctypes.c_int]
+                self.follow.restype = None
+            except (OSError, AttributeError) as error:
+                warn(error)
+        if self.follow is not None:
+            self.follow(enabled)
+        return False
+
+    def close(self):
+        self.monitor.cancel()
+        if self.pending is not None:
+            GLib.source_remove(self.pending)
+        if self.follow is not None:
+            self.follow(False)
+
+
+def main():
+    threads_init()
+    DBusGMainLoop(set_as_default=True)
+    settings = Settings()
+    settings.apply()
+    displays = login = playback = None
+    if os.getenv("PICKLEDE_SESSION") == "1":
+        if not os.getenv("PICKLEDE_PREVIEW_DIR"):
+            try:
+                playback = Playback()
+            except ERRORS as error:
+                warn(error)
+        try:
+            restore_outputs()
+        except ERRORS as error:
+            warn(error)
+        try:
+            login = login_proxy()
+        except ERRORS as error:
+            warn(error)
+        try:
+            sp.run(["dbus-update-activation-environment", "--systemd", "WAYLAND_DISPLAY",
+                    "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "XDG_SESSION_DESKTOP",
+                    "DESKTOP_SESSION"], check=True, timeout=4)
+        except ERRORS as error:
+            warn(error)
+    try:
+        power = Power(settings, login)
+        # Advertise DisplayConfig only after blocking activation and inhibitor requests.
+        if os.getenv("PICKLEDE_SESSION") == "1":
+            try:
+                displays = Displays(display_bus())
+            except (dbus.exceptions.NameExistsException, *ERRORS) as error:
+                warn(f"DisplayConfig: {error}")
+        watch(displays, power)
+    finally:
+        if playback:
+            playback.close()
+        if displays:
+            displays.connection.close()
+        if settings.wallpaper:
+            settings.wallpaper.terminate()
+
+
+if __name__ == "__main__":
+    main()

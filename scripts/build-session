@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Build the product once. The package and nested preview share this directory.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+export CARGO_INCREMENTAL=0
+build() {
+    bash scripts/low-priority cargo build --locked --release "$@"
+}
+build --features standalone --bin picklede
+for crate in tools settings task-manager lock launcher preferences auth panel notifications; do
+    build --manifest-path "rust/$crate/Cargo.toml" --bins
+done

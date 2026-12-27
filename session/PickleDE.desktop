@@ -1,6 +1,6 @@
 [Desktop Entry]
 Name=PickleDE
 Comment=Tiling Wayland desktop
-Exec=/usr/bin/picklede-session
-TryExec=/usr/bin/picklede-session
+Exec=/opt/PickleDE/bin/picklede-session --login
+TryExec=/opt/PickleDE/bin/picklede-session
 Type=Application

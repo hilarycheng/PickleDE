@@ -37,6 +37,17 @@ impl Desktop {
     pub fn locate(&self, id: Id) -> Option<usize> {
         self.spaces.iter().position(|space| space.contains(id))
     }
+    pub fn unmap(&mut self, id: Id) {
+        // A dialog and its parent may have moved to separate workspaces.
+        for space in &mut self.spaces {
+            space
+                .transient_for
+                .retain(|&child, parent| child != id && *parent != id);
+            if space.contains(id) {
+                space.remove(id);
+            }
+        }
+    }
     pub fn select(&mut self, id: Id) {
         if let Some(ws) = self.locate(id) {
             self.switch(ws);
@@ -127,7 +138,7 @@ impl Desktop {
             };
             let space = &self.spaces[*ws];
             let mut scene = space.scene(area);
-            if let Some(owner) = space.fullscreen
+            if let Some(owner) = space.fullscreen.or(space.maximized)
                 && let Some(region) = placement.group(owner).and_then(|group| group.region)
                 && region.size != size.into()
             {
@@ -137,12 +148,13 @@ impl Desktop {
                     id != owner && !bounds.overlaps(region)
                 };
                 let background = space.regular_scene(areas[index]);
-                scene.windows.extend(
-                    background
-                        .windows
-                        .into_iter()
-                        .filter(|&(id, r)| outside(id, r)),
-                );
+                // Restore neighboring tiles before adding the floating layer exactly once.
+                scene.windows.truncate(1);
+                scene
+                    .windows
+                    .extend(background.windows.into_iter().filter(|&(id, r)| {
+                        (space.fullscreen.is_none() && space.floating(id)) || outside(id, r)
+                    }));
                 scene.headers.extend(
                     background
                         .headers
@@ -174,6 +186,10 @@ pub fn number(s: &str, limit: usize) -> Result<usize, &'static str> {
 
 impl ServerState {
     pub fn outputs(&mut self, count: usize, vertical: bool) -> Result<(), String> {
+        #[cfg(feature = "standalone")]
+        if self.direct.as_ref().is_some_and(|d| count != d.count()) {
+            return Err("the output count follows connected displays".into());
+        }
         if !(1..=MAX_OUTPUTS).contains(&count) || (self.native && count != 1) {
             return Err("expected 1 to 4 virtual outputs or one native output".into());
         }
@@ -202,10 +218,12 @@ impl ServerState {
         if self.desktop.size() != size {
             self.revoke_sharing();
             self.frame_damage = None;
-            self.framebuffer = self
-                .renderer
-                .create_buffer(Fourcc::Argb8888, size.into())
-                .map_err(|e| e.to_string())?;
+            if self.gpu.is_none() && self.framebuffer.width() > 1 {
+                self.framebuffer = self
+                    .renderer
+                    .create_buffer(Fourcc::Argb8888, size.into())
+                    .map_err(|e| e.to_string())?;
+            }
         }
         self.desktop.count(count, additions);
         self.desktop.vertical = vertical;
@@ -231,9 +249,10 @@ impl ServerState {
                 0,
                 wl_output::Subpixel::Unknown,
                 "PickleDE".into(),
-                if self.native { "DRM lease" } else { "Headless" }.into(),
+                self.output_model().into(),
                 wl_output::Transform::Normal,
             );
+            self.send_mode(output, *index);
             if output.version() >= 2 {
                 output.done()
             }

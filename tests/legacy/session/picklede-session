@@ -1,0 +1,72 @@
+#!/bin/sh
+set -eu
+export XDG_CURRENT_DESKTOP=PickleDE XDG_SESSION_DESKTOP=PickleDE XDG_SESSION_TYPE=wayland
+export DESKTOP_SESSION=PickleDE
+unset DESKTOP_STARTUP_ID XDG_ACTIVATION_TOKEN
+if [ "${1:-}" = --desktop ]; then
+    : "${SWAYSOCK:?Start from the PickleDE session entry}"
+    export PICKLEDE_SESSION=1
+    export XDG_DATA_DIRS="/opt/PickleDE/share/picklede:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    config="${XDG_CONFIG_HOME:-$HOME/.config}/picklede/config.toml"
+    if [ ! -f "$config" ]; then config=/opt/PickleDE/config/config.toml; fi
+    # The compositor tracks the foreground IM process and grants it a private Wayland role.
+    unset PICKLEDE_FCITX5 PICKLEDE_FCITX5_EXTERNAL
+    if command -v fcitx5 >/dev/null 2>&1 && [ -z "${PICKLEDE_PREVIEW_DIR:-}" ]; then
+        if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/fcitx5/profile" ] ||
+           [ "${XMODIFIERS:-}" = "@im=fcitx" ] || [ "${QT_IM_MODULE:-}" = fcitx ]; then
+            export PICKLEDE_FCITX5=1
+        fi
+        if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] &&
+           [ "$(dbus-send --session --print-reply=literal --reply-timeout=600 \
+             --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \
+             string:org.fcitx.Fcitx5 2>/dev/null | tr -d '[:space:]')" = booleantrue ]; then
+            export PICKLEDE_FCITX5_EXTERNAL=1
+        fi
+    fi
+    stop_host() {
+        [ -S "$SWAYSOCK" ] || return 0
+        # A helper can retain stderr after timeout exits. Never wait for pipe EOF here.
+        log=$(/usr/bin/mktemp -- "${XDG_RUNTIME_DIR:-/tmp}/picklede-exit.XXXXXXXX") || log=/dev/null
+        code=0
+        timeout --kill-after=1s 2s swaymsg -q -s "$SWAYSOCK" exit >"$log" 2>&1 || code=$?
+        message=""
+        if [ "$log" != /dev/null ]; then
+            if [ "$code" -ne 0 ]; then
+                message=$(/usr/bin/head -c 4096 -- "$log") || :
+            fi
+            /usr/bin/unlink -- "$log" || :
+        fi
+        # Sway may close the IPC connection just before unlinking its socket.
+        case "$code" in
+            0) return 0 ;;
+            124|137) message="Host exit request timed out" ;;
+            *) message=${message:-Host exit request failed} ;;
+        esac
+        for attempt in 1 2 3 4; do
+            [ -S "$SWAYSOCK" ] || return 0
+            sleep 0.05
+        done
+        if [ -S "$SWAYSOCK" ]; then
+            printf '%s\n' "$message" >&2
+        fi
+    }
+    trap stop_host EXIT
+    welcome="${XDG_CONFIG_HOME:-$HOME/.config}/picklede/welcome-v1"
+    if [ ! -e "$welcome" ] && [ -z "${PICKLEDE_PREVIEW_DIR:-}" ]; then
+        export PICKLEDE_FIRST_LOGIN=1
+    else
+        unset PICKLEDE_FIRST_LOGIN
+    fi
+    PICKLEDE_AUTOSTART=1 picklede --serve --nested --config "$config"
+    exit
+fi
+if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}${SWAYSOCK:-}" ]; then
+    echo "Use the PickleDE login entry from a new session." >&2
+    exit 1
+fi
+export PATH="/opt/PickleDE/bin:$PATH"
+set -- sway --config /opt/PickleDE/config/host.conf
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    exec dbus-run-session -- "$@"
+fi
+exec "$@"

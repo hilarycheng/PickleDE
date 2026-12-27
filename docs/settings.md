@@ -2,7 +2,7 @@
 
 Press **Ctrl + Super + Space**, **Super + Alt + Space** or click the panel gear.
 Run `picklede --ctl preferences` to bring Settings forward from a terminal in this session.
-The login profile opens Settings as a floating Wayland window. **Super + Shift + Space** toggles floating.
+Settings opens in the current tab or split by default. **Super + Shift + Space** toggles floating.
 The header contains close, maximize or restore, **Welcome** and **Apply**.
 At narrow widths, use the section selector in the header.
 
@@ -106,7 +106,7 @@ Compare [Slide up and Reveal](screenshots/opening-animations.mp4) at 180 ms in r
 **Reset** restores the default borders, spacing, title bar, animation and Gaming mode. Press **Apply** to save.
 
 The [1080p recording](screenshots/window-borders.mp4) uses a temporary horizontal layout with Settings and Welcome tiled side by side.
-Both normally open as floating windows. To reproduce the final look, use these fields in your existing `desktop.json`.
+Welcome normally opens as a floating window. To reproduce the final look, use these fields in your existing `desktop.json`.
 
 ```json
 {
@@ -279,6 +279,10 @@ The panel checks for `picklede-monitor` and then the standalone `waybar-sysmon` 
 These feeds and ping can use the network. Codex may access your account through the selected provider.
 A missing provider leaves those readings unavailable. Core CPU and RAM indicators work independently.
 Dense layouts shorten monitor text and keep details in tooltips.
+Numeric indicators reserve space for typical readings. A single digit uses the same space as two digits.
+CPU usage at 100% appears as **100** in the alert color. Its tooltip keeps the percentage.
+Ping measures the selected interface's IPv4 gateway. A missing route or unanswered probe displays **— ms**.
+When the system denies unprivileged ICMP sockets, the panel tries one bounded probe using `/usr/bin/ping`.
 Use **Default route** for automatic network selection, or choose an interface from the list.
 
 ## Notifications

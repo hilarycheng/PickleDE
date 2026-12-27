@@ -218,11 +218,11 @@ impl Model {
                 "Codex Usage",
                 Glyph::None,
             ),
-            (Traffic, "↓ 2.4M ↑ 96K", "Network I/O", Glyph::Wired),
-            (Storage, "W 4.1M R 8.2M", "Disk I/O", Glyph::Disk),
-            (Gpu, "GPU 34% 51°C", "GPU", Glyph::Display),
+            (Traffic, "↓2.4M ↑96K", "Network I/O", Glyph::Wired),
+            (Storage, "↓8.2M ↑4.1M", "Disk I/O", Glyph::Disk),
+            (Gpu, "GPU 34%", "GPU · 51°C", Glyph::Display),
             (Temp, "46°C", "CPU temperature", Glyph::Thermometer),
-            (Ping, "4 ms", "Gateway ping", Glyph::Speed),
+            (Ping, "4.0ms", "Gateway ping", Glyph::Speed),
             (Weather, "24°C 72%", "Weather", Glyph::Sun),
         ] {
             let tone = if item == Tibo {

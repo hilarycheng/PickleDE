@@ -44,7 +44,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-9_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-10_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -68,10 +68,11 @@ It uses the default [login profile](session/config.toml) unless `~/.config/pickl
 An absolute `XDG_CONFIG_HOME` replaces `~/.config`. User preferences live beside the profile in `picklede/desktop.json`.
 The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
-The new defaults keep Settings floating and place Task Manager in the current layout.
+Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](docs/settings.md#renderer-and-updates) before switching sessions.
 
-Version 0.1.0-9 fixes vertically inverted direct GPU output. It retains the login recovery fixes from 0.1.0-8.
+Version 0.1.0-10 stabilizes numeric panel widths and opens Settings in the current layout.
+It retains the direct GPU orientation fix from 0.1.0-9 and earlier login recovery changes.
 Save your work and choose **PickleDE** at the next sign-in to load the updated compositor.
 You can install the package from another working desktop. No system reboot is required.
 

@@ -56,17 +56,29 @@ fn percent(value: u64, total: u64) -> u8 {
     }
 }
 fn rate(bytes: u64, elapsed: f64) -> String {
-    let value = bytes as f64 / elapsed.max(0.001);
-    if value >= 1_048_576. {
-        format!("{:.1}M", value / 1_048_576.)
-    } else if value >= 1024. {
-        format!("{:.0}K", value / 1024.)
-    } else {
-        format!("{value:.0}B")
+    let mut n = bytes as f64 / elapsed.max(0.001);
+    for unit in ['B', 'K', 'M', 'G', 'T'] {
+        if n < 999.5 || unit == 'T' {
+            return if n < 9.95 && unit != 'B' && (unit != 'K' || n.fract() >= 0.05) {
+                format!("{n:.1}{unit}")
+            } else {
+                format!("{n:.0}{unit}")
+            };
+        }
+        n /= 1024.;
     }
+    unreachable!()
 }
 fn gib(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1_073_741_824.)
+}
+fn compact_gib(bytes: u64) -> String {
+    let n = bytes as f64 / 1_073_741_824.;
+    if n < 9.95 {
+        format!("{n:.1}")
+    } else {
+        format!("{n:.0}")
+    }
 }
 fn amount_pair(a: u64, b: u64, separation: Duration) -> String {
     let dt = separation.as_secs_f64();
@@ -350,11 +362,42 @@ fn status(dev: &str) -> Reading {
     }
 }
 
-// Linux datagram ICMP is unprivileged and constrained to echo requests.
-// Bind to the selected interface and only probe its configured gateway.
+fn ping_reply(output: &str) -> Option<f64> {
+    let time = output.lines().find_map(|line| line.split_once("time="))?.1;
+    let ms = time.split_whitespace().next()?.parse::<f64>().ok()?;
+    (ms.is_finite() && ms >= 0.).then_some(ms)
+}
+
+// Some hosts prohibit unprivileged ICMP sockets but grant iputils its own capability.
+fn system_echo(dev: &str, ip: Ipv4Addr) -> Option<f64> {
+    let output = std::process::Command::new("/usr/bin/ping")
+        .env_clear()
+        .env("LC_ALL", "C")
+        .args(["-n", "-c", "1", "-w", "1", "-I", dev])
+        .arg(ip.to_string())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    ping_reply(std::str::from_utf8(&output.stdout).ok()?)
+}
+
+fn ping_label(value: Option<f64>) -> String {
+    match value {
+        Some(ms) if ms < 0.1 => "<1ms".into(),
+        Some(ms) if ms < 9.95 => format!("{ms:.1}ms"),
+        Some(ms) if ms < 999.5 => format!("{ms:.0}ms"),
+        // Treat a result beyond the one-second deadline as a timeout.
+        Some(ms) if ms < 1000. => "999ms".into(),
+        _ => "— ms".into(),
+    }
+}
+
+// Bind the datagram ICMP socket to the selected interface. Only probe its configured gateway.
 fn echo(dev: &str, ip: Ipv4Addr) -> Option<f64> {
     use std::ffi::CString;
-    let dev = CString::new(dev).ok()?;
+    let interface = CString::new(dev).ok()?;
     let to = libc::sockaddr_in {
         sin_family: libc::AF_INET as _,
         sin_port: 0,
@@ -373,6 +416,9 @@ fn echo(dev: &str, ip: Ipv4Addr) -> Option<f64> {
             libc::IPPROTO_ICMP,
         );
         if fd < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::PermissionDenied {
+                return system_echo(dev, ip);
+            }
             return None;
         }
         let owned = OwnedFd::from_raw_fd(fd);
@@ -380,8 +426,8 @@ fn echo(dev: &str, ip: Ipv4Addr) -> Option<f64> {
             fd,
             libc::SOL_SOCKET,
             libc::SO_BINDTODEVICE,
-            dev.as_ptr().cast(),
-            dev.as_bytes_with_nul().len() as _,
+            interface.as_ptr().cast(),
+            interface.as_bytes_with_nul().len() as _,
         ) != 0
         {
             return None;
@@ -460,7 +506,17 @@ fn unavailable(name: &str) -> Reading {
     Reading::new(
         format!("{name} —"),
         format!("{name} data unavailable"),
-        Glyph::None,
+        match name {
+            "CPU" => Glyph::Processor,
+            "RAM" => Glyph::Ram,
+            "GPU" => Glyph::Display,
+            "Disk" | "I/O" => Glyph::Disk,
+            "Network" => Glyph::Wired,
+            "CPU °C" => Glyph::Thermometer,
+            "Battery" => Glyph::Battery,
+            "Brightness" => Glyph::Sun,
+            _ => Glyph::None,
+        },
     )
     .tone(Tone::Muted)
 }
@@ -501,7 +557,7 @@ impl Sampler {
         let (used, total, swap, limit) = meminfo(&read("/proc/meminfo"))?;
         let pct = percent(used, total);
         let label = if detailed {
-            format!("{}/{}G", gib(used), gib(total))
+            format!("{}/{}G", compact_gib(used), compact_gib(total))
         } else {
             format!("RAM {pct}%")
         };
@@ -583,9 +639,10 @@ impl Sampler {
             .map(|p| (p[1] - p[0]).abs())
             .sum::<f64>()
             / readings.len().saturating_sub(1).max(1) as f64;
-        let label = value
-            .map(|ms| format!("{ms:.1} ms"))
-            .unwrap_or_else(|| "— ms".into());
+        let label = ping_label(value);
+        let detail = value
+            .map(|ms| format!("{ms:.2} ms"))
+            .unwrap_or_else(|| "No reply".into());
         let tone = if loss >= 25 {
             Tone::Alert
         } else if value.is_none_or(|ms| ms > 40.) {
@@ -595,7 +652,7 @@ impl Sampler {
         };
         Reading::new(
             label,
-            format!("{dev} · Gateway {ip}\nJitter {jitter:.1} ms · Loss {loss}%"),
+            format!("{dev} · Gateway {ip} · {detail}\nJitter {jitter:.1} ms · Loss {loss}%"),
             Glyph::Speed,
         )
         .tone(tone)
@@ -642,6 +699,38 @@ impl Sampler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_monitor_units() {
+        assert_eq!(
+            ping_reply("64 bytes from gateway: icmp_seq=1 ttl=64 time=0.352 ms"),
+            Some(0.352)
+        );
+        assert_eq!(
+            ping_reply("1 packets transmitted, 0 received, 100% packet loss, time 0ms"),
+            None
+        );
+        for (ms, label) in [
+            (Some(3.2), "3.2ms"),
+            (Some(98.1), "98ms"),
+            (Some(120.4), "120ms"),
+            (None, "— ms"),
+        ] {
+            assert_eq!(ping_label(ms), label);
+        }
+        assert_eq!(rate(128 * 1024 * 1024, 1.), "128M");
+        assert_eq!(rate(1024 * 1024 * 1024, 1.), "1.0G");
+        assert_eq!(compact_gib(32 << 30), "32");
+    }
+    #[test]
+    #[ignore = "requires loopback and iputils-ping"]
+    fn ping_loopback() {
+        let value = system_echo("lo", Ipv4Addr::LOCALHOST).expect("iputils loopback reply");
+        assert!(ping_label(Some(value)).ends_with("ms"));
+        let mut sampler = Sampler::default();
+        let result = sampler.ping("lo", Some(Ipv4Addr::LOCALHOST));
+        assert!(result.label.ends_with("ms") && !result.label.contains('—'));
+        assert!(result.tip.contains("Loss 0%"));
+    }
     #[test]
     fn route_chosen_by_metric_and_interface() {
         let routes = "eth1 00000000 0100A8C0 0003 0 0 30 00000000\neth2 00000000 01010A0A 0003 0 0 10 00000000";

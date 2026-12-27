@@ -16,11 +16,6 @@ floating = true
 floating_size = [800, 560]
 
 [[rules]]
-app_id = "org.picklede.Preferences"
-floating = true
-floating_size = [980, 680]
-
-[[rules]]
 app_id = "org.picklede.Launcher"
 floating = true
 floating_size = [660, 470]

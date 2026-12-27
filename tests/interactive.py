@@ -92,7 +92,8 @@ class Desktop(unittest.TestCase):
                     return False
                 self.assertEqual(len(windows), 1)
                 self.assertFalse(windows[0].get("x11"))
-                self.assertEqual(windows[0]["floating"], floating)
+                if windows[0]["floating"] != floating:
+                    return False
                 return state["workspaces"][state["active"] - 1]["focus"] == windows[0]["id"]
             await_ready(ready, f"Missing native foreground window {name}", timeout=9)
 
@@ -108,14 +109,18 @@ class Desktop(unittest.TestCase):
         self.assertEqual(query()["default_layout"], "tabbed")
         self.click(600, 300)
         self.key(29, 125, 57)
+        active("Preferences", False)
+        self.key(125, 42, 57)
         active("Preferences", True)
+        self.key(125, 42, 57)
+        active("Preferences", False)
         self.key(29, 42, 1)
         active("TaskManager", False)
         self.key(29, 125, 57)
-        active("Preferences", True)
+        active("Preferences", False)
         for page in ("network", "sound", "bluetooth", "input-method", "panel", "health"):
             sp.run(["picklede-tools", "settings", page], env=env, check=True, timeout=4)
-            active("Preferences", True)
+            active("Preferences", False)
         close("Preferences")
         active("TaskManager", False)
         close("TaskManager")

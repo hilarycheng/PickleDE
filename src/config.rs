@@ -1554,10 +1554,9 @@ mod tests {
             .0;
         let copied = format!("{header}{LOGIN_V5}\n[bindings]{bindings}");
         let profile = Config::parse(&copied).unwrap();
-        assert_eq!(profile.rules.len(), 4);
+        assert_eq!(profile.rules.len(), 3);
         for (app, size) in [
             ("Welcome", [800, 560]),
-            ("Preferences", [980, 680]),
             ("Launcher", [660, 470]),
             ("Authentication", [480, 360]),
         ] {
@@ -1609,10 +1608,10 @@ mod tests {
     }
 
     #[test]
-    fn settings_float_but_tasks_are_normal_and_explicit_sizes_work() {
+    fn settings_and_tasks_use_layout_and_explicit_sizes_work() {
         let config = Config::parse(include_str!("../session/config.toml")).unwrap();
         assert!(
-            config
+            !config
                 .rules
                 .iter()
                 .any(|r| r.matches("org.picklede.Preferences") && r.floating)

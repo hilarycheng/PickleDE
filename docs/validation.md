@@ -41,7 +41,7 @@ The package test runs programs from the archive. Review the source and contents 
 It extracts the payload into a temporary tree and leaves the installed session untouched.
 
 ```bash
-archive="dist/picklede_0.1.0-9_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-10_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -71,7 +71,7 @@ The Cargo flag keeps dependency resolution offline. The test itself sends one HT
 For an interactive regression pass, use only test windows and disposable settings.
 
 - Map Wayland and X11 windows. Change workspaces twice and verify clicks, typing, dragging and stacking on return.
-- Bring Settings above a tiled application. Raise a second floating window. Confirm Task Manager follows the default layout.
+- Open Settings and Task Manager in the current layout. Toggle Settings into floating mode and back.
 - Apply each border style to a mixed Wayland and X11 split with a 2 px frame and 8 px gap.
 - Check both 10 px outer edges. Switch focus without resizing clients. Click a floating frame and verify keyboard delivery.
 - Check that fullscreen removes the frame and gaps. Exit fullscreen and verify the original layout.

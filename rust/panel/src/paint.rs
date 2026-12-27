@@ -170,13 +170,19 @@ pub struct Text {
     widths: HashMap<(i32, bool), HashMap<String, i32>>,
     cached: usize,
     current: Cell<(i32, bool)>,
+    digits: pango::AttrList,
+    numeric: Cell<bool>,
 }
 
 impl Text {
     pub fn new() -> cairo::Result<Self> {
         let image = ImageSurface::create(Format::ARgb32, 1, 1)?;
         let c = Context::new(&image)?;
+        let digits = pango::AttrList::new();
+        digits.insert(pango::AttrFontFeatures::new("tnum=1"));
         Ok(Self {
+            digits,
+            numeric: Cell::new(false),
             layout: pc::create_layout(&c),
             widths: HashMap::new(),
             cached: 0,
@@ -207,6 +213,10 @@ impl Text {
         self.layout.set_wrap(pango::WrapMode::WordChar);
         self.layout.set_spacing(if multi { 3 * SCALE } else { 0 });
         self.layout.set_single_paragraph_mode(!multi);
+        let numeric = !multi && text.bytes().any(|b| b.is_ascii_digit());
+        if self.numeric.replace(numeric) != numeric {
+            self.layout.set_attributes(numeric.then_some(&self.digits));
+        }
         self.layout.set_text(text);
     }
     fn width(&mut self, text: &str, font: i32, bold: bool) -> i32 {
@@ -259,7 +269,8 @@ impl Text {
             _ if studio && dense => 8,
             _ => 9,
         };
-        let mut chart = if chip.chart.is_empty() {
+        let chart_slot = cfg.charts && matches!(item, Some(Cpu | Load | Ram | Memory | Gpu | Disk));
+        let mut chart = if chip.chart.is_empty() && !chart_slot {
             0
         } else if dense {
             if width >= 1640 { 36 } else { 21 }
@@ -332,6 +343,34 @@ impl Text {
         } else {
             cfg.font
         };
+        // Keep the source reading intact for tooltips and the overflow menu.
+        if matches!(
+            item,
+            Some(
+                Cpu | Load
+                    | Gpu
+                    | Ram
+                    | Disk
+                    | Battery
+                    | Backlight
+                    | Volume
+                    | Audio
+                    | Codex
+                    | Network
+            )
+        ) && chip.text.split_whitespace().next_back() == Some("100%")
+        {
+            chip.text.pop();
+            if matches!(item, Some(Cpu | Load | Gpu | Ram | Disk)) {
+                chip.tone = Tone::Alert;
+            }
+        }
+        if item == Some(Temp)
+            && chip.text.ends_with("°C")
+            && chip.text.trim_end_matches("°C").len() >= 3
+        {
+            chip.text.pop();
+        }
         let bold = matches!(chip.tone, Tone::Active | Tone::Launch | Tone::Alert)
             || matches!(item, Some(Clock | Cpu | Ram | Disk | Codex));
         let max_text = match item {
@@ -354,7 +393,39 @@ impl Text {
             }
             _ => 240,
         };
-        let text = self.width(&chip.text, font, bold).min(max_text);
+        // Size numeric slots from typical readings, including the alert weight.
+        let slot = match item {
+            Some(Cpu | Ram | Disk) if !chip.text.contains(' ') => "99%",
+            Some(Network) if chip.text.ends_with('%') || chip.text == "100" => "99%",
+            Some(Cpu | Load) => "CPU 99%",
+            Some(Gpu) => "GPU 99%",
+            Some(Ram) => "RAM 99%",
+            Some(Disk) => "Disk 99%",
+            Some(Battery | Backlight | Volume) => "99%",
+            Some(Audio) if chip.text.starts_with("Audio ") => "Audio 99%",
+            Some(Audio) if !chip.text.is_empty() => "99%",
+            Some(Temp) => "99°C",
+            Some(Memory) => "999/999G",
+            Some(Ping) => "999ms",
+            Some(Traffic | Storage) => "↓999M ↑999M",
+            Some(Weather) => "99°C 99%",
+            Some(Codex) if !dense && chip.text.contains('(') => "Codex (99%), B: 99:99",
+            Some(Codex) if stage < 3 => "Codex 99%",
+            Some(Codex) => "99%",
+            Some(Tibo) if dense || stage >= 3 => "Tibo ● ⚠",
+            _ => "",
+        };
+        let text = if item == Some(Tibo) && !dense && stage < 3 {
+            max_text
+        } else if slot.is_empty() {
+            self.width(&chip.text, font, bold).min(max_text)
+        } else {
+            if matches!(item, Some(Audio | Volume)) && chip.text.ends_with("Muted") {
+                chip.text = chip.text.replace("Muted", "Off");
+            }
+            self.width(slot, font, true)
+                .max(self.width(slot, font, false))
+        };
         let gap = if icon > 0 && text > 0 { 5 } else { 0 };
         let content = if chart > 0 { chart + 6 } else { 0 };
         let width = (pad * 2 + text + icon + gap + content).max(
@@ -902,8 +973,60 @@ impl Text {
                 end = start - 5.;
             }
             if !chip.text.is_empty() && end > cursor {
-                let max = (end - cursor).ceil() as i32;
-                self.setup(&chip.text, node.font, node.bold, max, tip || name);
+                let numeric = scene.kind == Kind::Bar
+                    && matches!(
+                        chip.target,
+                        Target::Widget(
+                            Cpu | Load
+                                | Ram
+                                | Disk
+                                | Gpu
+                                | Temp
+                                | Battery
+                                | Backlight
+                                | Audio
+                                | Volume
+                                | Network
+                                | Memory
+                                | Ping
+                                | Traffic
+                                | Storage
+                                | Weather
+                                | Codex
+                        )
+                    );
+                let mut label = chip.text.as_str();
+                // Keep each direction and name anchored while its number changes.
+                if numeric {
+                    let draw = |text: &str, edge: f64, right: bool| {
+                        self.setup(text, node.font, node.bold, -1, false);
+                        let (w, h) = self.layout.pixel_size();
+                        let x = if right { edge - f64::from(w) } else { edge };
+                        rgb(c, color, alpha);
+                        c.move_to(x.round(), (middle - f64::from(h) / 2.).round());
+                        pc::show_layout(c, &self.layout);
+                        f64::from(w)
+                    };
+                    if matches!(chip.target, Target::Widget(Traffic | Storage))
+                        && let Some((down, up)) =
+                            label.strip_prefix('↓').and_then(|v| v.split_once(" ↑"))
+                    {
+                        let mid = (cursor + end) / 2.;
+                        draw("↓", cursor, false);
+                        draw(down, mid - 1., true);
+                        cursor = mid + 1.;
+                        cursor += draw("↑", cursor, false);
+                        label = up;
+                    } else if let Some((prefix, value)) = label.split_once(' ')
+                        && matches!(prefix, "CPU" | "RAM" | "GPU" | "Disk" | "Audio" | "Codex")
+                        && !value.contains(' ')
+                    {
+                        cursor += draw(prefix, cursor, false);
+                        label = value;
+                    }
+                }
+                let max = ((end - cursor).ceil() as i32).max(1);
+                self.setup(label, node.font, node.bold, max, tip || name);
                 if name {
                     self.layout.set_height(-2);
                 }
@@ -913,6 +1036,8 @@ impl Text {
                     || matches!(chip.target, Target::Month(_))
                 {
                     x + (width - tw as f64) / 2.
+                } else if numeric {
+                    end - tw as f64
                 } else {
                     cursor
                 };
@@ -948,6 +1073,98 @@ mod tests {
             let available = n.w - 2 * n.pad - n.icon - if n.icon > 0 { 5 } else { 0 };
             assert!(n.chip.text.ends_with("23:58:59"));
             assert!(text.width(&n.chip.text, n.font, n.bold) <= available);
+        }
+    }
+
+    #[test]
+    fn live_monitor_updates_keep_hitboxes_icons_and_charts_fixed() {
+        for style in ["studio", "compact", "classic"] {
+            let cfg = Config::parse(
+                &json!({"panel":{"workspace_only":true,"style":style,"monitors":
+                ["tibo","codex","network","disk","gpu","cpu","temperature","memory","ping","volume","weather"]}}),
+            );
+            let mut model = Model::new(cfg.clone());
+            model.samples();
+            model.update_clock();
+            let mut text = Text::new().unwrap();
+            for width in [1920, 1366] {
+                let mut baseline = None;
+                for (pct, ping, rate, temp, mem) in [
+                    (3, "3.2ms", "↓0B ↑1K", "8°C", "8.2/32G"),
+                    (99, "98ms", "↓999M ↑999M", "99°C", "31/32G"),
+                    (100, "120ms", "↓1.0G ↑268M", "100°C", "32/32G"),
+                    (1, "— ms", "↓1K ↑1K", "42°C", "7.1/32G"),
+                ] {
+                    model.set(
+                        Load,
+                        Reading::new(format!("CPU {pct}%"), format!("{pct}%"), Glyph::Processor)
+                            .level(pct),
+                    );
+                    model.set(
+                        Gpu,
+                        Reading::new(format!("GPU {pct}%"), "gpu", Glyph::Display).level(pct),
+                    );
+                    model.set(Memory, Reading::new(mem, "ram", Glyph::Ram).level(pct));
+                    model.set(
+                        Codex,
+                        Reading::new(format!("Codex {pct}%"), "usage", Glyph::None),
+                    );
+                    model.set(
+                        Volume,
+                        Reading::new(format!("{pct}%"), "volume", Glyph::Speaker),
+                    );
+                    for (item, label, glyph) in [
+                        (Traffic, rate, Glyph::Wired),
+                        (Storage, rate, Glyph::Disk),
+                        (Ping, ping, Glyph::Speed),
+                        (Temp, temp, Glyph::Thermometer),
+                    ] {
+                        model.set(item, Reading::new(label, label, glyph));
+                    }
+                    let scene = text.bar(&model, width, cfg.height);
+                    let geometry: Vec<_> = scene
+                        .nodes
+                        .iter()
+                        .map(|n| (n.chip.target, n.x, n.w, n.icon, n.chart, n.font))
+                        .collect();
+                    assert_eq!(
+                        &geometry,
+                        baseline.get_or_insert_with(|| geometry.clone()),
+                        "{style} {width} {pct}"
+                    );
+                    if width == 1920 {
+                        assert!(scene.overflow.is_empty());
+                        for item in [
+                            Load, Ping, Traffic, Storage, Gpu, Memory, Temp, Volume, Codex,
+                        ] {
+                            let n = scene
+                                .nodes
+                                .iter()
+                                .find(|n| n.chip.target == Target::Widget(item))
+                                .unwrap();
+                            let available = n.w
+                                - 2 * n.pad
+                                - n.icon
+                                - if n.icon > 0 { 5 } else { 0 }
+                                - if n.chart > 0 { n.chart + 6 } else { 0 };
+                            assert!(
+                                text.width(&n.chip.text, n.font, n.bold) <= available,
+                                "{style} {:?} {}",
+                                item,
+                                n.chip.text
+                            );
+                            if item == Ping {
+                                assert_eq!(n.chip.text, ping);
+                            }
+                            if item == Load && pct == 100 {
+                                assert_eq!(n.chip.text, "CPU 100");
+                                assert_eq!(n.chip.tone, Tone::Alert);
+                                assert_eq!(model.detail(&n.chip), "100%");
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

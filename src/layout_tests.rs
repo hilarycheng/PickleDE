@@ -642,9 +642,9 @@ fn opening_frame_uses_the_mapped_size_before_the_first_buffer() {
         (
             "org.picklede.Preferences",
             "PickleDE Settings",
-            (1276, 686),
-            false,
+            (1256, 666),
             true,
+            false,
         ),
         ("org.example.Tool", "Tool", (476, 316), false, false),
         ("org.example.Editor", "Editor", (1256, 666), true, false),
@@ -2335,7 +2335,7 @@ fn floating_windows_preserve_the_active_tab_and_maximized_tile() {
 }
 
 #[test]
-fn preferences_float_initially_and_can_join_tabs_and_splits() {
+fn preferences_join_tabs_and_splits_and_can_float_manually() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();
     let profile: crate::config::Config =
@@ -2354,11 +2354,6 @@ fn preferences_float_initially_and_can_join_tabs_and_splits() {
     settings.role.set_title("PickleDE Settings".into());
     settings.paint(&mut display, &mut state, 0xff123456, 0);
     assert_eq!(state.desktop.current().focus, Some(2));
-    assert!(state.desktop.current().floating(2));
-    assert!(state.desktop.current().is_maximized(2));
-    assert_eq!(state.tiles.last().unwrap().toplevel, state.windows[1].1);
-    state.command("floating").unwrap();
-    state.render_if_needed().unwrap();
     assert!(!state.desktop.current().floating(2));
     assert!(!state.desktop.current().is_maximized(2));
     assert_eq!(state.headers.len(), 2);

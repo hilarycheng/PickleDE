@@ -162,7 +162,11 @@ pub fn unavailable(item: Item) -> Reading {
     Reading::new(
         format!("{name} —"),
         format!("{name} unavailable\nCheck the optional monitor provider."),
-        Glyph::None,
+        if item == Weather {
+            Glyph::Sun
+        } else {
+            Glyph::None
+        },
     )
     .tone(Tone::Muted)
 }

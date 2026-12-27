@@ -41,6 +41,7 @@ pub enum Glyph {
     Battery,
     Sun,
     Music,
+    Radio,
     Thermometer,
     Display,
     Speed,
@@ -64,6 +65,9 @@ pub enum Target {
     Resize,
     Page(i32),
     Option(usize),
+    Station(usize),
+    StopRadio,
+    RadioVolume,
     Month(i8),
     CalendarLabel,
     Holiday(i32),
@@ -361,6 +365,23 @@ impl Model {
         for &item in &cfg.rows[index] {
             let target = Target::Widget(item);
             match item {
+                Radio if !self.readings.contains_key(&Radio) => {
+                    chips.push(Chip::new(
+                        target,
+                        if matches!(cfg.icons, Icons::Text | Icons::Both) {
+                            "Radio"
+                        } else {
+                            ""
+                        },
+                        "Hong Kong radio · Click for stations",
+                        if cfg.icons == Icons::Text {
+                            Glyph::None
+                        } else {
+                            Glyph::Radio
+                        },
+                        Tone::Normal,
+                    ));
+                }
                 Start | Settings | Power => {
                     let (icon, text, tip, tone) = match item {
                         Start => (
@@ -434,7 +455,7 @@ impl Model {
                     };
                     let mut icon = reading.glyph;
                     let mut text = reading.label.clone();
-                    let hardware = matches!(item, Audio | Volume | Bluetooth | Network);
+                    let hardware = matches!(item, Audio | Volume | Bluetooth | Network | Radio);
                     if cfg.icons == Icons::Text
                         || (cfg.style != Style::Studio
                             && !hardware
@@ -461,7 +482,7 @@ impl Model {
                         }
                     }
                     if cfg.icons == Icons::Only
-                        && matches!(item, Network | Bluetooth | Audio)
+                        && matches!(item, Network | Bluetooth | Audio | Radio)
                         && icon != Glyph::None
                     {
                         text.clear();

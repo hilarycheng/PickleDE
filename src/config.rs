@@ -162,6 +162,7 @@ fn valid_panel_positions(positions: &BTreeMap<String, Vec<String>>) -> bool {
                             | "battery"
                             | "backlight"
                             | "mpris"
+                            | "radio"
                             | "custom/tibo"
                             | "custom/codex"
                             | "custom/eno1_io"
@@ -298,6 +299,7 @@ pub struct PanelOptions {
     battery: bool,
     backlight: bool,
     mpris: bool,
+    radio: bool,
     monitors: Vec<String>,
     monitor_style: String,
     workspace_buttons: bool,
@@ -331,6 +333,7 @@ impl Default for PanelOptions {
             battery: false,
             backlight: false,
             mpris: false,
+            radio: true,
             monitors: Vec::new(),
             monitor_style: "theme".into(),
             workspace_buttons: false,

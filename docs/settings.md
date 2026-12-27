@@ -231,6 +231,7 @@ Other options include battery, brightness, media controls and the system tray.
 | Network or traffic | Open Network | Right-click for saved connections, including Wi-Fi |
 | Bluetooth | Open Bluetooth | Connect or disconnect a paired device |
 | Audio | Open sound settings | Scroll for volume. Right-click to mute. |
+| Hong Kong radio | Open the station list | Right-click the widget to stop playback. Right-click a station for its website. |
 | Media | Play or pause | Scroll to change tracks. Right-click for next and middle-click for previous. |
 | Battery or brightness | Open the session menu | Requires a compatible device |
 | Tibo | Ask the provider to open the latest post | Hover for details |
@@ -238,6 +239,34 @@ Other options include battery, brightness, media controls and the system tray.
 | Gear | Show PickleDE Settings | Right-click for Session health |
 | Power | Show session actions | Confirm power changes separately |
 | Active sharing indicator | Stop sharing | Super + Shift + P also revokes access |
+
+### Hong Kong radio
+
+The radio button appears by default. Use **Panel → Hong Kong radio** to hide it.
+Use **Arrange widgets** to move it. The settings key is `panel.radio` and the position ID is `radio`.
+
+The list includes Hong Kong's 14 AM and FM channels. The panel plays their online streams.
+The menu stays open as you move the pointer. Press **Esc** or click outside to dismiss it.
+Select a station to play it. Select another to switch, or select the same station again to stop.
+The **Stop** row and a right-click on the panel button also stop playback.
+Long station and programme names scroll inside the panel button. Short labels stay still.
+Scroll over the radio button or use **−** and **+** in the menu to change radio volume.
+Each step changes the level by five percentage points between 0% and 130%.
+The panel keeps this level across station changes until the panel exits.
+A 4 dB boost and peak limiter apply to the radio stream. Start below 100% when using headphones.
+Direct playback starts one audio-only `mpv` process. Hiding the widget or closing the panel stops it.
+Install `fonts-noto-cjk` if Chinese station names appear as boxes.
+
+**Web ↗** opens the broadcaster's website. Commercial Radio uses its own web player.
+The website also opens when the panel cannot start `mpv`.
+If a stream fails, select the station to retry or right-click it for the website.
+Browser playback uses the browser's own controls.
+
+Opening the menu requests programme information from [RTHK](https://www.rthk.hk/radio),
+[Metro](https://www.metroradio.com.hk/superhome/) and [Commercial Radio](https://www.881903.com/live/881). The panel uses Hong Kong time and drops expired titles.
+The menu shows station names alone when schedules are unavailable.
+After the menu closes, only the current station's schedule can refresh.
+Startup and panel previews make no radio requests.
 
 ### Calendar
 

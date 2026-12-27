@@ -313,6 +313,9 @@ GLib.MainLoop().run()
         options = directory / "desktop.json"
         options.write_text(json.dumps({"theme": "Midnight", "panel": {
             "style": "studio", "height": 32, "font_size": 14, "clock_format": "date",
+            "positions": {"modules-left": ["cpu"],
+                          "modules-right": ["memory", "tray", "network", "bluetooth",
+                                             "pulseaudio", "custom/settings", "custom/power", "radio"]},
             "workspace_only": True, "tooltip_delay": 0}}))
         binary = ROOT / "bin/picklede"
         env = dict(os.environ, WAYLAND_DISPLAY=os.environ["PICKLEDE_TEST_HOST"],
@@ -352,6 +355,33 @@ GLib.MainLoop().run()
             await_ready(lambda _: grid() != empty, "Clock did not show the month")
             self.assertEqual(len(query()["windows"]), 1)
             return grid()
+
+        # Keep the pointer near the far-right radio button past the tray timeout.
+        def volume():
+            return ctl("screenshot", "930", "46", "225", "24")
+
+        blank_volume = volume()
+        self.click(1257, 16)
+        await_ready(lambda _: volume() != blank_volume, "Radio menu did not open")
+        self.input("move 1250 18")
+        time.sleep(0.65)
+        self.assertNotEqual(volume(), blank_volume)
+        # Compare the same hover background before and after both adjustments.
+        idle_volume = volume()
+        self.input("move 1248 59")
+        await_ready(lambda _: volume() not in (idle_volume, blank_volume), "No volume hover")
+        initial_volume = volume()
+        self.click()
+        await_ready(lambda _: volume() not in (blank_volume, initial_volume),
+                    "Radio volume did not change in place")
+        self.click(837, 59)
+        await_ready(lambda _: volume() == initial_volume, "Radio volume did not return to its default")
+        self.key(1)
+        await_ready(lambda _: volume() == blank_volume, "Escape did not close the radio menu")
+        self.click(1257, 16)
+        await_ready(lambda _: volume() != blank_volume, "Radio menu did not reopen")
+        self.click(400, 400)
+        await_ready(lambda _: volume() == blank_volume, "Outside click did not close the radio menu")
 
         original = open_calendar()
         self.click(774, 71)

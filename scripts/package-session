@@ -9,7 +9,7 @@ import tomllib
 
 repo = Path(__file__).resolve().parent.parent
 os.umask(0o022)
-version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"] + "-10"
+version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"] + "-11"
 arch = sp.check_output(["dpkg", "--print-architecture"], text=True).strip()
 dest = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else repo / "dist" / f"picklede_{version}_{arch}.deb"
 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -25,10 +25,10 @@ required = set("""
 """.split())
 recommended = set("""
     alacritty libgl1-mesa-dri libegl-mesa0 libglx-mesa0 mesa-vulkan-drivers
-    network-manager bluez upower iputils-ping
+    network-manager bluez upower iputils-ping mpv
 """.split())
 suggested = set("""
-    fcitx5 fcitx5-config-qt fcitx5-chinese-addons fcitx5-table-cangjie3 fcitx5-frontend-all
+    fonts-noto-cjk fcitx5 fcitx5-config-qt fcitx5-chinese-addons fcitx5-table-cangjie3 fcitx5-frontend-all
     gnome-control-center network-manager-gnome pavucontrol playerctl blueman udiskie
 """.split())
 if not os.getenv("PICKLEDE_RELEASE_DIR"):

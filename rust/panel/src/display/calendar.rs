@@ -1,4 +1,4 @@
-//! The clock popup belongs to the layer surface that received the pointer press.
+//! A grabbed panel popup belongs to the layer surface that received the pointer press.
 use super::*;
 
 impl Screen {
@@ -20,6 +20,32 @@ impl Screen {
         else {
             return;
         };
+        self.open_grabbed(p, serial, month.scene(w, h, cfg.font), Some(month));
+    }
+
+    pub fn open_radio_menu(&mut self, p: Point, cfg: &Config, serial: u32, items: Vec<Chip>) {
+        let Some(head) = self.heads.get(&p.head) else {
+            return;
+        };
+        let Some((width, bar_height)) = head.bar.size else {
+            return;
+        };
+        let mut scene = self.text.menu(cfg, items, (width - 12).max(1));
+        scene.constrain_menu(head.height / head.scale - bar_height - 12);
+        self.open_grabbed(p, serial, scene, None);
+    }
+
+    fn open_grabbed(&mut self, p: Point, serial: u32, scene: Scene, month: Option<Calendar>) {
+        let head = &self.heads[&p.head];
+        let Some((width, bar_height)) = head.bar.size else {
+            return;
+        };
+        let (w, h) = (scene.w, scene.h);
+        let item = if month.is_some() {
+            Item::Clock
+        } else {
+            Item::Radio
+        };
         let owner = self
             .popup
             .take()
@@ -38,13 +64,13 @@ impl Screen {
             .and_then(|s| {
                 s.nodes
                     .iter()
-                    .find(|n| n.chip.target == Target::Widget(Item::Clock))
+                    .find(|n| n.chip.target == Target::Widget(item))
             })
             .map_or(p.x as i32, |n| n.x + n.w / 2);
         let x = if owner.is_some() {
             0
         } else {
-            (center - w / 2).clamp(6, width - w - 6)
+            (center - w / 2).clamp(6, (width - w - 6).max(6))
         };
         pos.set_anchor_rect(x, 0, 1, if owner.is_some() { 1 } else { bar_height });
         pos.set_anchor(xdg_positioner::Anchor::BottomLeft);
@@ -60,12 +86,11 @@ impl Screen {
         popup.grab(&wire.seat, serial);
         pos.destroy();
         surface.commit();
-        let scene = month.scene(w, h, cfg.font);
         self.popup = Some(Popup {
             head: p.head,
             strip: Strip::empty(
                 surface,
-                Role::Calendar {
+                Role::Grabbed {
                     shell,
                     popup,
                     month,
@@ -97,7 +122,10 @@ impl Screen {
         let Some(view) = &mut self.popup else {
             return false;
         };
-        let Role::Calendar { month, .. } = &mut view.strip.role else {
+        let Role::Grabbed {
+            month: Some(month), ..
+        } = &mut view.strip.role
+        else {
             return false;
         };
         let changed = change(month);
@@ -132,7 +160,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Screen {
     ) {
         if let xdg_surface::Event::Configure { serial } = event
             && let Some(view) = &mut s.popup
-            && matches!(&view.strip.role, Role::Calendar { shell, .. } if shell == surface)
+            && matches!(&view.strip.role, Role::Grabbed { shell, .. } if shell == surface)
         {
             surface.ack_configure(serial);
             view.strip.resize(view.scene.w as u32, view.scene.h as u32);
@@ -151,7 +179,7 @@ impl Dispatch<xdg_popup::XdgPopup, ()> for Screen {
     ) {
         if matches!(event, xdg_popup::Event::PopupDone)
             && s.popup.as_ref().is_some_and(
-                |view| matches!(&view.strip.role, Role::Calendar { popup, .. } if popup == surface),
+                |view| matches!(&view.strip.role, Role::Grabbed { popup, .. } if popup == surface),
             )
         {
             s.dismiss();

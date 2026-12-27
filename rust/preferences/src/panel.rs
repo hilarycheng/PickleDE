@@ -75,7 +75,7 @@ const MONITORS: [(&str, &str, &str, &str); 11] = [
         "Hong Kong weather and forecast",
     ),
 ];
-const WIDGETS: [(&str, &str); 16] = [
+const WIDGETS: [(&str, &str); 17] = [
     ("custom/start", "Launcher"),
     ("custom/workspace", "Switcher"),
     ("sway/workspaces", "Workspaces"),
@@ -86,6 +86,7 @@ const WIDGETS: [(&str, &str); 16] = [
     ("battery", "Battery"),
     ("backlight", "Brightness"),
     ("mpris", "Media controls"),
+    ("radio", "Hong Kong radio"),
     ("tray", "Tray"),
     ("network", "Network"),
     ("bluetooth", "Bluetooth"),
@@ -219,6 +220,7 @@ fn visible(opts: &Value) -> Order {
         ("battery", false, ""),
         ("backlight", false, ""),
         ("mpris", false, ""),
+        ("radio", true, ""),
         ("tray", true, ""),
         ("network", true, "custom/eno1_io"),
         ("bluetooth", true, ""),
@@ -350,6 +352,7 @@ fn sample(ui: &Model, area: &gtk::Box) -> gtk::DrawingArea {
                         "custom/settings" => "⚙",
                         "custom/power" => "⏻",
                         "tray" => "●  ●",
+                        "radio" => "Radio",
                         "cpu" | "custom/cpu_stats" => "CPU 18%",
                         "memory" | "custom/memory_info" => "RAM 44%",
                         "pulseaudio" | "custom/volume" => "Vol 50%",
@@ -1002,6 +1005,12 @@ pub fn page(ui: &Model, area: &gtk::Box) {
             "Show the current media player.",
             false,
         ),
+        (
+            "/panel/radio",
+            "Hong Kong radio",
+            "Listen to live radio and check current programmes.",
+            true,
+        ),
     ] {
         ui.switch(area, key, name, detail, default)
             .connect_active_notify(glib::clone!(
@@ -1091,6 +1100,17 @@ mod tests {
         assert_eq!(positions(&opts, false)[0][0], "cpu");
         assert!(!move_widget(&mut opts, "arbitrary command", 2, None));
         validate(&opts["panel"]).unwrap();
+    }
+    #[test]
+    fn radio_visibility_and_position_round_trip() {
+        let mut opts = json!({});
+        assert!(positions(&opts, false)[2].contains(&"radio"));
+        assert!(move_widget(&mut opts, "radio", 1, None));
+        validate(&opts["panel"]).unwrap();
+        opts["panel"]["radio"] = json!(false);
+        assert!(!positions(&opts, false)[1].contains(&"radio"));
+        opts["panel"]["radio"] = json!(true);
+        assert_eq!(positions(&opts, false)[1], ["clock", "radio"]);
     }
     #[test]
     fn optional_preset_keeps_sizes_and_includes_all_monitors() {

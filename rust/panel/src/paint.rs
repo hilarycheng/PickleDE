@@ -35,6 +35,7 @@ pub struct Node {
     chart: i32,
     icon: i32,
     hot: bool,
+    pub(crate) scroll: Option<u32>,
 }
 
 impl Node {
@@ -50,6 +51,7 @@ impl Node {
             && self.chart == other.chart
             && self.icon == other.icon
             && self.hot == other.hot
+            && self.scroll == other.scroll
             && self.chip.target == other.chip.target
             && self.chip.text == other.chip.text
             && self.chip.glyph == other.chip.glyph
@@ -334,6 +336,9 @@ impl Text {
             }
         }
         if stage >= 4 {
+            if item == Some(Radio) && icon != 0 {
+                chip.text.clear();
+            }
             chart = 0;
             pad = pad.min(2);
             icon = icon.min(16);
@@ -376,7 +381,9 @@ impl Text {
         let max_text = match item {
             // The clock falls back to time only on crowded panels. Never truncate its time.
             Some(Clock) => i32::MAX,
-            Some(Tibo | Codex | Media) => {
+            Some(Radio) if stage >= 3 => 88,
+            Some(Radio) if dense => 128,
+            Some(Tibo | Codex | Media | Radio) => {
                 if dense {
                     112
                 } else {
@@ -426,6 +433,14 @@ impl Text {
             self.width(slot, font, true)
                 .max(self.width(slot, font, false))
         };
+        let scroll = (item == Some(Radio)
+            && chip.tone == Tone::Active
+            && text > 0
+            && self.width(&chip.text, font, bold) > text)
+            .then_some(0);
+        if item == Some(Radio) && stage < 2 {
+            pad = pad.max(11);
+        }
         let gap = if icon > 0 && text > 0 { 5 } else { 0 };
         let content = if chart > 0 { chart + 6 } else { 0 };
         let width = (pad * 2 + text + icon + gap + content).max(
@@ -447,6 +462,7 @@ impl Text {
             chart,
             icon,
             hot: false,
+            scroll,
         }
     }
 
@@ -563,6 +579,7 @@ impl Text {
             chart: 0,
             icon: 0,
             hot: false,
+            scroll: None,
         };
         Scene {
             kind: Kind::Tip,
@@ -576,14 +593,22 @@ impl Text {
     pub fn menu(&mut self, cfg: &Config, items: Vec<Chip>, max: i32) -> Scene {
         let font = cfg.font.clamp(11, 17);
         let item_height = font + 18;
-        let w = (items
+        // Programme titles arrive after the station menu is mapped.
+        let w = if items
             .iter()
-            .map(|chip| self.width(&chip.text, font, false))
-            .max()
-            .unwrap_or_default()
-            + 54)
-            .clamp(128, 400)
-            .min(max);
+            .any(|item| matches!(item.target, Target::Station(_)))
+        {
+            460.min(max)
+        } else {
+            (items
+                .iter()
+                .map(|chip| self.width(&chip.text, font, false))
+                .max()
+                .unwrap_or_default()
+                + 54)
+                .clamp(128, 400)
+                .min(max)
+        };
         let h = items.len() as i32 * item_height + 10;
         let nodes = items
             .into_iter()
@@ -602,6 +627,7 @@ impl Text {
                     chart: 0,
                     icon,
                     hot: false,
+                    scroll: None,
                 }
             })
             .collect();
@@ -633,6 +659,7 @@ pub fn dock(model: &Model, w: i32, h: i32) -> Scene {
             icon: (slot - 12).max(12).min(h - 14),
             chip,
             hot: false,
+            scroll: None,
         })
         .collect();
     Scene {
@@ -891,6 +918,40 @@ impl Text {
                 c.arc(x + width / 2., y + height - 5.5, 1.8, 0., TAU);
                 c.fill()?;
             }
+            if chip.target == Target::RadioVolume {
+                for (label, center) in [
+                    ("−", x + 24.),
+                    (chip.text.as_str(), x + width / 2.),
+                    ("+", x + width - 24.),
+                ] {
+                    let button = label != chip.text;
+                    if button {
+                        round(c, center - 18., middle - 12., 36., 24., 6.);
+                        rgb(c, accent, 0.18);
+                        c.fill()?;
+                    }
+                    self.setup(
+                        label,
+                        if button { node.font + 4 } else { node.font },
+                        true,
+                        if button {
+                            36
+                        } else {
+                            (width as i32 - 94).max(1)
+                        },
+                        false,
+                    );
+                    let (tw, th) = self.layout.pixel_size();
+                    rgb(c, if button { accent } else { ink }, 1.);
+                    c.move_to(
+                        (center - f64::from(tw) / 2.).round(),
+                        (middle - f64::from(th) / 2.).round(),
+                    );
+                    pc::show_layout(c, &self.layout);
+                }
+                c.restore()?;
+                continue;
+            }
             let mut cursor = x + node.pad as f64;
             if node.icon > 0 {
                 let mut icon_size = (node.icon as f64).min(height - 4.);
@@ -1026,6 +1087,24 @@ impl Text {
                     }
                 }
                 let max = ((end - cursor).ceil() as i32).max(1);
+                if let Some(offset) = node.scroll {
+                    // Move whole shaped glyph runs, keeping the icon and hit area fixed.
+                    self.setup(label, node.font, node.bold, -1, false);
+                    let (tw, th) = self.layout.pixel_size();
+                    let period = tw + 28;
+                    let shift = (offset % (period as u32 + 20)).saturating_sub(20) as f64;
+                    c.rectangle(cursor, y, end - cursor, height);
+                    c.clip();
+                    rgb(c, color, alpha);
+                    for start in [cursor - shift, cursor - shift + f64::from(period)] {
+                        if start < end {
+                            c.move_to(start.round(), (middle - f64::from(th) / 2.).round());
+                            pc::show_layout(c, &self.layout);
+                        }
+                    }
+                    c.restore()?;
+                    continue;
+                }
                 self.setup(label, node.font, node.bold, max, tip || name);
                 if name {
                     self.layout.set_height(-2);

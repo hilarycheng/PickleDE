@@ -151,6 +151,7 @@ impl Calendar {
                 chart: 0,
                 icon: 0,
                 hot: false,
+                scroll: None,
             })
         };
         let name = MONTHS[month as usize - 1];

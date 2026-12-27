@@ -89,10 +89,10 @@ struct Wire {
 
 enum Role {
     Layer(ZwlrLayerSurfaceV1),
-    Calendar {
+    Grabbed {
         shell: xdg_surface::XdgSurface,
         popup: xdg_popup::XdgPopup,
-        month: Calendar,
+        month: Option<Calendar>,
         // When opened from overflow, keep the surface that received the press alive.
         _owner: Option<Box<Strip>>,
     },
@@ -112,7 +112,7 @@ impl Drop for Strip {
     fn drop(&mut self) {
         match &self.role {
             Role::Layer(role) => role.destroy(),
-            Role::Calendar { shell, popup, .. } => {
+            Role::Grabbed { shell, popup, .. } => {
                 popup.destroy();
                 shell.destroy();
             }
@@ -125,7 +125,7 @@ impl Strip {
     fn layer(&self) -> Option<&ZwlrLayerSurfaceV1> {
         match &self.role {
             Role::Layer(role) => Some(role),
-            Role::Calendar { .. } => None,
+            Role::Grabbed { .. } => None,
         }
     }
 
@@ -368,11 +368,38 @@ impl Screen {
         self.height = cfg.height;
     }
 
+    // Reuse the panel geometry. A moving title only damages the radio column.
+    pub fn scroll_radio(
+        &mut self,
+        offset: u32,
+        cfg: &Config,
+        icons: &HashMap<u32, ImageSurface>,
+    ) -> Result<(), Error> {
+        for head in self.heads.values_mut() {
+            let Some(scene) = head.bar.scene.as_ref() else {
+                continue;
+            };
+            let Some(i) = scene.nodes.iter().position(|n| n.scroll.is_some()) else {
+                continue;
+            };
+            if head.bar.deferred {
+                continue;
+            }
+            let mut next = (**scene).clone();
+            next.nodes[i].scroll = Some(offset);
+            head.bar
+                .present(&self.wire, head.scale, &self.text, cfg, next, icons)?;
+        }
+        Ok(())
+    }
+
     pub fn render(
         &mut self,
         model: &Model,
         icons: &HashMap<u32, ImageSurface>,
-    ) -> Result<(), Error> {
+        radio_offset: u32,
+    ) -> Result<bool, Error> {
+        let mut scrolling = false;
         for (&id, h) in &mut self.heads {
             for (kind, strip) in std::iter::once((Kind::Bar, &mut h.bar))
                 .chain(h.dock.iter_mut().map(|s| (Kind::Dock, s)))
@@ -383,6 +410,10 @@ impl Screen {
                         Kind::Dock => paint::dock(model, width, height),
                         _ => unreachable!(),
                     };
+                    if let Some(node) = scene.nodes.iter_mut().find(|n| n.scroll.is_some()) {
+                        node.scroll = Some(radio_offset);
+                        scrolling = true;
+                    }
                     if let Some(p) = self.pointer_at
                         && p.head == id
                         && p.kind == kind
@@ -409,7 +440,7 @@ impl Screen {
                 && popup.strip.scene.as_deref() == Some(scene)
             {
                 popup.strip.deferred = false;
-                return Ok(());
+                return Ok(scrolling);
             }
             popup.strip.present(
                 &self.wire,
@@ -420,7 +451,7 @@ impl Screen {
                 icons,
             )?;
         }
-        Ok(())
+        Ok(scrolling)
     }
 
     pub fn chip(&self, p: Point) -> Option<&Chip> {
@@ -533,6 +564,45 @@ impl Screen {
             offset: 0,
         });
     }
+    pub fn radio_open(&self) -> bool {
+        self.popup
+            .as_ref()
+            .is_some_and(|menu| matches!(menu.strip.role, Role::Grabbed { month: None, .. }))
+    }
+
+    pub fn radio_volume_step(&self, p: Point) -> Option<i32> {
+        let width = f64::from(self.popup.as_ref()?.scene.w);
+        if p.x <= 50. {
+            Some(-1)
+        } else if p.x >= width - 50. {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    pub fn update_radio(&mut self, radio: &crate::radio::State) {
+        if let Some(menu) = &mut self.popup {
+            for chip in menu
+                .scene
+                .nodes
+                .iter_mut()
+                .map(|n| &mut n.chip)
+                .chain(&mut menu.scene.overflow)
+            {
+                match chip.target {
+                    Target::Station(i) => *chip = radio.station(i),
+                    Target::RadioVolume => *chip = radio.volume_chip(),
+                    Target::StopRadio if radio.active().is_none() => {
+                        chip.text = "Playback ended · Close".into();
+                        chip.tone = crate::model::Tone::Muted;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     pub fn scroll_menu(&mut self, direction: i32, page: bool) -> bool {
         let Some(menu) = &mut self.popup else {
             return false;

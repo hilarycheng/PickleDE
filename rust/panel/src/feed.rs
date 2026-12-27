@@ -66,7 +66,9 @@ pub fn watch(weak: WeakApp) -> io::Result<Watch> {
         let switched = state.active != app.model.state.active;
         app.model.state = state;
         if app.model.state.locked
-            || (switched && app.screen.popup() == Some(crate::paint::Kind::Calendar))
+            || (switched
+                && (app.screen.popup() == Some(crate::paint::Kind::Calendar)
+                    || app.screen.radio_open()))
         {
             app.clear_popup();
         }

@@ -19,6 +19,7 @@ pub enum Item {
     Battery,
     Backlight,
     Media,
+    Radio,
     Tray,
     Network,
     Bluetooth,
@@ -52,6 +53,7 @@ impl Item {
             "battery" => Battery,
             "backlight" => Backlight,
             "mpris" => Media,
+            "radio" => Radio,
             "tray" => Tray,
             "network" => Network,
             "bluetooth" => Bluetooth,
@@ -206,6 +208,7 @@ pub fn order(opts: &Value) -> [Vec<Item>; 3] {
         ("battery", Battery, false),
         ("backlight", Backlight, false),
         ("mpris", Media, false),
+        ("radio", Radio, true),
         ("tray", Tray, true),
         ("network", Network, true),
         ("bluetooth", Bluetooth, true),
@@ -457,7 +460,7 @@ mod tests {
             cfg.rows[2],
             vec![
                 Tibo, Codex, Traffic, Storage, Gpu, Load, Temp, Memory, Ping, Volume, Weather,
-                Clock, Tray, Settings, Power
+                Clock, Tray, Settings, Power, Radio
             ]
         );
     }

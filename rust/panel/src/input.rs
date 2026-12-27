@@ -58,7 +58,7 @@ impl App {
             return;
         }
         let target = point.and_then(|p| self.screen.chip(p).map(|c| (p.head, p.kind, c.target)));
-        if self.screen.popup() == Some(Kind::Calendar) {
+        if self.screen.popup() == Some(Kind::Calendar) || self.screen.radio_open() {
             if self.hover != target {
                 self.hover = target;
                 self.redraw();
@@ -112,6 +112,17 @@ impl App {
         }));
     }
 
+    fn tooltip_label(&self, chip: &crate::model::Chip) -> String {
+        if chip.target == Target::Widget(Radio) && self.radio.active().is_none() {
+            format!(
+                "{} · Volume {}%",
+                self.model.detail(chip),
+                self.radio.volume()
+            )
+        } else {
+            self.model.detail(chip).to_owned()
+        }
+    }
     fn tooltip(&mut self) {
         let Some(p) = self.screen.pointer_at else {
             return;
@@ -125,7 +136,7 @@ impl App {
         if self.hover != Some((p.head, p.kind, chip.target)) || self.model.detail(chip).is_empty() {
             return;
         }
-        let tip = self.model.detail(chip).to_owned();
+        let tip = self.tooltip_label(chip);
         self.screen.show(p, &self.model.cfg, Some(&tip), vec![]);
         self.flush();
     }
@@ -144,10 +155,11 @@ impl App {
             self.motion(Some(point));
             return;
         }
-        if let (Some(current), Some(chip)) = (self.screen.tip_text(), chip)
-            && current != self.model.detail(chip)
-        {
-            let text = self.model.detail(chip).to_owned();
+        if let (Some(current), Some(chip)) = (self.screen.tip_text(), chip) {
+            let text = self.tooltip_label(chip);
+            if current == text {
+                return;
+            }
             if text.is_empty() {
                 self.screen.dismiss();
             } else {
@@ -175,6 +187,15 @@ impl App {
             }
             return;
         }
+        if target == Target::Widget(Radio) && button == LEFT {
+            if self.screen.radio_open() {
+                self.clear_popup();
+            } else {
+                self.open_radio(p, serial);
+            }
+            self.redraw();
+            return;
+        }
         if target == Target::Widget(Clock) && button == LEFT {
             if self.screen.popup() == Some(Kind::Calendar) {
                 self.clear_popup();
@@ -183,6 +204,23 @@ impl App {
                 self.open_holidays();
             }
             self.redraw();
+            return;
+        }
+        if target == Target::RadioVolume {
+            if scroll != 0 {
+                self.change_radio_volume(-scroll);
+            } else if button == LEFT
+                && let Some(step) = self.screen.radio_volume_step(p)
+            {
+                self.change_radio_volume(step);
+            }
+            return;
+        }
+        if target == Target::Widget(Radio) && scroll != 0 {
+            self.change_radio_volume(-scroll);
+            if self.model.cfg.delay != 0 && self.screen.popup().is_none() {
+                self.tooltip();
+            }
             return;
         }
         if p.kind == Kind::Menu {
@@ -207,6 +245,12 @@ impl App {
                 if let Some(pulse) = &mut self.pulse {
                     pulse.adjust(-scroll * self.model.cfg.step);
                 }
+            }
+            Target::Widget(Radio) | Target::StopRadio if button == RIGHT || button == LEFT => {
+                self.stop_radio()
+            }
+            Target::Station(i) if matches!(button, LEFT | RIGHT) => {
+                self.select_radio(i, button == RIGHT)
             }
             Target::Widget(Media) => self.bus.control(button, scroll),
             Target::Widget(Tibo) if button == LEFT => feed::open_latest(),

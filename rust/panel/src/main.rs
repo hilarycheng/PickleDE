@@ -10,6 +10,7 @@ mod input;
 mod model;
 mod paint;
 mod pulse;
+mod radio;
 mod stats;
 mod tray;
 
@@ -47,6 +48,7 @@ struct App {
     tick_timer: Option<SourceId>,
     clock_mark: Option<i64>,
     holidays: holidays::Feed,
+    radio: radio::State,
     redraw_pending: bool,
     flush_pending: bool,
     desktop: Option<feed::Watch>,
@@ -79,6 +81,7 @@ impl App {
                 tick_timer: None,
                 clock_mark: None,
                 holidays: holidays::Feed::default(),
+                radio: radio::State::default(),
                 redraw_pending: false,
                 flush_pending: false,
                 icons: HashMap::new(),
@@ -110,10 +113,16 @@ impl App {
 
     fn paint(&mut self) {
         self.redraw_pending = false;
-        if let Err(e) = self.screen.render(&self.model, &self.icons) {
-            eprintln!("picklede-panel: draw failed: {e}");
-            self.main_loop.quit();
-            return;
+        match self
+            .screen
+            .render(&self.model, &self.icons, self.radio.offset)
+        {
+            Ok(scrolling) => self.sync_radio_scroll(scrolling),
+            Err(e) => {
+                eprintln!("picklede-panel: draw failed: {e}");
+                self.main_loop.quit();
+                return;
+            }
         }
         self.refresh_hover();
         self.flush();
@@ -188,6 +197,9 @@ impl App {
     }
 
     fn configure(&mut self) {
+        if !self.model.cfg.has(Radio) {
+            self.radio.stop();
+        }
         if !config::live() {
             self.model.samples();
         } else {
@@ -256,6 +268,7 @@ impl App {
         }
         let mut sleep = self.next_retry.saturating_duration_since(now);
         if !self.model.state.locked {
+            self.radio_tick(wall_ms / 1000);
             if self.model.cfg.has(Clock) {
                 let period = if self.model.cfg.clock.contains("%S") {
                     1000

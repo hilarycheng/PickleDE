@@ -194,6 +194,14 @@ pub fn icon(c: &Context, g: Glyph, x: f64, y: f64, size: f64) -> cairo::Result<(
             }
             c.stroke()?;
         }
+        Radio => {
+            round(c, 2., 6., 16., 11., 2.);
+            line(3., 6., 15., 2.);
+            circle(7., 11.5, 2.5);
+            line(12., 10., 15., 10.);
+            line(12., 13., 15., 13.);
+            c.stroke()?;
+        }
         Music => {
             line(7., 14., 7., 4.4);
             c.line_to(16., 2.5);

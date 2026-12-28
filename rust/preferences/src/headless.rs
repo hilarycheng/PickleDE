@@ -249,6 +249,18 @@ fn isolated_settings_and_welcome() {
         gtk_settings.set_gtk_theme_name(Some(slot));
         pump();
     }
+    // Recover an external reset, a missing stylesheet and a changed brightness on Apply.
+    editor.save();
+    assert_eq!(settings.string("gtk-theme"), "PickleDE-B");
+    assert_eq!(settings.string("color-scheme"), "prefer-light");
+    settings.set_string("gtk-theme", &previous).unwrap();
+    settings.set_string("color-scheme", "prefer-dark").unwrap();
+    editor.save();
+    assert_eq!(settings.string("gtk-theme"), "PickleDE-A");
+    assert_eq!(settings.string("color-scheme"), "prefer-light");
+    std::fs::remove_file(glib::user_data_dir().join("themes/PickleDE-A/gtk-4.0/gtk.css")).unwrap();
+    editor.save();
+    assert_eq!(settings.string("gtk-theme"), "PickleDE-B");
     follow.set_active(false);
     editor.go("GTK & GNOME");
     let restored = find::<gtk::DropDown>(&win, "gtk-theme")
@@ -260,6 +272,18 @@ fn isolated_settings_and_welcome() {
     editor.save();
     assert_eq!(settings.string("gtk-theme"), previous);
     assert!(config::read().unwrap().get("gtk_palette").is_none());
+    // Selecting Follow in GTK & GNOME must persist even without a palette change.
+    find::<gtk::DropDown>(&win, "gtk-theme").set_selected(0);
+    pump();
+    editor.save();
+    assert_eq!(config::read().unwrap()["gtk_palette"], true);
+    assert_eq!(settings.string("gtk-theme"), "PickleDE-A");
+    editor.go("Themes");
+    let toggle = find::<gtk::Switch>(&win, "follow-gtk");
+    assert!(toggle.is_active());
+    toggle.set_active(false);
+    editor.save();
+    assert_eq!(settings.string("gtk-theme"), previous);
     gtk_settings.set_gtk_theme_name(Some(previous.as_str()));
     win.close();
     pump();

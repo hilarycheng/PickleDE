@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-16_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-17_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -64,6 +64,7 @@ It translates the previous bundled service commands and recognizes the old stock
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
 
+Version 0.1.0-17 repairs GTK theme sync on Apply and handles stale Settings portals at login.
 Version 0.1.0-16 supports Wayland server-side decorations.
 Compatible apps use existing tabs or a themed floating title bar.
 Minimize sends a floating window to the scratchpad. Press Super+Minus to bring it back.

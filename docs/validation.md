@@ -41,7 +41,7 @@ The package test runs programs from the archive. Review the source and contents 
 It extracts the payload into a temporary tree and leaves the installed session untouched.
 
 ```bash
-archive="dist/picklede_0.1.0-16_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-17_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"

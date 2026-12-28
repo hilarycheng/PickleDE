@@ -1,6 +1,7 @@
 mod display;
 mod ipc;
 mod playback;
+mod portal;
 mod power;
 mod prefs;
 mod pulse;
@@ -125,7 +126,7 @@ async fn activate(bus: &DBusConnection, display: Option<&str>) {
                 .collect::<Vec<_>>(),
         )
     };
-    if let Err(error) = bus
+    let activation = bus
         .call_future(
             Some("org.freedesktop.DBus"),
             "/org/freedesktop/DBus",
@@ -136,12 +137,12 @@ async fn activate(bus: &DBusConnection, display: Option<&str>) {
             DBusCallFlags::NO_AUTO_START,
             2000,
         )
-        .await
-    {
+        .await;
+    if let Err(error) = &activation {
         eprintln!("picklede-settings: activation: {error}");
     }
     // The user service manager is optional on private seats.
-    let _ = bus
+    let manager = bus
         .call_future(
             Some("org.freedesktop.systemd1"),
             "/org/freedesktop/systemd1",
@@ -153,6 +154,9 @@ async fn activate(bus: &DBusConnection, display: Option<&str>) {
             2000,
         )
         .await;
+    if display.is_none() && activation.is_ok() && manager.is_ok() {
+        portal::check(bus).await;
+    }
 }
 
 async fn display_service(

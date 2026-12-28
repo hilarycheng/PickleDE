@@ -137,7 +137,7 @@ pub fn follow_switch(ui: &Model, area: &gtk::Box) {
     ui::row(
         area,
         "Follow PickleDE",
-        "Use this palette in GTK 3 and GTK 4. Apply updates the account’s shared theme and compatible GNOME apps.",
+        "Apply this palette to GTK 3 and GTK 4. Libadwaita apps can follow light or dark mode and keep their own colors.",
         &toggle,
     );
 }
@@ -165,8 +165,7 @@ pub fn stage(before: &Value, after: &Value, edits: &Changes) -> Result<Option<gi
     let name = after["theme"].as_str().unwrap_or_default();
     let updated = before["theme"] != after["theme"]
         || before["custom_themes"][name] != after["custom_themes"][name];
-    let sync = after["gtk_palette"] == true
-        && (updated || before["gtk_palette"] != true || edits.contains_key("gtk-theme"));
+    let sync = after["gtk_palette"] == true;
     let scheme = after["gtk_palette"] != true
         && after["gtk_follow"] == true
         && (updated || before["gtk_follow"] != true);
@@ -202,7 +201,10 @@ pub fn stage(before: &Value, after: &Value, edits: &Changes) -> Result<Option<gi
         } else {
             "prefer-light"
         };
-        if schema.has_key("color-scheme") && s.is_writable("color-scheme") {
+        if schema.has_key("color-scheme")
+            && s.is_writable("color-scheme")
+            && s.string("color-scheme") != brightness
+        {
             pending(&s, &mut changes, "color-scheme", brightness);
         }
         if sync {
@@ -214,10 +216,11 @@ pub fn stage(before: &Value, after: &Value, edits: &Changes) -> Result<Option<gi
                 && s.is_writable("accent-color")
                 && let Some(nearest) =
                     theme::nearest_accent(&colors[2], &names(&schema, "accent-color"))
+                && s.string("accent-color") != nearest
             {
                 pending(&s, &mut changes, "accent-color", nearest);
             }
-            let slot = theme::SLOTS[usize::from(s.string("gtk-theme") == theme::SLOTS[0])];
+            let active = s.string("gtk-theme");
             let dir = glib::user_data_dir();
             if let Some(preview) = env::var_os("PICKLEDE_PREVIEW_DIR") {
                 let home = PathBuf::from(preview).canonicalize()?;
@@ -238,9 +241,17 @@ pub fn stage(before: &Value, after: &Value, edits: &Changes) -> Result<Option<gi
                     );
                 }
             }
-            theme::generate(&dir, slot, &colors)?;
-            pending(&s, &mut changes, "gtk-theme", slot);
+            if !theme::matches_palette(&dir, &active, &colors) {
+                let slot = theme::SLOTS[usize::from(active == theme::SLOTS[0])];
+                theme::generate(&dir, slot, &colors)?;
+                pending(&s, &mut changes, "gtk-theme", slot);
+            } else {
+                changes.remove("gtk-theme");
+            }
         }
+    }
+    if changes.is_empty() {
+        return Ok(None);
     }
     s.delay();
     for (key, (original, value)) in changes {
@@ -356,7 +367,7 @@ fn choice(
         if let Some(text) = value.str()
             && !list.iter().any(|s| s == text)
             && text != FOLLOW
-            && !theme::SLOTS.contains(&text)
+            && (!theme::SLOTS.contains(&text) || ui.draft.borrow()["gtk_palette"] != true)
         {
             list.push(text.to_owned());
         }
@@ -365,7 +376,7 @@ fn choice(
     let mut active = current.str().unwrap_or("");
     if key == "gtk-theme" {
         list.insert(0, FOLLOW.to_string());
-        if ui.draft.borrow()["gtk_palette"] == true || theme::SLOTS.contains(&active) {
+        if ui.draft.borrow()["gtk_palette"] == true {
             active = FOLLOW;
         }
     } else if key == "color-scheme" {
@@ -440,8 +451,6 @@ pub fn page(ui: &Model, area: &gtk::Box) {
         schema.has_key("gtk-theme") && theme::SLOTS.contains(&s.string("gtk-theme").as_str());
     let enabled = ui.draft.borrow()["gtk_palette"] == true;
     let restoring = active_slot && !enabled && ui.saved.borrow()["gtk_palette"] == true;
-    let follow =
-        enabled || (active_slot && !restoring && !ui.changes.borrow().contains_key("gtk-theme"));
     for &(key, title, detail) in KEYS {
         if !schema.has_key(key) {
             continue;
@@ -557,7 +566,7 @@ pub fn page(ui: &Model, area: &gtk::Box) {
             _ => choice(ui, key, &original, &current, &default, &schema).upcast(),
         };
         widget.set_sensitive(
-            s.is_writable(key) && !(follow && matches!(key, "color-scheme" | "accent-color")),
+            s.is_writable(key) && !(enabled && matches!(key, "color-scheme" | "accent-color")),
         );
         widget.set_widget_name(key);
         ui::row(area, title, detail, &widget);

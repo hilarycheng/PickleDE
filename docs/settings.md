@@ -193,7 +193,13 @@ The preview uses a temporary settings backend.
 - The names `PickleDE-A` and `PickleDE-B` alternate so compatible open windows can reload.
 - Existing unrelated theme files are protected. PickleDE leaves global GTK CSS files alone.
 - Supported GNOME applications receive a light or dark preference and the nearest available accent.
+- Apply checks the active GTK theme and repairs missing generated files when Follow PickleDE is enabled.
 - Some apps use their own styles or require reopening. Libadwaita support depends on the application and library version.
+
+Libadwaita apps such as Calculator can follow light and dark mode while retaining their own palette.
+On login, PickleDE checks an existing portal once after publishing the session environment.
+If the Settings interface is missing and the previous Wayland socket is gone, it requests a user portal restart.
+This check never starts an idle portal. It skips previews and leaves live displays alone.
 
 Turn **Follow PickleDE** off and press **Apply** to restore saved account choices while a generated theme remains active.
 A manually selected GTK theme remains available through the same page.

@@ -24,7 +24,7 @@ Settings writes `picklede/desktop.json` under that configuration root.
 It keeps unrelated fields and checks for conflicting edits. The file must fit within 64 KiB.
 Apply requests a compositor reload. If the compositor rejects the file, Settings restores the previous version.
 The editor never rewrites the TOML profile.
-Use [the IPC guide](../README.md#configuration-and-ipc) for scripting and [Session health](#session-health) for service recovery.
+Use [the IPC guide](guide.md#configuration-and-ipc) for scripting and [Session health](#session-health) for service recovery.
 
 ## First login and keyboard shortcuts
 
@@ -72,7 +72,7 @@ Run `picklede --ctl shortcuts` to inspect available actions and reserved keys wi
 
 In **Layout**, choose Tabbed, Stacked, Horizontal tiles or Vertical tiles.
 The supplied login profile starts in Tabbed mode. A new default affects empty workspaces.
-Use the [window shortcuts](../README.md#window-shortcuts) to change the current layout immediately.
+Use the [window shortcuts](guide.md#window-shortcuts) to change the current layout immediately.
 **Layout → Login resolution** and **Renderer** take effect at the next login.
 Keep **Automatic · Native** for the monitor's preferred mode. Manual modes require support from the display.
 
@@ -175,7 +175,10 @@ Use a unique name of 1–40 letters, numbers, spaces, underscores or hyphens. Sa
 Choose **Use theme** and then **Apply**. Each palette stores four six-digit RGB values in `custom_themes`.
 
 The compositor draws the wallpaper. **Follow desktop** chooses Nightfall for dark colors and Daybreak for light colors.
-Choose either wallpaper explicitly or select **Solid theme color** to avoid retaining a wallpaper image.
+Open **Wallpaper** to preview all eight backgrounds.
+Alongside Nightfall and Daybreak, choose Starlight, Milky Way, Aurora, Moonlight, Chill Hills or Ocean Breeze.
+**Themes** previews the current built-in wallpaper. A manual choice stays fixed when the palette changes.
+Select **Solid theme color** to avoid retaining a wallpaper image.
 **Use system wallpaper** follows the local GNOME background setting when the settings bridge supplies it.
 The preview defaults to **Follow desktop**. An ordinary login can retain the system background.
 
@@ -307,6 +310,7 @@ The Tibo, Codex and weather feeds require an optional provider.
 The panel checks for `picklede-monitor` and then the standalone `waybar-sysmon` in `~/.local/bin` and PATH.
 These feeds and ping can use the network. Codex may access your account through the selected provider.
 A missing provider leaves those readings unavailable. Core CPU and RAM indicators work independently.
+Weather uses native icons for supported provider symbols and reserves space for decimal temperatures and humidity.
 Dense layouts shorten monitor text and keep details in tooltips.
 Numeric indicators reserve space for typical readings. A single digit uses the same space as two digits.
 CPU usage at 100% appears as **100** in the alert color. Its tooltip keeps the percentage.
@@ -327,12 +331,15 @@ Firefox can supply a site image through Linux desktop notifications. Websites ch
 
 ![Firefox notification from a local test page](screenshots/notification-firefox.png)
 
-PickleDE uses a wide preview below the filename for **Print** and **Shift + Print** captures.
+Saved [screenshots](guide.md#screenshots) have a ten-second notification. Hover to pause the countdown.
+Click the preview or **Copy to Clipboard** to copy the original PNG. A **Copied ✓** message confirms success.
+**Open** uses the default PNG viewer. **Folder** opens the screenshot directory.
+Closing the notification leaves the saved file in place. Clipboard-only captures show a confirmation.
 The service accepts RGB or RGBA pixel data and local PNG or JPEG files. It never downloads remote image URLs.
 The attachment limit is 8 MiB, with 8,192 pixels per side and 8,847,360 pixels overall.
 Unsupported images leave the notification text and controls available within the message size limit.
 
-![PickleDE screenshot preview](screenshots/notification-screenshot.png)
+![PickleDE screenshot preview](screenshots/screenshot-actions.png)
 
 ## Sound
 
@@ -424,7 +431,7 @@ An activatable name only indicates service availability. Some GNOME panels need 
 
 The packaged profile starts the native panel, notifications, settings bridge and polkit agent.
 It also enables XWayland and configures a screencast portal and automatic input method selection.
-A running portal does not grant capture access. See [locking and capture](../README.md#layers-locking-and-capture).
+A running portal does not grant capture access. See [locking and capture](guide.md#layers-locking-and-capture).
 
 In **Startup apps**, search by name or desktop file ID and select up to 64 applications.
 **Applets** lists common tray utilities and up to 32 additional desktop entries.
@@ -457,7 +464,7 @@ Press **Super + C** for history. Filter previews or press **Ctrl + F** to search
 Press **Enter** to restore a selected entry. Escape exits without changing the selection.
 **Clipboard → Keep images** controls image history. The memory limit accepts 0–16 MiB. Zero disables history.
 **Clear history… → Clear now** discards saved entries immediately. The current selection can remain available.
-See [clipboard limits](../README.md#clipboard-and-input-methods) for compatible formats and X11 behavior.
+See [clipboard limits](guide.md#clipboard-and-input-methods) for compatible formats and X11 behavior.
 
 Open **Super + D** for applications or **Super + Tab** for windows.
 Type to search. Arrow keys move the selection. **Enter** chooses it and **Escape** closes the picker.

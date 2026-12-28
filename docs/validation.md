@@ -9,7 +9,7 @@ Record each pass, failure and skipped dependency separately. The procedures here
 The [harness](../scripts/headless) clears inherited display connections and creates a temporary home, runtime and configuration.
 It starts a private D-Bus session, blocks the system bus and requests software rendering.
 The default temporary Cargo target disappears at exit. Choose a dedicated `CARGO_TARGET_DIR` for repeat runs.
-Cargo runs offline. Prepare the dependencies and [build tools](../README.md#build-dependencies) first.
+Cargo runs offline. Prepare the dependencies and [build tools](guide.md#build-dependencies) first.
 Run feature combinations sequentially when sharing a Cargo target directory.
 Wayland tests launch the current `debug/picklede` executable. Another build can replace it before those tests finish.
 
@@ -36,12 +36,12 @@ Avoid running ignored tests indiscriminately. Some tests expect explicit isolati
 
 ## Release and package checks
 
-Build using [the package procedure](../README.md#install-a-login-session) or select a trusted local archive.
+Build using [the package procedure](guide.md#install-a-login-session) or select a trusted local archive.
 The package test runs programs from the archive. Review the source and contents first.
 It extracts the payload into a temporary tree and leaves the installed session untouched.
 
 ```bash
-archive="dist/picklede_0.1.0-13_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-15_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -125,7 +125,7 @@ It compares two colors in the client output and the host presentation.
 It exercises explicit GLES, automatic selection, forced Pixman and missing EGL driver recovery.
 The test uses software Mesa. It cannot establish physical GPU acceleration.
 
-Follow [virtual native seat acceptance](../README.md#virtual-native-seat-acceptance) for guest preparation and commands.
+Follow [virtual native seat acceptance](guide.md#virtual-native-seat-acceptance) for guest preparation and commands.
 The QEMU path needs a matching x86-64 kernel and VKMS module, a C compiler, cpio and compression tools.
 The default guest tests inherited descriptors. `--direct` exercises seat ownership and virtual input in the guest.
 Provide `PICKLEDE_LOGIN_BIN` to test the login wrapper with the direct guest's minimal profile.
@@ -174,7 +174,7 @@ Use the current procedures above to validate the native session.
 The suite runs without the operator's desktop, display manager, system bus, physical inputs or GPU output.
 Use `bash scripts/headless` from the repository root.
 Use `bash scripts/headless measure` to print measurements from the default debug build.
-The separate virtual seat command and prerequisites are in the [README](../README.md#virtual-native-seat-acceptance).
+The separate virtual seat command and prerequisites are in the [technical guide](guide.md#virtual-native-seat-acceptance).
 
 ## GPU presentation and recovery
 

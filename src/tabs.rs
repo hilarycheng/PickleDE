@@ -33,7 +33,7 @@ fn render(
     let compact = style.is_some();
     let left = if compact { 21 } else { 8 };
     let right = if compact {
-        2 * crate::titlebar::slot((w, h)) + 10
+        crate::titlebar::controls_width((w, h), style.unwrap().floating) + 10
     } else {
         8
     };
@@ -104,16 +104,15 @@ impl ServerState {
         let hover = self.title_hit(self.pointer.current_location());
         for (index, &(id, rect, _)) in self.headers.iter().enumerate() {
             let key = (index, id);
-            let style = self
-                .config
-                .title_bar
-                .enabled()
-                .then(|| crate::titlebar::Style {
+            let floating = index >= self.headers.len() - self.floating_headers;
+            let style =
+                (floating || self.config.title_bar.enabled()).then(|| crate::titlebar::Style {
+                    floating,
                     raised: self.config.title_bar == crate::titlebar::Mode::Thin3d,
                     maximized: self
                         .desktop
                         .locate(id)
-                        .is_some_and(|ws| self.desktop.spaces[ws].maximized == Some(id)),
+                        .is_some_and(|ws| self.desktop.spaces[ws].is_maximized(id)),
                     hot: hover
                         .filter(|hit| hit.id == id && hit.bar == rect)
                         .map(|hit| hit.action),

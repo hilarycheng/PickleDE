@@ -87,6 +87,9 @@ impl ServerState {
         &self,
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if self.floating_title_at(location).is_some() {
+            return None;
+        }
         self.shell
             .views
             .iter()
@@ -297,7 +300,7 @@ impl ServerState {
             return;
         }
         let pointer = self.pointer.clone();
-        if self.config.title_bar.enabled() {
+        if self.config.title_bar.enabled() || self.floating_headers > 0 {
             self.repaint |= self.title_hit(pointer.current_location()) != self.title_hit(location);
         }
         let focus = self.surface_under(location);
@@ -382,6 +385,7 @@ impl ServerState {
             }
             if !was_grabbed
                 && focus.is_none()
+                && self.floating_title_at(pointer.current_location()).is_none()
                 && let Some(border) = self
                     .shell
                     .views
@@ -404,10 +408,7 @@ impl ServerState {
                     .iter()
                     .skip(self.shell.background_count)
                     .any(|v| Some(&v.surface) == focus.as_ref())
-                && let Some(&(id, _, _)) = self
-                    .headers
-                    .iter()
-                    .find(|(_, rect, _)| rect.to_f64().contains(pointer.current_location()))
+                && let Some((id, _, _)) = self.header_at(pointer.current_location())
             {
                 if button == 0x110
                     && let Some(hit) = self.title_hit(pointer.current_location())

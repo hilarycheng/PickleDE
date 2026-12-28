@@ -285,6 +285,13 @@ impl ServerState {
                 project(rect, (0, 0).into(), bound)
             };
         }
+        if floating {
+            crate::titlebar::floating_strip(
+                toplevel,
+                &mut rect,
+                self.desktop.spaces[ws].tab_height(),
+            );
+        }
         configure(
             toplevel,
             crate::effects::inset(rect, self.config.effects.border_width()),
@@ -337,6 +344,8 @@ impl ServerState {
             .collect();
         let scene = self.desktop.scene(&areas, &self.placement);
         self.headers = scene.headers;
+        self.title_regions.clear();
+        self.floating_headers = 0;
         for (id, rect, _) in &mut self.headers {
             if !rect.is_empty()
                 && let Some(mut bound) = self.placement.group(*id).and_then(|group| group.region)
@@ -367,6 +376,15 @@ impl ServerState {
                     } else {
                         project(rect, offset, bound)
                     };
+                }
+                if !fullscreen
+                    && space.floating(id)
+                    && let Some((_, top)) = self.windows.iter().find(|(i, _)| *i == id)
+                    && let Some(strip) =
+                        crate::titlebar::floating_strip(top, &mut rect, space.tab_height())
+                {
+                    self.headers.push((id, strip, space.focus == Some(id)));
+                    self.floating_headers += 1;
                 }
                 let outer = rect;
                 if !fullscreen && border_width > 0 {

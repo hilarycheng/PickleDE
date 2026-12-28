@@ -187,6 +187,8 @@ struct ServerState {
     bound_outputs: Vec<(usize, wl_output::WlOutput)>,
     surface_outputs: std::collections::HashSet<(wl_surface::WlSurface, wl_output::WlOutput)>,
     logical_outputs: Vec<output_info::LogicalOutput>,
+    floating_headers: usize,
+    title_regions: Vec<(usize, tree::Rect)>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
     tab_labels: tabs::Labels,
     background: wallpaper::Background,
@@ -238,6 +240,7 @@ impl ServerState {
         )?;
         let pointer = seat.add_pointer();
         output_info::publish(display);
+        smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<Self>(display);
         Ok(Self {
             compositor: CompositorState::new::<Self>(display),
             shell: shell::Shell::new(display),
@@ -287,6 +290,8 @@ impl ServerState {
             surface_outputs: Default::default(),
             logical_outputs: Vec::new(),
             headers: Vec::new(),
+            floating_headers: 0,
+            title_regions: Vec::new(),
             tab_labels: Default::default(),
             background: Default::default(),
             resize_mode: false,
@@ -407,6 +412,7 @@ impl ServerState {
         let selected = self.desktop.current().focus;
         let old_headers = std::mem::take(&mut self.headers);
         let layout_changed = self.update_tiles() | self.update_views();
+        self.clip_titles();
         if self.config.focus_on_map && selected != self.desktop.current().focus {
             self.focus_window();
         } else if let Some(id) = self.x11.pending_focus {
@@ -557,16 +563,24 @@ impl ServerState {
                     }
                 }
                 draw_render_elements::<$kind, _, _>(&mut frame, 1.0, &underneath, damage)?;
-                for (index, (id, rect, active)) in self.headers.iter().enumerate() {
+                let split_titles = self.headers.len() - self.floating_headers;
+                // Tiled headers sit behind clients. Draw clipped floating bars above them.
+                let tiled = self.headers[..split_titles].iter().enumerate().map(|(i, h)| (i, h.1));
+                for entry in tiled.map(Some).chain([None]).chain(self.title_regions.iter().copied().map(Some)) {
+                    let Some((index, clip)) = entry else {
+                        draw_render_elements::<$kind, _, _>(&mut frame, 1.0, &elements, damage)?;
+                        continue;
+                    };
+                    let (id, rect, active) = &self.headers[index];
                     if self.shell.locked || self.shell.blank || damage.is_empty() {
-                        break;
+                        continue;
                     }
                     let mut bar = rect.to_physical(1);
                     bar.size.w -= 1;
                     if bar.size.w <= 0 || bar.size.h <= 0 {
                         continue;
                     }
-                    for dirty in damage.iter().filter_map(|&area| bar.intersection(area)) {
+                    for dirty in damage.iter().filter_map(|&area| bar.intersection(area)?.intersection(clip.to_physical(1))) {
                         let light = self.preferences.as_ref().is_some_and(|p| p.light);
                         let (base, accent) = if let Some(theme) = &self.config.theme {
                             (theme.base, theme.accent)
@@ -642,7 +656,7 @@ impl ServerState {
                         }
                     }
                 }
-                draw_render_elements::<$kind, _, _>(&mut frame, 1.0, &elements, damage)?;
+
                 let sync = frame.finish()?;
                 (regions, tracker, sync)
             }};

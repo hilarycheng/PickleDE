@@ -1348,3 +1348,75 @@ fn headless_workload_input_roundtrip() {
     assert!(state.placement.groups.is_empty());
     assert!(state.windows.is_empty());
 }
+
+#[test]
+fn floating_ssd_respects_client_mode_fullscreen_and_button_targets() {
+    use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
+    use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut back = Window::new(&mut display, &mut state, false);
+    let mut front = Window::new(&mut display, &mut state, false);
+    state.command("focus window 2").unwrap();
+    state.command("floating").unwrap();
+    let top = state
+        .windows
+        .iter()
+        .find(|(id, _)| *id == 2)
+        .unwrap()
+        .1
+        .clone();
+    state.request_mode(top.clone(), Mode::ClientSide);
+    state.render_if_needed().unwrap();
+    assert_eq!(state.floating_headers, 0);
+    state.unset_mode(top.clone());
+    state.render_if_needed().unwrap();
+    assert_eq!(state.floating_headers, 1);
+    for expected in [true, false] {
+        let bar = state.headers.last().unwrap().1;
+        state.pointer_motion(
+            (
+                f64::from(bar.loc.x + bar.size.w - 36),
+                f64::from(bar.loc.y + 8),
+            )
+                .into(),
+            1,
+        );
+        assert!(state.pointer.current_focus().is_none());
+        click(&mut state);
+        state.render_if_needed().unwrap();
+        assert_eq!(state.desktop.current().is_maximized(2), expected);
+    }
+    state.command("fullscreen").unwrap();
+    state.render_if_needed().unwrap();
+    assert_eq!(state.floating_headers, 0);
+    state.command("fullscreen").unwrap();
+    state.render_if_needed().unwrap();
+    let bar = state.headers.last().unwrap().1;
+    state.pointer_motion(
+        (
+            f64::from(bar.loc.x + bar.size.w - 58),
+            f64::from(bar.loc.y + 8),
+        )
+            .into(),
+        2,
+    );
+    click(&mut state);
+    state.render_if_needed().unwrap();
+    assert_eq!(state.floating_headers, 0);
+    state.command("scratchpad show").unwrap();
+    state.render_if_needed().unwrap();
+    state.pointer_motion(
+        (
+            f64::from(bar.loc.x + bar.size.w - 15),
+            f64::from(bar.loc.y + 8),
+        )
+            .into(),
+        3,
+    );
+    click(&mut state);
+    front.events(&mut display, &mut state);
+    back.events(&mut display, &mut state);
+    assert!(front.client.close_requested());
+    assert!(!back.client.close_requested());
+}

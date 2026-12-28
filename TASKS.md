@@ -65,6 +65,54 @@ The release report in `dist/Verification.md` records the tested archive and any 
 - [ ] Confirm authentication, locking, suspend and resume on a dedicated machine.
 - [ ] Test device reconnection, audio routing, input methods and portal consent in a separate test account.
 
+## Proposed desktop apps
+
+The first workflow to test is simple. Capture a region, circle a detail and paste the marked image into chat.
+Keep the original PNG intact. Choose the annotation tool after measuring the alternatives.
+
+### 1. Measure the existing tools
+
+- [ ] Compare Caja, File Roller, GIMP, Satty and the current image viewer where available. Record versions and missing dependencies.
+- [ ] Use the same 1080p and 4K screenshots, ordinary folders and a folder with 10,000 files.
+- [ ] Measure cold and warm launch to first usable view, idle and peak PSS, idle CPU and memory after closing.
+- [ ] Time the full capture, circle, copy and paste sequence. Count clicks and check output resolution and clipboard fidelity.
+- [ ] Compare Satty with a small Pickle Pic prototype before committing to built-in markup. Record the decision and trade-offs.
+
+### 2. Pickle Pic and screenshot markup
+
+- [ ] Build a minimal Wayland viewer using Rust and GTK4. Follow the desktop palette and hide controls in fullscreen.
+- [ ] Support PNG, JPEG, WebP, BMP and GIF. Add folder navigation, zoom, pan, fit, actual size and rotation.
+- [ ] Add Copy Image, Copy Path, Set as Wallpaper and Move to Trash. Keep advanced editing in external apps.
+- [ ] Decode at display size when possible. Bound image caching and cancel obsolete work during rapid navigation.
+- [ ] Add Markup beside Open and Folder in saved screenshot notifications. Preserve preview clicks and Copy to Clipboard.
+- [ ] Check shortcut conflicts before offering Ctrl + Shift + Print for direct region capture and markup.
+- [ ] If built in, start with circles, rectangles, arrows, colour and line width. Store undo and redo as drawing operations.
+- [ ] Evaluate pen, text, highlighting, opaque redaction and crop. Flatten edits at export and verify redacted pixels stay hidden.
+- [ ] Copy with Ctrl + C without creating another file. Offer Save As and protect the original on cancellation or failure.
+
+### 3. Pickle FM
+
+- [ ] Start with Windows Explorer conventions. Include breadcrumbs, an editable address bar, search, Quick Access, drives and Trash.
+- [ ] Add tabs, Details and Icon views, per-folder view preferences, F3 split view and Space preview through Pickle Pic.
+- [ ] Support familiar navigation and editing shortcuts, mouse history buttons and Ctrl + wheel icon sizing.
+- [ ] Cover copy, move, paste, rename, new folders, drag and drop, Trash and confirmation before permanent deletion.
+- [ ] Show progress, cancellation and conflict handling. Add hidden files, Properties, Open With and Open Terminal Here.
+- [ ] Load thumbnails for visible entries first. Bound the cache and cancel requests when the folder changes.
+- [ ] Delegate ZIP and TAR.GZ creation and extraction to File Roller or a compatible external archiver.
+- [ ] Handle missing archive tools gracefully. Leave occasional SMB and SFTP access to GIO and available GVfs backends.
+
+### 4. Integration and acceptance
+
+- [ ] Connect panel and screenshot actions. Offer reversible default app changes without replacing existing associations automatically.
+- [ ] Keep the existing single Debian package. Launch apps on demand and exit after the last window closes.
+- [ ] Run isolated Wayland tests for clipboard, file operations, archive handoff, missing handlers and large folders.
+- [ ] Repeat the baseline measurements and compare desktop login time and PSS with both apps closed.
+
+Initial targets are estimates. Aim for warm launches under 100 ms and no extra resident process at login.
+Target 15–25 MiB PSS for ordinary folders and 25–40 MiB for large folders.
+Target 18–30 MiB for 1080p viewing and 35–55 MiB for 4K.
+Aim for under 5 MiB extra when opening markup and under 1 MiB for 100 simple shape edits.
+
 ## Historical implementation checklist
 
 The original checklist below tracks earlier builds. Its status markers belong to those implementations.

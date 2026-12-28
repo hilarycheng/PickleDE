@@ -65,6 +65,105 @@ The release report in `dist/Verification.md` records the tested archive and any 
 - [ ] Confirm authentication, locking, suspend and resume on a dedicated machine.
 - [ ] Test device reconnection, audio routing, input methods and portal consent in a separate test account.
 
+## Proposed lightweight Wayland desktop
+
+Load optional features only when the user invokes them.
+Preserve existing shortcuts, saved layouts and compatibility with X11 applications.
+
+### Memory and startup acceptance
+
+- [ ] Benchmark an empty 1920 × 1080 session after login and again after opening and closing each optional tool.
+- [ ] Explore 10–19 MiB idle PSS for the combined PickleDE processes as a stretch goal. Establish feasibility before promising it.
+- [ ] Report the compositor, panel, notifications, settings bridge and any resident helpers separately and together.
+- [ ] Also report whole-session costs including XWayland, input methods and portals. Track graphics buffers separately where measurable.
+- [ ] Compare like-for-like hardware, renderer, wallpaper, resolution, services and workload. Keep direct and headless results separate.
+- [ ] Record median and p95 startup, first-use latency, idle CPU and frame times before and after each change.
+- [ ] Profile compositor buffers, wallpaper copies, idle notification surfaces and screenshot history before changing behavior.
+- [ ] Check whether the screencast backend can start on request. Preserve capture permissions and test first use.
+- [ ] Evaluate starting XWayland on the first X11 connection. Keep Steam, games, clipboard and tray compatibility.
+- [ ] Keep notification delivery, shortcuts, authentication and input available. Measure the cost of any first-use delay.
+- [ ] Require zero extra idle processes for optional apps. Check for retained buffers and workers after repeated open and close cycles.
+
+### Wayland and XWayland memory baseline
+
+Local headless comparison with PickleDE 0.1.0-17, XWayland 23.2.6, Pixman and one 1280 × 720 output.
+Values are median PSS in MiB across three runs with GLX available and hardware acceleration disabled.
+The first column includes any XWayland process already running before the first X11 client.
+The other columns use one xmessage window requesting 400 × 200 pixels. Window placement varies by compositor.
+Totals exclude the client, panels and desktop services. Each column has its own median.
+
+| Compositor | Before X11 client | Compositor with client | XWayland with client | Combined with client |
+| --- | ---: | ---: | ---: | ---: |
+| labwc | 13.78 | 13.98 | 39.78 | 53.76 |
+| PickleDE | 47.15 | 10.17 | 44.66 | 54.82 |
+| Cage | 6.95 | 6.95 | 49.79 | 56.76 |
+| Sway | 12.41 | 16.11 | 45.99 | 62.11 |
+| Weston kiosk | 14.16 | 22.11 | 50.35 | 72.43 |
+
+Before the first client, PickleDE used 8.40 MiB for the compositor and 38.75 MiB for XWayland.
+The other four compositors deferred XWayland until the first connection.
+Disabling GLX reduced the PickleDE pair to 44.24 MiB in a separate diagnostic run.
+Keep GLX and graphics acceleration available for Steam and games.
+
+A separate live GLES sample with Steam showed 67.59 MiB XWayland PSS and 144.64 MiB RSS.
+XWayland shared 26 System V segments with steamwebhelper. Their XWayland PSS share was about 14.1 MiB.
+Keep this workload separate from idle targets. Shared memory savings depend on which clients retain the buffers.
+
+- [ ] Measure direct login, first X11 launch, Steam idle, gameplay and memory after normal client exit.
+- [ ] Record heap, shared segments and graphics library mappings alongside total PSS and frame times.
+- [ ] Verify deferred startup preserves the first connection, simultaneous launches and tray clients without polling.
+- [ ] Track launch latency separately. Deferral only saves the initial allocation until an X11 client connects.
+
+### Native Wayland application coverage
+
+- [ ] Test each application with XWayland disabled. Confirm a mapped Wayland window and exercise real document workflows.
+- [ ] Offer reversible default handlers for PDF, images, text, folders and archives. Check for Wine associations before changing defaults.
+- [ ] Keep Evince for PDF. Verify search, zoom, copy, print preview and printing through CUPS.
+- [ ] Keep gedit as a lightweight editor option. Test CJK input, search, syntax colors and independent editor color schemes.
+- [ ] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
+- [ ] Compare imv-wayland with Pickle Pic. Load Paint tools only on first edit and release drawing buffers on exit.
+- [ ] Prioritize native file browsing where Caja requires X11. Keep File Roller available for archive operations on demand.
+- [ ] Audit terminal, browser, media, office, scanning, screenshot, clipboard and Open With workflows. Record remaining X11 exceptions.
+- [ ] Check actions launched from Settings, the panel, file manager and notifications as well as direct launches.
+
+## Proposed Settings panels and on-demand plugins
+
+Cover every relevant system setting while keeping desktop login and idle memory costs low.
+The historical GNOME checklist covers service integration. It does not guarantee a native page for each setting.
+Keep GNOME Control Center integration available where installed.
+
+### Loading and packaging
+
+- [ ] Map each control in the [panel inventory](session/panels.json) to a native page, optional plugin or external tool.
+- [ ] Document hardware requirements and any GNOME Shell features without a PickleDE equivalent.
+- [ ] Keep one PickleDE DEB. Reuse the existing GTK4 Settings window, navigation and Apply workflow.
+- [ ] Build common pages as Rust modules. Keep creating widgets only when the user opens a page.
+- [ ] Pilot Mouse & Touchpad using the existing GSettings bridge before adding a separate plugin interface.
+- [ ] Launch a bundled helper only when a specialist feature needs extra libraries or process isolation.
+- [ ] List optional tools from static metadata. Check their services and hardware when the user opens the relevant page.
+- [ ] Explain missing dependencies and offer compatible external tools. Keep other pages usable when a provider fails.
+- [ ] Release page subscriptions, timers and temporary resources on exit. Preserve pending edits across page switches.
+- [ ] Exit optional helpers when their work ends. Add no login processes, background polling or permanent plugin host.
+
+### Coverage by phase
+
+- [ ] Phase 1 — Add mouse, touchpad, keyboard layouts, key repeat and live monitor configuration with timed rollback.
+- [ ] Add power profiles, battery, idle timeout, screen lock, date, time zone, default applications and system information.
+- [ ] Phase 2 — Complete Wi-Fi discovery and authentication, Ethernet, IP, DNS, proxy, VPN and mobile broadband.
+- [ ] Add Bluetooth pairing and removal, microphone controls, audio profiles, region, language and user accounts.
+- [ ] Prioritize an on-demand Printers page. Query CUPS only when opened and show queues, status and the default printer.
+- [ ] Support add, remove, default selection and job cancellation. Test offline devices, authorization and physical print output.
+- [ ] Phase 3 — Cover privacy, application permissions, accessibility, sharing, online accounts and search.
+- [ ] Assess color management and tablet mapping against compositor support before exposing controls.
+- [ ] Review remaining inventory entries, including workspace behavior and distribution-specific settings.
+
+### Acceptance
+
+- [ ] Test with and without GNOME Control Center. Verify existing launchers, shortcuts and fallback tools.
+- [ ] Test absent hardware, authorization cancellation, service failures, repeated navigation and helper shutdown on a private bus.
+- [ ] Compare login time, idle PSS, Settings startup, first page open and memory after closing each panel.
+- [ ] Verify unopened plugins start no processes. Check that repeated visits leave no extra listeners or helpers.
+
 ## Proposed desktop apps
 
 The first workflow to test is simple. Capture a region, circle a detail and paste the marked image into chat.
@@ -87,7 +186,8 @@ Keep the original PNG intact. Choose the annotation tool after measuring the alt
 - [ ] Add Markup beside Open and Folder in saved screenshot notifications. Preserve preview clicks and Copy to Clipboard.
 - [ ] Check shortcut conflicts before offering Ctrl + Shift + Print for direct region capture and markup.
 - [ ] If built in, start with circles, rectangles, arrows, colour and line width. Store undo and redo as drawing operations.
-- [ ] Evaluate pen, text, highlighting, opaque redaction and crop. Flatten edits at export and verify redacted pixels stay hidden.
+- [ ] Add a simple Paint mode with freehand pen, eraser, text, highlighting and crop. Keep ordinary viewing independent.
+- [ ] Evaluate opaque redaction. Flatten edits at export and verify redacted pixels stay hidden.
 - [ ] Copy with Ctrl + C without creating another file. Offer Save As and protect the original on cancellation or failure.
 
 ### 3. Pickle FM

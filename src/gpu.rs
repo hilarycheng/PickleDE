@@ -240,7 +240,7 @@ impl Gpu {
         &mut self,
         cpu: &mut PixmanRenderer,
         size: (i32, i32),
-        bg: &wallpaper::Background,
+        bg: &mut wallpaper::Background,
         labels: &tabs::Labels,
         changed: bool,
     ) -> Result<(), Error> {
@@ -265,7 +265,8 @@ impl Gpu {
             if self.background.0.as_ref().map(|p| p.0) != Some(*revision) {
                 self.background.0 = Some((*revision, upload(texture)?));
             }
-        } else {
+            bg.uploaded();
+        } else if !bg.ready() {
             self.background.0 = None;
         }
         if changed || self.labels.len() != labels.len() {

@@ -61,6 +61,8 @@ struct App {
     pending: bool,
     blocked: bool,
     decoding: usize,
+    reclaim: bool,
+    reclaim_timer: Option<SourceId>,
 }
 impl App {
     fn new(
@@ -82,10 +84,16 @@ impl App {
                 pending: false,
                 blocked: false,
                 decoding: 0,
+                reclaim: false,
+                reclaim_timer: None,
             })
         })
     }
     fn notify(&mut self, replace: u32, data: Data) -> u32 {
+        if let Some(timer) = self.reclaim_timer.take() {
+            timer.remove();
+        }
+        self.reclaim |= data.large_attachment();
         let (id, dropped) = self.queue.push(replace, data);
         if let Some(id) = dropped {
             self.signal("NotificationClosed", (id, DROPPED).to_variant());
@@ -137,6 +145,29 @@ impl App {
         }
         self.schedule();
         self.decode();
+        // Let the whole burst finish before returning unused D-Bus image pages.
+        if self.reclaim
+            && self.queue.is_empty()
+            && self.decoding == 0
+            && self.reclaim_timer.is_none()
+        {
+            let weak = self.weak.clone();
+            self.reclaim_timer = Some(glib::timeout_add_local_once(
+                Duration::from_secs(2),
+                move || {
+                    if let Some(app) = weak.upgrade() {
+                        let mut app = app.borrow_mut();
+                        app.reclaim_timer = None;
+                        app.reclaim = false;
+                        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+                        // SAFETY: glibc accepts a padding size and synchronizes allocator access.
+                        unsafe {
+                            libc::malloc_trim(0);
+                        }
+                    }
+                },
+            ));
+        }
         if let Err(e) = self.screen.draw(&self.queue, &self.cfg) {
             eprintln!("picklede-notifications: draw failed: {e}");
             self.main_loop.quit();

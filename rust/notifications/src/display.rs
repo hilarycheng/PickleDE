@@ -744,5 +744,38 @@ mod tests {
             (id, "reply".into())
         );
         assert_eq!(events[7].0, "NotificationClosed");
+        drop(events);
+        assert!(app.borrow().reclaim_timer.is_none());
+
+        // A new notification interrupts reclamation even if the image was withdrawn
+        // before the first paint. Only the final quiet period should run the timer.
+        let image = (512, 512, 2048, true, 8, 4, vec![0u8; 1 << 20]).to_variant();
+        let large = (
+            "Example",
+            0u32,
+            "",
+            "Large image",
+            "",
+            Vec::<String>::new(),
+            HashMap::from([("image-data", image)]),
+            0,
+        )
+            .to_variant();
+        let id = app.borrow_mut().notify(0, Data::read(&large).unwrap().1);
+        app.borrow_mut().close(id, crate::WITHDRAWN);
+        step();
+        assert!(app.borrow().reclaim_timer.is_some());
+        let id = app.borrow_mut().notify(0, Data::read(&args).unwrap().1);
+        assert!(app.borrow().reclaim_timer.is_none());
+        assert!(app.borrow().reclaim);
+        app.borrow_mut().close(id, crate::WITHDRAWN);
+        step();
+        let timeout = Instant::now() + Duration::from_secs(5);
+        while app.borrow().reclaim {
+            assert!(Instant::now() < timeout);
+            step();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(app.borrow().reclaim_timer.is_none());
     }
 }

@@ -93,6 +93,10 @@ fn body(value: &str) -> String {
     plain
 }
 impl Data {
+    pub fn large_attachment(&self) -> bool {
+        self.retained >= 1024 * 1024
+    }
+
     pub fn take_media(&mut self) -> (Option<Icon>, Option<Preview>) {
         self.retained = 0;
         (self.icon.take(), self.preview.take())
@@ -408,6 +412,18 @@ mod tests {
         assert!(matches!(data.icon, Some(Icon::Raw(_))) && data.preview.is_none());
         let data = attachment("", "image-path", "dialog-information".to_variant());
         assert!(matches!(data.icon, Some(Icon::Name(_))) && data.preview.is_none());
+    }
+
+    #[test]
+    fn only_large_inline_media_requests_reclamation() {
+        let mut data = attachment("", "image-path", "file:///tmp/photo.png".to_variant());
+        assert!(!data.large_attachment());
+        data.retained = 1024 * 1024 - 1;
+        assert!(!data.large_attachment());
+        data.retained += 1;
+        assert!(data.large_attachment());
+        data.take_media();
+        assert!(!data.large_attachment());
     }
 
     #[test]

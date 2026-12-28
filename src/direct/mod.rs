@@ -446,6 +446,7 @@ impl ServerState {
         let heads = d.allocate(&d.routes, None)?;
         eprintln!("PickleDE: switching to KMS software buffers after a rendering error: {reason}");
         d.cursor.texture = None;
+        self.background.restore_cpu();
         d.heads = heads;
         if let Some(gpu) = self.gpu.take()
             && let Some(global) = gpu.dmabuf

@@ -661,7 +661,7 @@ impl ServerState {
             gpu.prepare(
                 &mut self.renderer,
                 screen_size,
-                &self.background,
+                &mut self.background,
                 &self.tab_labels,
                 tabs_changed,
             )?;

@@ -95,6 +95,7 @@ pub struct Background {
     local: Option<crate::settings::Background>,
     generation: u64,
     pub(super) current: Option<(Revision, PixmanTexture)>,
+    uploaded: Option<(Revision, &'static str)>,
 }
 
 fn decode(name: &str) -> Result<MmapMut, String> {
@@ -370,7 +371,7 @@ fn repeat(data: &mut [u8], mut filled: usize) {
 
 impl Background {
     pub fn request(&mut self, desired: Option<&'static str>) {
-        if self.builtin == desired && desired.is_some() && self.current.is_some() {
+        if self.builtin == desired && desired.is_some() && self.ready() {
             return;
         }
         self.builtin = desired;
@@ -400,6 +401,7 @@ impl Background {
         let builtin = self.builtin.filter(|name| *name != "solid");
         if builtin.is_none() && !has_local {
             self.current = None;
+            self.uploaded = None;
             return;
         }
         if self.decoding {
@@ -427,7 +429,28 @@ impl Background {
     }
 
     pub fn ready(&self) -> bool {
-        self.current.is_some()
+        self.current.is_some() || self.uploaded.is_some()
+    }
+
+    // Only embedded images can be reconstructed exactly if KMS falls back to Pixman.
+    pub(super) fn uploaded(&mut self) {
+        if let Some((revision, _)) = &self.current
+            && revision.0 == self.generation
+            && let Some(name @ ("daybreak" | "nightfall")) = self.builtin
+        {
+            self.uploaded = Some((*revision, name));
+            self.current = None;
+        }
+    }
+
+    #[cfg(any(feature = "standalone", test))]
+    pub(super) fn restore_cpu(&mut self) {
+        if let Some((revision, name)) = self.uploaded.take() {
+            match prepare(name, crate::output_size()) {
+                Ok(texture) => self.current = Some((revision, texture)),
+                Err(error) => eprintln!("wallpaper recovery: {error}"),
+            }
+        }
     }
 
     pub fn draw(
@@ -489,6 +512,7 @@ pub fn attach(
         }
         match result {
             Ok(image) => {
+                state.background.uploaded = None;
                 state.background.current = Some((revision, image));
                 state.frame_damage = None;
                 state.repaint = true;
@@ -506,6 +530,35 @@ pub fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn embedded_wallpaper_survives_gpu_release_and_software_recovery() {
+        let revision = Revision::default();
+        let mut bg = Background {
+            builtin: Some("daybreak"),
+            current: Some((revision, prepare("daybreak", crate::output_size()).unwrap())),
+            ..Default::default()
+        };
+        bg.uploaded();
+        assert!(bg.ready() && bg.current.is_none());
+        bg.request(Some("daybreak"));
+        assert_eq!(bg.generation, 0);
+        // A new request may still be decoding when graphics recovery starts.
+        bg.request(Some("nightfall"));
+        bg.restore_cpu();
+        assert!(bg.current.as_ref().is_some_and(|(r, _)| *r == revision));
+        bg.uploaded();
+        assert!(bg.current.is_some());
+        bg.builtin = None;
+        bg.generation = 0;
+        bg.uploaded();
+        assert!(bg.current.is_some());
+        bg.builtin = Some("daybreak");
+        bg.uploaded();
+        bg.request(Some("solid"));
+        bg.restore_cpu();
+        assert!(!bg.ready());
+    }
 
     #[cfg(feature = "standalone")]
     #[test]

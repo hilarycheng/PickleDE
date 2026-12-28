@@ -114,6 +114,33 @@ try:
                  "host presentation")
         stop()
         wait_for(lambda: not json.loads(ctl("query"))["windows"], "client close")
+        if requested == "gles":
+            # Repaint after the CPU copy is gone, then clear and reload the texture.
+            options = Path(os.environ["XDG_CONFIG_HOME"]) / "picklede/desktop.json"
+            options.parent.mkdir(parents=True, exist_ok=True)
+
+            def wallpaper(name):
+                options.write_text(json.dumps({"wallpaper": name}))
+                ctl("reload")
+
+            def sample():
+                return colors(ctl("screenshot", "0", "0", "800", "600"))
+
+            wallpaper("solid")
+            solid = sample()
+            assert solid[0] == solid[1]
+            wallpaper("daybreak")
+            wait_for(lambda: sample() != solid, "builtin wallpaper")
+            day = sample()
+            wallpaper("daybreak")
+            assert sample() == day
+            wallpaper("nightfall")
+            wait_for(lambda: sample() != day, "replacement wallpaper")
+            wallpaper("solid")
+            assert sample() == solid
+            wallpaper("daybreak")
+            wait_for(lambda: sample() == day, "restored wallpaper")
+            options.unlink()
         stop()
         print(requested, info["renderer"], info["graphics_driver"], "full, crop and host colors passed")
 finally:

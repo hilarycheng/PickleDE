@@ -41,7 +41,7 @@ The package test runs programs from the archive. Review the source and contents 
 It extracts the payload into a temporary tree and leaves the installed session untouched.
 
 ```bash
-archive="dist/picklede_0.1.0-12_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-13_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -147,6 +147,15 @@ The test checks four distinct colors and six partial updates across alternating 
 It then clicks each display corner and compares the reported position with the visible cursor hotspot.
 The 1080p run also checks the preferred mode reported by the virtual display.
 Guest tests cannot validate physical card selection, monitor timings, suspend, PAM or a real polkit authorization.
+
+## 0.1.0-13 memory checks
+
+The standalone suite covers retention of a pending wallpaper revision and reconstruction of embedded images for Pixman.
+The GPU suite also switches between solid, daybreak and nightfall and repeats an unchanged request.
+The notification display test exercises dismissal before decode, timer cancellation on a new message and eventual reclamation.
+Use a temporary home, private session bus and isolated PickleDE display for that test.
+The timer requests a glibc trim. Its effect depends on allocator state, available pages and image sizes.
+Physical KMS error recovery and the latency of an emergency wallpaper decode need a direct-seat test.
 
 ## Hardware acceptance
 

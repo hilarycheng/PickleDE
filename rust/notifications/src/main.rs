@@ -7,6 +7,7 @@ mod display;
 mod icon;
 mod preview;
 mod queue;
+mod screenshot;
 
 use card::Target;
 use config::Config;
@@ -120,7 +121,11 @@ impl App {
             _ => None,
         };
         if let Some(action) = action {
-            self.signal("ActionInvoked", (id, action).to_variant());
+            if let Some(path) = &notice.data.saved {
+                screenshot::activate(self.weak.clone(), path.clone(), action);
+            } else {
+                self.signal("ActionInvoked", (id, action).to_variant());
+            }
         }
         self.close(id, DISMISSED);
     }

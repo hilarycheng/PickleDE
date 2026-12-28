@@ -238,7 +238,19 @@ impl Canvas {
         };
         let mut buttons = vec![];
         let per_line = if width >= 350 { 3 } else { 2 };
-        for row in data.actions.chunks(per_line) {
+        let mut actions = data.actions.as_slice();
+        if data.saved.is_some() {
+            top += 8;
+            buttons.push(Rect {
+                i: 14,
+                j: top,
+                w: width - 28,
+                h: size + 15,
+            });
+            top += size + 15;
+            actions = &actions[1..];
+        }
+        for row in actions.chunks(per_line) {
             top += 8;
             let slot = (width - 22) / row.len() as i32;
             for i in 0..row.len() {
@@ -452,6 +464,7 @@ mod tests {
             image: None,
             preview: None,
             deadline: None,
+            remaining: None,
             visible: true,
         };
         let theme = Config::parse(&serde_json::Value::Null);

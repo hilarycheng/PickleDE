@@ -102,6 +102,12 @@ fn decode(name: &str) -> Result<MmapMut, String> {
     let png: &[u8] = match name {
         "nightfall" => include_bytes!(concat!(env!("OUT_DIR"), "/nightfall.png")),
         "daybreak" => include_bytes!(concat!(env!("OUT_DIR"), "/daybreak.png")),
+        "starlight" => include_bytes!(concat!(env!("OUT_DIR"), "/starlight.png")),
+        "milkyway" => include_bytes!(concat!(env!("OUT_DIR"), "/milkyway.png")),
+        "aurora" => include_bytes!(concat!(env!("OUT_DIR"), "/aurora.png")),
+        "moonlight" => include_bytes!(concat!(env!("OUT_DIR"), "/moonlight.png")),
+        "chillhills" => include_bytes!(concat!(env!("OUT_DIR"), "/chillhills.png")),
+        "oceanbreeze" => include_bytes!(concat!(env!("OUT_DIR"), "/oceanbreeze.png")),
         _ => return Err("unknown wallpaper".into()),
     };
     let mut reader = png::Decoder::new(Cursor::new(png))
@@ -436,7 +442,10 @@ impl Background {
     pub(super) fn uploaded(&mut self) {
         if let Some((revision, _)) = &self.current
             && revision.0 == self.generation
-            && let Some(name @ ("daybreak" | "nightfall")) = self.builtin
+            && let Some(
+                name @ ("daybreak" | "nightfall" | "starlight" | "milkyway" | "aurora"
+                | "moonlight" | "chillhills" | "oceanbreeze"),
+            ) = self.builtin
         {
             self.uploaded = Some((*revision, name));
             self.current = None;
@@ -742,7 +751,16 @@ mod tests {
         }
         assert!(mapped_image(MmapMut::map_anon(3).unwrap(), (1, 1), FormatCode::B8G8R8).is_err());
         assert!(mapped_image(MmapMut::map_anon(4).unwrap(), (1, 1), FormatCode::A8).is_err());
-        for name in ["daybreak", "nightfall"] {
+        for name in [
+            "daybreak",
+            "nightfall",
+            "starlight",
+            "milkyway",
+            "aurora",
+            "moonlight",
+            "chillhills",
+            "oceanbreeze",
+        ] {
             let pixels = decode(name).unwrap();
             assert_eq!(pixels.len(), 1920 * 1080 * 3);
         }

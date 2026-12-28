@@ -696,12 +696,53 @@ fn swatch(colors: &theme::Colors, name: &str) -> gtk::Box {
     tile
 }
 
+fn thumbnail(key: &str) -> Option<gdk::Texture> {
+    let path = config::prefix()
+        .join("wallpapers")
+        .join(format!("{key}.svg"));
+    // Rasterize at thumbnail size, never keep a gallery of full desktop images.
+    let image = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 336, 189, true).ok()?;
+    Some(gdk::Texture::for_pixbuf(&image))
+}
+
+fn preview_wallpaper(ui: &Model, picture: &gtk::Picture) {
+    let value = ui.get(
+        "/wallpaper",
+        if config::preview() {
+            json!("follow")
+        } else {
+            Value::Null
+        },
+    );
+    let key = match value.as_str() {
+        Some("follow") if theme::dark(&ui.colors()) => "nightfall",
+        Some("follow") => "daybreak",
+        None | Some("solid") => {
+            picture.set_visible(false);
+            return;
+        }
+        Some(key) => key,
+    };
+    if picture.widget_name() != key || picture.paintable().is_none() {
+        picture.set_widget_name(key);
+        picture.set_paintable(thumbnail(key).as_ref());
+    }
+    picture.set_visible(picture.paintable().is_some());
+}
+
 pub fn themes(ui: &Model, area: &gtk::Box) {
     ui::heading(
         area,
         "Themes",
         "Choose a palette to preview it. Apply saves it across the desktop.",
     );
+    let preview = gtk::Picture::new();
+    preview.set_size_request(168, 95);
+    preview.set_halign(gtk::Align::Center);
+    preview.set_can_shrink(true);
+    preview.set_content_fit(gtk::ContentFit::Contain);
+    preview_wallpaper(ui, &preview);
+    area.append(&preview);
     appearance::follow_switch(ui, area);
     let filter = ui::hbox(8);
     let search = gtk::SearchEntry::builder()
@@ -861,10 +902,13 @@ pub fn themes(ui: &Model, area: &gtk::Box) {
         ui,
         #[weak]
         delete,
+        #[weak]
+        preview,
         move |button| {
             if button.is_active() {
                 ui.set("/theme", Value::Null);
                 ui.restyle();
+                preview_wallpaper(&ui, &preview);
                 delete.set_visible(false);
             }
         }
@@ -885,10 +929,13 @@ pub fn themes(ui: &Model, area: &gtk::Box) {
             ui,
             #[weak]
             delete,
+            #[weak]
+            preview,
             move |c| {
                 if c.is_active() {
                     ui.set("/theme", json!(choice));
                     ui.restyle();
+                    preview_wallpaper(&ui, &preview);
                     delete.set_visible(custom);
                 }
             }
@@ -984,19 +1031,26 @@ pub fn wallpaper(ui: &Model, area: &gtk::Box) {
         .max_children_per_line(2)
         .column_spacing(12)
         .build();
-    for (key, label) in [("nightfall", "Nightfall"), ("daybreak", "Daybreak")] {
+    for (key, label) in [
+        ("nightfall", "Nightfall"),
+        ("daybreak", "Daybreak"),
+        ("starlight", "Starlight"),
+        ("milkyway", "Milky Way"),
+        ("aurora", "Aurora"),
+        ("moonlight", "Moonlight"),
+        ("chillhills", "Chill Hills"),
+        ("oceanbreeze", "Ocean Breeze"),
+    ] {
         let check = gtk::CheckButton::new();
         check.set_group(Some(&follow));
         check.set_widget_name(key);
         check.add_css_class("swatch");
         let image = ui::vbox(8);
-        let path = config::prefix()
-            .join("wallpapers")
-            .join(format!("{key}.svg"));
-        let picture = gtk::Picture::for_filename(path);
+        let picture = gtk::Picture::new();
+        picture.set_paintable(thumbnail(key).as_ref());
         picture.set_can_shrink(true);
         picture.set_content_fit(gtk::ContentFit::Contain);
-        picture.set_size_request(168, 136);
+        picture.set_size_request(168, 95);
         image.append(&picture);
         image.append(&gtk::Label::new(Some(label)));
         check.set_child(Some(&image));

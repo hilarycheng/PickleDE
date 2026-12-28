@@ -42,3 +42,7 @@ window.launcher .footer { padding: 6px 15px 10px; border-top: 1px solid @line; }
 window.launcher scrollbar, window.launcher scrollbar trough { background: transparent; border: 0; }
 window.launcher scrollbar slider { background: alpha(@ink,.22); min-width: 4px; }
 
+window.capture button { padding: 12px 8px; border: 1px solid @line; border-radius: 9px; }
+window.capture button:checked { background: @picked; color: @key; border-color: @key; }
+window.capture button.take { background: @key; color: @canvas; font-weight: bold; }
+window.capture button.take:hover { background: mix(@key,@ink,.15); }

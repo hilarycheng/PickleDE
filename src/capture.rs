@@ -72,6 +72,10 @@ pub struct EncodedImage {
 }
 
 impl EncodedImage {
+    pub fn clipboard_data(&self) -> (Arc<AtomicBool>, Vec<u8>) {
+        (self.permission.clone(), self.bytes.as_slice().to_vec())
+    }
+
     pub fn write_to(self, mut writer: impl Write) -> std::io::Result<()> {
         let mut rest = self.bytes.as_slice();
         while !rest.is_empty() {
@@ -185,6 +189,34 @@ impl ServerState {
         let args = cmd.split_whitespace().collect::<Vec<_>>();
         let rect = match args.as_slice() {
             ["screenshot"] => Rect::from_size(self.desktop.size().into()),
+            ["screenshot", "active"] => {
+                self.validate_capture(Rect::from_size((1, 1).into()))?;
+                let id = self.desktop.spaces[self.desktop.active]
+                    .focus
+                    .ok_or("no active window")?;
+                let visible = self
+                    .windows
+                    .iter()
+                    .find(|(i, _)| *i == id)
+                    .map(|(_, top)| top)
+                    .and_then(|top| {
+                        self.tiles
+                            .iter()
+                            .find(|t| &t.toplevel == top)
+                            .map(|t| t.rect)
+                    })
+                    .or_else(|| {
+                        self.x11
+                            .views
+                            .iter()
+                            .find(|(i, _)| *i == id)
+                            .map(|(_, v)| v.rect)
+                    })
+                    .ok_or("window is not visible")?;
+                visible
+                    .intersection(Rect::from_size(self.desktop.size().into()))
+                    .ok_or("window outside desktop")?
+            }
             ["screenshot", x, y, w, h] => {
                 let num = |s: &str| s.parse::<i32>().map_err(|_| "invalid capture coordinates");
                 let (w, h) = (num(w)?, num(h)?);
@@ -197,6 +229,11 @@ impl ServerState {
         };
         self.capture(rect)
     }
+    pub(crate) fn screenshot_permission(&self) -> Result<Arc<AtomicBool>, String> {
+        self.validate_capture(Rect::from_size((1, 1).into()))?;
+        Ok(self.access.epoch.clone())
+    }
+
     fn validate_capture(&self, rect: Rect) -> Result<(), String> {
         let (w, h) = self.desktop.size();
         if self.shell.locked || self.shell.blank {

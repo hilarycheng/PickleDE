@@ -309,7 +309,14 @@ pub fn cli(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         return Err("invalid command".into());
     }
     let mut stream = connect(path(&name)?, "control")?;
-    writeln!(ControlWriter::new(&stream), "{request}")?;
+    if request == "clipboard png" {
+        let mut writer = ControlWriter::new(&stream);
+        writeln!(writer, "{request}")?;
+        io::copy(&mut io::stdin().take((16 << 20) + 1), &mut writer)?;
+        stream.shutdown(std::net::Shutdown::Write)?;
+    } else {
+        writeln!(ControlWriter::new(&stream), "{request}")?;
+    }
     let mut reader = BufReader::new(ControlReader::new(&stream, Duration::from_secs(5)));
     let mut streaming = false;
     let mut previous = None;
@@ -389,6 +396,12 @@ enum Message {
         Option<io::PipeWriter>,
     ),
     WatchClosed,
+    ImportPermission(SyncSender<Result<Arc<std::sync::atomic::AtomicBool>, String>>),
+    CopyScreenshot(
+        Arc<std::sync::atomic::AtomicBool>,
+        Vec<u8>,
+        SyncSender<bool>,
+    ),
     Capture(String, SyncSender<Result<crate::capture::Image, String>>),
     Clipboard(SyncSender<Result<crate::clipboard::Search, &'static str>>),
 }
@@ -404,12 +417,46 @@ fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()>
         }
     }
     if !msg.ends_with('\n') {
-        input.take(8194 - msg.len() as u64).read_line(&mut msg)?;
+        input
+            .by_ref()
+            .take(8194 - msg.len() as u64)
+            .read_line(&mut msg)?;
     }
     if !msg.ends_with('\n') || msg.len() > 8193 || msg.contains(['\0', '\r']) {
         return writeln!(reply(), "error invalid request");
     }
     msg.pop();
+    if msg == "clipboard png" {
+        // Reserve a capture slot before reading an image. A lock revokes pending copies.
+        let (send, receive) = mpsc::sync_channel(1);
+        if tx.try_send(Message::ImportPermission(send)).is_err() {
+            return writeln!(reply(), "error busy");
+        }
+        let Ok(Ok(epoch)) = receive.recv_timeout(timeout) else {
+            return writeln!(reply(), "error capture unavailable");
+        };
+        let mut bytes = Vec::new();
+        input.take((16 << 20) + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > 16 << 20
+            || bytes.len() < 57
+            || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+            || !bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+        {
+            return writeln!(reply(), "error invalid screenshot");
+        }
+        bytes.shrink_to_fit();
+        let (ack, result) = mpsc::sync_channel(1);
+        if tx
+            .try_send(Message::CopyScreenshot(epoch, bytes, ack))
+            .is_err()
+        {
+            return writeln!(reply(), "error busy");
+        }
+        return match result.recv_timeout(timeout) {
+            Ok(true) => writeln!(reply(), "ok"),
+            _ => writeln!(reply(), "error capture revoked"),
+        };
+    }
     if msg == "clipboard" || msg.starts_with("clipboard search") {
         let query = msg
             .strip_prefix("clipboard search")
@@ -430,6 +477,10 @@ fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()>
     }
     if msg.split_whitespace().next() == Some("screenshot") {
         let (send, receive) = mpsc::sync_channel(1);
+        let copy = msg.ends_with(" copy");
+        if copy {
+            msg.truncate(msg.len() - 5);
+        }
         if tx.try_send(Message::Capture(msg, send)).is_err() {
             return writeln!(reply(), "error busy");
         }
@@ -438,6 +489,21 @@ fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()>
             .map_err(io::Error::other)?;
         match result.and_then(crate::capture::Image::encode) {
             Ok(image) => {
+                if copy {
+                    // Copy on the worker, then check the capture epoch again on the display thread.
+                    let (epoch, bytes) = image.clipboard_data();
+                    let (ack, result) = mpsc::sync_channel(1);
+                    if tx
+                        .try_send(Message::CopyScreenshot(epoch, bytes, ack))
+                        .is_err()
+                    {
+                        return writeln!(reply(), "error busy");
+                    }
+                    return match result.recv_timeout(Duration::from_secs(5)) {
+                        Ok(true) => writeln!(reply(), "ok"),
+                        _ => writeln!(reply(), "error capture revoked"),
+                    };
+                }
                 let mut output = reply();
                 writeln!(output, "png")?;
                 return image.write_to(output);
@@ -536,6 +602,16 @@ pub fn attach(
     handle.insert_source(rx, |event, _, (display, state)| {
         if let channel::Event::Msg(Message::Capture(cmd, send)) = event {
             let _ = send.try_send(state.screenshot(&cmd));
+        } else if let channel::Event::Msg(Message::ImportPermission(send)) = event {
+            let _ = send.try_send(state.screenshot_permission());
+        } else if let channel::Event::Msg(Message::CopyScreenshot(epoch, bytes, ack)) = event {
+            let allowed = !state.shell.locked
+                && !state.shell.blank
+                && epoch.load(std::sync::atomic::Ordering::Acquire);
+            if allowed {
+                state.copy_screenshot(bytes);
+            }
+            let _ = ack.try_send(allowed);
         } else if let channel::Event::Msg(Message::Clipboard(send)) = event {
             let _ = send.try_send(if state.shell.locked {
                 Err("session locked")

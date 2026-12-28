@@ -175,6 +175,25 @@ fn isolated_settings_and_welcome() {
             "Opening {name} must not edit the user's preferences"
         );
     }
+    editor.go("Wallpaper");
+    for key in [
+        "starlight",
+        "milkyway",
+        "aurora",
+        "moonlight",
+        "chillhills",
+        "oceanbreeze",
+    ] {
+        find::<gtk::CheckButton>(&win, key).set_active(true);
+        assert_eq!(editor.draft.borrow()["wallpaper"], key);
+    }
+    editor.go("Themes");
+    assert!(
+        find::<gtk::Picture>(&win, "oceanbreeze")
+            .paintable()
+            .is_some()
+    );
+    editor.set("/wallpaper", Value::Null);
     desktop_controls(&editor, &win);
     editor.go("Shortcuts");
     find::<gtk::Button>(&win, "shortcut-Super+return").emit_clicked();

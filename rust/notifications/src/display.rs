@@ -343,6 +343,7 @@ impl Screen {
                 let window = Window::create(&self.wire, notice.id, card, cfg, offset, scale);
                 self.windows.insert(notice.id, window);
             }
+            notice.hover(self.hover.is_some_and(|(id, _)| id == notice.id), now);
             offset += h + 9;
         }
         self.windows

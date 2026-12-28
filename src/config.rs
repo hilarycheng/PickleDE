@@ -186,6 +186,12 @@ enum Wallpaper {
     Solid,
     Daybreak,
     Nightfall,
+    Starlight,
+    MilkyWay,
+    Aurora,
+    Moonlight,
+    ChillHills,
+    OceanBreeze,
 }
 
 impl Wallpaper {
@@ -194,6 +200,12 @@ impl Wallpaper {
             Self::Solid => "solid",
             Self::Daybreak => "daybreak",
             Self::Nightfall => "nightfall",
+            Self::Starlight => "starlight",
+            Self::MilkyWay => "milkyway",
+            Self::Aurora => "aurora",
+            Self::Moonlight => "moonlight",
+            Self::ChillHills => "chillhills",
+            Self::OceanBreeze => "oceanbreeze",
             Self::Follow => {
                 let [r, g, b] = theme.map_or([0; 3], |t| t.base).map(u32::from);
                 if 299 * r + 587 * g + 114 * b < 128000 {

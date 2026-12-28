@@ -269,7 +269,21 @@ pub fn validate(options: &Value) -> Result<()> {
             &["tabbed", "stacked", "horizontal", "vertical"][..],
         ),
         ("title_bar", &["standard", "compact", "thin_3d"]),
-        ("wallpaper", &["solid", "follow", "daybreak", "nightfall"]),
+        (
+            "wallpaper",
+            &[
+                "solid",
+                "follow",
+                "daybreak",
+                "nightfall",
+                "starlight",
+                "milkyway",
+                "aurora",
+                "moonlight",
+                "chillhills",
+                "oceanbreeze",
+            ],
+        ),
         ("input_method", &["auto", "off", "fcitx5"]),
     ] {
         ensure!(

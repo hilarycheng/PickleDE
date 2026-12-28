@@ -104,6 +104,16 @@ try:
         wait_for(lambda: bool(json.loads(ctl("query"))["windows"]), "test surface")
         expected = ["ff2200", "44cc88"]
         wait_for(lambda: colors(ctl("screenshot", "0", "0", "800", "600")) == expected, "capture colors")
+        assert colors(ctl("screenshot", "active")) == expected
+        assert ctl("screenshot", "37", "243", "103", "117", "copy").strip() == b"ok"
+        entry = json.loads(ctl("clipboard"))[0]
+        assert entry["type"] == "image/png" and entry["size"] > 50
+        invalid = sp.run([binary, "--ctl", "clipboard", "png"], env=env, input=b"short",
+                         capture_output=True, timeout=5)
+        assert invalid.returncode and json.loads(ctl("clipboard"))[0] == entry
+        assert sp.check_output([binary, "--ctl", "clipboard", "png"], env=env,
+                               input=ctl("screenshot", "active"), timeout=5).strip() == b"ok"
+        assert json.loads(ctl("clipboard"))[0]["size"] == len(ctl("screenshot", "active"))
         # Off-center, odd-width crops catch inverted Y origins and row-stride mistakes.
         for rect, samples in [((37, 243, 103, 117), expected),
                               ((199, 90, 11, 33), [expected[0]] * 2),
@@ -126,20 +136,32 @@ try:
             def sample():
                 return colors(ctl("screenshot", "0", "0", "800", "600"))
 
+            # Reload acknowledges the option before the decode and presentation finish.
+            def painted(excluded):
+                pixels = sample()
+                return pixels[0] != pixels[1] and tuple(pixels) not in excluded and sample() == pixels
+
             wallpaper("solid")
+            wait_for(lambda: len(set(sample())) == 1, "solid fill")
             solid = sample()
             assert solid[0] == solid[1]
             wallpaper("daybreak")
-            wait_for(lambda: sample() != solid, "builtin wallpaper")
+            wait_for(lambda: painted(set()), "builtin wallpaper")
             day = sample()
             wallpaper("daybreak")
-            assert sample() == day
+            assert (repeated := sample()) == day, (repeated, day)
             wallpaper("nightfall")
-            wait_for(lambda: sample() != day, "replacement wallpaper")
+            wait_for(lambda: painted({tuple(day)}), "replacement wallpaper")
             wallpaper("solid")
-            assert sample() == solid
+            wait_for(lambda: sample() == solid, "solid after nightfall")
             wallpaper("daybreak")
             wait_for(lambda: sample() == day, "restored wallpaper")
+            seen = {tuple(day)}
+            for name in ("starlight", "milkyway", "aurora", "moonlight", "chillhills", "oceanbreeze"):
+                wallpaper(name)
+                wait_for(lambda: painted(seen), name)
+                seen.add(tuple(sample()))
+                assert json.loads(ctl("query"))["wallpaper"] == name
             options.unlink()
         stop()
         print(requested, info["renderer"], info["graphics_driver"], "full, crop and host colors passed")

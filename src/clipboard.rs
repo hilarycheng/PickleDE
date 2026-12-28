@@ -535,6 +535,18 @@ impl ServerState {
         }
     }
 
+    pub fn copy_screenshot(&mut self, bytes: Vec<u8>) {
+        let cb = &mut self.clipboard;
+        let item = Item::from_transfer(cb.next, "image/png".into(), bytes);
+        cb.next += 1;
+        cb.pending = None;
+        cb.insert(item.clone());
+        if self.x11.enabled == Some(true) {
+            cb.x11.restore(&item);
+        }
+        cb.offer_item(&self.handle, item);
+    }
+
     pub fn restore(&mut self, id: u64) -> Result<(), String> {
         if self.shell.locked {
             return Err("session locked".into());

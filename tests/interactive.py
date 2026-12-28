@@ -165,8 +165,23 @@ class Desktop(unittest.TestCase):
         await_ready(lambda _: sizes() == [(350, 220)], "Wrong or missing cropped screenshot")
         dismiss_preview()
         self.key(99)
+        active("Launcher", True)
+        self.assertEqual(query()["windows"][0]["title"], "Screenshot")
+        self.assertEqual(sizes(), [(350, 220)])
+        self.key(1)
+        await_ready(lambda _: not query()["windows"], "Screenshot picker did not cancel")
+        self.assertEqual(sizes(), [(350, 220)])
+        self.key(99)
+        active("Launcher", True)
+        self.key(28)
         await_ready(lambda _: sizes() == [(350, 220), (1280, 720)], "Missing full screenshot")
-        dismiss_preview()
+        await_ready(lambda _: thumbnail() != background, "Missing full screenshot preview")
+        saved = max(screenshots.glob("*.png"), key=lambda p: p.stat().st_mtime_ns)
+        self.click(1100, 200)
+        def copied(_):
+            entries = json.loads(ctl("clipboard"))
+            return entries and entries[0]["type"] == "image/png" and entries[0]["size"] == saved.stat().st_size
+        await_ready(copied, "Clicking the preview did not copy the original PNG")
         self.assertEqual(set(query()["plugins"]), {"notifications", "settings", "bar"})
 
     def test_cangjie_input(self):

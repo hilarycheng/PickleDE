@@ -61,6 +61,7 @@ pub struct Data {
     pub default: bool,
     pub actions: Vec<Action>,
     pub screenshot: bool,
+    pub saved: Option<std::path::PathBuf>,
     icon: Option<Icon>,
     preview: Option<Preview>,
     retained: usize,
@@ -176,6 +177,22 @@ impl Data {
             } else {
                 0
             };
+        let screenshot = hints.lookup::<bool>("x-picklede-screenshot").ok().flatten() == Some(true);
+        let saved = match &preview {
+            Some(Preview::File(path))
+                if screenshot
+                    && app == "PickleDE"
+                    && default
+                    && actions
+                        .iter()
+                        .map(|a| a.key.as_str())
+                        .eq(["copy", "open", "folder"])
+                    && crate::screenshot::valid_path(path, &body) =>
+            {
+                Some(path.clone())
+            }
+            _ => None,
+        };
         Some((
             id,
             Self {
@@ -185,8 +202,8 @@ impl Data {
                 urgent,
                 default,
                 actions,
-                screenshot: hints.lookup::<bool>("x-picklede-screenshot").ok().flatten()
-                    == Some(true),
+                screenshot,
+                saved,
                 icon,
                 preview,
                 retained,
@@ -203,16 +220,35 @@ pub struct Notice {
     pub image: Option<cairo::ImageSurface>,
     pub preview: Option<cairo::ImageSurface>,
     pub deadline: Option<Instant>,
+    pub remaining: Option<Duration>,
     pub visible: bool,
 }
 impl Notice {
     pub fn show(&mut self, timeout: u64, now: Instant) {
         if !self.visible {
             self.visible = true;
+            let timeout = if self.data.saved.is_some() {
+                10000
+            } else {
+                timeout
+            };
             self.deadline = (timeout != 0).then(|| now + Duration::from_millis(timeout));
         }
     }
+    pub fn hover(&mut self, inside: bool, now: Instant) {
+        if self.data.saved.is_none() || !self.visible {
+            return;
+        }
+        if inside {
+            if let Some(end) = self.deadline.take() {
+                self.remaining = Some(end.saturating_duration_since(now));
+            }
+        } else if let Some(left) = self.remaining.take() {
+            self.deadline = Some(now + left);
+        }
+    }
     pub fn hide(&mut self) {
+        self.remaining = None;
         self.visible = false;
         self.deadline = None;
     }
@@ -267,6 +303,7 @@ impl Queue {
             preview: None,
             visible: false,
             deadline: None,
+            remaining: None,
             revision: self.revision,
         };
         let mut dropped = None;
@@ -331,6 +368,25 @@ mod tests {
             .to_variant();
         Data::read(&params).unwrap().1
     }
+    #[test]
+    fn saved_screenshot_pauses_only_its_remaining_time() {
+        let now = Instant::now();
+        let mut queue = Queue::default();
+        let mut data = sample(0);
+        data.saved = Some("capture.png".into());
+        let (id, _) = queue.push(0, data);
+        let item = queue.items.front_mut().unwrap();
+        item.show(3000, now);
+        assert_eq!(item.deadline, Some(now + Duration::from_secs(10)));
+        item.hover(true, now + Duration::from_secs(3));
+        item.hover(true, now + Duration::from_secs(15));
+        assert_eq!(item.deadline, None);
+        item.hover(false, now + Duration::from_secs(18));
+        assert_eq!(item.deadline, Some(now + Duration::from_secs(25)));
+        assert!(queue.expire(now + Duration::from_secs(24)).is_empty());
+        assert_eq!(queue.expire(now + Duration::from_secs(25)), vec![id]);
+    }
+
     #[test]
     fn replacement_resets_timeout_and_keeps_id() {
         let now = Instant::now();

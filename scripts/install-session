@@ -20,7 +20,7 @@ for name in config.toml panels.json; do
     install -Dm644 "session/$name" "$root/config/$name"
 done
 install -Dm644 session/themes.json "$root/themes/themes.json"
-for name in nightfall daybreak; do
+for name in nightfall daybreak starlight milkyway aurora moonlight chillhills oceanbreeze; do
     install -Dm644 "session/$name.svg" "$root/wallpapers/$name.svg"
 done
 for name in Preferences TaskManager; do

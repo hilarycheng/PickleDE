@@ -29,7 +29,7 @@ fn colors(opts: &Value) -> [String; 4] {
     ["1c1a19", "f6f1e9", "e6b786", "39322e"].map(str::to_owned)
 }
 
-fn apply_style() {
+pub(super) fn apply_style() {
     let opts = read_config("desktop.json")
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();

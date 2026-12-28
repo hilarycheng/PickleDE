@@ -229,10 +229,25 @@ fn from_json(item: Item, v: &Value, dense: bool) -> Reading {
     } else {
         text
     };
-    let glyph = if item == Weather {
-        Glyph::Sun
+    let (text, glyph) = if item == Weather {
+        // The provider wraps a private-use icon in font markup. Draw it ourselves.
+        let mut chars = text.chars();
+        let icon = chars.next();
+        let glyph = match icon {
+            Some('\u{e33d}' | '\u{e312}' | '\u{e37e}' | '\u{e313}') => Glyph::Cloud,
+            Some('\u{e309}' | '\u{e318}' | '\u{e317}') => Glyph::Rain,
+            Some('\u{e31d}') => Glyph::Storm,
+            Some('\u{e32b}' | '\u{e379}') => Glyph::Moon,
+            _ => Glyph::Sun,
+        };
+        if matches!(icon, Some('\u{e000}'..='\u{f8ff}' | '?')) && !chars.as_str().trim().is_empty()
+        {
+            (chars.as_str().trim_start().to_string(), glyph)
+        } else {
+            (text, glyph)
+        }
     } else {
-        Glyph::None
+        (text, Glyph::None)
     };
     Reading::new(text, tip.chars().take(8192).collect::<String>(), glyph).tone(tone)
 }
@@ -325,6 +340,27 @@ impl Drop for Watch {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn weather_uses_native_icons_and_preserves_measurements() {
+        for (icon, glyph) in [
+            ('\u{e32b}', Glyph::Moon),
+            ('\u{e318}', Glyph::Rain),
+            ('\u{e30d}', Glyph::Sun),
+            ('\u{e33d}', Glyph::Cloud),
+            ('\u{e31d}', Glyph::Storm),
+        ] {
+            let v = json!({"text":format!("<span font_family='Inconsolata Nerd Font'>{icon}</span>  -14.1°C/100%"),"tooltip":"Forecast"});
+            let r = from_json(Weather, &v, true);
+            assert_eq!(r.label, "-14.1°C/100%");
+            assert_eq!(r.glyph, glyph);
+            assert_eq!(r.tip, "Forecast");
+        }
+        assert_eq!(
+            from_json(Weather, &json!({"text":"14.1°C/72%"}), false).label,
+            "14.1°C/72%"
+        );
+    }
+
     #[test]
     fn compact_feed_keeps_details() {
         let sample = json!({"text":"<b>Codex</b> (73%), B: 16:00","tooltip":"Reset <b>16:00</b>\nWeekly 81%","class":["warning","quota"]});

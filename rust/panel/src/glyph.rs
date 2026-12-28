@@ -185,6 +185,30 @@ pub fn icon(c: &Context, g: Glyph, x: f64, y: f64, size: f64) -> cairo::Result<(
             line(8., 8., 8., 12.);
             c.stroke()?;
         }
+        Moon => {
+            c.arc(10., 10., 8., 0.21, 4.5);
+            c.curve_to(4., 9., 11., 16., 17.82, 11.67);
+            c.close_path();
+            c.stroke()?;
+        }
+        Cloud | Rain | Storm => {
+            c.move_to(5., 13.);
+            c.curve_to(0., 13., 0., 6., 5., 6.);
+            c.curve_to(6., 0., 15., 0., 15., 7.);
+            c.curve_to(20., 7., 20., 13., 15., 13.);
+            c.close_path();
+            if g == Rain {
+                for x in [6., 10., 14.] {
+                    line(x, 16., x - 1., 18.);
+                }
+            } else if g == Storm {
+                c.move_to(11., 13.);
+                c.line_to(8., 16.);
+                c.line_to(12., 16.);
+                c.line_to(9., 19.);
+            }
+            c.stroke()?;
+        }
         Sun => {
             circle(10., 10., 4.);
             for n in 0..8 {

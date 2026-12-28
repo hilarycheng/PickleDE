@@ -415,14 +415,18 @@ impl Text {
             Some(Memory) => "999/999G",
             Some(Ping) => "999ms",
             Some(Traffic | Storage) => "↓999M ↑999M",
-            Some(Weather) => "99°C 99%",
+            Some(Weather) => "99.9°C/99%",
             Some(Codex) if !dense && chip.text.contains('(') => "Codex (99%), B: 99:99",
             Some(Codex) if stage < 3 => "Codex 99%",
             Some(Codex) => "99%",
             Some(Tibo) if dense || stage >= 3 => "Tibo ● ⚠",
             _ => "",
         };
-        let text = if item == Some(Tibo) && !dense && stage < 3 {
+        let text = if item == Some(Weather) {
+            self.width(slot, font, true)
+                .max(self.width(&chip.text, font, bold))
+                .min(max_text)
+        } else if item == Some(Tibo) && !dense && stage < 3 {
             max_text
         } else if slot.is_empty() {
             self.width(&chip.text, font, bold).min(max_text)
@@ -1152,6 +1156,27 @@ mod tests {
             let available = n.w - 2 * n.pad - n.icon - if n.icon > 0 { 5 } else { 0 };
             assert!(n.chip.text.ends_with("23:58:59"));
             assert!(text.width(&n.chip.text, n.font, n.bold) <= available);
+        }
+    }
+
+    #[test]
+    fn weather_fits_decimal_temperatures_and_full_humidity() {
+        let cfg = Config::parse(&json!({"panel":{"font_size":28}}));
+        let mut text = Text::new().unwrap();
+        for stage in 0..=4 {
+            for label in ["14.1°C/72%", "-14.1°C/100%"] {
+                let chip = Chip::new(
+                    Target::Widget(Weather),
+                    label,
+                    "",
+                    Glyph::Moon,
+                    Tone::Normal,
+                );
+                let n = text.measure(chip, &cfg, stage, 1366);
+                let available = n.w - 2 * n.pad - n.icon - if n.icon > 0 { 5 } else { 0 };
+                assert_eq!(n.chip.text, label);
+                assert!(text.width(label, n.font, n.bold) <= available);
+            }
         }
     }
 

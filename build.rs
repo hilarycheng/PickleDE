@@ -4,7 +4,16 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     // Rasterize the bundled illustrations once. No SVG engine or font database runs in the compositor.
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    for name in ["nightfall", "daybreak"] {
+    for name in [
+        "nightfall",
+        "daybreak",
+        "starlight",
+        "milkyway",
+        "aurora",
+        "moonlight",
+        "chillhills",
+        "oceanbreeze",
+    ] {
         let path = format!("session/{name}.svg");
         println!("cargo:rerun-if-changed={path}");
         let scene =

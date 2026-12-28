@@ -4,6 +4,7 @@ mod headless;
 mod menu;
 mod picker;
 mod power;
+mod screenshot;
 
 use anyhow::{Context, Result, bail, ensure};
 use gtk::{gio, glib, prelude::*};
@@ -84,6 +85,7 @@ fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     let arg = args.next().unwrap_or_else(|| "launch".to_owned());
     let page = match arg.as_str() {
+        "screenshot" => return screenshot::run(),
         "launch" => Screen::Apps,
         "workspace" => Screen::Workspace,
         "windows" => Screen::Windows,

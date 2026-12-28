@@ -56,26 +56,46 @@ fn tasks() -> Result<()> {
     run("picklede-task-manager", &[])
 }
 
-fn notify(file: &str) {
+fn notify(title: &str, file: &str) {
     if env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
         return;
     }
     if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
         bus.set_exit_on_close(false);
-        let actions: Vec<String> = Vec::new();
-        let hints = std::collections::BTreeMap::from([
-            ("image-path", file.to_variant()),
-            ("x-picklede-screenshot", true.to_variant()),
-        ]);
+        let actions = if file.is_empty() {
+            vec![]
+        } else {
+            vec![
+                "default",
+                "Copy to Clipboard",
+                "copy",
+                "Copy to Clipboard",
+                "open",
+                "Open",
+                "folder",
+                "Folder",
+            ]
+        };
+        let hints = if file.is_empty() {
+            std::collections::BTreeMap::new()
+        } else {
+            std::collections::BTreeMap::from([
+                ("image-path", file.to_variant()),
+                ("x-picklede-screenshot", true.to_variant()),
+            ])
+        };
         let args = (
             "PickleDE",
             0u32,
             "camera-photo",
-            "Screenshot saved",
-            file,
+            title,
+            std::path::Path::new(file)
+                .file_name()
+                .and_then(|v| v.to_str())
+                .unwrap_or(file),
             actions,
             hints,
-            5000i32,
+            if file.is_empty() { 5000i32 } else { 10000i32 },
         );
         let _ = bus.call_sync(
             Some("org.freedesktop.Notifications"),
@@ -91,14 +111,29 @@ fn notify(file: &str) {
     }
 }
 
-fn capture(select: bool) -> Result<()> {
+fn capture(mode: &str, delay: u64, copy: bool) -> Result<()> {
     let mut command = Command::new(program("picklede"));
     command.args(["--ctl", "screenshot"]);
-    if select {
+    if mode == "region" {
         let Some(rect) = region::select()? else {
             return Ok(());
         };
         command.args(rect.map(|v| v.to_string()));
+    } else if mode == "active" {
+        command.arg("active");
+    }
+    std::thread::sleep(std::time::Duration::from_secs(delay));
+    if copy {
+        ensure!(
+            command
+                .arg("copy")
+                .stdout(Stdio::null())
+                .status()?
+                .success(),
+            "Clipboard capture failed"
+        );
+        notify("Copied ✓", "");
+        return Ok(());
     }
     let dir =
         PathBuf::from(env::var_os("HOME").context("Missing HOME")?).join("Pictures/Screenshots");
@@ -127,7 +162,7 @@ fn capture(select: bool) -> Result<()> {
     ensure!(status.success(), "Screenshot failed");
     let (_, path) = file.keep()?;
     println!("{}", path.display());
-    notify(&path.to_string_lossy());
+    notify("Screenshot saved", &path.to_string_lossy());
     Ok(())
 }
 
@@ -181,8 +216,18 @@ fn main() -> Result<()> {
             run("picklede-launcher", &args)
         }
         ["tasks"] => tasks(),
-        ["screen"] => capture(false),
-        ["region"] => capture(true),
+        [mode @ ("screen" | "region" | "active")] => capture(mode, 0, false),
+        [
+            "capture",
+            mode @ ("screen" | "region" | "active"),
+            delay @ ("0" | "3" | "5" | "10"),
+            dest @ ("file" | "copy"),
+        ] => {
+            // Let the compositor repaint after the picker disconnects.
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            capture(mode, delay.parse()?, *dest == "copy")
+                .inspect_err(|_| notify("Screenshot failed", ""))
+        }
         ["doctor", "session"] => doctor::session(),
         ["doctor", panel @ ..] => doctor::panels(&panel.join(" ")),
         ["settings", panels @ ..] => settings(panels),

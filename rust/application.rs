@@ -42,7 +42,12 @@ fn palette(settings: &Value, light: bool) -> [String; 4] {
     unreachable!("Cinder is a packaged theme")
 }
 
-pub fn style(window: &gtk::ApplicationWindow, extra: &'static str) -> Option<gio::FileMonitor> {
+pub struct PaletteWatch {
+    _file: Option<gio::FileMonitor>,
+    _scheme: Option<gio::Settings>,
+}
+
+pub fn style(window: &gtk::ApplicationWindow, extra: &'static str) -> PaletteWatch {
     let path = glib::user_config_dir().join("picklede/desktop.json");
     let provider = gtk::CssProvider::new();
     gtk::style_context_add_provider_for_display(
@@ -53,14 +58,12 @@ pub fn style(window: &gtk::ApplicationWindow, extra: &'static str) -> Option<gio
     let monitor = gio::File::for_path(&path)
         .monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
         .ok();
-    let apply = move || {
-        let light = gio::SettingsSchemaSource::default()
-            .and_then(|s| s.lookup("org.gnome.desktop.interface", true))
-            .filter(|s| s.has_key("color-scheme"))
-            .is_some_and(|s| {
-                gio::Settings::new_full(&s, gio::SettingsBackend::NONE, None).string("color-scheme")
-                    == "prefer-light"
-            });
+    let scheme = gio::SettingsSchemaSource::default()
+        .and_then(|s| s.lookup("org.gnome.desktop.interface", true))
+        .filter(|s| s.has_key("color-scheme"))
+        .map(|s| gio::Settings::new_full(&s, gio::SettingsBackend::NONE, None));
+    let apply = move |settings: Option<&gio::Settings>| {
+        let light = settings.is_some_and(|s| s.string("color-scheme") == "prefer-light");
         let [base, ink, accent, selection] = palette(&options(&path).unwrap_or_default(), light);
         provider.load_from_data(&format!(
             "@define-color base #{base}; @define-color ink #{ink}; @define-color accent #{accent};
@@ -68,11 +71,20 @@ pub fn style(window: &gtk::ApplicationWindow, extra: &'static str) -> Option<gio
             include_str!("applications.css")
         ));
     };
-    apply();
-    if let Some(monitor) = &monitor {
-        monitor.connect_changed(move |_, _, _, _| apply());
+    if let Some(settings) = &scheme {
+        let refresh = apply.clone();
+        settings.connect_changed(Some("color-scheme"), move |s, _| refresh(Some(s)));
     }
-    monitor
+    // GSettings observes a key only after a read with the signal handler installed.
+    apply(scheme.as_ref());
+    if let Some(monitor) = &monitor {
+        let settings = scheme.clone();
+        monitor.connect_changed(move |_, _, _, _| apply(settings.as_ref()));
+    }
+    PaletteWatch {
+        _file: monitor,
+        _scheme: scheme,
+    }
 }
 
 pub fn button(icon: &str, label: &str) -> gtk::Button {

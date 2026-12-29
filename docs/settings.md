@@ -216,7 +216,7 @@ Settings stages these changes until the compositor accepts the desktop update.
 
 | Control | Behavior |
 | --- | --- |
-| Color scheme | Choose Default, Light, Dark or Follow desktop. The Themes page previews your selection. |
+| Color scheme | Choose Default, Light, Dark or Follow desktop. The Themes page previews your selection. Pickle FM and Pickle Pic follow light and dark changes while open unless you selected a named desktop theme. |
 | GTK theme and accent | Select a local GTK theme. The GNOME accent control appears when available. App support varies. |
 | Icons and cursor | Choose installed themes and adjust cursor size. A compositor can supply its own pointer. |
 | Fonts and text scale | Choose interface, document and monospace fonts. Text scale ranges from 0.5 to 3.0. |

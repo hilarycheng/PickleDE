@@ -76,7 +76,7 @@ struct Viewer {
     header: gtk::Box,
     title: gtk::Label,
     exported: Cell<bool>,
-    _monitor: Option<gio::FileMonitor>,
+    _monitor: application::PaletteWatch,
     image: RefCell<Option<Document>>,
     queue: browser::Queue,
     gesture: Cell<Option<(Point, Point)>>,

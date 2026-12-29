@@ -72,7 +72,7 @@ struct Browser {
     volumes: gio::VolumeMonitor,
     file: PathBuf,
     prefs: RefCell<Preferences>,
-    _palette: Option<gio::FileMonitor>,
+    _palette: application::PaletteWatch,
 }
 impl Browser {
     fn new(app: &gtk::Application, folder: gio::File) -> Rc<Self> {

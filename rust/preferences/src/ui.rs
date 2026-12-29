@@ -341,6 +341,7 @@ impl Editor {
             "Startup apps" => startup::page(self, &area, false),
             "Clipboard" => pages::clipboard(self, &area),
             "Notifications" => pages::notifications(self, &area),
+            "Power & Lock" => crate::power::page(self, &area),
             "Sound" => system::sound(self, &area),
             "Network" => system::network(self, &area),
             "Bluetooth" => system::bluetooth(self, &area),
@@ -385,7 +386,13 @@ impl Editor {
                 let current = self.stack.upgrade().and_then(|s| s.visible_child_name());
                 if matches!(
                     current.as_deref(),
-                    Some("Shortcuts" | "GTK & GNOME" | "Mouse & Touchpad" | "Keyboard")
+                    Some(
+                        "Shortcuts"
+                            | "GTK & GNOME"
+                            | "Mouse & Touchpad"
+                            | "Keyboard"
+                            | "Power & Lock"
+                    )
                 ) {
                     self.refresh();
                 }
@@ -427,6 +434,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("Startup apps", "system-run-symbolic"),
     ("Clipboard", "edit-paste-symbolic"),
     ("Notifications", "preferences-system-notifications-symbolic"),
+    ("Power & Lock", "battery-symbolic"),
     ("Sound", "audio-volume-high-symbolic"),
     ("Network", "network-wired-symbolic"),
     ("Bluetooth", "bluetooth-symbolic"),

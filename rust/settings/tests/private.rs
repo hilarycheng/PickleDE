@@ -320,6 +320,9 @@ fn monitor_settings_and_sleep_use_private_connections() {
         ("peripherals.keyboard", "repeat", "true"),
         ("peripherals.keyboard", "delay", "420"),
         ("peripherals.keyboard", "repeat-interval", "20"),
+        ("session", "idle-delay", "360"),
+        ("screensaver", "lock-enabled", "true"),
+        ("screensaver", "lock-delay", "60"),
     ] {
         assert!(
             Command::new("gsettings")
@@ -338,6 +341,8 @@ fn monitor_settings_and_sleep_use_private_connections() {
             && s.prefs["variant"] == "intl"
             && s.prefs["delay"] == 420
             && s.prefs["rate"] == 50
+            && s.prefs["idle_lock"] == 420
+            && s.prefs["idle_blank"] == 450
     });
     let before = seat.call("GetCurrentState", None).unwrap();
     let serial = before.child_get::<u32>(0);

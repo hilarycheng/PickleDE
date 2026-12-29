@@ -8,6 +8,8 @@ mod keyboard;
 mod pages;
 mod panel;
 mod peripherals;
+mod power;
+mod services;
 mod shared;
 mod shortcuts;
 mod sound;
@@ -36,6 +38,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--mouse", "ShowMouse", "Mouse & Touchpad"),
     ("--keyboard", "ShowKeyboard", "Keyboard"),
     ("--displays", "ShowDisplays", "Displays"),
+    ("--power", "ShowPower", "Power & Lock"),
     ("--panel", "ShowPanel", "Panel"),
     ("--health", "ShowHealth", "Session health"),
 ];
@@ -83,7 +86,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

@@ -150,6 +150,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 
 - [x] Phase 1 — Add mouse, touchpad, keyboard layouts, key repeat and live monitor configuration with timed rollback.
 - [ ] Add power profiles, battery, idle timeout, screen lock, date, time zone, default applications and system information.
+  - [x] Test staged idle and lock timing, battery reads, immediate profile changes and permission failures with private services.
 - [ ] Phase 2 — Complete Wi-Fi discovery and authentication, Ethernet, IP, DNS, proxy, VPN and mobile broadband.
 - [ ] Add Bluetooth pairing and removal, microphone controls, audio profiles, region, language and user accounts.
 - [ ] Prioritize an on-demand Printers page. Query CUPS only when opened and show queues, status and the default printer.

@@ -386,6 +386,196 @@ fn display_confirmation() {
     assert_eq!(std::fs::read(&path).unwrap(), saved);
 }
 
+// Device doubles are registered only on the verified private bus below.
+fn claim(bus: &gio::DBusConnection, name: &str) {
+    let reply = bus
+        .call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "RequestName",
+            Some(&(name, 4u32).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            1500,
+            gio::Cancellable::NONE,
+        )
+        .unwrap();
+    assert_eq!(reply.get::<(u32,)>(), Some((1,)));
+}
+
+fn properties(
+    bus: &gio::DBusConnection,
+    path: &str,
+    interface: &'static str,
+    read: impl Fn() -> services::Properties + 'static,
+    write: impl Fn(&str, &glib::Variant) -> bool + 'static,
+) -> gio::RegistrationId {
+    let xml = gio::DBusNodeInfo::for_xml(r#"<node><interface name="org.freedesktop.DBus.Properties">
+      <method name="GetAll"><arg type="s" direction="in"/><arg type="a{sv}" direction="out"/></method>
+      <method name="Set"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/></method>
+    </interface></node>"#).unwrap();
+    bus.register_object(
+        path,
+        &xml.lookup_interface("org.freedesktop.DBus.Properties")
+            .unwrap(),
+    )
+    .method_call(move |_, _, _, _, method, args, call| {
+        assert_eq!(args.child_get::<String>(0), interface);
+        if method == "GetAll" {
+            call.return_value(Some(&(read(),).to_variant()));
+        } else if write(
+            &args.child_get::<String>(1),
+            &args.child_get::<glib::Variant>(2),
+        ) {
+            call.return_value(None);
+        } else {
+            call.return_dbus_error(
+                "org.freedesktop.DBus.Error.AccessDenied",
+                "Private permission denied",
+            );
+        }
+    })
+    .build()
+    .unwrap()
+}
+
+fn wait_until(predicate: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(4);
+    while !predicate() {
+        assert!(
+            Instant::now() < end,
+            "Private service did not reach the requested state"
+        );
+        pump();
+    }
+}
+
+fn power_services(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::ApplicationWindow) {
+    use std::{cell::Cell, rc::Rc};
+    ui.go("Power & Lock");
+    wait_until(|| {
+        find::<gtk::Label>(win, "power-battery")
+            .text()
+            .contains("unavailable")
+    });
+    assert!(child(win.upcast_ref(), "power-profile").is_none());
+    claim(bus, "org.freedesktop.UPower");
+    claim(bus, "net.hadess.PowerProfiles");
+    let battery = properties(
+        bus,
+        "/org/freedesktop/UPower/devices/DisplayDevice",
+        "org.freedesktop.UPower.Device",
+        || {
+            services::Properties::from([
+                ("Percentage".into(), 66_f64.to_variant()),
+                ("State".into(), 1u32.to_variant()),
+                ("IsPresent".into(), true.to_variant()),
+            ])
+        },
+        |_, _| false,
+    );
+    let mode = Rc::new(Cell::new("balanced"));
+    let deny = Rc::new(Cell::new(false));
+    let cur = mode.clone();
+    let next = mode.clone();
+    let forbid = deny.clone();
+    let profiles = properties(
+        bus,
+        "/net/hadess/PowerProfiles",
+        "net.hadess.PowerProfiles",
+        move || {
+            services::Properties::from([
+                ("ActiveProfile".into(), cur.get().to_variant()),
+                (
+                    "Profiles".into(),
+                    ["power-saver", "balanced"]
+                        .map(|s| services::Properties::from([("Profile".into(), s.to_variant())]))
+                        .to_vec()
+                        .to_variant(),
+                ),
+            ])
+        },
+        move |key, value| {
+            assert_eq!(key, "ActiveProfile");
+            if forbid.get() {
+                return false;
+            }
+            next.set(if value.str() == Some("balanced") {
+                "balanced"
+            } else {
+                "power-saver"
+            });
+            true
+        },
+    );
+    find::<gtk::Button>(win, "power-refresh").emit_clicked();
+    let ready = || child(win.upcast_ref(), "power-use").is_some();
+    wait_until(ready);
+    assert!(
+        find::<gtk::Label>(win, "power-battery")
+            .text()
+            .contains("66%")
+    );
+    assert!(!find::<gtk::Button>(win, "power-use").is_sensitive());
+    let choose = |index| {
+        find::<gtk::DropDown>(win, "power-profile").set_selected(index);
+        find::<gtk::Button>(win, "power-use").emit_clicked();
+    };
+    choose(0);
+    wait_until(|| {
+        mode.get() == "power-saver"
+            && find::<gtk::Label>(win, "settings-message")
+                .text()
+                .contains("updated")
+    });
+    wait_until(ready);
+    deny.set(true);
+    choose(1);
+    wait_until(|| {
+        find::<gtk::Label>(win, "settings-message")
+            .text()
+            .contains("permissions")
+    });
+    assert_eq!(mode.get(), "power-saver");
+    wait_until(ready);
+    deny.set(false);
+    mode.set("balanced");
+    choose(1);
+    wait_until(|| {
+        find::<gtk::Label>(win, "settings-message")
+            .text()
+            .contains("Profiles changed")
+    });
+    ui.go("Keyboard");
+    pump();
+    assert!(child(win.upcast_ref(), "power-use").is_none());
+    bus.unregister_object(profiles).unwrap();
+    bus.unregister_object(battery).unwrap();
+}
+
+fn idle_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
+    let session = gio::Settings::new("org.gnome.desktop.session");
+    let screen = gio::Settings::new("org.gnome.desktop.screensaver");
+    session.set_uint("idle-delay", 300).unwrap();
+    screen.set_boolean("lock-enabled", false).unwrap();
+    screen.set_uint("lock-delay", 0).unwrap();
+    editor.go("Power & Lock");
+    assert!(child(win.upcast_ref(), "power-refresh").is_none());
+    find::<gtk::SpinButton>(win, "idle-delay").set_value(360.);
+    find::<gtk::Switch>(win, "lock-enabled").set_active(true);
+    find::<gtk::SpinButton>(win, "lock-delay").set_value(60.);
+    editor.go("Desktop");
+    assert_eq!(session.uint("idle-delay"), 300);
+    assert!(!screen.boolean("lock-enabled"));
+    editor.go("Power & Lock");
+    assert_eq!(find::<gtk::SpinButton>(win, "lock-delay").value(), 60.);
+    editor.save();
+    assert_eq!(session.uint("idle-delay"), 360);
+    assert!(screen.boolean("lock-enabled"));
+    assert_eq!(screen.uint("lock-delay"), 60);
+}
+
 fn desktop_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
     let original = editor.draft.borrow().clone();
     editor.go("Desktop");
@@ -529,6 +719,7 @@ fn isolated_settings_and_welcome() {
     }
     pointer_controls(&editor, &win);
     keyboard_controls(&editor, &win);
+    idle_controls(&editor, &win);
     editor.go("Wallpaper");
     for key in [
         "starlight",
@@ -878,6 +1069,7 @@ esac
     assert!(focus(&state, APP, &display, "--input-method").unwrap());
     pump();
     find::<gtk::Entry>(&win, "input-method-test");
+    power_services(&bus, &ui, &win);
     assert_eq!(*ui.draft.borrow(), json!({}));
     win.close();
     pump();

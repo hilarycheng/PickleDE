@@ -204,6 +204,7 @@ fn settings(args: &[&str]) -> Result<()> {
         ["mouse" | "touchpad"] => &["--mouse"],
         ["datetime" | "panel"] => &["--panel"],
         ["health"] => &["--health"],
+        ["power-settings" | "idle"] => &["--power"],
         ["power"] => return run("picklede-launcher", &["power"]),
         // Keep explicit requests for other system panels working.
         _ => return system_panel(args),

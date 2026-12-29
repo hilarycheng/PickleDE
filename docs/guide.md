@@ -113,6 +113,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | Command | Purpose |
 | --- | --- |
 | `picklede-preferences --welcome` | Replay the first login guide |
+| `picklede-preferences --power` | Inspect battery and power profiles or configure idle locking |
 | `picklede-preferences --displays` | Preview a connected display row or column and confirm it within 15 seconds |
 | `picklede-preferences --keyboard` | Select an XKB layout and adjust key repeat |
 | `picklede-preferences --mouse` | Set mouse and touchpad speed, scrolling, handedness and tapping |

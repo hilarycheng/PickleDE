@@ -118,6 +118,7 @@ def isolated(group, compositor, binary):
         elif group == "devices":
             # The Rust test registers the simulated BlueZ service on this private bus.
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address
+            env["PICKLEDE_SESSION"] = "1"
             test(binary, "headless::isolated_device_controls", env)
         elif group == "sound":
             sound(binary, home, env)

@@ -423,6 +423,19 @@ For a Cangjie 3 profile with Ctrl + Space, press Ctrl + Space, then A and Space.
 Press Ctrl + Space again to return to English. Your Fcitx5 shortcuts and dictionaries stay intact.
 Optional Ubuntu packages include `fcitx5`, `fcitx5-config-qt`, `fcitx5-table-cangjie3` and `fcitx5-frontend-all`.
 
+## Power and screen lock
+
+Open **Power & Lock** or run `picklede-tools settings power-settings`. **Apply** saves the idle timeout,
+automatic lock switch and additional lock delay as shared preferences. With an idle timeout of 360 seconds
+and a 60-second delay, the bridge requests locking after seven minutes and blanking 30 seconds later.
+A zero idle timeout or disabled automatic lock prevents both automatic requests. Manual locking remains available.
+The session's lock service and previews have separate limits.
+
+**Refresh** reads the UPower display battery and the profiles offered by power-profiles-daemon.
+**Use now** requests the selected profile immediately and checks the service's active profile.
+A missing service or a permission denial leaves the other controls available. Profiles and battery readings
+are unavailable in previews. The power menu and `picklede-tools settings power` keep their existing actions.
+
 ## Session menu
 
 Press **Super + Shift + Escape**, click Power or run `picklede-tools power`.

@@ -216,16 +216,16 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 
 ### 2. Pickle Pic and screenshot markup
 
-- [ ] Build a minimal Wayland viewer using Rust and GTK4. Follow the desktop palette and hide controls in fullscreen.
+- [x] Build a minimal Wayland viewer using Rust and GTK4. Follow the desktop palette and hide controls in fullscreen. See [Pickle Pic](docs/pic.md).
 - [ ] Support PNG, JPEG, WebP, BMP and GIF. Add folder navigation, zoom, pan, fit, actual size and rotation.
 - [ ] Add Copy Image, Copy Path, Set as Wallpaper and Move to Trash. Keep advanced editing in external apps.
 - [ ] Decode at display size when possible. Bound image caching and cancel obsolete work during rapid navigation.
 - [ ] Add Markup beside Open and Folder in saved screenshot notifications. Preserve preview clicks and Copy to Clipboard.
 - [ ] Check shortcut conflicts before offering Ctrl + Shift + Print for direct region capture and markup.
-- [ ] If built in, start with circles, rectangles, arrows, colour and line width. Store undo and redo as drawing operations.
-- [ ] Add a simple Paint mode with freehand pen, eraser, text, highlighting and crop. Keep ordinary viewing independent.
-- [ ] Evaluate opaque redaction. Flatten edits at export and verify redacted pixels stay hidden.
-- [ ] Copy with Ctrl + C without creating another file. Offer Save As and protect the original on cancellation or failure.
+- [x] If built in, start with circles, rectangles, arrows, colour and line width. Store undo and redo as drawing operations.
+- [x] Add a simple Paint mode with freehand pen, eraser, text, highlighting and crop. Keep ordinary viewing independent.
+- [x] Evaluate opaque redaction. Flatten edits at export and verify redacted pixels stay hidden.
+- [x] Copy with Ctrl + C without creating another file. Offer Save As and protect the original on cancellation or failure.
 
 ### 3. Pickle FM
 

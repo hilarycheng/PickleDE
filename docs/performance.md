@@ -312,6 +312,16 @@ desktop package. It requested a 960 × 640 decode box before layout and reloaded
 export. These figures cannot stand in for final full-detail viewing, startup or release measurements.
 Neither application met the aspirational 100 ms warm-start target on this virtual seat.
 
+### Pickle Pic editor checks
+
+Run `bash scripts/headless applications pic 1` against a staged build. The registered app opens from
+the picker, follows Cinder → Paper → Cinder and opens an image via its MIME entry. After exercising
+fullscreen, zoom and fit to settle GTK buffers, one 1080p run reported 50,610 KiB PSS before opening
+markup, 50,614 KiB after opening it and 50,615 KiB with 100 ellipses. A separate run measured +26
+and +0 KiB for those steps. These small changes include allocator reuse and sampling noise. The test
+undoes all 100 shapes, checks redo and discard cancellation, cancels Save As, saves a separate file
+and compares all pixels against a real GTK paste. The original bytes and idle process set must survive.
+
 ## Accelerated XWayland in 0.1.0-12
 
 This test compared 0.1.0-11 with 0.1.0-12 on a Radeon RX 6600 and Xeon E3-1230 v3.

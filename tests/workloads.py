@@ -115,7 +115,7 @@ class Workload(Apps):
             path, data, capture_ms = self.frame()
             args = [name, str(path)]
             if name == "picklede-pic":
-                args = ["/opt/release/picklede-pic", "--markup", "--", str(path)]
+                args = [name, "--markup", "--", str(path)]
             if name == "satty":
                 copy = self.root / "copy"
                 copy.write_text("#!/bin/sh\nexec picklede --ctl clipboard png\n")

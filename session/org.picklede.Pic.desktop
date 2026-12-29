@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pickle Pic
+GenericName=Image Viewer
+Comment=View pictures and mark up screenshots
+Exec=picklede-pic -- %f
+TryExec=picklede-pic
+Icon=image-x-generic
+Categories=Graphics;Viewer;
+Keywords=Image;Viewer;Photos;Paint;Screenshot;Markup;
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;

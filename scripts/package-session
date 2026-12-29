@@ -53,7 +53,7 @@ Recommends: {', '.join(sorted(recommended))}
 Suggests: {', '.join(sorted(suggested))}
 Description: Independent tiling Wayland desktop in Rust
  Includes the compositor, login session, panel, launcher, notifications,
- settings, lock screen, authentication prompts and task manager.
+ settings, lock screen, authentication prompts, image viewer and task manager.
 """
     (metadata / "control").write_text(control)
     sp.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "-z5", "--build", tmp, dest], check=True)

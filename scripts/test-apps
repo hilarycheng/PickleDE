@@ -15,6 +15,7 @@ count=${PICKLEDE_FOLDER_COUNT:-50}
 [[ $count == 50 || $count == 10000 ]] || exit 2
 case $candidate in
     tasks) desktop= ;;
+    pic) desktop=; harness=pic ;;
     picklede-pic|satty|imv-wayland|gimp-2.10|caja|pcmanfm|file-roller) desktop=; harness=workloads ;;
     mate-calc) desktop=mate-calc ;;
     gnome-calculator) desktop=org.gnome.Calculator ;;

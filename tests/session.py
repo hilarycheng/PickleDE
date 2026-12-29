@@ -752,7 +752,7 @@ sys.stdin.buffer.read(1)
             return
         apps = {"picklede" + ("-" + name if name else "") for name in (
             "", "session", "settings", "preferences", "tools", "terminal", "panel",
-            "notifications", "task-manager", "auth", "lock", "launcher")}
+            "notifications", "task-manager", "auth", "lock", "launcher", "pic")}
         self.assertSetEqual({p.name for p in (ROOT / "bin").iterdir()}, apps)
         for path in (ROOT / "bin").iterdir():
             with path.open("rb") as f:

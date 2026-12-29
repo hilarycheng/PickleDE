@@ -26,13 +26,9 @@ async fn cups(command: &str, args: &[&str]) -> Result<String> {
     let process = launcher
         .spawn(&argv)
         .context("Install cups-client to manage printers.")?;
-    let Ok(reply) = glib::future_with_timeout(
-        Duration::from_secs(6),
-        process.communicate_utf8_future(None),
-    )
-    .await
+    let Ok(reply) =
+        glib::future_with_timeout(Duration::from_secs(6), services::output(&process)).await
     else {
-        process.force_exit();
         anyhow::bail!("CUPS timed out. Check the print service and refresh.");
     };
     let (output, error) = reply?;

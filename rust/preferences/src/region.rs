@@ -14,13 +14,9 @@ async fn installed() -> Result<Vec<String>> {
         gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
     )
     .context("The locale utility is unavailable.")?;
-    let Ok(result) = glib::future_with_timeout(
-        Duration::from_secs(3),
-        process.communicate_utf8_future(None),
-    )
-    .await
+    let Ok(result) =
+        glib::future_with_timeout(Duration::from_secs(3), services::output(&process)).await
     else {
-        process.force_exit();
         anyhow::bail!("Listing installed locales timed out.");
     };
     let (output, _) = result?;

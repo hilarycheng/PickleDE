@@ -1,6 +1,6 @@
 //! On-demand device information. Preview sessions never contact the host system bus.
 use crate::{
-    config, connections,
+    config, connections, services,
     ui::{self, Model},
 };
 use gtk::{glib, prelude::*};
@@ -124,7 +124,7 @@ pub fn network(ui: &Model, area: &gtk::Box) {
         area.append(&ui::label("Network devices", "heading"));
         let cards = ui::vbox(6);
         area.append(&cards);
-        glib::spawn_future_local(async move {
+        services::load(area, async move {
             let fields = "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS";
             let result = connections::nmcli(
                 &[

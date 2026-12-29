@@ -1,6 +1,6 @@
 //! System-managed connections. Opening a page reads metadata only.
 use crate::{
-    config,
+    config, services,
     ui::{self, Model},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -99,11 +99,10 @@ pub(super) async fn nmcli(args: &[&str], seconds: u32) -> Result<String> {
         .context("Install NetworkManager and nmcli to manage connections.")?;
     let result = glib::future_with_timeout(
         Duration::from_secs(seconds as u64 + 2),
-        process.communicate_utf8_future(None),
+        services::output(&process),
     )
     .await;
     let Ok(output) = result else {
-        process.force_exit();
         bail!("NetworkManager timed out. Refresh to check the connection.");
     };
     let (stdout, stderr) = output?;
@@ -441,7 +440,7 @@ pub fn controls(ui: &Model, area: &gtk::Box, service: Service) {
     let cards = ui::vbox(6);
     area.append(&cards);
     let ui = ui.clone();
-    glib::spawn_future_local(async move {
+    services::load(area, async move {
         let result = service.load().await;
         if cards.root().is_none() {
             return;

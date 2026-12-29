@@ -29,10 +29,8 @@ pub(super) async fn pactl(args: &[&str]) -> Result<String> {
         .spawn(&cmd.into_iter().map(OsStr::new).collect::<Vec<_>>())
         .context("Install pulseaudio-utils for microphone and card controls.")?;
     let Ok(done) =
-        glib::future_with_timeout(Duration::from_secs(4), child.communicate_utf8_future(None))
-            .await
+        glib::future_with_timeout(Duration::from_secs(4), services::output(&child)).await
     else {
-        child.force_exit();
         anyhow::bail!("The audio service timed out. Refresh to check device status.");
     };
     let (out, _) = done?;

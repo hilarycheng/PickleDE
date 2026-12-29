@@ -140,9 +140,9 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
   - [x] Open all 40 sections directly, reuse one editor, verify old page contents are released and check D-Bus subscriptions over three passes.
 - [x] Pilot Mouse & Touchpad using the existing GSettings bridge before adding a separate plugin interface.
 - [ ] Launch a bundled helper only when a specialist feature needs extra libraries or process isolation.
-- [ ] List optional tools from static metadata. Check their services and hardware when the user opens the relevant page.
-- [ ] Explain missing dependencies and offer compatible external tools. Keep other pages usable when a provider fails.
-- [ ] Release page subscriptions, timers and temporary resources on exit. Preserve pending edits across page switches.
+- [x] List optional tools from static metadata. Check their services and hardware when the user opens the relevant page.
+- [x] Explain missing dependencies and offer compatible external tools. Keep other pages usable when a provider fails.
+- [x] Release page subscriptions, timers and temporary resources on exit. Preserve pending edits across page switches.
 - [ ] Exit optional helpers when their work ends. Add no login processes, background polling or permanent plugin host.
 
 ## Native Control Center — phased coverage
@@ -188,9 +188,9 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 ### Acceptance
 
 - [x] Test with and without GNOME Control Center. Verify existing launchers, shortcuts and fallback tools.
-- [ ] Test absent hardware, authorization cancellation, service failures, repeated navigation and helper shutdown on a private bus.
+- [x] Test absent hardware, authorization cancellation, service failures, repeated navigation and helper shutdown on a private bus.
 - [ ] Compare login time, idle PSS, Settings startup, first page open and memory after closing each panel.
-- [ ] Verify unopened plugins start no processes. Check that repeated visits leave no extra listeners or helpers.
+- [x] Verify unopened plugins start no processes. Check that repeated visits leave no extra listeners or helpers.
 
 ## Everyday applications — Calculator, Pickle Pic, Pickle FM and Task Manager
 

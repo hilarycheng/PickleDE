@@ -2,7 +2,9 @@
 
 Open **PickleDE Settings** with **Ctrl + Super + Space** and find a page by name. Each page creates its controls
 when opened. Static page labels and icons require no service scan. Moving away drops the page and cancels
-page-specific reads. Pending edits remain in the editor until Apply or close. Immediate service actions are
+page-specific reads. Pending edits remain in the editor until Apply or close. Leaving a page also
+stops unfinished NetworkManager, PulseAudio, locale and CUPS queries. Confirmed actions such as
+connecting a profile run separately. Immediate service actions are
 described on the relevant [Settings page](settings.md). Optional editors and specialist services are
 separate processes with their own lifetimes. There is no always-running Settings plugin host.
 

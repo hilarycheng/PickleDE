@@ -103,6 +103,25 @@ impl Service {
     }
 }
 
+// Cancelling GIO's pipe read alone leaves the child running. Stop it when a page
+// drops its pending read or a timeout expires. Confirmed actions use independent tasks.
+pub async fn output(
+    child: &gio::Subprocess,
+) -> Result<(Option<glib::GString>, Option<glib::GString>), glib::Error> {
+    struct Pending<'a>(Option<&'a gio::Subprocess>);
+    impl Drop for Pending<'_> {
+        fn drop(&mut self) {
+            if let Some(child) = self.0 {
+                child.force_exit();
+            }
+        }
+    }
+    let mut pending = Pending(Some(child));
+    let reply = child.communicate_utf8_future(None).await?;
+    pending.0 = None;
+    Ok(reply)
+}
+
 pub fn load(area: &gtk::Box, request: impl Future<Output = ()> + 'static) {
     let handle = glib::spawn_future_local(request);
     area.connect_unmap(move |_| handle.abort());

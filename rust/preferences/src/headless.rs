@@ -1065,7 +1065,12 @@ fn isolated_device_controls() {
     fs::write(&nm,r#"#!/bin/sh
 set -eu
 case "$*" in
-    *"device show") printf 'GENERAL.DEVICE:wlp2s0\nGENERAL.TYPE:wifi\nIP4.ADDRESS[1]:192.0.2.8/24\n' ;;
+    *"device show")
+        if [ -f "$HOME/delay-read" ]; then
+            echo $$ >"$HOME/read-pid"
+            exec /bin/sleep 12
+        fi
+        printf 'GENERAL.DEVICE:wlp2s0\nGENERAL.TYPE:wifi\nIP4.ADDRESS[1]:192.0.2.8/24\n' ;;
     *"general permissions")
         perm=yes
         if [ -f "$HOME/denied" ]; then perm=no; fi
@@ -1214,6 +1219,16 @@ esac
     fs::write(dir.join("denied"), "").unwrap();
     button("network-refresh").emit_clicked();
     assert!(!button("network-connect").is_sensitive());
+    fs::write(dir.join("delay-read"), "").unwrap();
+    button("network-refresh").emit_clicked();
+    let marker = dir.join("read-pid");
+    wait_until(|| marker.metadata().is_ok_and(|m| m.len() > 1));
+    let pid: u32 = fs::read_to_string(marker).unwrap().trim().parse().unwrap();
+    let reader = PathBuf::from(format!("/proc/{pid}"));
+    assert!(reader.exists());
+    ui.go("Layout");
+    wait_until(|| !reader.exists());
+    fs::remove_file(dir.join("delay-read")).unwrap();
     assert!(
         focus(
             &config::query(&["query"]).unwrap(),

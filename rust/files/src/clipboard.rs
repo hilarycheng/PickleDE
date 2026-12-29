@@ -2,16 +2,26 @@
 use super::*;
 use changes::{Progress, problem};
 use local::{Identity, Item};
-use std::{io, sync::atomic::Ordering::Relaxed, time::Duration};
+use std::{
+    io,
+    sync::atomic::Ordering::Relaxed,
+    time::{Duration, Instant},
+};
 
 const COPIED: &str = "x-special/gnome-copied-files";
 const URIS: &str = "text/uri-list";
 const LIMIT: usize = 1 << 20;
+const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 struct Source {
     path: PathBuf,
     id: Option<Identity>,
+}
+
+enum TransferOutcome {
+    Done(PathBuf),
+    Conflict(Identity),
 }
 
 pub struct Offer {
@@ -66,6 +76,7 @@ fn parse(data: &[u8], kind: &str) -> Result<(Vec<Source>, bool), String> {
 }
 
 async fn receive(clipboard: &gdk::Clipboard) -> Result<(Vec<Source>, bool), String> {
+    let started = Instant::now();
     let (input, mime) = clipboard
         .read_future(&[COPIED, URIS], catalog::LOW)
         .await
@@ -81,7 +92,26 @@ async fn receive(clipboard: &gdk::Clipboard) -> Result<(Vec<Source>, bool), Stri
         }
         data.extend_from_slice(&chunk);
     }
-    parse(&data, &mime)
+    let (mut list, moving) = parse(&data, &mime)?;
+    if moving {
+        // A path from another window can change while the Move prompt is open.
+        // Check it on the worker and keep the original clipboard deadline.
+        list = gio::spawn_blocking(move || {
+            for item in &mut list {
+                if started.elapsed() >= CLIPBOARD_TIMEOUT {
+                    return Err("Clipboard transfer timed out.".to_owned());
+                }
+                item.id = Some(
+                    Identity::read(&item.path)
+                        .map_err(|e| format!("{}\n{e}", item.path.display()))?,
+                );
+            }
+            Ok(list)
+        })
+        .await
+        .map_err(|_| "File check stopped.")??;
+    }
+    Ok((list, moving))
 }
 
 fn provider(rows: &[Rc<Entry>], moving: bool) -> Result<Offer, String> {
@@ -168,7 +198,7 @@ impl Pane {
         owner.offer.take();
         let pane = self.clone();
         glib::spawn_future_local(async move {
-            let result = glib::future_with_timeout(Duration::from_secs(5), receive(&clipboard))
+            let result = glib::future_with_timeout(CLIPBOARD_TIMEOUT, receive(&clipboard))
                 .await
                 .unwrap_or_else(|_| Err("Clipboard transfer timed out.".into()));
             if !pane.folder.borrow().equal(&dest) {
@@ -184,11 +214,16 @@ impl Pane {
             if moving {
                 let ask = gtk::AlertDialog::builder()
                     .message("Move files from another application?")
-                    .detail(format!(
-                        "{} items will leave their original locations and move to {}.",
-                        list.len(),
-                        dest.parse_name()
-                    ))
+                    .detail(if let [one] = list.as_slice() {
+                        let name = one.path.file_name().unwrap_or_default().to_string_lossy();
+                        format!(
+                            "Move “{}” to {}?",
+                            name.replace(char::is_control, "�"),
+                            dest.parse_name()
+                        )
+                    } else {
+                        format!("{} items will move to {}.", list.len(), dest.parse_name())
+                    })
                     .buttons(["Cancel", "Move Here"])
                     .cancel_button(0)
                     .default_button(0)
@@ -232,7 +267,7 @@ impl Pane {
             let mut error = None;
             let mut last = None;
             let mut skipped = 0;
-            'files: for source in sources {
+            'files: for mut source in sources {
                 let mut both = false;
                 loop {
                     let job = transfer::Job {
@@ -246,25 +281,29 @@ impl Pane {
                             Some(id) => id,
                             None => Identity::read(&item.path)?,
                         };
-                        job.transfer(
-                            &Item {
-                                path: item.path,
-                                id,
-                            },
-                            &target,
-                            moving,
-                            both,
-                        )
+                        let selected = Item {
+                            path: item.path,
+                            id,
+                        };
+                        match job.transfer(&selected, &target, moving, both) {
+                            Ok(path) => Ok(TransferOutcome::Done(path)),
+                            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && !both => {
+                                Ok(TransferOutcome::Conflict(id))
+                            }
+                            Err(e) => Err(e),
+                        }
                     })
                     .await
                     .unwrap_or_else(|_| Err(io::Error::other("File operation stopped.")));
                     match result {
-                        Ok(path) => {
+                        Ok(TransferOutcome::Done(path)) => {
                             last = Some(path);
                             progress.counter.files.fetch_add(1, Relaxed);
                             break;
                         }
-                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && !both => {
+                        Ok(TransferOutcome::Conflict(id)) => {
+                            // Keep Both must retry the same file, even for an external copy.
+                            source.id = Some(id);
                             let name = source
                                 .path
                                 .file_name()

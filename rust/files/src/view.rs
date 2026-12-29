@@ -14,7 +14,7 @@ fn column(text: &str, width: i32, align: f32) -> gtk::Label {
     label
 }
 
-fn make_item(_: &gtk::SignalListItemFactory, object: &glib::Object, icons: bool) {
+fn make_item(pane: &Pane, object: &glib::Object, icons: bool) {
     let item = object.downcast_ref::<gtk::ListItem>().unwrap();
     let row = gtk::Box::new(
         if icons {
@@ -35,11 +35,28 @@ fn make_item(_: &gtk::SignalListItemFactory, object: &glib::Object, icons: bool)
         name.set_lines(2);
         name.set_justify(gtk::Justification::Center);
     }
+    if !icons {
+        name.set_ellipsize(EllipsizeMode::Middle);
+    }
+    name.set_has_tooltip(true);
+    name.connect_query_tooltip(|name, _, _, _, tooltip| {
+        if !name.layout().is_ellipsized() {
+            return false;
+        }
+        tooltip.set_text(Some(&name.text()));
+        true
+    });
     row.append(&name);
     if !icons {
+        let mut header = pane.columns.first_child().unwrap();
         for (width, align) in [(96, 1.), (100, 0.), (166, 0.)] {
+            header = header.next_sibling().unwrap();
             let label = column("", width, align);
             label.add_css_class("minor");
+            header
+                .bind_property("visible", &label, "visible")
+                .sync_create()
+                .build();
             row.append(&label);
         }
     }
@@ -50,9 +67,9 @@ impl Pane {
     fn factory(self: &Rc<Self>, icons: bool) -> gtk::SignalListItemFactory {
         let factory = gtk::SignalListItemFactory::new();
         let weak = Rc::downgrade(self);
-        factory.connect_setup(move |f, o| {
-            make_item(f, o, icons);
+        factory.connect_setup(move |_, o| {
             if let Some(pane) = weak.upgrade() {
+                make_item(&pane, o, icons);
                 pane.attach_drag(o.downcast_ref::<gtk::ListItem>().unwrap());
             }
         });
@@ -72,9 +89,6 @@ impl Pane {
             icon.set_pixel_size(size);
             pane.thumbnail(&icon, &entry, size);
             label.set_text(&entry.name);
-            row.set_tooltip_text(
-                (entry.name.len() > if icons { 24 } else { 60 }).then_some(entry.name.as_str()),
-            );
             if icons {
                 row.set_size_request(size.max(124), -1);
             } else {
@@ -103,6 +117,8 @@ impl Pane {
 
     pub fn rebuild(self: &Rc<Self>) {
         let view = self.view.get();
+        self.columns.set_visible(!view.icons);
+        self.columns();
         let factory = self.factory(view.icons);
         let weak = Rc::downgrade(self);
         let widget: gtk::Widget = if view.icons {
@@ -127,8 +143,6 @@ impl Pane {
         widget.add_css_class("listing");
         self.attach_drop(&widget, None);
         self.scroll.set_child(Some(&widget));
-        self.columns.set_visible(!view.icons);
-        self.columns();
     }
 
     fn columns(self: &Rc<Self>) {
@@ -136,11 +150,11 @@ impl Pane {
             self.columns.remove(&c);
         }
         let view = self.view.get();
-        for (text, sort, width) in [
-            ("Name", Sort::Name, 0),
-            ("Size", Sort::Size, 96),
-            ("Type", Sort::Type, 100),
-            ("Modified", Sort::Modified, 166),
+        for (text, sort, width, minimum) in [
+            ("Name", Sort::Name, 0, 0),
+            ("Size", Sort::Size, 96, 400),
+            ("Type", Sort::Type, 100, 710),
+            ("Modified", Sort::Modified, 166, 570),
         ] {
             let title = if sort == view.sort {
                 format!("{}  {}", text, if view.reverse { "↓" } else { "↑" })
@@ -156,14 +170,12 @@ impl Pane {
             button.set_hexpand(width == 0);
             if width != 0 {
                 button.set_size_request(width, -1);
+                pane::show_above(&self.available, &button, minimum);
             }
             let weak = Rc::downgrade(self);
             button.connect_clicked(move |_| {
                 if let Some(pane) = weak.upgrade() {
-                    let mut v = pane.view.get();
-                    v.reverse = sort == v.sort && !v.reverse;
-                    v.sort = sort;
-                    pane.set_view(v);
+                    pane.perform(Action::Order(sort));
                 }
             });
             self.columns.append(&button);
@@ -271,7 +283,15 @@ impl Pane {
         if !self.search.text().is_empty() {
             status.push_str("   ·   Filtered");
         }
-        if self.view.get().hidden {
+        let view = self.view.get();
+        if view.sort != Sort::Name || view.reverse {
+            status.push_str(&format!(
+                "   ·   {:?} {}",
+                view.sort,
+                if view.reverse { "↓" } else { "↑" }
+            ));
+        }
+        if view.hidden {
             status.push_str("   ·   Showing hidden files");
         }
         self.message(&status);

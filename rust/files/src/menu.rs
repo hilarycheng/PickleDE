@@ -50,6 +50,35 @@ impl Browser {
             }
             menu.append_section(None, &group);
         }
+        // Narrow panes may hide secondary headings and navigation buttons.
+        let view = gio::Menu::new();
+        for (id, label, command) in [
+            ("name", "Sort by Name", Order(Sort::Name)),
+            ("size", "Sort by Size", Order(Sort::Size)),
+            ("type", "Sort by Type", Order(Sort::Type)),
+            ("modified", "Sort by Modified", Order(Sort::Modified)),
+            ("details", "Details", Details),
+            ("icons", "Icons", Icons),
+            ("hidden", "Show or Hide Hidden Files", Hidden),
+            ("back", "Back", Back),
+            ("forward", "Forward", Forward),
+            ("up", "Parent Folder", Up),
+            ("refresh", "Refresh", Refresh),
+            ("find", "Search", Search),
+        ] {
+            let action = gio::SimpleAction::new(id, None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(owner) = weak.upgrade()
+                    && let Some(p) = owner.pane()
+                {
+                    p.perform(command);
+                }
+            });
+            actions.add_action(&action);
+            view.append(Some(label), Some(&format!("files.{id}")));
+        }
+        menu.insert_submenu(1, Some("View and Navigation"), &view);
         self.window.insert_action_group("files", Some(&actions));
         let more = &self.actions;
         more.set_menu_model(Some(&menu));

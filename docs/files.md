@@ -45,6 +45,12 @@ Photo 10. [Pickle Pic](pic.md) uses this order for sibling images. Only explicit
 `~/.config/picklede/files.json`. Up to 128 local folders fit within 64 KiB. Changes to
 network locations stay in the open pane.
 
+In a narrow window FM folds Quick Access and secondary buttons. The top-left sidebar
+button overrides that choice for this window. Each pane fits its own columns, preserves
+filename extensions and shows the current folder when the entire path would not fit.
+Hover a shortened name to see it in full. Use **File actions → View and Navigation** to
+sort by any column, change views or reach the navigation controls in small panes.
+
 The browser accepts up to 12 tabs, with a 64-step history in each pane. Folder enumeration
 runs in batches and stops with a message at 100,000 entries or a 32 MiB budget for entry
 structures, names, search keys and URIs. GTK and filesystem allocations are additional.

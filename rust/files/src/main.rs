@@ -65,6 +65,7 @@ struct Browser {
     tabs: RefCell<Vec<Rc<Tab>>>,
     book: gtk::Notebook,
     sidebar: gtk::ScrolledWindow,
+    automatic_sidebar: Cell<bool>,
     places: gtk::Box,
     volumes: gio::VolumeMonitor,
     file: PathBuf,
@@ -86,7 +87,8 @@ impl Browser {
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 3);
         bar.add_css_class("bar");
         let handle = gtk::WindowHandle::new();
-        handle.set_child(Some(&bar));
+        let toolbar = pane::adaptive_bar(&bar);
+        handle.set_child(Some(&toolbar));
         shell.append(&handle);
         let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         shell.append(&body);
@@ -121,13 +123,23 @@ impl Browser {
             tabs: Default::default(),
             book,
             sidebar,
+            automatic_sidebar: Cell::new(true),
             places,
             volumes: gio::VolumeMonitor::get(),
             prefs: RefCell::new(prefs),
             file,
             _palette: palette,
         });
-        this.commands(&bar);
+        let width = toolbar.hadjustment();
+        this.commands(&bar, &width);
+        let weak = Rc::downgrade(&this);
+        width.connect_page_size_notify(move |width| {
+            if let Some(owner) = weak.upgrade()
+                && owner.automatic_sidebar.get()
+            {
+                owner.sidebar.set_visible(width.page_size() >= 720.);
+            }
+        });
         let weak = Rc::downgrade(&this);
         this.window.connect_close_request(move |_| {
             if let Some(owner) = weak.upgrade()

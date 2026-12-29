@@ -11,6 +11,7 @@ pub enum Action {
     Search,
     Hidden,
     Details,
+    Order(Sort),
     Icons,
     Split,
     Switch,
@@ -94,6 +95,12 @@ impl Pane {
                 hidden: !self.view.get().hidden,
                 ..self.view.get()
             }),
+            Order(sort) => {
+                let mut view = self.view.get();
+                view.reverse = sort == view.sort && !view.reverse;
+                view.sort = sort;
+                self.set_view(view);
+            }
             Details | Icons => self.set_view(View {
                 icons: matches!(action, Icons),
                 ..self.view.get()
@@ -126,7 +133,10 @@ impl Pane {
                     owner.book.set_current_page(Some((n + step) % len));
                 }
             }
-            Sidebar => owner.sidebar.set_visible(!owner.sidebar.is_visible()),
+            Sidebar => {
+                owner.automatic_sidebar.set(false);
+                owner.sidebar.set_visible(!owner.sidebar.is_visible());
+            }
             Preview => self.preview(),
         }
     }
@@ -231,7 +241,7 @@ impl Browser {
         bar.append(&widget);
     }
 
-    pub fn commands(self: &Rc<Self>, bar: &gtk::Box) {
+    pub fn commands(self: &Rc<Self>, bar: &gtk::Box, width: &gtk::Adjustment) {
         use Action::*;
         self.tool(
             bar,
@@ -247,17 +257,28 @@ impl Browser {
             "New folder   Ctrl + Shift + N",
             Create,
         );
-        self.tool(bar, "document-edit-symbolic", "Rename   F2", Rename);
-        self.tool(bar, "user-trash-symbolic", "Move to Trash   Delete", Trash);
-        bar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-        self.tool(bar, "edit-cut-symbolic", "Cut   Ctrl + X", CutFiles);
-        self.tool(bar, "edit-copy-symbolic", "Copy   Ctrl + C", CopyFiles);
-        self.tool(bar, "edit-paste-symbolic", "Paste   Ctrl + V", Paste);
+        let edits = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+        pane::show_above(width, &edits, 620);
+        bar.append(&edits);
+        self.tool(&edits, "document-edit-symbolic", "Rename   F2", Rename);
+        self.tool(
+            &edits,
+            "user-trash-symbolic",
+            "Move to Trash   Delete",
+            Trash,
+        );
+        edits.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        self.tool(&edits, "edit-cut-symbolic", "Cut   Ctrl + X", CutFiles);
+        self.tool(&edits, "edit-copy-symbolic", "Copy   Ctrl + C", CopyFiles);
+        self.tool(&edits, "edit-paste-symbolic", "Paste   Ctrl + V", Paste);
         let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         space.set_hexpand(true);
         bar.append(&space);
-        self.tool(bar, "view-list-symbolic", "Details   Ctrl + 1", Details);
-        self.tool(bar, "view-grid-symbolic", "Icons   Ctrl + 2", Icons);
+        let views = gtk::Box::new(gtk::Orientation::Horizontal, 3);
+        pane::show_above(width, &views, 416);
+        bar.append(&views);
+        self.tool(&views, "view-list-symbolic", "Details   Ctrl + 1", Details);
+        self.tool(&views, "view-grid-symbolic", "Icons   Ctrl + 2", Icons);
         self.tool(bar, "view-dual-symbolic", "Split view   F3", Split);
         self.tool(
             bar,

@@ -26,6 +26,7 @@ pub struct Pane {
     pub search: gtk::SearchEntry,
     pub filter_changed: Cell<bool>,
     pub columns: gtk::Box,
+    pub available: gtk::Adjustment,
     pub scroll: gtk::ScrolledWindow,
     pub model: gtk::StringList,
     pub selection: gtk::MultiSelection,
@@ -53,6 +54,34 @@ impl Drop for Pane {
     }
 }
 
+// Let the pane shrink below the natural width of the optional tools and headers.
+pub fn adaptive_bar(content: &gtk::Box) -> gtk::ScrolledWindow {
+    let strip = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .child(content)
+        .build();
+    let weak = content.downgrade();
+    strip.hadjustment().connect_page_size_notify(move |_| {
+        // Visibility bindings run during allocation. Re-measure the new minimum afterwards.
+        let weak = weak.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(child) = weak.upgrade() {
+                child.queue_resize();
+            }
+        });
+    });
+    strip
+}
+
+pub fn show_above(width: &gtk::Adjustment, widget: &impl IsA<gtk::Widget>, minimum: i32) {
+    width
+        .bind_property("page-size", widget, "visible")
+        .transform_to(move |_, w: f64| Some(w >= f64::from(minimum)))
+        .sync_create()
+        .build();
+}
+
 impl Pane {
     pub fn new(owner: &Rc<Browser>, folder: gio::File) -> Rc<Self> {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -65,6 +94,7 @@ impl Pane {
         let up = button("go-up-symbolic", "Up   Alt + Up");
         let path = gtk::Stack::new();
         path.set_hexpand(true);
+        path.set_hhomogeneous(false);
         path.add_css_class("address");
         let crumbs = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         let strip = gtk::ScrolledWindow::builder()
@@ -91,15 +121,24 @@ impl Pane {
         nav.append(&edit);
         nav.append(&refresh);
         nav.append(&find);
-        root.append(&nav);
+        let heading = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let tools = adaptive_bar(&heading);
+        let available = tools.hadjustment();
+        show_above(&available, &refresh, 430);
+        show_above(&available, &next, 380);
+        show_above(&available, &up, 280);
+        show_above(&available, &prev, 255);
+        show_above(&available, &find, 170);
+        heading.append(&nav);
+        root.append(&tools);
         let search = gtk::SearchEntry::builder()
             .placeholder_text("Search this folder")
             .visible(false)
             .build();
-        root.append(&search);
+        heading.append(&search);
         let columns = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         columns.add_css_class("columns");
-        root.append(&columns);
+        heading.append(&columns);
         let scroll = gtk::ScrolledWindow::builder()
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Automatic)
@@ -129,6 +168,7 @@ impl Pane {
             search,
             filter_changed: Cell::new(false),
             columns,
+            available,
             scroll,
             model,
             selection,
@@ -322,8 +362,9 @@ impl Pane {
         }
         for (i, dir) in chain.into_iter().rev().enumerate() {
             if i > 0 {
-                self.crumbs
-                    .append(&gtk::Image::from_icon_name("go-next-symbolic"));
+                let arrow = gtk::Image::from_icon_name("go-next-symbolic");
+                show_above(&self.available, &arrow, 510);
+                self.crumbs.append(&arrow);
             }
             let label = gtk::Label::builder()
                 .label(catalog::label(&dir))
@@ -334,6 +375,9 @@ impl Pane {
                 .child(&label)
                 .tooltip_text(dir.parse_name())
                 .build();
+            if !self.folder.borrow().equal(&dir) {
+                show_above(&self.available, &part, 510);
+            }
             let weak = Rc::downgrade(self);
             part.connect_clicked(move |_| {
                 if let Some(pane) = weak.upgrade() {

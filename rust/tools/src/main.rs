@@ -205,6 +205,7 @@ fn settings(args: &[&str]) -> Result<()> {
         ["datetime" | "panel"] => &["--panel"],
         ["health"] => &["--health"],
         ["power-settings" | "idle"] => &["--power"],
+        ["online-accounts"] => &["--online-accounts"],
         ["sharing" | "screencast"] => &["--sharing"],
         ["accessibility" | "universal-access" | "a11y"] => &["--accessibility"],
         ["privacy"] => &["--privacy"],

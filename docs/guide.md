@@ -127,6 +127,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | `picklede-preferences --shortcuts` | Open keyboard shortcuts |
 | `picklede-preferences --theme` | Choose a desktop and GTK palette in Settings |
 | `picklede-preferences --startup-apps` | Edit the login app list |
+| `picklede-preferences --online-accounts` | Review an active provider's supported services |
 | `picklede-preferences --sharing` | Grant or revoke screen access for the configured portal backend |
 | `picklede-preferences --accessibility` | Adjust accessibility preferences and check AT-SPI status |
 | `picklede-preferences --privacy` | Stage privacy preferences and review lock or clipboard controls |

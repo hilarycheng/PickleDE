@@ -375,6 +375,13 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Online accounts
+
+**Online Accounts** shows account labels, sign-in warnings and supported services reported by a running
+GNOME Online Accounts provider. It only reads metadata on request. PickleDE never asks the provider for
+credentials and never starts an account daemon at login. Use **Open editor** for sign-in, account removal
+and synchronization settings when the optional system editor is installed.
+
 ## Sharing
 
 Open **Sharing** to check whether the compositor permits screen copies by the configured screencast

@@ -13,6 +13,7 @@ mod keyboard;
 #[path = "../../locale.rs"]
 mod locale;
 mod microphones;
+mod online;
 mod pages;
 mod pairing;
 mod panel;
@@ -58,6 +59,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--displays", "ShowDisplays", "Displays"),
     ("--power", "ShowPower", "Power & Lock"),
     ("--system", "ShowSystem", "System"),
+    ("--online-accounts", "ShowOnlineAccounts", "Online Accounts"),
     ("--sharing", "ShowSharing", "Sharing"),
     ("--accessibility", "ShowAccessibility", "Accessibility"),
     ("--privacy", "ShowPrivacy", "Privacy"),
@@ -121,7 +123,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --sharing | --accessibility | --privacy | --permissions | --users | --region | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --online-accounts | --sharing | --accessibility | --privacy | --permissions | --users | --region | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

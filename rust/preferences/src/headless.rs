@@ -5,6 +5,7 @@ mod address_service;
 mod associations;
 mod card_service;
 mod microphone_service;
+mod online_service;
 mod pairing_service;
 mod portal_service;
 mod printer_service;

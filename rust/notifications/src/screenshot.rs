@@ -87,13 +87,18 @@ fn perform(path: &Path, action: &str) -> bool {
 
 fn open(path: &Path, mime: &str) -> bool {
     gio::AppInfo::default_for_type(mime, false).is_some_and(|app| {
-        app.launch(&[gio::File::for_path(path)], gio::AppLaunchContext::NONE)
+        // A D-Bus handler can reject Open after a synchronous launch returns.
+        // Await its reply on this GIO worker, leaving the notification loop free.
+        let uri = gio::File::for_path(path).uri();
+        glib::MainContext::new()
+            .block_on(app.launch_uris_future(&[uri.as_str()], gio::AppLaunchContext::NONE))
             .is_ok()
     })
 }
 
 pub fn activate(weak: WeakApp, path: PathBuf, action: &str) {
     let copy = matches!(action, "copy" | "default");
+    let folder = action == "folder";
     let action = action.to_owned();
     glib::MainContext::default().spawn_local(async move {
         let result = gio::spawn_blocking(move || perform(&path, &action)).await;
@@ -101,6 +106,7 @@ pub fn activate(weak: WeakApp, path: PathBuf, action: &str) {
             Ok(true) if copy => "Copied ✓",
             Ok(true) => return,
             _ if copy => "Could not copy screenshot",
+            _ if folder => "Could not open screenshot folder",
             _ => "Could not open screenshot",
         };
         let args = (

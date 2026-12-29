@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 cairo-rs = "0.21.5"
 gdk-pixbuf = "0.21.5"
-gio = "0.21.5"
+gio = { version = "0.21.5", features = ["v2_60"] }
 glib = "0.21.5"
 libc = "0.2"
 memmap2 = "0.9"

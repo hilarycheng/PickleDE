@@ -332,10 +332,15 @@ fn main() -> Result<()> {
         ["settings", panels @ ..] => settings(panels),
         ["system-panel", panels @ ..] => system_panel(panels),
         ["files"] => {
-            gio::AppInfo::launch_default_for_uri(
-                &gio::File::for_path(glib::home_dir()).uri(),
-                gio::AppLaunchContext::NONE,
-            )?;
+            let uri = gio::File::for_path(glib::home_dir()).uri();
+            glib::MainContext::default()
+                .block_on(gio::AppInfo::launch_default_for_uri_future(
+                    &uri,
+                    gio::AppLaunchContext::NONE,
+                ))
+                .inspect_err(|_| {
+                    notify("Could not open Home · Check Settings → Default Apps", "")
+                })?;
             Ok(())
         }
         ["status"] => run("picklede", &["--ctl", "status"]),

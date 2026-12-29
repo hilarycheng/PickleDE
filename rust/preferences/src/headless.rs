@@ -1,5 +1,6 @@
 //! Integration checks require a dedicated software compositor and disposable XDG directories.
 use super::*;
+mod access_service;
 mod address_service;
 mod associations;
 mod card_service;

@@ -375,6 +375,15 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Accessibility
+
+Open **Accessibility** to adjust assistive technology support, high contrast, the text caret and cursor
+blinking for compatible toolkits. Apply changes and restart affected applications when necessary.
+Follow the links to **GTK & GNOME** for text scaling, pointer size and animations, **Keyboard** for repeat
+timing or **Mouse & Touchpad** for pointing controls. Refresh to read AT-SPI status if the accessibility bus
+is running. A screen reader preference does not confirm that a reader is running. **Start Orca** is optional.
+Shell magnification and overlays are unavailable.
+
 ## Privacy and application permissions
 
 **Privacy** stages preferences for camera, microphone, speakers, recent files and application usage.

@@ -1,3 +1,4 @@
+mod accessibility;
 mod addresses;
 mod appearance;
 mod cards;
@@ -56,6 +57,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--displays", "ShowDisplays", "Displays"),
     ("--power", "ShowPower", "Power & Lock"),
     ("--system", "ShowSystem", "System"),
+    ("--accessibility", "ShowAccessibility", "Accessibility"),
     ("--privacy", "ShowPrivacy", "Privacy"),
     ("--permissions", "ShowPermissions", "App Permissions"),
     ("--users", "ShowUsers", "Users"),
@@ -117,7 +119,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --privacy | --permissions | --users | --region | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --accessibility | --privacy | --permissions | --users | --region | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

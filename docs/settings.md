@@ -384,6 +384,13 @@ Use **Refresh** after changes. **Use as default** sets the destination for your 
 check its queue and number, select **Confirm**, then choose **Cancel job**. Pages already sent to
 the printer may still print.
 
+**Add or remove a local print queue** uses `cups-pk-helper` and may ask for polkit authorization.
+It changes the local CUPS service for every user. Enter a new queue name and the address of a trusted
+IPP Everywhere printer, for example `ipps://printer.local/ipp/print`. Prefer encrypted IPPS.
+The page rejects credentials in the address and existing queue names. If activation fails after creation,
+check the queue before retrying. To remove a queue, type its exact name. Pending jobs block removal.
+Use the remote server's own administration tool for remote CUPS servers.
+
 ## Network, Bluetooth and input method
 
 Open **Network** for device status, active profiles, IP addresses, gateways and DNS servers.

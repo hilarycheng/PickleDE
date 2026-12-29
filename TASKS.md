@@ -165,6 +165,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 - [x] Prioritize an on-demand Printers page. Query CUPS only when opened and show queues, status and the default printer.
 - [ ] Support add, remove, default selection and job cancellation. Test offline devices, authorization and physical print output.
   - [x] Check missing and offline queues, per-user defaults and confirmed job cancellation using private clients. Verify lpstat output on a private IPP Unix socket.
+  - [x] Add driverless local queues through simulated CUPS polkit, verify activation and guard removal against pending jobs. Exercise remote server detection, name collisions and denial.
 - [ ] Phase 3 — Cover privacy, application permissions, accessibility, sharing, online accounts and search.
 - [ ] Assess color management and tablet mapping against compositor support before exposing controls.
 - [ ] Review remaining inventory entries, including workspace behavior and distribution-specific settings.

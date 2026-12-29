@@ -7,6 +7,8 @@ use anyhow::{Context, Result, ensure};
 use gtk::{gio, glib, prelude::*};
 use std::{ffi::OsStr, time::Duration};
 
+mod admin;
+
 async fn cups(command: &str, args: &[&str]) -> Result<String> {
     ensure!(
         config::in_session(),
@@ -148,11 +150,15 @@ async fn own_jobs() -> Result<Vec<Job>> {
 
 #[derive(Clone)]
 enum Action {
+    Add(String, String),
+    Remove(Queue),
     Default(String, String),
     Cancel(Job),
 }
 async fn apply(action: Action) -> Result<&'static str> {
     match action {
+        Action::Add(name, url) => admin::add(&name, &url).await,
+        Action::Remove(queue) => admin::remove(&queue).await,
         Action::Default(name, previous) => {
             ensure!(
                 valid_name(&name)
@@ -229,7 +235,7 @@ fn show(
     if items.is_empty() {
         area.append(&ui::label("No printers configured.", "muted"));
     }
-    for queue in items {
+    for queue in &items {
         let change = button(
             ui,
             area,
@@ -245,6 +251,7 @@ fn show(
         );
         ui::row(area, &queue.name, &queue.status, &change);
     }
+    admin::form(ui, area, &items);
     area.append(&ui::label("Your pending jobs", "heading"));
     let pending = match pending {
         Ok(jobs) => jobs,

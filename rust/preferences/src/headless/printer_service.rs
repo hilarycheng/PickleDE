@@ -4,7 +4,7 @@ use std::{fs, os::unix::fs::PermissionsExt};
 #[test]
 #[ignore = "Requires a disposable CUPS client fixture"]
 fn printer_queues() {
-    let (_app, _bus, ui, win) = providers::session("Desktop");
+    let (_app, bus, ui, win) = providers::session("Desktop");
     let home = glib::home_dir();
     let log = home.join("cups-requests");
     let tools = ["lpstat", "lpoptions", "cancel"];
@@ -29,6 +29,12 @@ if command=='lpstat':
         if (home/'empty-printers').exists():sys.exit('lpstat: No destinations added.')
         print('printer Office is idle. enabled since Mon')
         print('printer Desk-1 disabled since Fri\n\tPrinter offline')
+        if (home/'new-printer').exists():print('printer Laser is idle. enabled since Fri')
+    elif args==['-H']:print('print.example:631' if (home/'remote').exists() else 'localhost:631')
+    elif args==['-a','Laser']:
+        if (home/'new-printer').read_text()=='accepting':print('Laser accepting requests since Fri')
+    elif args==['-W','not-completed','-o','Laser']:
+        if (home/'shared-job').exists():print('Laser-40 other 4096 Mon')
     elif args==['-d']:
         if default.exists():print('system default destination: '+default.read_text())
         else:print('no system default destination')
@@ -89,6 +95,86 @@ else:sys.exit(2)
     wait_until(|| ready() && message().contains("no longer pending"));
     assert!(!home.join("queued-job").exists());
     assert!(!visible("printer-confirm-Desk-1-42"));
+    let helper = "org.opensuse.CupsPkHelper.Mechanism";
+    claim(&bus, helper);
+    let info=gio::DBusNodeInfo::for_xml(r#"<node><interface name="org.opensuse.CupsPkHelper.Mechanism">
+        <method name="PrinterAdd"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
+        <method name="PrinterSetEnabled"><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="s" direction="out"/></method>
+        <method name="PrinterSetAcceptJobs"><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
+        <method name="PrinterDelete"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
+    </interface></node>"#).unwrap();
+    let root = home.clone();
+    let service = bus
+        .register_object("/", &info.lookup_interface(helper).unwrap())
+        .method_call(move |_, _, _, _, method, args, call| {
+            assert_eq!(args.child_get::<String>(0), "Laser");
+            let queue = root.join("new-printer");
+            match method {
+                "PrinterAdd" => {
+                    assert_eq!(args.child_get::<String>(1), "ipps://printer.test/ipp/print");
+                    assert_eq!(args.child_get::<String>(2), "everywhere");
+                    if root.join("pk-denied").exists() {
+                        call.return_dbus_error(
+                            "org.opensuse.CupsPkHelper.Mechanism.NotPrivileged",
+                            "Denied",
+                        );
+                        return;
+                    }
+                    fs::write(&queue, "creating").unwrap();
+                }
+                "PrinterSetEnabled" => {
+                    assert!(args.child_get::<bool>(1));
+                    assert_eq!(fs::read_to_string(&queue).unwrap(), "creating");
+                    fs::write(&queue, "enabled").unwrap();
+                }
+                "PrinterSetAcceptJobs" => {
+                    assert!(args.child_get::<bool>(1));
+                    assert_eq!(fs::read_to_string(&queue).unwrap(), "enabled");
+                    fs::write(&queue, "accepting").unwrap();
+                }
+                "PrinterDelete" => fs::remove_file(queue).unwrap(),
+                _ => panic!("unexpected administration call"),
+            }
+            call.return_value(Some(&("",).to_variant()));
+        })
+        .build()
+        .unwrap();
+    let expand = || find::<gtk::Expander>(&win, "printer-manage").set_expanded(true);
+    let add = |value: &str| {
+        expand();
+        find::<gtk::Entry>(&win, "printer-name").set_text(value);
+        find::<gtk::Entry>(&win, "printer-uri").set_text("ipps://printer.test/ipp/print");
+        press("printer-add");
+    };
+    let remove = |name: &str| {
+        expand();
+        find::<gtk::Entry>(&win, "printer-confirm-remove").set_text(name);
+        press("printer-remove");
+    };
+    add("office");
+    wait_until(|| ready() && message().contains("already exists"));
+    fs::write(home.join("remote"), "").unwrap();
+    add("Laser");
+    wait_until(|| ready() && message().contains("remote"));
+    fs::remove_file(home.join("remote")).unwrap();
+    fs::write(home.join("pk-denied"), "").unwrap();
+    add("Laser");
+    wait_until(|| ready() && message().contains("authorization"));
+    assert!(!home.join("new-printer").exists());
+    fs::remove_file(home.join("pk-denied")).unwrap();
+    add("Laser");
+    wait_until(|| visible("printer-use-Laser") && message().contains("accepting jobs"));
+    remove("laser");
+    assert!(message().contains("exact name"));
+    fs::write(home.join("shared-job"), "").unwrap();
+    remove("Laser");
+    wait_until(|| ready() && message().contains("pending jobs"));
+    assert!(home.join("new-printer").exists());
+    fs::remove_file(home.join("shared-job")).unwrap();
+    remove("Laser");
+    wait_until(|| ready() && message().contains("removed"));
+    assert!(!visible("printer-use-Laser"));
+    bus.unregister_object(service).unwrap();
     ui.go("Desktop");
     let requests = fs::read_to_string(&log).unwrap();
     pump();

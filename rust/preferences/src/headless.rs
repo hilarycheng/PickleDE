@@ -5,6 +5,7 @@ mod associations;
 mod card_service;
 mod microphone_service;
 mod pairing_service;
+mod portal_service;
 mod printer_service;
 mod providers;
 mod system_clock;
@@ -822,6 +823,23 @@ fn isolated_settings_and_welcome() {
     idle_controls(&editor, &win);
     proxy_controls(&editor, &win);
     region_controls(&editor, &win);
+    editor.go("Privacy");
+    let privacy = gio::Settings::new("org.gnome.desktop.privacy");
+    let initial = privacy.boolean("disable-camera");
+    find::<gtk::Switch>(&win, "disable-camera").set_active(!initial);
+    assert!(!find::<gtk::Button>(&win, "open-permissions").is_sensitive());
+    editor.go("Desktop");
+    assert_eq!(privacy.boolean("disable-camera"), initial);
+    editor.go("Privacy");
+    assert_eq!(
+        find::<gtk::Switch>(&win, "disable-camera").is_active(),
+        !initial
+    );
+    editor.save();
+    assert_eq!(privacy.boolean("disable-camera"), !initial);
+    find::<gtk::Switch>(&win, "disable-camera").set_active(initial);
+    editor.save();
+    assert_eq!(privacy.boolean("disable-camera"), initial);
     editor.go("Wallpaper");
     for key in [
         "starlight",

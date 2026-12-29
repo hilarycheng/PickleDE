@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
-GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers")
+GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers", "portal")
 
 
 def prefix(group):
@@ -135,6 +135,18 @@ def isolated(group, compositor, binary):
             env.update(PICKLEDE_SESSION="1", XDG_CURRENT_DESKTOP="PickleDE",
                        XDG_DATA_DIRS=str(home / "data"), XDG_CONFIG_DIRS=str(home / "config"))
             test(binary, "headless::associations::reversible_handlers", env)
+        elif group == "portal":
+            env["DBUS_SYSTEM_BUS_ADDRESS"] = address
+            env["PICKLEDE_SESSION"] = "1"
+            store = "/usr/libexec/xdg-permission-store"
+            if not os.access(store, os.X_OK):
+                raise RuntimeError("Portal tests require xdg-desktop-portal")
+            with launch([store], env) as server:
+                sp.run(["/usr/bin/gdbus", "wait", "--session", "--timeout", "4",
+                        "org.freedesktop.impl.portal.PermissionStore"], env=env, check=True, timeout=6)
+                test(binary, "headless::portal_service::permission_store", env)
+                if server.poll() is not None:
+                    raise RuntimeError("Private permission store exited unexpectedly")
         elif group == "providers":
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address
             env["PICKLEDE_SESSION"] = "1"

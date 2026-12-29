@@ -127,6 +127,8 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | `picklede-preferences --shortcuts` | Open keyboard shortcuts |
 | `picklede-preferences --theme` | Choose a desktop and GTK palette in Settings |
 | `picklede-preferences --startup-apps` | Edit the login app list |
+| `picklede-preferences --privacy` | Stage privacy preferences and review lock or clipboard controls |
+| `picklede-preferences --permissions` | Inspect and reset individual portal decisions |
 | `picklede-preferences --users` | Manage display names and local accounts with system authorization |
 | `picklede-preferences --region` | Select the next PickleDE login's language and regional formats |
 | `picklede-preferences --printers` | Manage local queues, select a default printer and cancel your print jobs |

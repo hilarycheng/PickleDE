@@ -375,6 +375,18 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Privacy and application permissions
+
+**Privacy** stages preferences for camera, microphone, speakers, recent files and application usage.
+Press **Apply** to save. Applications and portals decide which shared preferences they honor.
+These preferences cannot block programs that access a device directly.
+
+Open **App Permissions** to inspect named decisions from the desktop portal permission store. The page
+covers camera, microphone, speakers, location, background, notifications, screenshots and wallpaper.
+Check the application ID and resource, select **Confirm** and choose **Reset**. This immediately forgets
+that single decision. The portal may prompt again, including after a denial. Resetting a permission
+cannot terminate an active stream. Missing or unsupported permission stores leave other pages available.
+
 ## Users
 
 Open **Users** or `picklede-tools settings users` to manage your display name and cached local accounts.

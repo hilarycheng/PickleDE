@@ -202,6 +202,8 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 - [x] Keep one PickleDE DEB. Reuse the existing GTK4 Settings window, navigation and Apply workflow.
 - [x] Build common pages as Rust modules. Keep creating widgets only when the user opens a page.
   - [x] Check every section for a single mounted page. Verify keyboard search, empty results and staged edits across navigation.
+  - [x] Verify [compact keyboard search](docs/validation.md#settings-search-and-saved-connections)
+    against a direct Clipboard launch, including a partial page name.
   - [x] Open all 40 sections directly, reuse one editor, verify old page contents are released and check D-Bus subscriptions over three passes.
 - [x] Pilot Mouse & Touchpad using the existing GSettings bridge before adding a separate plugin interface.
 - [ ] Launch a bundled helper only when a specialist feature needs extra libraries or process isolation.
@@ -230,6 +232,9 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
   - [x] Connect to a hidden Wi-Fi network on a selected adapter without a visible access point. Validate WPA2, WPA3 and open profiles offline and reject stale devices.
   - [x] Create a personal Ethernet profile with autoconnect off. Verify cancellation, duplicate names, changed adapters, authorization denial and saved settings on a private bus using libnm.
   - [x] Edit IPv4, IPv6 and DNS for saved Ethernet profiles. Verify manual and automatic modes, drafts, invalid fields, write conflicts and denied changes with a private nmcli fixture.
+  - [x] Check filtered selection, IPv4 and IPv6 labels and DNS writes using
+    [real nmcli and simulated profiles](docs/validation.md#settings-search-and-saved-connections)
+    for Wi-Fi, Ethernet, mobile, VPN and WireGuard.
   - [x] Stage shared proxy modes, configuration URLs, manual hosts and exceptions. Test invalid entries, discard and authenticated HTTP endpoint protection on an isolated backend.
   - [x] Exercise OpenVPN import and switching, masked failures, modem absence and metered APN creation with simulated profiles. Validate mobile profile options using offline NetworkManager.
 - [x] Add Bluetooth pairing and removal, microphone controls, audio profiles, region, language and user accounts.

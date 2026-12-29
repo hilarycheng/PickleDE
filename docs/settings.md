@@ -6,7 +6,10 @@ Settings opens in the current tab or split by default. **Super + Shift + Space**
 The header contains close, maximize or restore, **Welcome** and **Apply**.
 Press **Ctrl + F** to find a setting. Enter part of a page name or a term such as `trackpad`,
 `battery` or `wifi`. **Enter** opens the first match. At narrow widths, use the searchable
-section selector in the header. The compact selector matches page names.
+section selector in the header. Type part of a page name such as `clip`,
+then press **↓** to focus a result and **Enter** to open it. Searchable
+menus match anywhere in the label on GTK 4.12 or later. On older GTK,
+start with the beginning of the label.
 
 Every section also has a direct command. Run `picklede-preferences --help` to list them.
 Use `--layout`, `--desktop`, `--wallpaper`, `--gtk`, `--applets`, `--notifications`
@@ -577,7 +580,10 @@ Use a system editor to set up enterprise authentication or specialist security t
 The preview does not contact wireless devices.
 
 Use **IP & DNS** or `picklede-tools settings ip` to edit an existing NetworkManager profile.
-Choose the profile and IP version. For manual addresses include the prefix, for example `192.0.2.9/24`
+Each row starts with the IP version. In a long list, search for `IPv6`
+or part of a profile name. The heading below the selector shows the
+chosen profile, type and first eight characters of its UUID.
+For manual addresses include the prefix, for example `192.0.2.9/24`
 or `2001:db8::9/64`. Separate multiple addresses and DNS servers with commas. Automatic addressing
 allows additional static addresses. **Ignore automatically supplied DNS servers** replaces the automatic
 list with your entries. Keep it off to supplement that list.

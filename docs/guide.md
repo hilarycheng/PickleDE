@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-30_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-31_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,10 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-31 fixes [Settings search](settings.md#picklede-settings) in
+compact windows and long menus. IP & DNS shows IPv4 or IPv6 before each
+profile name. From -30, finish pending edits and reopen Settings.
 
 Version 0.1.0-30 shows a [notification](settings.md#notifications) when a
 default application rejects the Files shortcut or an Open or Folder action

@@ -4,6 +4,77 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-31 on 2026-12-30
+
+Revision `a628bfb` includes the Settings fix at `3157aac`.
+The 11,814,814-byte amd64 package has SHA-256
+`f1685969c3a711276976c100e48ccfd2ae1eee267d15d9b2b5f4c1bc1c7b1d03`.
+Among 32 files only `picklede-preferences` differs from -30. All 14 ELF
+programs resolved their libraries. File modes, dependencies, session
+discovery, portal configuration and MIME registration were unchanged.
+
+```bash
+archive=dist/picklede_0.1.0-31_amd64.deb
+sha256sum "$archive"
+bash scripts/headless package "$archive"
+root=$(mktemp -d)
+dpkg-deb -x "$archive" "$root"
+for group in unit settings devices defaults providers sound
+do
+    bash scripts/low-priority /usr/bin/python3 -IB rust/preferences/tests/headless.py \
+        --only "$group" "$root/opt/PickleDE/bin/picklede"
+done
+```
+
+The archive passed 17 session and nine interactive checks. The source
+passed 42 unit tests and 12 selected isolated tests, including real GTK
+controls, simulated devices, private default handlers, provider failure
+and null audio devices. The compositor is unchanged. This round did not
+repeat the direct VM or renderer matrix, install the package or touch
+a live session.
+
+### Settings search and saved connections
+
+Use the application seat from `tests/applications.py` with temporary
+preferences, private D-Bus, XWayland disabled, Cinder and GTK 4.14.5.
+Allow only synthetic devices. At 700 × 800 open
+`picklede-tools settings layout`, press **Ctrl + F** and type
+`clipboard`. On -30, unrelated choices including Layout remained.
+On -31, only Clipboard remained. Repeat with `ipbo`, press the down
+arrow and Enter, then compare the page heading to a fresh
+`picklede-tools settings clipboard` launch. The pixels matched and
+the desktop JSON was byte-identical. GTK 4.10 was not run separately.
+
+At 1920 × 1080, add the real `nmcli` and libnm 1.46.0 to the isolated
+seat. Point the simulated system bus only at a private
+`org.freedesktop.NetworkManager` with an ObjectManager, Settings
+and five in-memory connection objects. Omit the host bus, devices and
+network. Publish one Wi-Fi, Ethernet, GSM, VPN and WireGuard profile
+with automatic IPv4 and IPv6, unique UUIDs, autoconnect off and no
+secrets. Use the name `AP:Guest 圖` for Wi-Fi and `Mobile lab` for GSM.
+Log reads, secret requests and updates. Run `picklede-tools settings ip`.
+
+- On -30 even `zzzzz` still displayed profiles. Four of five pairs
+  hid the version in the popup. On -31 every row started with IPv4 or
+  IPv6. Searching for `vpn`, `ipv6` and `zzzzz` showed two, five and
+  zero entries respectively. Searching alone did not save anything.
+- Select the second match for `ile la`. Save `2001:db8::3` as IPv6 DNS.
+  Confirm one update to the mobile UUID and compare both address families
+  via `nmcli -t -e no -m multiline -f ipv6.method,ipv6.addresses,ipv6.gateway,ipv6.dns,ipv6.ignore-auto-dns connection show uuid UUID`
+  and the equivalent IPv4 query. Only the selected DNS field changed.
+  Repeat for Ethernet and VPN IPv4 and for WireGuard IPv6 by UUID prefix.
+- Switch between Wi-Fi address families before saving. The unsaved IPv4
+  and IPv6 drafts survived and saving IPv6 left IPv4 unchanged. In a fresh
+  session verify two Wi-Fi IPv4 DNS values and ignore-auto-dns. With
+  AccessDenied on Ethernet, Settings showed the permission error, one
+  write was attempted and both original families remained intact. There
+  were no requests for secrets in these saves.
+
+These checks exercise the packaged Settings client, filtering and profile
+selection. They do not establish connectivity, physical adapter behavior,
+VPN negotiation or authorization by a real system policy. See
+[launch cost and idle memory](performance.md#settings-search-in-010-31).
+
 ## Local amd64 package 0.1.0-30 on 2026-12-30
 
 Revision `8950b95` contains the launch feedback changes at `520a2dc`.

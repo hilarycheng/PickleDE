@@ -24,6 +24,37 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## Settings search in 0.1.0-31
+
+Compare extracted -30 and -31 in the
+[private five-profile network test](validation.md#settings-search-and-saved-connections).
+Use a 1920 × 1080 virtual seat, one CPU at nice 19, idle I/O priority,
+Cinder, GTK Cairo and no XWayland. Launch
+`picklede-tools settings ip` ten times per seat. Test seats in the order
+-30, -31, -31, -30. Close the editor and verify process identities
+between launches. Keep normal OS caches. These were new processes in
+disposable profiles, not cold boots.
+
+| 20 launches per version | -30 | -31 |
+| --- | ---: | ---: |
+| First window in each seat, ms | 309 / 351 | 302 / 319 |
+| Window mapped, median / p95 ms | 308.5 / 323 | 308.5 / 326 |
+| Profile reads plus 70 ms, median / p95 ms | 380.5 / 395 | 381 / 399 |
+| Editor PSS after another 600 ms, median KiB | 35,850 | 36,070 |
+| Editor PSS after 1.5 s idle, median KiB | 35,913.5 | 36,066.5 |
+| Highest sampled editor PSS, KiB | 36,546 | 39,363 |
+| Editor CPU ticks during 20 × 1.5 s idle | 0 | 0 |
+
+The first measurement ends when the compositor reports a focused native
+window. The second waits for both profile reads, `nmcli` exit and a 70 ms
+settling interval. Neither times a hardware frame. P95 uses nearest rank.
+Read PSS from `smaps_rollup` and CPU ticks at 100 Hz. Samples exclude
+the private service, test driver and other processes. A single -31
+sample of 39,363 KiB settled to 36,101 KiB. Sampling twice can miss
+short peaks. The late median rose by 153 KiB. Both versions returned
+to the original processes after each close. No claim about cold disk,
+physical network latency or background CPU below timer resolution.
+
 ## On-demand desktop actions in 0.1.0-30
 
 Use the [packaged release](validation.md#failed-file-and-folder-activation)

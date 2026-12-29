@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-24_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-25_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,10 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-25 adds a pencil and **Edit** button to [Pickle Pic](pic.md#annotate-a-screenshot).
+The header fits narrow windows again after resizing or leaving fullscreen.
+Reopen Pic after upgrading. Use **M** to show or hide the tools.
 
 Version 0.1.0-24 shows the active handler in [Default Apps](settings.md#default-applications)
 when the first saved application is unavailable. Reopen Settings after upgrading from -23.

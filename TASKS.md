@@ -280,6 +280,7 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Check shortcut conflicts before offering Ctrl + Shift + Print for direct region capture and markup.
 - [x] If built in, start with circles, rectangles, arrows, colour and line width. Store undo and redo as drawing operations.
 - [x] Add a simple Paint mode with freehand pen, eraser, text, highlighting and crop. Keep ordinary viewing independent.
+- [x] Make Edit and Done visible in Pickle Pic. Verify the pencil, shortcut, accessible names, narrow windows and [fullscreen return](docs/validation.md#pickle-pic-edit-controls).
 - [x] Evaluate opaque redaction. Flatten edits at export and verify redacted pixels stay hidden.
 - [x] Copy with Ctrl + C without creating another file. Offer Save As and protect the original on cancellation or failure.
 

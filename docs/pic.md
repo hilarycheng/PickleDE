@@ -14,7 +14,7 @@ not edit the account's MIME defaults.
 | Move original to Trash | **Delete**, then confirm |
 | Rotate clockwise | **R** |
 | Leave or enter fullscreen | **F11** |
-| Toggle drawing tools | **M** |
+| Switch between **Edit** and **Done** | **M** |
 | Undo or redo a drawing operation | **Ctrl + Z**, **Ctrl + Shift + Z** or **Ctrl + Y** |
 | Copy the flattened PNG | **Ctrl + C** |
 | Copy the source file path | **Ctrl + Shift + C** |
@@ -25,10 +25,15 @@ not edit the account's MIME defaults.
 
 Select **Markup** in a saved screenshot notification, or use **Ctrl + Shift + Print** to
 save a region and start drawing immediately. The original stays in `~/Pictures/Screenshots`.
-For an existing picture, choose **Markup** in the viewer. Drag to circle a detail. Use the tool menu to draw a rectangle, arrow,
-freehand stroke or highlight. Choose the stroke color and set its width in original-image pixels.
-For text, type in the annotation box and click the picture. **Done** hides the tools without
-losing the drawing. Cropping and rotating also work through the undo list.
+For an existing picture, click the pencil marked **Edit** or press **M**.
+Drag to circle a detail. Open the **Circle** menu to switch to a rectangle, arrow,
+freehand pen, highlighter or **Crop**. Choose a color and set the stroke width in
+original-image pixels. For text, type in the annotation box and click the picture.
+Undo and redo also work after cropping or rotating.
+
+Click **Done** (the checkmark) to hide the tools and keep your changes in the
+viewer. Use **Copy** to paste them into another app or **Save As** to write a new PNG.
+**Done** alone does not save a file.
 
 **Redact** paints a solid black rectangle, including partial edge pixels. The eraser removes
 annotations but keeps the redaction. Use Undo to remove it. **Highlight** is translucent and
@@ -44,10 +49,11 @@ profiles. Use a dedicated editor for color-critical work.
 ## Browse and manage pictures
 
 The header can move a floating window. Hover over the title to read a long filename.
-Use the menu for Open or Save As when a narrow tile hides those buttons.
-**Markup** changes to **Done** while the tools are visible. The fit percentage follows
-the space available to the picture. After the first navigation, the status line shows
-the current position and number of pictures in the folder index.
+In a narrow tile, Open, Save As and Copy remain in the menu. Below 200 pixels
+the pencil and checkmark appear without text. Hover for a hint or press **M**.
+The fit percentage follows the space available to the picture. After the first
+navigation, the status line shows the current position and number of pictures
+in the folder index.
 
 When you open a picture from Pickle FM or with **Ctrl + O**, you can browse
 while it loads. The arrow keys, **Page Up**, **Page Down** and toolbar buttons

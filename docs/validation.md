@@ -4,6 +4,78 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-25 on 2026-12-29
+
+Revision `7c31ea9` packages the viewer fix in `989e021`. The 11,797,182-byte
+archive has SHA-256
+`7f0fd4d4cf2a2e4216f5136e9a6e9751d17dea4271227b5ce3f02fefe131ff16`.
+Of 32 files, only `opt/PickleDE/bin/picklede-pic` changed from -24. The
+other 13 executables came from that verified archive. All 14 resolved
+their libraries. Modes, dependency declarations, the login entry, portal
+routing, desktop files and MIME cache matched -24.
+
+### Pickle Pic edit controls
+
+Use a disposable native Wayland seat as in `scripts/test-apps`, with a
+1920 × 1080 software output, private home and session bus, no network,
+host devices, system bus or XWayland. Use one idle-priority CPU. Point
+`PICKLEDE_RELEASE_DIR` at the extracted `opt/PickleDE/bin`.
+
+1. In the disposable profile float `org.picklede.Pic` at 320 × 560. Press
+   Super + D, enter `pickle pic`, press Enter and open a PNG with Ctrl + O.
+   Click the pencil. The checkmark and **Done** replaced **Edit**. F11 then
+   Escape restored the editing toolbar. Escape again returned to **Edit**.
+   Check M, Done, the Cinder and Paper palettes, and `picklede-pic --markup`.
+2. Resize a 960-pixel window to 320 in one step. In -24 the wide header
+   clipped the right buttons. Fullscreen exit also clipped the header at
+   widths 320 and 440. With -25 the top 90 pixels in editing mode matched
+   byte for byte before F11 and after Escape at 160, 320, 440 and 760 pixels.
+   Dragging the title moved the window by (85, 60). At 220 pixels the menu
+   included Copy. At 160 the pencil and checkmark remained clickable, Close
+   stayed visible and Ctrl + C worked.
+3. Put `image/png=org.picklede.Pic.desktop;` in the private PickleDE MIME
+   list and a different handler in the account list. Open a solid 600 × 400
+   PNG named `photo 01 #50% 開啟.png` from Pickle FM. Verify the GIO handler,
+   title, Ctrl + Shift + C path and center pixels. In a 960 × 560 viewer,
+   click the pencil, drag a circle from (380, 250) to (578, 368), undo, redo
+   and choose Crop. Drag from (280, 175) to (680, 445), then click **Done**.
+   Coordinates are relative to the window. Both tooltips showed M.
+4. Click Copy, check that the directory still contains only the source and
+   paste into a second GTK process. Use Ctrl + Shift + S to save the proposed
+   `-marked.png`. Both decoded 400 × 270 images matched in every pixel with
+   2,452 opaque orange pixels. The source SHA-256, both MIME lists and
+   desktop preferences stayed unchanged. Closing the apps restored the
+   initial four PickleDE processes.
+5. Run a temporary `at-spi2-registryd` on the private bus. Point only the
+   test viewer at it with `GTK_A11Y=atspi` and `AT_SPI_BUS_ADDRESS`. At 160
+   pixels check the button role, names and descriptions through AT-SPI.
+   Calling `DoAction(0)` twice produced Edit → Done → Edit. Stop the registry
+   and check that no worker remains.
+
+All ten tests in `cargo test --locked --offline --manifest-path rust/pic/Cargo.toml --lib --bins`
+passed. `bash scripts/headless applications pic 1` passed the five MIME
+registrations, 100 edits and undo, canceled export, clipboard comparison and
+damaged-image case. In that run Pic used 44,752 KiB PSS at idle, 45,094 KiB
+with markup open and 45,290 KiB after 100 edits. These are single samples.
+
+The first `bash scripts/headless package "$archive"` run timed out in
+`native_desktop` while checking the clipboard after a screenshot preview
+click. The same archive, tests and deadlines passed on rerun with 17
+session and nine interactive checks. The X11 popup helper ran through
+its driver. Four extra `native_desktop` cases in -24, -25, -25, -24 order
+passed in 5.177, 5.003, 5.398 and 7.177 seconds. The cause of the first
+timeout remains unknown. This preview action runs in Notifications and
+the compositor. Both executables matched -24.
+
+With the packaged apps on the private seat, select a 350 × 220 region
+using Shift + Print. Click **Markup** in the saved notification. Pic
+opened on that exact file with **Done** and drawing tools visible. M
+twice restored the same button. Then use Print and Enter for a full
+capture. Click the preview and paste in a separate GTK app. The clipboard
+entry matched the saved 27,921-byte size and all 1920 × 1080 pixels
+matched after decoding. Both originals stayed unchanged. No live upgrade,
+physical display, hardware input or spoken screen-reader check was performed.
+
 ## Local amd64 package 0.1.0-24 on 2026-12-29
 
 Revision `2a42628` contains the Settings change in `437fc1f`. The archive

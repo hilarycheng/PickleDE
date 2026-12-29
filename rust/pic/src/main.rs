@@ -184,8 +184,8 @@ impl Viewer {
     }
 
     fn open(self: &Rc<Self>, path: PathBuf) {
-        self.queue.reset();
         let absolute = std::path::absolute(&path).unwrap_or(path);
+        self.queue.reset(&absolute);
         self.load(absolute, None);
     }
 
@@ -266,7 +266,6 @@ impl Viewer {
                 viewer
                     .window
                     .set_title(Some(&format!("{name} — Pickle Pic")));
-                viewer.queue.failed.take();
                 viewer.canvas.set_sensitive(true);
                 viewer.canvas.grab_focus();
             }
@@ -304,7 +303,6 @@ impl Viewer {
                 Err(error) if !refine => {
                     // A failed sibling must never leave Copy or Trash targeting the last frame.
                     viewer.image.take();
-                    viewer.queue.failed.replace(Some(path));
                     viewer.canvas.queue_draw();
                     viewer.notice.set_text(&format!(
                         "Could not open {}\n\n{error}\n\n←  Previous image     Next image  →\nCtrl+O  Open another file",

@@ -15,7 +15,8 @@ pub struct Queue {
     pub resize: RefCell<Option<glib::SourceId>>,
     reclaim: RefCell<Option<glib::SourceId>>,
     pub files: RefCell<Vec<PathBuf>>,
-    pub failed: RefCell<Option<PathBuf>>,
+    // The first navigation may arrive before this file has decoded.
+    origin: RefCell<Option<PathBuf>>,
     pub cursor: Cell<usize>,
     scanning: Cell<bool>,
     steps: Cell<isize>,
@@ -23,11 +24,11 @@ pub struct Queue {
 }
 
 impl Queue {
-    pub fn reset(&self) {
+    pub fn reset(&self, path: &Path) {
         self.version.set(self.version.get().wrapping_add(1));
         self.steps.set(0);
         self.files.take();
-        self.failed.take();
+        self.origin.replace(Some(path.to_owned()));
         self.cursor.set(0);
         self.scanning.set(false);
     }
@@ -87,13 +88,9 @@ impl Viewer {
                 .steps
                 .set(viewer.queue.steps.get().saturating_add(delta));
             if viewer.queue.files.borrow().is_empty() {
-                let Some(path) = viewer
-                    .image
-                    .borrow()
-                    .as_ref()
-                    .map(|d| d.path.clone())
-                    .or_else(|| viewer.queue.failed.borrow().clone())
-                else {
+                // An earlier folder's frame can still be on screen during Open.
+                let Some(path) = viewer.queue.origin.borrow().clone() else {
+                    viewer.queue.steps.set(0);
                     return;
                 };
                 if viewer.queue.scanning.replace(true) {
@@ -119,6 +116,7 @@ impl Viewer {
                     .cursor
                     .set(files.iter().position(|p| p == &path).unwrap_or_default());
                 viewer.queue.files.replace(files);
+                viewer.queue.origin.take();
             }
             let files = viewer.queue.files.borrow();
             let next = viewer.queue.steps.take();

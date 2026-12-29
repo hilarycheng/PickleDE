@@ -7,6 +7,7 @@ mod config;
 mod connections;
 mod defaults;
 mod displays;
+mod hardware;
 #[cfg(test)]
 mod headless;
 mod keyboard;
@@ -60,6 +61,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--displays", "ShowDisplays", "Displays"),
     ("--power", "ShowPower", "Power & Lock"),
     ("--system", "ShowSystem", "System"),
+    ("--color", "ShowColor", "Color & Tablets"),
     ("--search", "ShowSearch", "Search"),
     ("--online-accounts", "ShowOnlineAccounts", "Online Accounts"),
     ("--sharing", "ShowSharing", "Sharing"),
@@ -125,7 +127,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --search | --online-accounts | --sharing | --accessibility | --privacy | --permissions | --users | --region | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --color | --search | --online-accounts | --sharing | --accessibility | --privacy | --permissions | --users | --region | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

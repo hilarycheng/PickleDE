@@ -127,6 +127,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | `picklede-preferences --shortcuts` | Open keyboard shortcuts |
 | `picklede-preferences --theme` | Choose a desktop and GTK palette in Settings |
 | `picklede-preferences --startup-apps` | Edit the login app list |
+| `picklede-preferences --color` | Check colord display records and tablet limitations |
 | `picklede-preferences --search` | Choose searchable application metadata and hide entries from the launcher |
 | `picklede-preferences --online-accounts` | Review an active provider's supported services |
 | `picklede-preferences --sharing` | Grant or revoke screen access for the configured portal backend |

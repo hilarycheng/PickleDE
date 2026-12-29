@@ -174,7 +174,8 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
   - [x] Verify explicit sharing consent, live compositor status, stale consent, revocation and backend absence on a virtual seat with an inert screencast process.
   - [x] Inspect optional provider metadata without starting an account daemon. Test missing providers, disabled services and sign-in warnings on a private bus.
   - [x] Verify description and keyword controls, hiding and restoring applications in the native picker, and Apply without changing file handlers.
-- [ ] Assess color management and tablet mapping against compositor support before exposing controls.
+- [x] Assess color management and tablet mapping against compositor support before exposing controls.
+  - [x] Check read-only colord inventory, missing providers, disabled devices and records disappearing during refresh. Leave ICC output transforms and stylus mapping unavailable.
 - [ ] Review remaining inventory entries, including workspace behavior and distribution-specific settings.
 
 ### Acceptance

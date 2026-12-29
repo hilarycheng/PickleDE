@@ -375,6 +375,14 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Color and tablets
+
+**Color & Tablets** reads the display inventory and profile counts from a running colord service on demand.
+Refresh after unplugging a device or changing a profile in the optional external editor. Registration does
+not enable output correction. PickleDE currently cannot apply ICC curves to outputs or map pens to monitors.
+It also lacks tablet pressure and pad button handling. Ordinary pointer settings remain available for a device
+that exposes a mouse. GNOME tablet settings do not change PickleDE mapping.
+
 ## Search
 
 **Search** controls which local desktop entries appear in the application and placement pickers.

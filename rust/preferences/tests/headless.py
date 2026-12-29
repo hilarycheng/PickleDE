@@ -158,6 +158,7 @@ def isolated(group, compositor, binary):
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address
             env["PICKLEDE_SESSION"] = "1"
             test(binary, "headless::pairing_service::bluetooth_devices", env)
+            test(binary, "headless::color_service::display_profiles", env)
             test(binary, "headless::online_service::provider_inventory", env)
             test(binary, "headless::access_service::accessibility", env)
             test(binary, "headless::users_service::local_accounts", env)

@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-20_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-21_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,12 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-21 adds automatic local [AMDGPU incident recording](gpu-capture.md).
+After signing in to the new version, open **Settings → System**, turn on
+**Record GPU resets automatically** and click **Apply**. It is off by default.
+Check the status below the switch. **Stop for now** pauses this login and
+**Open folder** shows saved reports. Switch it off and apply to disable future logins.
 
 Version 0.1.0-20 adds [opt-in AMDGPU incident reports](gpu-capture.md) and keeps
 keyboard range selection aligned in Pickle FM. Pickle Pic decodes for the allocated

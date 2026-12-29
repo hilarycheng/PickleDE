@@ -4,6 +4,29 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Independent desktop checks on 2026-12-29
+
+These observations use one CPU, nice 19, disposable homes and private buses. See the
+[desktop measurements](performance.md#independent-desktop-baseline-2026-12-29) for the original
+0.1.0-17 package and input snapshot. The [panel inventory](panels.md) distinguishes working
+native controls from hardware requirements, optional providers and unsupported operations.
+
+| Local revision | Reproduction and observed result | Limit |
+| --- | --- | --- |
+| `61e8edc`–`90c6ba3` | Run the preferences harness with `--only persistence`. Apply natural scrolling, read the compositor request, reopen, start another private compositor and bus with the keyfile, revert and reopen. Keyboard layout and repeat also round-tripped. | Keyfiles establish persistence. Actual device response still needs a physical seat. |
+| `bf0025e`–`87e44be` | Run the documented preferences suites and `bash scripts/headless interactive native_desktop`. Virtual display rollback, native navigation, optional providers, missing services and denial paths passed. | Virtual outputs, private services and local fixtures cannot qualify real radios, panels, printers or accounts. |
+| `80a3ba2`, `a11a02f` | Run the companion checks below. Calculator launch, provider choice and Task Manager reuse, pause, refresh and exit passed. | The [calculator trials](performance.md#calculator-comparison) use software rendering. |
+| `676ee66`, `88bf405` | Compare the [image and file workloads](performance.md#file-and-image-application-comparison). Satty and the Pic prototype delivered annotated 1080p and 4K PNGs. | Caja and GIMP failed to open on this X11-free seat. |
+| `43d3219`, `5662fa7` | Run `bash scripts/headless applications pic 1` and the Pic crate tests. The picker, five MIME registrations, palette, fullscreen, 100 edits and undo, discard and save cancellation, opaque redactions and pixel-identical saved and pasted copies passed. | GTK chat receiver only. No message left the isolated seat. |
+| `9e92d27` | Run `bash scripts/headless applications fans 1` and `bash scripts/headless applications tasks 1`. Read the actual System and Performance labels and hover the Temperature monitor. Pause retained 745 RPM for 6.5 s, F5 showed 911, Resume showed 1002, and disconnection removed the readings. | Private hwmon files include a zero, an invalid channel and a suspended GPU. Permission denial is an injected I/O error. |
+
+The fan round passed seven Task Manager, 45 panel and 42 Settings unit tests. One separately
+authorized, read-only host check ran `fans::tests::local_fan_readings` in the Task Manager
+test binary with `--ignored --exact --nocapture`. The active amdgpu monitor reported 0 RPM and
+nct6683 channels 1–3 reported 573, 703 and 676 RPM. These are momentary observations without
+channel labels. No fan role, sleeping-GPU power measurement, PWM write or fan control is implied.
+No host settings or driver changes were required.
+
 ## Companion application checks
 
 Use a staged release. The application harness requires Bubblewrap with unprivileged user namespaces,

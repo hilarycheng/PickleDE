@@ -66,6 +66,7 @@ struct State {
     pointer: Option<wl_pointer::WlPointer>,
     pointer_serial: Option<u32>,
     menu_serial: u32,
+    last_release: u32,
     keymap_received: bool,
     enter_keys: Option<Vec<u8>>,
     input_events: Vec<InputEvent>,
@@ -386,6 +387,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
             } => {
                 if key_state == wayland_client::WEnum::Value(wl_keyboard::KeyState::Pressed) {
                     state.menu_serial = serial;
+                } else {
+                    state.last_release = serial;
                 }
                 state
                     .input_events
@@ -602,6 +605,10 @@ delegate_noop!(State: ignore xdg_positioner::XdgPositioner);
 impl XdgClient {
     pub fn take_popup_done(&mut self) -> Vec<xdg_popup::XdgPopup> {
         std::mem::take(&mut self.state.dismissed)
+    }
+
+    pub fn use_key_release_for_menu(&mut self) {
+        self.state.menu_serial = self.state.last_release;
     }
 
     pub fn menu(

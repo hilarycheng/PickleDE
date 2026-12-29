@@ -342,6 +342,38 @@ fn keyboard_menu_uses_the_focused_parent_once_even_with_the_pointer_outside() {
 }
 
 #[test]
+fn gtk_can_use_the_latest_release_once_without_renewing_the_key_press() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let mut window = Window::new(&mut display, &mut state, false);
+    state.pointer_motion((1., 1.).into(), 1);
+    click(&mut state);
+    for expired in [true, false] {
+        let shift = Keycode::from(42u32 + 8);
+        state.keyboard_key(shift, KeyState::Pressed, 9);
+        key_pair(&mut state, 68);
+        if expired {
+            state.menu_key.as_mut().unwrap().1 -= std::time::Duration::from_secs(2);
+        }
+        state.keyboard_key(shift, KeyState::Released, 12);
+        window.events(&mut display, &mut state);
+        window.client.use_key_release_for_menu();
+        let (_, _, popup) = window.client.menu(&window.shell, true);
+        window.events(&mut display, &mut state);
+        if expired {
+            assert!(state.shell.menus.is_empty());
+            assert_eq!(window.client.take_popup_done(), [popup]);
+        } else {
+            assert_eq!(state.shell.menus.len(), 1);
+            let (_, _, replay) = window.client.menu(&window.shell, true);
+            window.events(&mut display, &mut state);
+            assert_eq!(window.client.take_popup_done(), [replay]);
+            assert!(state.menu_key.is_none());
+        }
+    }
+}
+
+#[test]
 fn a_menu_key_cannot_be_replayed_after_a_focus_round_trip_or_timeout() {
     let mut display = Display::<ServerState>::new().unwrap();
     let mut state = ServerState::new(&display.handle()).unwrap();

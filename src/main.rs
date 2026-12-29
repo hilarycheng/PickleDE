@@ -156,7 +156,7 @@ struct ServerState {
     pointer_outside: bool,
     pressed_buttons: Vec<u32>,
     menu_press: Option<input::MenuPress>,
-    menu_key: Option<(Serial, Instant)>,
+    menu_key: Option<(Serial, Instant, Option<Serial>)>,
     tiles: Vec<layout::Tile>,
     windows: Vec<(tree::Id, ToplevelSurface)>,
     urgent: std::collections::BTreeSet<tree::Id>,
@@ -1015,8 +1015,9 @@ impl XdgShellHandler for ServerState {
         // A menu key belongs to the focused parent, regardless of the pointer location.
         let via_key = parent.is_some()
             && parent == keyboard
-            && self.menu_key.is_some_and(|(key, at)| {
-                key == serial && at.elapsed() < std::time::Duration::from_secs(1)
+            && self.menu_key.is_some_and(|(press, at, release)| {
+                (press == serial || release == Some(serial))
+                    && at.elapsed() < std::time::Duration::from_secs(1)
             });
         // GtkDropDown can ask on release, using the preceding press serial.
         let via_pointer = self.menu_press.as_ref().is_some_and(|press| {

@@ -282,7 +282,15 @@ impl ServerState {
                 });
         if state == KeyState::Pressed {
             self.menu_key = (action.is_none() && !self.shell.locked && !self.keyboard.is_grabbed())
-                .then(|| (serial, std::time::Instant::now()));
+                .then(|| (serial, std::time::Instant::now(), None));
+        } else if action.is_none()
+            && !self.shell.locked
+            && !self.keyboard.is_grabbed()
+            && let Some((_, _, release)) = self.menu_key.as_mut()
+        {
+            // GTK may have read the key-up (including Shift in Shift+F10) by the
+            // time it shows a menu. It shares the press's expiry and one-shot use.
+            *release = Some(serial);
         }
         if let Some(Some(cmd)) = action {
             if let Err(error) = self.command(&cmd) {

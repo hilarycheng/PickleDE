@@ -177,6 +177,22 @@ pub fn validate(options: &Value) -> Result<()> {
             "Invalid locale preference for {key}"
         );
     }
+    for key in ["search_descriptions", "search_keywords"] {
+        ensure!(
+            options.get(key).is_none_or(Value::is_boolean),
+            "Invalid launcher search preference"
+        );
+    }
+    if let Some(hidden) = options.get("search_hidden") {
+        ensure!(
+            hidden.as_array().is_some_and(|ids| ids.iter().all(|v| v
+                .as_str()
+                .is_some_and(|s| !s.is_empty()
+                    && s.len() <= 512
+                    && !s.chars().any(char::is_control)))),
+            "Invalid hidden application list"
+        );
+    }
     let effects = &options["effects"];
     ensure!(
         effects

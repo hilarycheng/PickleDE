@@ -41,6 +41,24 @@ fn reversible_handlers() {
     let win = editor.window.upgrade().unwrap();
     pump();
     assert!(!local.exists());
+    editor.go("Search");
+    let include = || find::<gtk::Switch>(&win, "search-include");
+    assert!(include().is_active());
+    include().set_active(false);
+    find::<gtk::Switch>(&win, "search_keywords").set_active(false);
+    editor.go("Desktop");
+    assert!(config::read().unwrap().get("search_hidden").is_none());
+    editor.go("Search");
+    assert!(!include().is_active());
+    editor.save();
+    let prefs = config::read().unwrap();
+    assert_eq!(prefs["search_keywords"], false);
+    assert_eq!(prefs["search_hidden"], json!(["Fixture.desktop"]));
+    find::<gtk::Button>(&win, "search-restore").emit_clicked();
+    editor.save();
+    assert!(config::read().unwrap().get("search_hidden").is_none());
+    editor.go("Default Apps");
+    assert!(!local.exists());
     let pick = |i| find::<gtk::DropDown>(&win, "default-type").set_selected(i as u32);
     let choose = || {
         let menu = find::<gtk::DropDown>(&win, "default-provider");

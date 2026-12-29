@@ -375,6 +375,14 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Search
+
+**Search** controls which local desktop entries appear in the application and placement pickers.
+Names and desktop IDs remain searchable. Turn off description or keyword matches to narrow results.
+Choose an application and switch off **Show in launcher** to hide it from both lists. **Show all
+applications** clears that list. Apply, then reopen the picker. File associations, shortcuts and installed
+applications stay intact. No indexing service or network search runs.
+
 ## Online accounts
 
 **Online Accounts** shows account labels, sign-in warnings and supported services reported by a running

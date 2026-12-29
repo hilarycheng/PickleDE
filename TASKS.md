@@ -168,11 +168,12 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 - [ ] Support add, remove, default selection and job cancellation. Test offline devices, authorization and physical print output.
   - [x] Check missing and offline queues, per-user defaults and confirmed job cancellation using private clients. Verify lpstat output on a private IPP Unix socket.
   - [x] Add driverless local queues through simulated CUPS polkit, verify activation and guard removal against pending jobs. Exercise remote server detection, name collisions and denial.
-- [ ] Phase 3 — Cover privacy, application permissions, accessibility, sharing, online accounts and search.
+- [x] Phase 3 — Cover privacy, application permissions, accessibility, sharing, online accounts and search.
   - [x] Stage privacy settings and verify scoped resets against a real private portal permission store. Check stale records and preserve unrelated apps and devices.
   - [x] Stage toolkit accessibility preferences, verify high contrast and restoration, and test absent and simulated AT-SPI status on a private bus.
   - [x] Verify explicit sharing consent, live compositor status, stale consent, revocation and backend absence on a virtual seat with an inert screencast process.
   - [x] Inspect optional provider metadata without starting an account daemon. Test missing providers, disabled services and sign-in warnings on a private bus.
+  - [x] Verify description and keyword controls, hiding and restoring applications in the native picker, and Apply without changing file handlers.
 - [ ] Assess color management and tablet mapping against compositor support before exposing controls.
 - [ ] Review remaining inventory entries, including workspace behavior and distribution-specific settings.
 

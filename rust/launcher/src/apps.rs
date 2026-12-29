@@ -8,19 +8,37 @@ use gtk::{gio, glib, prelude::*};
 use std::path::Path;
 
 pub fn entries() -> Vec<Choice> {
+    let settings = read_config("desktop.json")
+        .and_then(|data| serde_json::from_str::<serde_json::Value>(&data).ok())
+        .unwrap_or_default();
+    let hidden = settings["search_hidden"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    let descriptions = settings["search_descriptions"] != false;
+    let keywords = settings["search_keywords"] != false;
     let mut list = gio::AppInfo::all()
         .into_iter()
         .filter(|app| app.should_show())
         .filter_map(|app| {
             let id = app.id()?;
+            if hidden.contains(id.as_str()) {
+                return None;
+            }
             let label = app.display_name().to_string();
             let detail = app
                 .description()
                 .map(|s| s.to_string())
                 .filter(|text| !text.trim().is_empty())
                 .unwrap_or_else(|| id.trim_end_matches(".desktop").to_owned());
-            let mut search = format!("{label} {id} {detail}");
-            if let Some(desktop) = app.downcast_ref::<gio::DesktopAppInfo>() {
+            let mut search = format!("{label} {id}");
+            if descriptions {
+                search.push(' ');
+                search.push_str(&detail);
+            }
+            if keywords && let Some(desktop) = app.downcast_ref::<gio::DesktopAppInfo>() {
                 for key in desktop.keywords() {
                     search.push(' ');
                     search.push_str(&key);

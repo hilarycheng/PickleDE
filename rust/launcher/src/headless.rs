@@ -92,13 +92,43 @@ fn isolated_picker() {
     let marker = dir.join("launch ok");
     let path = data.join("org.picklede.TestLauncher.desktop");
     assert!(!marker.exists() && !path.exists());
-    fs::write(&path,format!("[Desktop Entry]\nType=Application\nName=PickleDE Launcher Fixture\nExec=/usr/bin/touch \"{}\" %U\nIcon=system-run\n",marker.display())).unwrap();
+    fs::write(&path,format!("[Desktop Entry]\nType=Application\nName=PickleDE Launcher Fixture\nComment=picklede-description-test\nKeywords=picklede-keyword-test;\nExec=/usr/bin/touch \"{}\" %U\nIcon=system-run\n",marker.display())).unwrap();
     gtk::init().unwrap();
     let app = gtk::Application::builder()
         .application_id(ID)
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.register(gio::Cancellable::NONE).unwrap();
+
+    let settings = glib::user_config_dir().join("picklede/desktop.json");
+    assert!(!settings.exists());
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let matches = |needle: &str, count: u32| {
+        let (window, input, selection) = open(&app, Screen::Apps);
+        input.set_text(needle);
+        assert_eq!(selection.n_items(), count, "{needle}");
+        window.close();
+        pump();
+    };
+    matches("picklede-keyword-test", 1);
+    matches("picklede-description-test", 1);
+    fs::write(
+        &settings,
+        r#"{"search_keywords":false,"search_descriptions":false}"#,
+    )
+    .unwrap();
+    matches("picklede-keyword-test", 0);
+    matches("picklede-description-test", 0);
+    matches("PickleDE Launcher Fixture", 1);
+    fs::write(
+        &settings,
+        r#"{"search_hidden":["org.picklede.TestLauncher.desktop"]}"#,
+    )
+    .unwrap();
+    matches("PickleDE Launcher Fixture", 0);
+    fs::remove_file(&settings).unwrap();
+    matches("PickleDE Launcher Fixture", 1);
+    assert!(!marker.exists());
 
     let (win, input, selection) = open(&app, Screen::Place(vec![]));
     assert_eq!(selection.n_items(), 10);

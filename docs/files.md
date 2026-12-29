@@ -18,6 +18,12 @@ Press Enter to select the first result, then Enter to open it. **Esc** cancels a
 address edit. After clearing a search or returning to a parent folder, use the arrow keys
 from the restored item. Hold **Shift** to extend that selection. Enter uses the text you
 just typed, even before the search preview updates.
+
+In PickleDE, opening a local picture with **Enter**, a double-click or
+**Ctrl + O** (Open With) keeps a newly launched Pickle Pic window on File
+Manager's current workspace. See [App workspaces](settings.md#app-workspaces)
+for other launchers and programs that reuse a window.
+
 If another app saves a file in this folder, File Manager keeps your place
 and any address or search edit in progress. Select a photo, scroll away
 and open it with **Space**. Saving a marked copy in Pickle Pic leaves the
@@ -54,6 +60,9 @@ first. Name order ignores case and treats digit runs as numbers, so Photo 2 come
 Photo 10. [Pickle Pic](pic.md) uses this order for sibling images. Only explicit view changes are saved, in `$XDG_CONFIG_HOME/picklede/files.json` or
 `~/.config/picklede/files.json`. Up to 128 local folders fit within 64 KiB. Changes to
 network locations stay in the open pane.
+
+If the list is longer than the pane, its scrollbar stays visible. Drag the
+thumb to jump through a long folder. Each side of a split scrolls independently.
 
 In a narrow window File Manager folds Quick Access and secondary buttons. The top-left sidebar
 button overrides that choice for this window. Each pane fits its own columns, preserves

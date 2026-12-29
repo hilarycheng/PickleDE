@@ -4,6 +4,76 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-29 on 2026-12-30
+
+Revision `d6eea27` includes File Manager launch handling in `e42f0dc`
+and scrollbars in `ee39143`. The 11,803,012-byte archive has SHA-256
+`d8739f807490b3f127860a1f0900d83da166fce4d7e893f0a21bf46e265d957b`.
+Compared with -28, only `opt/PickleDE/bin/picklede-fm` changed among the
+32 files. Modes, dependency fields, desktop entries, MIME cache, session
+and portal configuration matched. All 14 binaries resolved their libraries.
+
+```bash
+bash scripts/low-priority cargo test --offline --locked --manifest-path rust/files/Cargo.toml -- --test-threads=1
+archive=dist/picklede_0.1.0-29_amd64.deb
+sha256sum "$archive"
+bash scripts/headless package "$archive"
+root=$(mktemp -d)
+dpkg-deb -x "$archive" "$root"
+desktop-file-validate "$root/opt/PickleDE/share/picklede/applications/org.picklede.Files.desktop"
+```
+
+Eight File Manager unit tests, 17 session checks and nine interactive cases
+passed. Use the extracted binaries at `$root/opt/PickleDE/bin` with the
+private seat in `scripts/test-apps` for the following checks, then discard
+the temporary extraction.
+
+### File Manager child placement and scrolling
+
+Use the [private software seat](#folder-changes-and-drag-cancellation) with
+XWayland disabled. Keep all associations in the temporary profile. Set
+`org.picklede.Files` to 3, `org.picklede.Pic` to 8 and `image/png` to
+`org.picklede.Pic.desktop`. Launch **File Manager** with **Super + D** and
+open a folder with `case #20% 圖.png`. In -28, Space followed the owner,
+but Enter and Open With placed the viewer on 8.
+
+1. On 3, select the PNG and press **Space**, then close Pic and repeat with
+   **Enter**. Move File Manager to 5 with **Super + Shift + 5** and repeat.
+   Also choose Pic in **Ctrl + O** and try a double-click. Each new viewer
+   used File Manager's workspace and group. Copy Path returned the source.
+   Starting Pic independently from 2 with the same file used a separate
+   group on 8.
+2. Move only the child from 3 to 6. Its **Ctrl + O** chooser followed to 6.
+   Close both and open a sibling from File Manager. It used 3. On 5, close
+   the owner while the viewer remains open. The viewer retained its file,
+   window ID and workspace.
+3. Put a missing desktop ID before a temporary handler in the PNG default
+   list. Record a quoted two-word argument and `%f` for a name containing
+   spaces, CJK, parentheses, a dollar sign, # and %. Five launches each
+   delivered the two arguments once with File Manager as parent. All five
+   processes were reaped. The source and association files were unchanged.
+4. With `DBusActivatable=true`, a private `org.freedesktop.Application`
+   received one Open with the correct URI. The Exec fallback did not run.
+   With `GIO_USE_PORTALS=1` the ordinary GIO path retained its detached
+   activation. Testing a real document portal remains open.
+5. With 700 files, drag the scrollbar near 70% and check the visible name
+   by copying its path. The first visible index was 500. Test Home, End,
+   Details, Icons and independent F3 panes with F6. At 424 × 620, check both
+   themes, split the folder, switch views and use the wheel. The first and
+   last names were 00000 and 00179. The scroll thumb and selection were
+   visible in both Cinder and Paper.
+6. Repeat the [target change, cancellation and annotated PNG checks](#folder-changes-and-drag-cancellation).
+   The cue and copied file agreed on target B. Escape and cancelling a name
+   conflict left the folders unchanged. Saving from Pic preserved the source,
+   selection and File Manager viewport. The private process set returned to
+   its baseline after closing the apps.
+
+See the [paired launch and scrolling measurements](performance.md#file-manager-launches-and-scrollbars-in-010-29).
+The change preserves desktop entry expansion through GIO. Only local files
+launched via ordinary Exec entries in PickleDE use direct parentage. A
+service reusing an existing window may have no new child to place. No live
+installation, remote mount or physical desktop was used.
+
 ## Local amd64 package 0.1.0-28 on 2026-12-30
 
 Revision `6c229ca` includes the Pickle Pic correction in `1aff923`.

@@ -24,6 +24,65 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## File Manager launches and scrollbars in 0.1.0-29
+
+Use one private software Wayland seat with Cairo, 1920 × 1080, one
+low-priority CPU, normal OS caches and a tmpfs folder with 9,999 numbered
+text files and one 800 × 480 PNG. Start -28, -29, -29 and -28 in order.
+Time the window map and first visible names separately. Select the PNG,
+copy its path, move away and open it with Enter three times, closing Pic
+between opens. Count File Manager user and system CPU ticks at 100 Hz from
+Enter through Pic exit, the listing becoming visible and a 380 ms settling
+period. Sample File Manager PSS about every 40 ms. Measure an additional
+1.55 s of idle time after a 1.16 s pause at the end of each run.
+
+| Measurement | -28 | -29 |
+| --- | ---: | ---: |
+| Median File Manager map, two launches | 226.5 ms | 217.5 ms |
+| Median first rows | 514 ms | 531 ms |
+| Median Enter to Pic map, six opens | 227.5 ms | 204 ms |
+| Median Enter to first image pixels | 287.5 ms | 260.5 ms |
+| Range to first pixels | 251–439 ms | 235–270 ms |
+| Third open in each run | 439 and 433 ms | 235 and 269 ms |
+| Median File Manager CPU per open and close | 140 ms | 30 ms |
+| Median final File Manager PSS | 43.33 MiB | 43.68 MiB |
+| Highest sampled File Manager PSS | 45.43 MiB | 45.00 MiB |
+| Idle CPU ticks over both intervals | 0 and 0 | 0 and 0 |
+
+Before changing the scrollbars, the same measurement comparing -28 with
+the handler fix alone gave 258 and 257.5 ms median Enter to first pixels.
+The third open took 430 and 446 ms on -28, 438 and 411 ms with only the
+handler fix. The effect appeared even with 29 files and disappeared after
+waiting 3.6 s following selection. A separate pointer test with no image
+launch isolated two bursts of work on pointer entry and about two seconds
+later. A settings.ini probe alone did not establish the active settings.
+Using a private keyfile backend and verifying the actual GTK properties
+showed that either disabling animations or keeping the scrollbar visible
+removed the second burst. The change is local to overflowing file lists.
+No other GTK animations or system preferences change.
+
+
+Repeat the check without launching Pic. Place 700 small text files in a
+single folder. Alternate the old overlay policy at `e42f0dc` and the final
+scrollbar policy in the same order as above. After mapping, move outside
+the list and wait 820 ms. Count File Manager CPU ticks for the next 1.2 s.
+Click once and immediately move away. Count ticks for 3.2 s. Move back over
+one row without clicking and measure for another 3 s. Each tick was 10 ms.
+
+| File Manager CPU time | Handler fix only | Final scrollbar |
+| --- | ---: | ---: |
+| Settled | 0 and 0 ms | 0 and 0 ms |
+| Select and leave | 570 and 540 ms | 130 and 130 ms |
+| Pointer returns | 570 and 590 ms | 10 and 0 ms |
+
+This targets work after a pointer enters a scrollable list. The 10,000-file
+test shows **17 ms more** to the first rows and about **0.35 MiB more** final
+PSS in the two new launches. With this small sample these differences alone
+do not establish a startup or memory trend. The repeated open and pointer
+tests showed fewer CPU ticks. Zero ticks means less than the sampling
+resolution. The numbers do not predict physical storage, cold cache, a
+direct GPU session or a particular display refresh rate.
+
 ## Pickle Pic editing after an unreadable file in 0.1.0-28
 
 Run the -27 and -28 viewers on one private 1920 × 1080 software Wayland

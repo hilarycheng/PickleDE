@@ -94,9 +94,12 @@ a saved app or use its delete button and **Apply** to remove the default.
 Existing windows stay where they are.
 
 For example, set Pickle File Manager (`org.picklede.Files`) to workspace 3. A new window
-opens there. Press **Super + Shift + 5** to move it. A new Space preview and its
-Open Image dialog now open on 5. Starting Pickle Pic separately still uses its
-own placement. Moving only the preview leaves the next preview with File Manager.
+opens there. Press **Super + Shift + 5** to move it. Open a local PNG in
+Pickle Pic with **Space**, **Enter**, a double-click or **Ctrl + O** (Open With).
+A newly launched viewer and its Open Image dialog open on 5. Starting Pickle Pic
+separately still uses its own placement. Moving only the viewer leaves the next
+viewer with File Manager. This also works with ordinary desktop entries that
+start a new child process. Portal and D-Bus activation keep their usual behaviour.
 
 An explicit launch destination or a locked profile rule takes priority.
 Titles and similar names do not establish parentage. For apps that reuse a

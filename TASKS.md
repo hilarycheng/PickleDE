@@ -28,6 +28,8 @@ See [desktop performance](docs/performance.md#latency-and-memory-policy).
 - [x] Add editable default workspaces for applications and follow identified
   children and dialogs after moving the parent. Verify overrides, removal
   and unrelated launches in [0.1.0-23](docs/validation.md#app-workspace-checks).
+  - [x] Verify [File Manager child placement and scrolling](docs/validation.md#file-manager-child-placement-and-scrolling)
+    with conflicting app defaults, explicit moves, GIO action selection and independent launches.
 - [x] Play direct stations in a single audio-only user service. Reconnect
   after a panel restart, retain station and volume, and provide explicit
   account lingering controls. Verify a zero-session logout, second login

@@ -180,6 +180,15 @@ pub fn bluetooth(ui: &Model, area: &gtk::Box) {
         "Bluetooth",
         "Manage paired devices through BlueZ. Disconnecting a keyboard or mouse can interrupt input.",
     );
+    let editor = ui.clone();
+    let button = ui::button("Bluetooth Devices", move || editor.go("Bluetooth Devices"));
+    button.set_widget_name("open-pairing");
+    ui::row(
+        area,
+        "Adapters and devices",
+        "Scan for nearby devices or remove a pairing.",
+        &button,
+    );
     connections::controls(ui, area, connections::Service::Bluetooth);
     area.append(&ui::label("External tools", "heading"));
     ui.action(

@@ -2,6 +2,8 @@
 use super::*;
 mod address_service;
 mod associations;
+mod pairing_service;
+mod providers;
 mod system_clock;
 mod tunnels_service;
 mod wireless_service;

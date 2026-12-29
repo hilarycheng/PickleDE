@@ -158,6 +158,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
   - [x] Stage shared proxy modes, configuration URLs, manual hosts and exceptions. Test invalid entries, discard and authenticated HTTP endpoint protection on an isolated backend.
   - [x] Exercise OpenVPN import and switching, masked failures, modem absence and metered APN creation with simulated profiles. Validate mobile profile options using offline NetworkManager.
 - [ ] Add Bluetooth pairing and removal, microphone controls, audio profiles, region, language and user accounts.
+  - [x] Control adapters and verify scan cancellation, connection cleanup and confirmed removal against private BlueZ, including denial and stale state.
 - [ ] Prioritize an on-demand Printers page. Query CUPS only when opened and show queues, status and the default printer.
 - [ ] Support add, remove, default selection and job cancellation. Test offline devices, authorization and physical print output.
 - [ ] Phase 3 — Cover privacy, application permissions, accessibility, sharing, online accounts and search.

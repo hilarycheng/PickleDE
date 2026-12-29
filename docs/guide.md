@@ -129,6 +129,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | `picklede-preferences --startup-apps` | Edit the login app list |
 | `picklede-preferences --sound` | Choose an output, adjust volume and mute |
 | `picklede-preferences --network` | Inspect devices and switch saved connections |
+| `picklede-preferences --pairing` | Manage adapters, scan for Bluetooth devices or remove a pairing |
 | `picklede-preferences --bluetooth` | Connect or disconnect paired devices |
 | `picklede-preferences --input-method` | Check input methods and test typing |
 | `picklede-preferences --panel` | Adjust the clock, panel and widgets |

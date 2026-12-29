@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
-GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays", "defaults")
+GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers")
 
 
 def prefix(group):
@@ -133,6 +133,10 @@ def isolated(group, compositor, binary):
             env.update(PICKLEDE_SESSION="1", XDG_CURRENT_DESKTOP="PickleDE",
                        XDG_DATA_DIRS=str(home / "data"), XDG_CONFIG_DIRS=str(home / "config"))
             test(binary, "headless::associations::reversible_handlers", env)
+        elif group == "providers":
+            env["DBUS_SYSTEM_BUS_ADDRESS"] = address
+            env["PICKLEDE_SESSION"] = "1"
+            test(binary, "headless::pairing_service::bluetooth_devices", env)
         elif group == "devices":
             # The Rust test registers the simulated BlueZ service on this private bus.
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address

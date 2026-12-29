@@ -414,8 +414,10 @@ a supported modem, ModemManager and service from your carrier. Check data charge
 **Connect**. Use **Disconnect** to stop an active connection.
 
 Open **Bluetooth → Paired devices** to connect or disconnect a device through BlueZ.
-Disconnecting a keyboard or mouse can interrupt input. Use **Refresh** after pairing in an external tool.
-Device controls stay disabled in a preview.
+Disconnecting a keyboard or mouse can interrupt input. Use **Bluetooth Devices** to check adapters
+and scan for nearby devices. PickleDE stops discovery after eight seconds or when you leave the page.
+Turn the adapter off only after disconnecting its devices. Select **Remove pairing**, then **Forget**
+to remove a disconnected device. Refresh if a device changes elsewhere. Preview mode leaves devices alone.
 
 Open **Displays** or run `picklede-tools settings display`. With two to four displays in connector order,
 choose **Preview row** or **Preview column**. The first display stays primary. **Keep** saves this

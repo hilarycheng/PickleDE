@@ -346,6 +346,7 @@ impl Editor {
             "Power & Lock" => crate::power::page(self, &area),
             "Date & Time" => crate::clock::time(self, &area),
             "System" => crate::clock::about(self, &area),
+            "Sharing" => crate::sharing::page(self, &area),
             "Accessibility" => crate::accessibility::page(self, &area),
             "Privacy" => crate::privacy::page(self, &area),
             "App Permissions" => crate::permissions::page(self, &area),
@@ -461,6 +462,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("Power & Lock", "battery-symbolic"),
     ("Date & Time", "preferences-system-time-symbolic"),
     ("System", "computer-symbolic"),
+    ("Sharing", "network-transmit-receive-symbolic"),
     (
         "Accessibility",
         "preferences-desktop-accessibility-symbolic",

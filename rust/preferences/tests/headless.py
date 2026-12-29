@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
-GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers", "portal")
+GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers", "portal", "sharing")
 
 
 def prefix(group):
@@ -85,6 +85,9 @@ def isolated(group, compositor, binary):
         # Retain the packaged key bindings without launching any login services.
         text = (ROOT / "session/config.toml").read_text().split("[plugins]", 1)[0]
         profile.write_text(text.replace("xwayland = true", "xwayland = false"))
+    elif group == "sharing":
+        # The test needs a registered backend process, without access to any screen or PipeWire server.
+        profile.write_text('xwayland = false\n[plugins]\nscreencast = "/usr/bin/setpriv --pdeathsig TERM -- /usr/bin/sleep 75"\n')
     elif group == "persistence":
         profile.write_text('xwayland = false\n[plugins]\nsettings = "picklede-settings"\n')
         if env["PICKLEDE_SCROLL"] == "enable":
@@ -135,6 +138,10 @@ def isolated(group, compositor, binary):
             env.update(PICKLEDE_SESSION="1", XDG_CURRENT_DESKTOP="PickleDE",
                        XDG_DATA_DIRS=str(home / "data"), XDG_CONFIG_DIRS=str(home / "config"))
             test(binary, "headless::associations::reversible_handlers", env)
+        elif group == "sharing":
+            env["DBUS_SYSTEM_BUS_ADDRESS"] = address
+            env["PICKLEDE_SESSION"] = "1"
+            test(binary, "headless::sharing_service::scoped_sharing", env)
         elif group == "portal":
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address
             env["PICKLEDE_SESSION"] = "1"

@@ -375,6 +375,15 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Sharing
+
+Open **Sharing** to check whether the compositor permits screen copies by the configured screencast
+backend. This permission alone does not establish a stream. With the backend running, confirm that you
+trust it and select **Allow sharing**. The grant is independent of individual application prompts.
+Choose **Stop sharing** to revoke permission and end backend streams. The panel, default Super + Shift + P
+shortcut, screen lock and changes to desktop dimensions can also revoke it. Use **Refresh** to update
+the status. Remote desktop hosting and file sharing depend on separate optional services.
+
 ## Accessibility
 
 Open **Accessibility** to adjust assistive technology support, high contrast, the text caret and cursor

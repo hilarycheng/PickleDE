@@ -171,6 +171,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 - [ ] Phase 3 — Cover privacy, application permissions, accessibility, sharing, online accounts and search.
   - [x] Stage privacy settings and verify scoped resets against a real private portal permission store. Check stale records and preserve unrelated apps and devices.
   - [x] Stage toolkit accessibility preferences, verify high contrast and restoration, and test absent and simulated AT-SPI status on a private bus.
+  - [x] Verify explicit sharing consent, live compositor status, stale consent, revocation and backend absence on a virtual seat with an inert screencast process.
 - [ ] Assess color management and tablet mapping against compositor support before exposing controls.
 - [ ] Review remaining inventory entries, including workspace behavior and distribution-specific settings.
 

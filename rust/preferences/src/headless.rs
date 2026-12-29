@@ -9,6 +9,7 @@ mod pairing_service;
 mod portal_service;
 mod printer_service;
 mod providers;
+mod sharing_service;
 mod system_clock;
 mod tunnels_service;
 mod users_service;

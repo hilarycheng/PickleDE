@@ -423,6 +423,17 @@ For a Cangjie 3 profile with Ctrl + Space, press Ctrl + Space, then A and Space.
 Press Ctrl + Space again to return to English. Your Fcitx5 shortcuts and dictionaries stay intact.
 Optional Ubuntu packages include `fcitx5`, `fcitx5-config-qt`, `fcitx5-table-cangjie3` and `fcitx5-frontend-all`.
 
+## System, date and time
+
+Open **System** or run `picklede-tools settings system` to check the desktop version, system architecture,
+operating system, renderer and backend. The hostname service supplies the computer name, model and kernel release when available.
+
+Open **Date & Time** or run `picklede-tools settings date-time`. These actions request immediate changes
+through systemd-timedated. The system can ask for authorization. Use **Refresh** for an updated reading.
+Choose a time zone and press **Set zone**. For manual time, turn off automatic time first. Enter a valid
+local date and time in the active zone using `YYYY-MM-DD HH:MM:SS`, then press **Set time**.
+In previews the system clock cannot be edited. The existing `picklede-tools settings datetime` action still opens Panel.
+
 ## Power and screen lock
 
 Open **Power & Lock** or run `picklede-tools settings power-settings`. **Apply** saves the idle timeout,

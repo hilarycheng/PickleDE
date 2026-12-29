@@ -1,5 +1,6 @@
 //! Integration checks require a dedicated software compositor and disposable XDG directories.
 use super::*;
+mod system_clock;
 use gtk::glib;
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -1070,6 +1071,7 @@ esac
     pump();
     find::<gtk::Entry>(&win, "input-method-test");
     power_services(&bus, &ui, &win);
+    system_clock::check(&bus, &ui, &win);
     assert_eq!(*ui.draft.borrow(), json!({}));
     win.close();
     pump();

@@ -205,6 +205,8 @@ fn settings(args: &[&str]) -> Result<()> {
         ["datetime" | "panel"] => &["--panel"],
         ["health"] => &["--health"],
         ["power-settings" | "idle"] => &["--power"],
+        ["system" | "about"] | ["system", "about"] => &["--system"],
+        ["date-time" | "timezone"] | ["system", "datetime"] => &["--datetime"],
         ["power"] => return run("picklede-launcher", &["power"]),
         // Keep explicit requests for other system panels working.
         _ => return system_panel(args),

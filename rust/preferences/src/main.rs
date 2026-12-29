@@ -1,4 +1,5 @@
 mod appearance;
+mod clock;
 mod config;
 mod connections;
 mod displays;
@@ -39,6 +40,8 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--keyboard", "ShowKeyboard", "Keyboard"),
     ("--displays", "ShowDisplays", "Displays"),
     ("--power", "ShowPower", "Power & Lock"),
+    ("--system", "ShowSystem", "System"),
+    ("--datetime", "ShowDateTime", "Date & Time"),
     ("--panel", "ShowPanel", "Panel"),
     ("--health", "ShowHealth", "Session health"),
 ];
@@ -86,7 +89,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

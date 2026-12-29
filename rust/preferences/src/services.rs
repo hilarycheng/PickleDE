@@ -40,7 +40,15 @@ impl Service {
                 "GetAll",
                 Some(&(self.interface,).to_variant()),
                 None,
-                gio::DBusCallFlags::NO_AUTO_START,
+                // These systemd services normally exit between requests.
+                if matches!(
+                    self.name,
+                    "org.freedesktop.timedate1" | "org.freedesktop.hostname1"
+                ) {
+                    gio::DBusCallFlags::NONE
+                } else {
+                    gio::DBusCallFlags::NO_AUTO_START
+                },
                 3000,
             )
             .await?;
@@ -48,6 +56,27 @@ impl Service {
             .get::<(Properties,)>()
             .context("Invalid service reply.")?;
         Ok(props)
+    }
+
+    pub async fn request(
+        &self,
+        bus: &gio::DBusConnection,
+        method: &str,
+        args: &glib::Variant,
+    ) -> Result<()> {
+        bus.call_future(
+            Some(self.name),
+            self.path,
+            self.interface,
+            method,
+            Some(args),
+            None,
+            gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+            25_000,
+        )
+        .await
+        .context("The system did not accept the change. Check permissions and refresh.")?;
+        Ok(())
     }
 
     pub async fn set(

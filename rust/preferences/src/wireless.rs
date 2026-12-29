@@ -64,11 +64,19 @@ enum Security {
 struct Network {
     device: ObjectPath,
     path: ObjectPath,
+    interface: String,
     name: String,
     ssid: Vec<u8>,
     security: Security,
     strength: u8,
     connected: bool,
+}
+
+impl Network {
+    fn hidden(&self) -> bool {
+        // NetworkManager uses "/" when no visible access point is specified.
+        self.path.as_str() == "/"
+    }
 }
 
 fn identity(props: &Properties) -> Option<(Vec<u8>, Security)> {
@@ -91,7 +99,7 @@ fn identity(props: &Properties) -> Option<(Vec<u8>, Security)> {
 }
 
 struct Snapshot {
-    radios: Vec<ObjectPath>,
+    radios: Vec<(ObjectPath, String)>,
     networks: Vec<Network>,
 }
 
@@ -111,20 +119,26 @@ async fn available(bus: &gio::DBusConnection) -> Result<Snapshot> {
         {
             continue;
         }
-        let name = info
+        let Some(name) = info
             .get("Interface")
             .and_then(|v| v.str())
-            .unwrap_or("Wi-Fi");
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
         let radio = properties(bus, &device, WIFI).await?;
         let active = radio
             .get("ActiveAccessPoint")
             .and_then(|v| v.get::<ObjectPath>());
-        radios.push(device.clone());
+        radios.push((device.clone(), name.to_owned()));
         for path in radio
             .get("AccessPoints")
             .and_then(|v| v.get::<Vec<ObjectPath>>())
             .unwrap_or_default()
         {
+            if path.as_str() == "/" {
+                continue;
+            }
             let Ok(props) = properties(bus, &path, AP).await else {
                 continue;
             };
@@ -140,6 +154,7 @@ async fn available(bus: &gio::DBusConnection) -> Result<Snapshot> {
             networks.push(Network {
                 connected: active.as_ref() == Some(&path),
                 device: device.clone(),
+                interface: name.to_owned(),
                 path,
                 ssid,
                 security,
@@ -182,6 +197,16 @@ fn request(net: &Network, password: &str) -> Result<Variant> {
             ]),
         ),
     ]);
+    if net.hidden() {
+        ensure!(
+            (1..=32).contains(&net.ssid.len()) && !net.ssid.iter().any(u8::is_ascii_control),
+            "Enter a hidden network name of 1 to 32 bytes without control characters."
+        );
+        connection
+            .get_mut("802-11-wireless")
+            .unwrap()
+            .insert("hidden".into(), true.to_variant());
+    }
     match net.security {
         Security::Specialist => bail!("Use the external editor for this security type."),
         Security::Open => ensure!(password.is_empty(), "Open networks do not need a password."),
@@ -207,6 +232,12 @@ fn request(net: &Network, password: &str) -> Result<Variant> {
                     ("psk-flags".into(), 2u32.to_variant()),
                 ]),
             );
+            if net.hidden() && !sae {
+                connection
+                    .get_mut("802-11-wireless-security")
+                    .unwrap()
+                    .insert("proto".into(), vec!["rsn"].to_variant());
+            }
         }
     }
     let options = Properties::from([("persist".into(), "volatile".to_variant())]);
@@ -214,11 +245,20 @@ fn request(net: &Network, password: &str) -> Result<Variant> {
 }
 
 async fn join(bus: &gio::DBusConnection, net: Network, args: Variant) -> Result<()> {
-    let latest = properties(bus, &net.path, AP).await?;
+    let radio = properties(bus, &net.device, DEVICE).await?;
     ensure!(
-        identity(&latest) == Some((net.ssid, net.security)),
-        "The Wi-Fi network changed. Refresh before connecting."
+        radio.get("DeviceType").and_then(|v| v.get::<u32>()) == Some(2)
+            && radio.get("Managed").and_then(|v| v.get::<bool>()) == Some(true)
+            && radio.get("Interface").and_then(|v| v.str()) == Some(net.interface.as_str()),
+        "The Wi-Fi adapter changed. Refresh before connecting."
     );
+    if !net.hidden() {
+        let latest = properties(bus, &net.path, AP).await?;
+        ensure!(
+            identity(&latest) == Some((net.ssid, net.security)),
+            "The Wi-Fi network changed. Refresh before connecting."
+        );
+    }
     let reply = call(
         bus,
         ROOT,
@@ -236,7 +276,16 @@ async fn join(bus: &gio::DBusConnection, net: Network, args: Variant) -> Result<
     loop {
         let props = properties(bus, &active, ACTIVE).await?;
         match props.get("State").and_then(|v| v.get::<u32>()) {
-            Some(2) => return Ok(()),
+            Some(2) => {
+                ensure!(
+                    props
+                        .get("Devices")
+                        .and_then(|v| v.get::<Vec<ObjectPath>>())
+                        .is_some_and(|devices| devices.contains(&net.device)),
+                    "Could not verify the connected Wi-Fi adapter. Refresh to check its status."
+                );
+                return Ok(());
+            }
             Some(3 | 4) => bail!("Connection failed. Check credentials and network availability."),
             _ if std::time::Instant::now() >= end => {
                 bail!("Connection is still pending. Refresh to check its status.")
@@ -257,19 +306,20 @@ fn controls(ui: &Model, area: &gtk::Box, bus: gio::DBusConnection, snapshot: Sna
     let scan = gtk::Button::with_label("Scan");
     scan.set_widget_name("wifi-scan");
     let radios = Rc::new(snapshot.radios);
+    let scan_radios = radios.clone();
     let link = bus.clone();
     let editor = ui.clone();
     scan.connect_clicked(move |button| {
         button.set_sensitive(false);
         let (weak, radios, link, editor) = (
             button.downgrade(),
-            radios.clone(),
+            scan_radios.clone(),
             link.clone(),
             editor.clone(),
         );
         glib::spawn_future_local(async move {
             let mut accepted = 0;
-            for radio in radios.iter() {
+            for (radio, _) in radios.iter() {
                 if call(
                     &link,
                     radio,
@@ -306,26 +356,56 @@ fn controls(ui: &Model, area: &gtk::Box, bus: gio::DBusConnection, snapshot: Sna
         "Request a new scan from NetworkManager.",
         &scan,
     );
-    let networks = Rc::new(snapshot.networks);
+    let mut networks = snapshot.networks;
     if networks.is_empty() {
         area.append(&ui::label(
             "No visible Wi-Fi networks. Turn on wireless or request a scan.",
             "muted",
         ));
-        return;
     }
+    for (device, interface) in radios.iter() {
+        networks.push(Network {
+            device: device.clone(),
+            path: ObjectPath::try_from("/").unwrap(),
+            interface: interface.clone(),
+            name: format!("Hidden · {interface}"),
+            ssid: Vec::new(),
+            security: Security::Personal,
+            strength: 0,
+            connected: false,
+        });
+    }
+    let networks = Rc::new(networks);
     let names = networks.iter().map(|n| n.name.as_str()).collect::<Vec<_>>();
     let menu = ui::dropdown(&names, 0);
     menu.set_widget_name("wifi-network");
     ui::row(
         area,
         "Available networks",
-        "Select an access point to check security and signal.",
+        "Select a visible network or enter a hidden name on a specific adapter.",
         &menu,
     );
     let info = ui::label("", "muted");
     info.set_widget_name("wifi-info");
     area.append(&info);
+    let hidden = ui::vbox(6);
+    let ssid = gtk::Entry::builder().placeholder_text("SSID").build();
+    ssid.set_widget_name("wifi-hidden-name");
+    ui::row(
+        &hidden,
+        "Network name",
+        "Enter the exact name, including spaces.",
+        &ssid,
+    );
+    let security = ui::dropdown(&["WPA2 personal", "WPA3 personal", "Open, unencrypted"], 0);
+    security.set_widget_name("wifi-hidden-security");
+    ui::row(
+        &hidden,
+        "Security",
+        "Choose the protection used by this network.",
+        &security,
+    );
+    area.append(&hidden);
     let password = gtk::PasswordEntry::builder()
         .placeholder_text("Wi-Fi password")
         .show_peek_icon(true)
@@ -338,6 +418,15 @@ fn controls(ui: &Model, area: &gtk::Box, bus: gio::DBusConnection, snapshot: Sna
     let rows = networks.clone();
     let action = connect.downgrade();
     let entry = password.clone();
+    let secret = password.clone();
+    security.connect_selected_notify(move |choice| {
+        secret.set_text("");
+        secret.set_visible(choice.selected() != 2);
+    });
+    let secret = password.clone();
+    ssid.connect_changed(move |_| secret.set_text(""));
+    let name = ssid.clone();
+    let protection = security.clone();
     let selected = move |m: &gtk::DropDown| {
         entry.set_text("");
         let Some(button) = action.upgrade() else {
@@ -347,6 +436,18 @@ fn controls(ui: &Model, area: &gtk::Box, bus: gio::DBusConnection, snapshot: Sna
             button.set_sensitive(false);
             return;
         };
+        hidden.set_visible(net.hidden());
+        name.set_text("");
+        protection.set_selected(0);
+        if net.hidden() {
+            entry.set_visible(true);
+            button.set_sensitive(true);
+            info.set_label(&format!(
+                "Hidden network on {}. Connecting can broadcast the network name to nearby devices.",
+                net.interface
+            ));
+            return;
+        }
         let detail = match net.security {
             Security::Open => "Open, unencrypted",
             Security::Personal => "WPA personal",
@@ -372,9 +473,18 @@ fn controls(ui: &Model, area: &gtk::Box, bus: gio::DBusConnection, snapshot: Sna
     let editor = ui.clone();
     let container = area.downgrade();
     connect.connect_clicked(move |button| {
-        let Some(net) = networks.get(menu.selected() as usize).cloned() else {
+        let Some(mut net) = networks.get(menu.selected() as usize).cloned() else {
             return;
         };
+        if net.hidden() {
+            net.ssid = ssid.text().as_bytes().to_vec();
+            net.security = match security.selected() {
+                0 => Security::Personal,
+                1 => Security::Sae,
+                2 => Security::Open,
+                _ => return,
+            };
+        }
         let args = request(&net, &password.text());
         password.set_text("");
         let args = match args {
@@ -411,7 +521,7 @@ pub fn page(ui: &Model, area: &gtk::Box) {
     ui::heading(
         area,
         "Wi-Fi",
-        "Connect once requests a temporary network and can interrupt another connection. Use Network for saved profiles, hidden networks and enterprise setup.",
+        "Connect once creates a temporary profile and can interrupt another connection. Use Network for saved and enterprise profiles.",
     );
     let editor = ui.clone();
     ui::row(
@@ -469,6 +579,7 @@ mod tests {
         let mut net = Network {
             device: ObjectPath::try_from("/device").unwrap(),
             path: ObjectPath::try_from("/point").unwrap(),
+            interface: "test0".into(),
             name: "Example".into(),
             ssid,
             security,
@@ -499,5 +610,22 @@ mod tests {
         assert_eq!(net.security, Security::Open);
         assert!(request(&net, "").is_ok());
         assert!(request(&net, "mock-value").is_err());
+        net.path = ObjectPath::try_from("/").unwrap();
+        net.ssid.clear();
+        assert!(request(&net, "").is_err());
+        net.ssid = vec![b'X'; 32];
+        let open = request(&net, "")
+            .unwrap()
+            .child_get::<BTreeMap<String, Properties>>(0);
+        assert!(!open.contains_key("802-11-wireless-security"));
+        assert_eq!(open["802-11-wireless"]["hidden"].get::<bool>(), Some(true));
+        net.security = Security::Sae;
+        let sae = request(&net, "mock-value")
+            .unwrap()
+            .child_get::<BTreeMap<String, Properties>>(0);
+        assert_eq!(
+            sae["802-11-wireless-security"]["key-mgmt"].str(),
+            Some("sae")
+        );
     }
 }

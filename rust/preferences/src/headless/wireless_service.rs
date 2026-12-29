@@ -48,7 +48,14 @@ pub(super) fn check(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applic
             count.set(count.get() + 1);
             let data = args.child_get::<BTreeMap<String, services::Properties>>(0);
             assert_eq!(args.child_get::<ObjectPath>(1), path(RADIO));
-            assert_eq!(args.child_get::<ObjectPath>(2), path(AP));
+            let hidden = data["802-11-wireless"]
+                .get("hidden")
+                .and_then(|v| v.get::<bool>())
+                .unwrap_or_default();
+            assert_eq!(
+                args.child_get::<ObjectPath>(2),
+                path(if hidden { "/" } else { AP })
+            );
             assert_eq!(data["connection"]["autoconnect"].get::<bool>(), Some(false));
             assert_eq!(
                 data["802-11-wireless-security"]["psk-flags"].get::<u32>(),
@@ -56,8 +63,25 @@ pub(super) fn check(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applic
             );
             assert_eq!(
                 data["802-11-wireless"]["ssid"].get::<Vec<u8>>().unwrap(),
-                b"Test network"
+                if hidden {
+                    " 私人網絡 ".as_bytes()
+                } else {
+                    b"Test network"
+                }
             );
+            if hidden {
+                assert_eq!(
+                    data["802-11-wireless-security"]["key-mgmt"].str(),
+                    Some("wpa-psk")
+                );
+                assert_eq!(
+                    data["802-11-wireless-security"]["proto"]
+                        .get::<Vec<String>>()
+                        .unwrap(),
+                    ["rsn"]
+                );
+                assert!(!data["connection"]["id"].str().unwrap().contains("私人"));
+            }
             assert_eq!(
                 args.child_get::<services::Properties>(3)["persist"].str(),
                 Some("volatile")
@@ -90,6 +114,10 @@ pub(super) fn check(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applic
         })
         .build()
         .unwrap();
+    let visible = Rc::new(Cell::new(true));
+    let show = visible.clone();
+    let managed = Rc::new(Cell::new(true));
+    let owned = managed.clone();
     let dev = bus
         .register_object(
             RADIO,
@@ -99,15 +127,16 @@ pub(super) fn check(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applic
         )
         .method_call(move |_, _, _, _, _, args, call| {
             let props = if args.child_get::<String>(0).ends_with(".Wireless") {
+                let points = if show.get() { vec![path(AP)] } else { vec![] };
                 services::Properties::from([
-                    ("AccessPoints".into(), vec![path(AP)].to_variant()),
+                    ("AccessPoints".into(), points.to_variant()),
                     ("ActiveAccessPoint".into(), path("/").to_variant()),
                 ])
             } else {
                 services::Properties::from([
                     ("DeviceType".into(), 2u32.to_variant()),
                     ("Interface".into(), "test-wifi".to_variant()),
-                    ("Managed".into(), true.to_variant()),
+                    ("Managed".into(), owned.get().to_variant()),
                 ])
             };
             call.return_value(Some(&(props,).to_variant()));
@@ -140,7 +169,12 @@ pub(super) fn check(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applic
         bus,
         ACTIVE,
         "org.freedesktop.NetworkManager.Connection.Active",
-        || services::Properties::from([("State".into(), 2u32.to_variant())]),
+        || {
+            services::Properties::from([
+                ("State".into(), 2u32.to_variant()),
+                ("Devices".into(), vec![path(RADIO)].to_variant()),
+            ])
+        },
         |_, _| false,
     );
     press("wifi-refresh");
@@ -173,7 +207,48 @@ pub(super) fn check(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applic
     press("wifi-connect");
     wait_until(|| loaded() && message().contains("Wi-Fi connected"));
     assert_eq!(activated.get(), 2);
-    assert!(!ui.draft.borrow().to_string().contains("fixture-secret"));
+    let menu = find::<gtk::DropDown>(win, "wifi-network");
+    password().set_text("fixture-secret");
+    menu.set_selected(1);
+    assert!(password().text().is_empty());
+    let security = find::<gtk::DropDown>(win, "wifi-hidden-security");
+    password().set_text("fixture-secret");
+    security.set_selected(2);
+    assert!(!password().is_visible());
+    assert!(password().text().is_empty());
+    menu.set_selected(0);
+    assert!(password().is_visible());
+    visible.set(false);
+    press("wifi-refresh");
+    wait_until(loaded);
+    let name = find::<gtk::Entry>(win, "wifi-hidden-name");
+    assert!(gtk::prelude::WidgetExt::is_visible(&name));
+    assert!(
+        find::<gtk::Label>(win, "wifi-info")
+            .text()
+            .contains("broadcast")
+    );
+    name.set_text(&"中".repeat(11));
+    press("wifi-connect");
+    assert!(message().contains("32 bytes"));
+    name.set_text(" 私人網絡 ");
+    managed.set(false);
+    password().set_text("fixture-secret");
+    press("wifi-connect");
+    wait_until(|| message().contains("adapter changed"));
+    wait_until(|| child(win.upcast_ref(), "wifi-connect").is_none());
+    assert_eq!(activated.get(), 2);
+    managed.set(true);
+    press("wifi-refresh");
+    wait_until(loaded);
+    find::<gtk::Entry>(win, "wifi-hidden-name").set_text(" 私人網絡 ");
+    password().set_text("fixture-secret");
+    press("wifi-connect");
+    wait_until(|| loaded() && message().contains("Wi-Fi connected"));
+    assert_eq!(activated.get(), 3);
+    assert_eq!(scan.get(), 1);
+    let draft = ui.draft.borrow().to_string();
+    assert!(!draft.contains("fixture-secret") && !draft.contains("私人"));
     ui.go("System");
     for id in [manager, wifi, dev, point, active] {
         bus.unregister_object(id).unwrap();

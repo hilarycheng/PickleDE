@@ -21,7 +21,7 @@ files and can be installed independently of any running GNOME desktop.
 | `mouse` | Mouse & Touchpad | Shared schemas and libinput. The direct backend reports capabilities per connected device. |
 | `background` | Wallpaper, Themes, GTK & GNOME | Local wallpaper, desktop colors and shared GTK preferences. Some applications override styling. |
 | `network` | Network, IP & DNS, Proxy, VPN & Mobile | NetworkManager and nmcli. Edit saved addresses and DNS or open an optional connection editor. PAC requires application support. |
-| `wifi` | Wi-Fi, Network | NetworkManager and a wireless adapter. Personal and open networks are supported. Use an external editor for enterprise and hidden networks. |
+| `wifi` | Wi-Fi, Network | NetworkManager and a wireless adapter. Visible and hidden personal and open networks are supported. Use a saved profile or an external editor for enterprise authentication. |
 | `wwan` | VPN & Mobile | Requires a provisioned modem, ModemManager and NetworkManager. Carrier and roaming setup stay external. |
 | `bluetooth` | Bluetooth, Bluetooth Devices | BlueZ and a powered adapter. Pairing needs permission and sometimes a passkey or physical confirmation. |
 | `sound` | Sound, Microphones, Audio Profiles | PipeWire with PulseAudio compatibility, wpctl and pactl. Available profiles and channels depend on the card. |

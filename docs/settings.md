@@ -497,7 +497,12 @@ Open **Wi-Fi** or **Network → Available Wi-Fi**. **Refresh** reads NetworkMana
 **Connect once** requests a volatile profile without autoconnect. It can interrupt the current connection.
 The profile is removed on disconnect. Credentials are sent to NetworkManager through the system bus.
 They are never included in command arguments or saved by PickleDE. Use **Network** for saved connections.
-Enterprise authentication, hidden networks and special security types still need a system editor.
+For an unlisted network choose **Hidden** for the correct adapter, even when the list is empty.
+Enter the exact name (1–32 UTF-8 bytes, including spaces). Select **WPA2 personal**, **WPA3 personal**
+or **Open, unencrypted**. Changing the name or security clears any password. Connecting to a hidden
+network can broadcast its name to nearby devices. The temporary profile uses a generic label.
+PickleDE checks that NetworkManager still manages the adapter and reports activation on that device.
+Use a system editor to set up enterprise authentication or specialist security types.
 The preview does not contact wireless devices.
 
 Use **IP & DNS** or `picklede-tools settings ip` to edit an existing NetworkManager profile.

@@ -416,6 +416,70 @@ seat and the preceding desktop startup comparison use different renderers.
 Keep their absolute PSS and timing figures separate. A display manager,
 real providers and accelerated rendering still need a dedicated login.
 
+### Whole packaged session at 1080p
+
+Use [0.1.0-19](validation.md#local-amd64-package-010-19-on-2026-12-29) in a private
+1920 × 1080 login. Route the session launcher to a nested software output as in
+the login smoke test. Keep the stock plugins, XWayland, Cinder, Cairo clients,
+a Cangjie 3 Fcitx5 profile, the public desktop portal, both backends, the session
+bus and the test PipeWire graph. Check the X11 mode with `xdpyinfo` and query
+ScreenCast version 5 without granting capture. Exclude the harness, parent
+compositor and dummy system bus. This is the whole **test** session. It has no
+hardware graph, working login agent, user systemd services or display manager.
+
+Use `/proc/PID/smaps_rollup` and sample CPU ticks over three seconds at idle.
+The first run totalled 88,300 KiB PSS, including 36,799 KiB for the four PickleDE
+processes. No ticks accrued. All memory columns below are KiB. The first three
+columns of figures give total PSS and its anonymous and shared-memory portions.
+The next three use `smaps` for the named heap, memfd or /dev/shm mappings, and
+mappings for GL, EGL, Vulkan, Mesa, GBM and LLVM. These categories overlap PSS.
+They exclude unaccounted GPU allocations. The final PSS is after two passes.
+
+| Process | Idle | Anon | Shared | Heap | memfd | Graphics | Final | Idle CPU % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| picklede | 24648 | 10340 | 14032 | 832 | 8328 | 12 | 27597 | 0.0 |
+| Xwayland | 21164 | 13132 | 64 | 3008 | 64 | 14334 | 21169 | 0.0 |
+| fcitx5 | 13586 | 6864 | 0 | 4244 | 0 | 0 | 13510 | 0.0 |
+| picklede-panel | 7875 | 3604 | 2100 | 824 | 228 | 0 | 7673 | 0.0 |
+| xdg-desktop-portal-gtk | 7663 | 4492 | 248 | 2716 | 248 | 0 | 7495 | 0.0 |
+| xdg-desktop-portal | 4911 | 3264 | 0 | 1044 | 0 | 0 | 4917 | 0.0 |
+| picklede-settings | 2207 | 1244 | 712 | 264 | 0 | 0 | 2220 | 0.0 |
+| picklede-notifications | 2069 | 1060 | 848 | 228 | 0 | 0 | 2074 | 0.0 |
+| xdg-desktop-portal-wlr | 1515 | 1040 | 0 | 296 | 0 | 12 | 1516 | 0.0 |
+| pipewire | 1319 | 1000 | 4 | 352 | 4 | 0 | 1319 | 0.0 |
+| dbus-daemon | 690 | 568 | 0 | 256 | 0 | 0 | 703 | 0.0 |
+| xdg-permission-store | 653 | 500 | 0 | 116 | 0 | 0 | 655 | 0.0 |
+
+After the idle sample, take a synthetic 1350 × 800 screenshot. Use Super + comma
+and search for mouse controls. Launch FM on the private home through compositor
+Exec, add a tab, split and close it. Open the screenshot in Pic and toggle actual
+pixels and fit. Refresh Task Manager from Ctrl + Shift + Escape. Search the picker
+with Super + D. Use the Calculator key and verify 6 × 7 with MATE Calculator.
+Close each window before the next. Record launch to focused Wayland surface,
+open PSS after a 390 ms delay, close to the exact original process identities,
+then PSS 500 ms later. The paired values are passes one and two in order.
+Focus can precede usable content.
+
+| Application | Focus ms | Open KiB | Exit ms | Closed KiB | Closed core KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| settings | 529 / 505 | 132427 / 133080 | 105 / 100 | 90663 / 90765 | 39426 / 39511 |
+| files | 215 / 219 | 131350 / 131328 | 88 / 84 | 90723 / 90760 | 39486 / 39515 |
+| pic | 212 / 222 | 129595 / 130320 | 51 / 41 | 90725 / 90759 | 39498 / 39519 |
+| tasks | 226 / 215 | 129171 / 129015 | 105 / 48 | 90735 / 90763 | 39498 / 39523 |
+| picker | 197 / 198 | 114767 / 114958 | 38 / 41 | 90739 / 90795 | 39499 / 39532 |
+| calculator | 251 / 248 | 106474 / 106501 | 42 / 50 | 90763 / 90848 | 39519 / 39564 |
+
+A separate five-pass run also returned to exactly the same processes after all
+30 closes. The compositor started at 24,708 KiB with 46 descriptors and four
+threads. It reached 27,703 KiB and 48 descriptors at the first pass end, then
+27,707–27,711 KiB, 49 descriptors and six threads at the next four. The extra
+descriptors were two `picklede-frame` mappings and one Smithay keymap. The
+memfd subtotal rose from 8,328 to 8,336 KiB. After 11 more idle seconds it
+remained at 27,708 KiB with the same handles and threads. The four core processes
+grew from 37,073 to 39,811 KiB. Whole-session PSS started at 100,650 and ended at
+91,093 KiB. In that run XWayland alone changed from 32,891 to 21,080 KiB.
+Sharing of mapped libraries can affect PSS. Do not count the drop as an app saving.
+
 ### Optional Trash service
 
 The private local Files session returned to the same four desktop processes after Trash

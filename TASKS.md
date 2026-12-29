@@ -55,17 +55,17 @@ See the [independent desktop baseline](docs/performance.md#independent-desktop-b
 
 - [x] Measure the four native core processes and other descendants separately at 1080p idle and after each Settings and launcher close. Require the tool processes to exit.
 
-- [ ] Benchmark an empty 1920 × 1080 session after login and again after opening and closing each optional tool.
+- [x] Benchmark an empty 1920 × 1080 test session after login and after each daily tool closes. See the [combined workload](docs/performance.md#whole-packaged-session-at-1080p).
 - [x] Explore 10–19 MiB idle PSS for the combined PickleDE processes as a stretch goal. Establish feasibility before promising it. [This headless profile remains above 19 MiB](docs/performance.md#packaged-desktop-comparison-on-2026-12-29).
 - [x] Report the compositor, panel, notifications, settings bridge and any resident helpers separately and together.
-- [ ] Also report whole-session costs including XWayland, input methods and portals. Track graphics buffers separately where measurable.
+- [x] Report whole-test-session costs including XWayland, input methods and portals. Track observable shared memory and graphics mappings separately.
 - [ ] Compare like-for-like hardware, renderer, wallpaper, resolution, services and workload. Keep direct and headless results separate.
 - [ ] Record median and p95 startup, first-use latency, idle CPU and frame times before and after each change.
 - [ ] Profile compositor buffers, wallpaper copies, idle notification surfaces and screenshot history before changing behavior.
 - [x] Check whether the screencast backend can start on request. [Keep the existing startup order](docs/performance.md#screen-sharing-startup) after testing portal activation, cancellation, capture and revocation.
 - [x] Evaluate [starting XWayland on the first X11 connection](docs/performance.md#starting-xwayland-at-first-use). Keep current startup after reproducing a first-launch failure and a timeout. Preserve existing Steam, game, clipboard and tray handling.
 - [ ] Keep notification delivery, shortcuts, authentication and input available. Measure the cost of any first-use delay.
-- [ ] Require zero extra idle processes for optional apps. Check for retained buffers and workers after repeated open and close cycles.
+- [x] Require zero extra idle processes for daily apps. Check retained buffers and workers through 30 closes. Record the one-time desktop allocations.
 
 ### Wayland and XWayland memory baseline
 

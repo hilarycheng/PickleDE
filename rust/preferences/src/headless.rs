@@ -828,6 +828,7 @@ fn isolated_settings_and_welcome() {
         assert_eq!(stack.visible_child_name().as_deref(), Some(target));
     }
     assert_eq!(search.text(), "");
+    let mut opened = Vec::new();
     for &(name, _) in ui::SECTIONS {
         editor.go(name);
         for &(page, _) in ui::SECTIONS {
@@ -841,6 +842,14 @@ fn isolated_settings_and_welcome() {
                 page == name,
                 "Unexpected page mounted: {page}"
             );
+            if page == name {
+                let child = child.child().unwrap();
+                let content = child
+                    .downcast_ref::<gtk::Viewport>()
+                    .and_then(|viewport| viewport.child())
+                    .unwrap_or(child);
+                opened.push((page, content.downgrade()));
+            }
         }
         pump();
         assert!(win.is_visible());
@@ -849,6 +858,11 @@ fn isolated_settings_and_welcome() {
             opts,
             "Opening {name} must not edit the user's preferences"
         );
+    }
+    editor.go("Layout");
+    pump();
+    for (name, page) in opened {
+        assert!(page.upgrade().is_none(), "Retained settings page: {name}");
     }
     pointer_controls(&editor, &win);
     keyboard_controls(&editor, &win);

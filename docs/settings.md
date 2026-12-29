@@ -8,6 +8,13 @@ Press **Ctrl + F** to find a setting. Enter part of a page name or a term such a
 `battery` or `wifi`. **Enter** opens the first match. At narrow widths, use the searchable
 section selector in the header. The compact selector matches page names.
 
+Every section also has a direct command. Run `picklede-preferences --help` to list them.
+Use `--layout`, `--desktop`, `--wallpaper`, `--gtk`, `--applets`, `--notifications`
+or `--clipboard` for those sections. A running editor switches pages and retains pending
+changes. From the tools launcher, `picklede-tools settings background` opens Wallpaper and
+`picklede-tools settings multitasking` opens Layout. Use `picklede-tools system-panel`
+with a panel name to request the optional system editor explicitly.
+
 Use **Apply** or **Ctrl + Enter** to save. **Escape** or **Ctrl + W** closes the editor.
 Page changes retain pending edits. Closing the window discards unsaved edits.
 External editors, service restarts and confirmed clipboard clearing act independently.

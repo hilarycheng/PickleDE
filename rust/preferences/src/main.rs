@@ -53,6 +53,13 @@ const APP: &str = "org.picklede.Preferences";
 const GUIDE: &str = "org.picklede.Welcome";
 const OBJECT: &str = "/org/picklede/Preferences";
 const LINKS: &[(&str, &str, &str)] = &[
+    ("--layout", "ShowLayout", "Layout"),
+    ("--desktop", "ShowDesktop", "Desktop"),
+    ("--wallpaper", "ShowWallpaper", "Wallpaper"),
+    ("--gtk", "ShowGtk", "GTK & GNOME"),
+    ("--applets", "ShowApplets", "Applets"),
+    ("--notifications", "ShowNotifications", "Notifications"),
+    ("--clipboard", "ShowClipboard", "Clipboard"),
     ("--theme", "ShowThemes", "Themes"),
     ("--startup-apps", "ShowStartupApps", "Startup apps"),
     ("--shortcuts", "ShowShortcuts", "Shortcuts"),
@@ -119,9 +126,17 @@ fn panel_inventory_names_real_settings_pages() {
     for (name, _) in ui::SECTIONS {
         assert!(pages.insert(*name), "Duplicate page: {name}");
     }
-    for (flag, _, name) in LINKS {
-        assert!(pages.contains(name), "Unknown page for {flag}");
+    let mut flags = std::collections::HashSet::new();
+    let mut signals = std::collections::HashSet::new();
+    for (flag, signal, name) in LINKS {
+        assert!(flags.insert(*flag), "Duplicate Settings option: {flag}");
+        assert!(
+            signals.insert(*signal),
+            "Duplicate navigation signal: {signal}"
+        );
+        assert!(pages.remove(name), "Unknown or repeated page for {flag}");
     }
+    assert!(pages.is_empty(), "Pages without a direct link: {pages:?}");
 }
 
 fn focus(state: &Value, id: &str, display: &str, args: &str) -> Result<bool> {

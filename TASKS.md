@@ -137,6 +137,7 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 - [ ] Keep one PickleDE DEB. Reuse the existing GTK4 Settings window, navigation and Apply workflow.
 - [x] Build common pages as Rust modules. Keep creating widgets only when the user opens a page.
   - [x] Check every section for a single mounted page. Verify keyboard search, empty results and staged edits across navigation.
+  - [x] Open all 40 sections directly, reuse one editor, verify old page contents are released and check D-Bus subscriptions over three passes.
 - [x] Pilot Mouse & Touchpad using the existing GSettings bridge before adding a separate plugin interface.
 - [ ] Launch a bundled helper only when a specialist feature needs extra libraries or process isolation.
 - [ ] List optional tools from static metadata. Check their services and hardware when the user opens the relevant page.

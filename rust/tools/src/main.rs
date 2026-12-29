@@ -244,6 +244,15 @@ fn system_panel(args: &[&str]) -> Result<()> {
 fn settings(args: &[&str]) -> Result<()> {
     let page = match args {
         [] => &[][..],
+        ["layout" | "multitasking"] => &["--layout"],
+        ["desktop"] => &["--desktop"],
+        ["theme" | "themes"] => &["--theme"],
+        ["wallpaper" | "background"] => &["--wallpaper"],
+        ["gtk"] => &["--gtk"],
+        ["applets"] => &["--applets"],
+        ["notifications"] => &["--notifications"],
+        ["clipboard"] => &["--clipboard"],
+        ["startup-apps"] => &["--startup-apps"],
         ["network" | "wifi"] => &["--network"],
         ["bluetooth"] => &["--bluetooth"],
         ["sound"] => &["--sound"],

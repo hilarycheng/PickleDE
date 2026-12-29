@@ -4,6 +4,66 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-24 on 2026-12-29
+
+Revision `2a42628` contains the Settings change in `437fc1f`. The archive
+is 11,795,714 bytes with SHA-256
+`2822deda48c169c6af483d0dd8bf50c146720775be29eff523342b29d32cfe50`.
+The 13 other binaries came from the verified -23 archive. All 14 resolved
+their libraries. A mode and digest comparison of all 32 files found only
+`opt/PickleDE/bin/picklede-preferences` changed. Dependency declarations,
+the desktop entry, portal routing and MIME cache matched -23.
+
+### Default handler fallback
+
+Use the isolated 1920 × 1080 software Wayland seat from `scripts/test-apps`,
+a private session bus and a disposable account profile. Disable XWayland,
+network access and the host system bus. Use one idle-priority CPU. Point
+`PICKLEDE_RELEASE_DIR` at each archive's extracted `opt/PickleDE/bin`.
+
+1. Register an inert PNG viewer that records its single local filename
+   argument. Make it the account default. In `picklede-mimeapps.list` set
+   `image/png=MissingViewer.desktop;org.picklede.Pic.desktop;` under
+   `[Default Applications]`. Keep an unrelated JPEG entry. Set up a local
+   600 × 400 solid PNG named `photo 01 #50% 開啟.png` under `測試 & 100%`.
+2. In Pickle FM search for `photo`, press Enter to select and Enter to open.
+   Check the title, center pixels and Ctrl + Shift + C path. In a fresh
+   process read `Gio.AppInfo.get_default_for_type("image/png", False)`.
+   Both indicated Pickle Pic. Open `picklede-tools settings defaults` and
+   choose PNG images. Version -23 displayed the missing program as current.
+   Version -24 showed Pickle Pic and listed the skipped choice separately.
+3. Keep FM open. Select the inert viewer and press **Use for this format**.
+   Enter handed it the exact path. Space still opened Pic. Reopen Settings
+   and restore the original list. Enter again opened Pic. Both MIME lists,
+   desktop preferences and source image matched their original bytes.
+   Choosing Pic explicitly while it was the fallback also worked. In FM,
+   Ctrl + O and the alternative viewer opened the file once. The next Enter
+   still opened Pic. Neither MIME list changed during this one-time action.
+4. Remove Pic from the saved list, leaving only the missing entry. The
+   account viewer took over. Select Pic and restore. The same FM process
+   followed both changes. A missing PDF viewer with no provider showed
+   **No default**. A Wine association still required confirmation. An
+   intervening edit to the MIME list blocked a stale write, and **Refresh**
+   read the new choice.
+5. Use a missing folder handler followed by Pickle FM. Click Files on the
+   symbolic shortcut bar and check Home with Ctrl + L. Use Shift + Print
+   to capture a 350 × 220 virtual region. Click **Folder**, select the
+   screenshot and press Enter. For a second capture use **Open** directly.
+   Pic received both exact paths. Both PNG hashes stayed unchanged. Each
+   workflow returned to the original four desktop processes.
+
+The existing Preferences `defaults::` test passed. Run
+`bash scripts/headless package "$archive"` on the trusted build. On the
+first run `window_borders` timed out waiting four seconds for its X11 test
+window. No files or deadlines changed before rerunning the same archive.
+All 17 session and nine interactive checks passed on that run. The private
+popup helper ran through its X11 driver. Four additional isolated border
+checks in -23, -24, -24, -23 order passed in 4.68, 3.64, 3.75 and 3.39 s
+for each full case. The compositor binaries are identical and the cause
+of the first timeout remains unknown. This targeted round did not retest
+physical devices, live account associations, display manager, direct
+graphics or a full cold compositor build.
+
 ## Local amd64 package 0.1.0-23 on 2026-12-29
 
 The source at `b4b5f6b` includes the workspace changes in `3e29bc0`, the

@@ -655,6 +655,9 @@ Optional Ubuntu packages include `fcitx5`, `fcitx5-config-qt`, `fcitx5-table-can
 
 Open **Default Apps** or run `picklede-tools settings defaults` in a PickleDE login session.
 Select a format, choose one of its installed handlers, then press **Use for this format**.
+**Current** shows the application GIO resolves for this format. If it skips
+the first entry in your PickleDE list, the page shows that entry separately
+as **Saved choice not in use**. You can select the working fallback explicitly.
 Review any Wine warning first. The change takes effect independently of **Apply**.
 **Restore previous choice** returns that format to its original PickleDE association or to the inherited choice.
 Use **Refresh** if another tool changed the file. Previews cannot change handlers.

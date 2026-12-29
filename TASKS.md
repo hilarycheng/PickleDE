@@ -150,6 +150,9 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
   - [x] Test Writer and Calc edits and reopen, mixed clipboard formats, portal image handoff, WebKitGTK local pages, mpv seek and fullscreen, virtual SANE scans and Remmina profile cancellation. See [application results](docs/applications.md#office-documents).
   - [ ] Check Firefox page interactions in an already authorized test profile. Verify scanner hardware, media devices and remote connections in a separate lab.
 - [ ] Check actions launched from Settings, the panel, file manager and notifications as well as direct launches.
+  - [x] Verify [handler fallback and restoration](docs/validation.md#default-handler-fallback)
+    from Settings, the Files shortcut, screenshot notifications and a running FM window.
+    Match the actual viewer and preserve paths, source bytes and global associations.
   - [x] Verify [early image navigation](docs/validation.md#pickle-pic-navigation-while-loading) from Pickle FM's Space preview and after changing folders in Pickle Pic.
 
 ## Native Control Center — inventory and loading

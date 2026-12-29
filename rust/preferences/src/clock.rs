@@ -72,6 +72,17 @@ pub fn about(ui: &Model, area: &gtk::Box) {
             ));
         });
     }
+    let speeds = ui::label("Checking fan speeds…", "muted");
+    speeds.set_widget_name("system-fans");
+    speeds.set_selectable(true);
+    area.append(&ui::label("Fan speeds", "heading"));
+    area.append(&speeds);
+    services::load(area, async move {
+        let readings = gio::spawn_blocking(crate::fans::current)
+            .await
+            .unwrap_or_else(|_| "Fan readings unavailable".into());
+        speeds.set_label(&readings);
+    });
     for (page, detail) in [
         ("Date & Time", "Network time, time zone and manual time."),
         (

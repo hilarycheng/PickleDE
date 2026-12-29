@@ -14,7 +14,7 @@ count=${PICKLEDE_FOLDER_COUNT:-50}
 [[ $size == 1920x1080 || $size == 3840x2160 ]] || exit 2
 [[ $count == 50 || $count == 10000 ]] || exit 2
 case $candidate in
-    tasks) desktop= ;;
+    tasks|fans) desktop= ;;
     pic) desktop=; harness=pic ;;
     picklede-pic|satty|imv-wayland|gimp-2.10|caja|pcmanfm|file-roller) desktop=; harness=workloads ;;
     mate-calc) desktop=mate-calc ;;
@@ -25,6 +25,9 @@ esac
 
 # An optional extracted distribution package supplies just the selected application.
 mounts=()
+if [[ $candidate == fans ]]; then
+    mounts+=(--dir /sys/class --symlink /tmp/seat/test-hwmon /sys/class/hwmon)
+fi
 bind_file() {
     mounts+=(--ro-bind "$1" "${2:-$1}")
 }

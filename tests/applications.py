@@ -50,7 +50,11 @@ class Apps(Desktop):
         folder = self.root / "config/picklede"
         folder.mkdir(parents=True)
         self.preferences = folder / "desktop.json"
-        self.preferences.write_text(json.dumps({"theme": "Cinder"}))
+        options = {"theme": "Cinder"}
+        if sys.argv[1] == "fans":
+            (self.root / "test-hwmon").mkdir()
+            options["panel"] = {"monitors": ["temperature"]}
+        self.preferences.write_text(json.dumps(options))
         self.profile = folder / "config.toml"
         defaults = (ROOT / "config/config.toml").read_text()
         self.profile.write_text(defaults.split("[plugins]")[0].replace("xwayland = true", "xwayland = false")
@@ -230,6 +234,86 @@ class Apps(Desktop):
             self.key(29, 17)
             self.closed()
 
+    def fans(self):
+        # Only this test's Bubblewrap root provides the synthetic /sys/class/hwmon link.
+        root = self.root / "test-hwmon"
+        self.assertTrue(Path("/sys/class/hwmon").samefile(root))
+        board = root / "hwmon7"
+        chip = root / "hwmon3"
+        for path in (board, chip):
+            (path / "device/power").mkdir(parents=True)
+            (path / "device/power/runtime_status").write_text("active" if path == board else "suspended")
+            (path / "name").write_text("board" if path == board else "amdgpu")
+            (path / "fan1_input").write_text("745\n" if path == board else "9876\n")
+        (board / "fan1_label").write_text("Pump\n")
+        (board / "fan2_input").write_text("0\n")
+        (board / "fan11_input").write_text("invalid")
+        (board / "fan3_target").write_text("555")
+        cpu = root / "hwmon2"
+        cpu.mkdir()
+        (cpu / "name").write_text("coretemp")
+        (cpu / "temp1_input").write_text("46000")
+
+        def selected(x, y):
+            self.ctl("clipboard", "clear")
+            self.click(x, y)
+            self.key(29, 30)
+            self.key(29, 46)
+            await_ready(lambda _: self.clipboard(), "Fan speed label not selectable")
+            return " ".join(self.clipboard().split())
+
+        self.ctl("exec", "picklede-preferences", "--system")
+        self.window("org.picklede.Preferences")
+        time.sleep(.4)
+        text = selected(319, 375)
+        self.assertIn("hwmon3 fan1 device asleep", text)
+        self.assertIn("board fan1 (Pump) 745 RPM", text)
+        self.assertIn("board fan2 0 RPM", text)
+        self.assertIn("board fan11 invalid reading", text)
+        self.assertNotIn("9876", text)
+        self.assertNotIn("555", text)
+        self.ctl("close")
+        self.closed()
+
+        self.key(29, 42, 1)
+        self.window("org.picklede.TaskManager")
+        self.click(217, 75)
+        time.sleep(.4)
+        def performance():
+            return selected(58, 1034)
+        original = performance()
+        self.assertIn("board fan1 (Pump) 745 RPM", original)
+        self.assertIn("board fan2 0 RPM", original)
+        self.click(1780, 75)  # Pause
+        (board / "fan1_input").write_text("911")
+        time.sleep(6.5)
+        self.assertEqual(performance(), original)
+        self.key(63)  # F5 while paused
+        time.sleep(.25)
+        self.assertIn("911 RPM", performance())
+        (board / "fan1_input").write_text("1002")
+        self.click(1780, 75)  # Resume
+        time.sleep(6.5)
+        self.assertIn("1002 RPM", performance())
+        self.click(1780, 75)
+        # Hover over the explicit Temperature monitor. Its lower fan rows extend past 140px.
+        def lower_tip():
+            return self.capture(1240, 140, 146, 38)
+        background = lower_tip()
+        self.input("move 1320 15")
+        await_ready(lambda _: lower_tip() != background, "Missing temperature and fan tooltip")
+        self.input("move 650 420")
+        await_ready(lambda _: lower_tip() == background, "Fan tooltip did not close")
+        for path in root.glob("hwmon*/fan*_input"):
+            path.unlink()
+        self.key(63)
+        time.sleep(.25)
+        missing = performance()
+        self.assertIn("No fan speed sensors detected", missing)
+        self.assertNotIn("RPM", missing)
+        self.key(29, 17)
+        self.closed()
+
     def calculator(self):
         executable, count = sys.argv[1:]
         self.provider = executable
@@ -338,6 +422,6 @@ class Apps(Desktop):
 
 
 if __name__ == "__main__":
-    case = "tasks" if sys.argv[1] == "tasks" else "calculator"
+    case = sys.argv[1] if sys.argv[1] in ("tasks", "fans") else "calculator"
     if not unittest.TextTestRunner(verbosity=2).run(Apps(case)).wasSuccessful():
         sys.exit(1)

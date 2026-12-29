@@ -9,6 +9,8 @@ mod config;
 mod connections;
 mod defaults;
 mod displays;
+#[path = "../../fans.rs"]
+mod fans;
 mod hardware;
 #[cfg(test)]
 mod headless;

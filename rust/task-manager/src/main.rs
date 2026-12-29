@@ -1,4 +1,6 @@
 mod charts;
+#[path = "../../fans.rs"]
+mod fans;
 mod palette;
 mod samples;
 // GTK's fixed-height tree renderers keep one integer per row instead of retaining cell widgets.
@@ -30,6 +32,9 @@ struct Manager {
     speed: gtk::DropDown,
     pause: gtk::ToggleButton,
     caption: gtk::Label,
+    fans: gtk::Label,
+    fan_time: Cell<Option<std::time::Instant>>,
+    fan_busy: Rc<Cell<bool>>,
     charts: [Vec<gtk::DrawingArea>; 2],
     history: RefCell<VecDeque<System>>,
     timer: RefCell<Option<glib::SourceId>>,
@@ -109,6 +114,14 @@ impl Manager {
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
         caption.add_css_class("caption");
+        let fans = gtk::Label::builder()
+            .label("Fan speeds    Press F5 for a reading")
+            .xalign(0.)
+            .selectable(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        fans.add_css_class("caption");
+        performance.append(&fans);
         performance.append(&caption);
         stack.add_titled(&processes, Some("processes"), "Processes");
         stack.add_titled(&performance, Some("performance"), "Performance");
@@ -199,6 +212,9 @@ impl Manager {
             speed,
             pause,
             caption,
+            fans,
+            fan_time: Cell::default(),
+            fan_busy: Rc::default(),
             charts,
             history: RefCell::new(VecDeque::with_capacity(HISTORY)),
             timer: RefCell::default(),
@@ -227,7 +243,10 @@ impl Manager {
         refresh.connect_clicked(glib::clone!(
             #[weak]
             this,
-            move |_| this.sample()
+            move |_| {
+                this.fan_time.set(None);
+                this.sample();
+            }
         ));
         close.connect_clicked(glib::clone!(
             #[weak]
@@ -302,6 +321,9 @@ impl Manager {
             move |_| {
                 if this.performance() {
                     this.update_caption();
+                    if !this.pause.is_active() {
+                        this.update_fans();
+                    }
                 } else if !this.pause.is_active() {
                     this.sample();
                 }
@@ -348,6 +370,7 @@ impl Manager {
                     }
                     this.dismiss();
                 } else if key == gdk::Key::F5 {
+                    this.fan_time.set(None);
                     this.sample();
                 } else if control && key == gdk::Key::f {
                     this.stack.set_visible_child_name("processes");
@@ -375,6 +398,33 @@ impl Manager {
         ));
     }
 
+    fn update_fans(&self) {
+        if self
+            .fan_time
+            .get()
+            .is_some_and(|when| when.elapsed() < Duration::from_secs(5))
+            || self.fan_busy.replace(true)
+        {
+            return;
+        }
+        self.fan_time.set(Some(std::time::Instant::now()));
+        let busy = self.fan_busy.clone();
+        let label = self.fans.downgrade();
+        glib::spawn_future_local(async move {
+            let readings = gio::spawn_blocking(fans::current)
+                .await
+                .unwrap_or_else(|_| "Fan readings unavailable".into());
+            busy.set(false);
+            if let Some(label) = label.upgrade() {
+                label.set_label(&format!(
+                    "Fan speeds    {}",
+                    readings.replace('\n', "    ·    ")
+                ));
+                label.set_tooltip_text(Some(&readings));
+            }
+        });
+    }
+
     fn sample(&self) {
         let performance = self.performance();
         let mut history = self.history.borrow_mut();
@@ -389,6 +439,7 @@ impl Manager {
         drop(history);
         if performance {
             self.update_caption();
+            self.update_fans();
         }
         for area in &self.charts[performance as usize] {
             area.queue_draw();

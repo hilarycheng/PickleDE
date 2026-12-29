@@ -24,6 +24,7 @@ pub struct Sampler {
     last_ping: Option<(String, Ipv4Addr)>,
     delays: VecDeque<Option<f64>>,
     slow: Option<Instant>,
+    fans: Option<String>,
 }
 pub fn interval(cfg: &Config) -> Option<i64> {
     cfg.rows
@@ -235,7 +236,10 @@ fn graphics() -> Option<Reading> {
         }
         let device = path.join("device");
         // A sleeping dGPU should stay asleep while the desktop uses an integrated GPU.
-        if read(device.join("power/runtime_status")) == "suspended" {
+        if matches!(
+            read(device.join("power/runtime_status")).as_str(),
+            "suspended" | "suspending" | "resuming"
+        ) {
             continue;
         }
         let Some(value) = scalar(device.join("gpu_busy_percent")) else {
@@ -671,6 +675,11 @@ impl Sampler {
         } else {
             Default::default()
         };
+        if cfg.has(Temp) && (slow || self.fans.is_none()) {
+            self.fans = Some(crate::fans::current());
+        } else if !cfg.has(Temp) {
+            self.fans.take();
+        }
         for &item in cfg.rows.iter().flatten() {
             let result = match item {
                 Cpu | Load => self.cpu().unwrap_or_else(|| unavailable("CPU")),
@@ -683,7 +692,14 @@ impl Sampler {
                     .traffic(&device)
                     .unwrap_or_else(|| unavailable("Network")),
                 Storage => self.storage().unwrap_or_else(|| unavailable("I/O")),
-                Temp => device_temp().unwrap_or_else(|| unavailable("CPU °C")),
+                Temp => {
+                    let mut data = device_temp().unwrap_or_else(|| unavailable("CPU °C"));
+                    if let Some(readings) = &self.fans {
+                        data.tip.push_str("\n\nFan speeds\n");
+                        data.tip.push_str(readings);
+                    }
+                    data
+                }
                 Gpu => graphics().unwrap_or_else(|| unavailable("GPU")),
                 Battery if slow => battery().unwrap_or_else(|| unavailable("Battery")),
                 Backlight => backlight().unwrap_or_else(|| unavailable("Brightness")),

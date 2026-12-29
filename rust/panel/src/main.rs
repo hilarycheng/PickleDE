@@ -2,6 +2,8 @@
 mod bus;
 mod config;
 mod display;
+#[path = "../../fans.rs"]
+mod fans;
 mod feed;
 mod glyph;
 mod holidays;

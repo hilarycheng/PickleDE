@@ -611,6 +611,24 @@ Choose a time zone and press **Set zone**. For manual time, turn off automatic t
 local date and time in the active zone using `YYYY-MM-DD HH:MM:SS`, then press **Set time**.
 In previews the system clock cannot be edited. The existing `picklede-tools settings datetime` action still opens Panel.
 
+### Fan speeds
+
+Open **Settings → System** for a snapshot or use **Refresh** to read it again. For regular
+updates, press **Ctrl + Shift + Escape** and select **Performance** in Task Manager. It checks
+the fans at most once every five seconds on the existing timer. **Pause** stops automatic samples.
+**F5** requests one reading, including while paused. Hover over the line to see all readings in a
+narrow window. If **Temperature** is enabled in **Panel → System monitors**, hovering over the
+temperature shows fan speeds too. The optional monitor reuses its slower sampling cycle.
+
+Each row shows the Linux hwmon driver, channel, optional hardware label and RPM. Without a label,
+a channel number does not identify the physical fan. A reported **0 RPM** is a real zero.
+A missing, unreadable, disconnected or invalid sensor never supplies a substitute value. Sleeping
+and transitioning devices are skipped when runtime power information is available. The reader
+does not adjust fan speeds, change permissions, load modules or start a monitoring service.
+
+Run `bash scripts/headless applications fans 1` on a staged build to check synthetic channels,
+suspend, pause, manual refresh, automatic updates and removal on a private software seat.
+
 ## Power and screen lock
 
 Open **Power & Lock** or run `picklede-tools settings power-settings`. **Apply** saves the idle timeout,

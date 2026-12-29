@@ -205,6 +205,7 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 ### Task Manager
 
 - [x] Retain the existing Task Manager. Check Ctrl + Shift + Escape, panel and launcher access, focus reuse, pause, refresh and exit without a resident monitor.
+- [x] Show read-only [fan speeds](docs/settings.md#fan-speeds) in Performance, System and the optional Temperature tooltip. Verify real RPM, valid zero, permission failures, missing and invalid readings, suspend and disconnection.
 
 ### 1. Measure the existing tools
 

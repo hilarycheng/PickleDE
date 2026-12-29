@@ -45,6 +45,7 @@ mod users;
 mod welcome;
 mod wired;
 mod wireless;
+mod workspaces;
 
 use anyhow::{Context, Result, bail, ensure};
 use gtk::{gio, glib, prelude::*};

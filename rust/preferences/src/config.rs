@@ -1,4 +1,6 @@
 //! Preference transactions and the compositor control channel.
+#[path = "../../workspace_defaults.rs"]
+pub mod workspace_defaults;
 use anyhow::{Context, Result, bail, ensure};
 use gtk::{gio, glib, prelude::*};
 use serde_json::{Value, json};
@@ -163,10 +165,21 @@ pub fn validate(options: &Value) -> Result<()> {
         "keyboard_shortcuts",
         "custom_themes",
         "inactive_keyboard_shortcuts",
+        "app_workspaces",
     ] {
         ensure!(
             options.get(key).is_none_or(Value::is_object),
             "Invalid {key} settings"
+        );
+    }
+    if let Some(entries) = options["app_workspaces"].as_object() {
+        ensure!(
+            entries.len() <= workspace_defaults::LIMIT
+                && entries
+                    .iter()
+                    .all(|(id, ws)| workspace_defaults::valid_id(id)
+                        && ws.as_u64().is_some_and(|n| (1..=10).contains(&n))),
+            "Use exact application IDs and workspace numbers from 1 to 10."
         );
     }
     for key in ["language_locale", "formats_locale"] {

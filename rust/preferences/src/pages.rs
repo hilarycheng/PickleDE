@@ -119,6 +119,7 @@ pub fn layout(ui: &Model, area: &gtk::Box) {
         );
     }
     drop(current);
+    crate::workspaces::section(ui, area);
     let open = ui::button(
         "Edit shortcuts",
         glib::clone!(

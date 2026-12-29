@@ -520,7 +520,9 @@ fn matches_section(name: &str, text: &str) -> bool {
         "App Permissions" => "applications portals",
         "Microphones" => "recording audio input",
         "Sound" => "speaker volume output",
-        "Layout" => "workspaces tiling multitasking",
+        "Layout" => {
+            "workspaces tiling multitasking desktop default placement window rules applications children"
+        }
         "GTK & GNOME" => "fonts cursor",
         "Accessibility" => "universal access contrast",
         "Printers" => "cups printing",

@@ -230,8 +230,9 @@ impl ServerState {
             .filter(|_| group.is_none())
             .map(|i| i - 1)
             .filter(|i| *i < self.desktop.visible.len());
-        let ws = group
-            .map(|g| g.workspace)
+        let ws = parent
+            .and_then(|(id, _)| self.desktop.locate(*id))
+            .or_else(|| group.map(|g| g.workspace))
             .or_else(|| rule.and_then(|r| r.workspace).map(|w| w - 1))
             .or_else(|| output.map(|i| self.desktop.visible[i]))
             .unwrap_or(self.desktop.active);

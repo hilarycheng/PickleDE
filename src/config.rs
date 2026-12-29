@@ -1,3 +1,6 @@
+#[path = "../rust/workspace_defaults.rs"]
+mod workspace_defaults;
+
 use crate::{
     ServerState,
     desktop::{MAX_OUTPUTS, number},
@@ -70,6 +73,7 @@ pub struct Config {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct DesktopOptions {
+    app_workspaces: BTreeMap<String, usize>,
     notifications: Notices,
     software_renderer: bool,
     gpu_recording: bool,
@@ -402,6 +406,14 @@ impl DesktopOptions {
 
     fn validate(self) -> Result<Self, String> {
         validate_tab_height(self.tab_height)?;
+        if self.app_workspaces.len() > workspace_defaults::LIMIT
+            || self
+                .app_workspaces
+                .iter()
+                .any(|(app, ws)| !workspace_defaults::valid_id(app) || !(1..=10).contains(ws))
+        {
+            return Err("invalid application workspace defaults".into());
+        }
         let n = &self.notifications;
         if !matches!(
             n.position.as_str(),
@@ -745,6 +757,23 @@ impl Config {
             match options.and_then(DesktopOptions::validate) {
                 Ok(mut opts) => {
                     config.startup = opts.has_startup();
+                    // Override only the initial workspace. Preserve profile geometry and locks.
+                    let mut defaults = Vec::with_capacity(opts.app_workspaces.len());
+                    for (app, workspace) in opts.app_workspaces {
+                        let mut rule = config
+                            .rules
+                            .iter()
+                            .find(|r| r.matches(&app))
+                            .cloned()
+                            .unwrap_or_default();
+                        if !rule.lock {
+                            rule.workspace = Some(workspace);
+                        }
+                        rule.app_id = app;
+                        rule.track_children = true;
+                        defaults.push(rule);
+                    }
+                    config.rules.splice(..0, defaults);
                     config.notification_motion = opts.notifications.motion;
                     config.software_renderer = opts.software_renderer;
                     config.gpu_recording = opts.gpu_recording

@@ -24,6 +24,8 @@ use std::{
 #[derive(Default, Clone, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
+    #[serde(skip)]
+    pub track_children: bool,
     pub app_id: String,
     pub workspace: Option<usize>,
     pub output: Option<usize>,
@@ -97,6 +99,8 @@ pub struct Placement {
     pub members: BTreeMap<Id, Id>,
     pub groups: BTreeMap<Id, Group>,
     pub launches: HashMap<u32, Id>,
+    // Only native peers with a saved default and their mapped descendants.
+    owners: BTreeMap<Id, (u32, u64)>,
     #[cfg(target_os = "linux")]
     inputs: VecDeque<LaunchInput>,
     next: Id,
@@ -172,6 +176,7 @@ impl Placement {
         self.next
     }
     pub fn prune(&mut self) {
+        self.owners.retain(|id, _| self.members.contains_key(id));
         self.groups.retain(|g, _group| {
             let active = self
                 .members
@@ -227,6 +232,39 @@ pub fn metadata(surface: &ToplevelSurface) -> (String, String) {
             role.title.clone().unwrap_or_default(),
         )
     })
+}
+
+// Match a real parent, never a sibling sharing the desktop's process group.
+// Include the Linux start time to reject a recycled PID.
+fn process_parent(pid: u32) -> Option<(u32, u64)> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let tail = &stat[stat.iter().rposition(|&b| b == b')')? + 1..];
+    let mut fields = std::str::from_utf8(tail).ok()?.split_ascii_whitespace();
+    let parent = fields.nth(1)?.parse().ok()?;
+    let started = fields.nth(17)?.parse().ok()?;
+    Some((parent, started))
+}
+
+impl Placement {
+    fn parent_window(&self, mut pid: u32) -> Option<Id> {
+        if self.owners.is_empty() {
+            return None;
+        }
+        for _ in 0..24 {
+            let (parent, _) = process_parent(pid)?;
+            if parent <= 1 || parent == pid {
+                break;
+            }
+            pid = parent;
+            if self.owners.values().any(|&(owner, _)| owner == pid) {
+                let (_, started) = process_parent(pid)?;
+                return self.owners.iter().find_map(|(&id, &identity)| {
+                    (identity == (pid, started) && self.members.contains_key(&id)).then_some(id)
+                });
+            }
+        }
+        None
+    }
 }
 
 // Follow only the process IDs of clients connected to this server, without reading command lines.
@@ -337,7 +375,24 @@ impl ServerState {
             .and_then(|pid| self.placement.inherited_launch(pid));
         #[cfg(not(target_os = "linux"))]
         let inherited = None;
-        self.place_app(id, app, parent, parent.or(same_client), pid, inherited);
+        let related = parent.or(same_client).or_else(|| {
+            pid.filter(|_| inherited.is_none())
+                .and_then(|p| self.placement.parent_window(p))
+        });
+        let follow = related.is_some_and(|id| self.placement.owners.contains_key(&id))
+            || self
+                .config
+                .rules
+                .iter()
+                .find(|r| r.matches(&app))
+                .is_some_and(|r| r.track_children);
+        self.place_app(id, app, parent, related, pid, inherited);
+        if follow
+            && let Some(pid) = pid
+            && let Some((_, started)) = process_parent(pid)
+        {
+            self.placement.owners.insert(id, (pid, started));
+        }
     }
     pub fn place_app(
         &mut self,
@@ -375,7 +430,12 @@ impl ServerState {
             // A running launch can keep its output lock between mapped windows.
             rule.output = None;
         }
-        let ws = g.workspace;
+        // Moving a child must not redirect the next child away from its parent.
+        let ws = parent
+            .or_else(|| related.filter(|id| self.placement.owners.contains_key(id)))
+            .filter(|_| !g.locked)
+            .and_then(|parent| self.desktop.locate(parent))
+            .unwrap_or(g.workspace);
         self.placement.members.insert(id, group);
         if let Some(output) = rule
             .output

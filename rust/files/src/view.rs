@@ -64,6 +64,7 @@ impl Pane {
                 return;
             };
             let row = item.child().unwrap();
+            row.set_widget_name(&format!("entry-{}", item.position()));
             let icon = row.first_child().and_downcast::<gtk::Image>().unwrap();
             let label = icon.next_sibling().and_downcast::<gtk::Label>().unwrap();
             icon.set_icon_name(Some(entry.icon()));

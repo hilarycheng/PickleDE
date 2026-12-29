@@ -233,6 +233,7 @@ impl Pane {
             glib::Propagation::Proceed
         });
         pane.scroll.add_controller(wheel);
+        pane.context();
         pane.rebuild();
         pane.breadcrumbs();
         pane.load(folder, Travel::Reload);

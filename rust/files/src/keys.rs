@@ -22,6 +22,12 @@ pub enum Action {
     PrevTab,
     Sidebar,
     Preview,
+    Open,
+    OpenWith,
+    Properties,
+    Terminal,
+    CopyPath,
+    Menu,
     CopyFiles,
     CutFiles,
     Paste,
@@ -49,6 +55,12 @@ impl Pane {
             return;
         }
         match action {
+            Open => self.open(self.selection.selection().minimum()),
+            OpenWith => self.open_with(),
+            Properties => self.properties(),
+            Terminal => self.terminal(),
+            CopyPath => self.copy_path(),
+            Menu => owner.actions.popup(),
             CopyFiles => self.copy_selection(false),
             CutFiles => self.copy_selection(true),
             Paste => self.paste(),
@@ -113,6 +125,15 @@ impl Pane {
         if mods.intersects(M::SUPER_MASK | M::META_MASK) {
             return false;
         }
+        if self
+            .owner
+            .upgrade()
+            .and_then(|owner| gtk::prelude::GtkWindowExt::focus(&owner.window))
+            .and_then(|w| w.ancestor(gtk::Popover::static_type()))
+            .is_some()
+        {
+            return false;
+        }
         let editing = if let Some(owner) = self.owner.upgrade() {
             gtk::prelude::GtkWindowExt::focus(&owner.window)
                 .is_some_and(|w| w.is_ancestor(&self.address) || w.is_ancestor(&self.search))
@@ -135,6 +156,11 @@ impl Pane {
             (false, true, false, K::Home) => Home,
             (false, false, false, K::F5) | (true, false, false, K::r) => Refresh,
             _ if editing => return false,
+            (false, true, false, K::Return | K::KP_Enter) => Properties,
+            (true, false, true, K::c) => CopyPath,
+            (true, false, true, K::t) => Terminal,
+            (true, false, false, K::o) => OpenWith,
+            (false, false, true, K::F10) | (false, false, false, K::Menu) => Menu,
             (true, false, false, K::c) => CopyFiles,
             (true, false, false, K::x) => CutFiles,
             (true, false, false, K::v) => Paste,
@@ -224,6 +250,7 @@ impl Browser {
             Hidden,
         );
 
+        self.menu(bar);
         let close = button("window-close-symbolic", "Close window");
         let weak = Rc::downgrade(self);
         close.connect_clicked(move |_| {

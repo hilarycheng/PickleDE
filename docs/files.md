@@ -27,6 +27,11 @@ address edit. A folder read in progress can be replaced by opening another locat
 | Show hidden files | **Ctrl + H** |
 | Select all | **Ctrl + A** |
 | Copy, cut and paste | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** |
+| File actions | Right click or **Shift + F10** |
+| Open With | **Ctrl + O** |
+| Copy path as text | **Ctrl + Shift + C** |
+| Open Terminal Here | **Ctrl + Shift + T** |
+| Properties | **Alt + Enter** |
 | New folder or rename | **Ctrl + Shift + N**, **F2** |
 | Move to Trash | **Delete**, then confirm |
 | Delete permanently | **Shift + Delete**, then confirm |
@@ -41,6 +46,18 @@ The browser accepts up to 12 tabs, with a 64-step history in each pane. Folder e
 runs in batches and stops with a message at 100,000 entries or a 32 MiB budget for entry
 structures, names, search keys and URIs. GTK and filesystem allocations are additional.
 There is no background indexer. Closing the last tab exits the application.
+
+## File actions
+
+**Open With** lists installed applications for the selected document's MIME type. Choosing
+one launches it once. To change the default, use **Settings → Default Apps**. **Open
+Terminal Here** starts the PickleDE terminal launcher in the current local folder. Install
+Ptyra or Alacritty if neither is available.
+
+**Properties** shows the current folder or selection. For a local directory, choose
+**Measure Folder Usage** to count files, folders and allocated bytes without crossing into
+other filesystems. Close the window to stop a scan. A multi-selection totals the sizes of
+the regular files in the selection without descending into folders.
 
 ## Change local files
 

@@ -6,6 +6,7 @@ mod changes;
 mod clipboard;
 mod keys;
 mod local;
+mod menu;
 mod pane;
 mod transfer;
 mod view;
@@ -52,6 +53,8 @@ impl Tab {
 
 struct Browser {
     window: gtk::ApplicationWindow,
+    menu_model: gio::Menu,
+    actions: gtk::MenuButton,
     work: RefCell<Option<gio::Cancellable>>,
     offer: RefCell<Option<clipboard::Offer>>,
     drag: RefCell<Option<clipboard::Offer>>,
@@ -102,6 +105,11 @@ impl Browser {
         let prefs = Preferences::load(&file).unwrap_or_default();
         let this = Rc::new(Self {
             window,
+            menu_model: gio::Menu::new(),
+            actions: gtk::MenuButton::builder()
+                .icon_name("open-menu-symbolic")
+                .tooltip_text("File actions   Shift + F10")
+                .build(),
             work: Default::default(),
             offer: Default::default(),
             drag: Default::default(),

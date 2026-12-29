@@ -419,6 +419,11 @@ and scan for nearby devices. PickleDE stops discovery after eight seconds or whe
 Turn the adapter off only after disconnecting its devices. Select **Remove pairing**, then **Forget**
 to remove a disconnected device. Refresh if a device changes elsewhere. Preview mode leaves devices alone.
 
+Choose **Pair** beside a nearby device. Check the device address and match any code on both devices
+before confirming. A device may ask for a PIN, passkey or service authorization. Reject an unexpected
+request. Choose **Stop and refresh** or leave the page to cancel. The temporary agent handles only the
+selected device and never claims the system default. Return to **Bluetooth** to connect after pairing.
+
 Open **Displays** or run `picklede-tools settings display`. With two to four displays in connector order,
 choose **Preview row** or **Preview column**. The first display stays primary. **Keep** saves this
 arrangement to `picklede/outputs.json` before the next sign-in. This confirmation is separate from **Apply**.

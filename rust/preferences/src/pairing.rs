@@ -12,6 +12,8 @@ use gtk::{
 };
 use std::{collections::BTreeMap, time::Duration};
 
+mod agent;
+
 const NAME: &str = "org.bluez";
 const ADAPTER: &str = "org.bluez.Adapter1";
 const DEVICE: &str = "org.bluez.Device1";
@@ -87,7 +89,7 @@ fn devices(data: &Objects) -> (Vec<Radio>, Vec<Device>) {
                     .collect(),
                 paired,
                 connected,
-                blocked: flag(item, "Blocked").unwrap_or(false),
+                blocked: flag(item, "Blocked").unwrap_or(true),
             });
         }
     }
@@ -180,10 +182,11 @@ impl Link {
 enum Action {
     Power(Radio),
     Scan(Radio),
+    Pair(Device),
     Forget(Device),
 }
 
-async fn run(action: Action, status: &gtk::Label) -> Result<&'static str> {
+async fn run(action: Action, status: &gtk::Label, prompt: &gtk::Box) -> Result<&'static str> {
     let link = Link::open().await?;
     let (radios, items) = link.list().await?;
     let stale = "Bluetooth devices changed. Refresh before continuing.";
@@ -219,6 +222,21 @@ async fn run(action: Action, status: &gtk::Label) -> Result<&'static str> {
             link.call(&radio.path, ADAPTER, "StopDiscovery", None)
                 .await?;
             Ok("Scan complete.")
+        }
+        Action::Pair(device) => {
+            ensure!(
+                items.contains(&device)
+                    && !device.paired
+                    && !device.blocked
+                    && radios.iter().any(|r| r.powered && r.path == device.adapter),
+                stale
+            );
+            status.set_label(&format!(
+                "Pairing with {}  ·  {}",
+                device.name, device.address
+            ));
+            agent::pair(&link, &device, prompt).await?;
+            Ok("Pairing confirmed by BlueZ.")
         }
         Action::Forget(device) => {
             ensure!(
@@ -256,7 +274,9 @@ fn start(ui: &Model, area: &gtk::Box, action: Action) {
     let status = ui::label("Checking device…", "muted");
     status.set_widget_name("pairing-progress");
     area.append(&status);
-    if matches!(action, Action::Scan(_)) {
+    let prompt = ui::vbox(6);
+    area.append(&prompt);
+    if matches!(action, Action::Scan(_) | Action::Pair(_)) {
         let editor = ui.clone();
         let cancel = ui::button("Stop and refresh", move || editor.refresh());
         cancel.set_widget_name("pairing-stop");
@@ -265,7 +285,7 @@ fn start(ui: &Model, area: &gtk::Box, action: Action) {
     let weak = area.downgrade();
     let editor = ui.clone();
     services::load(area, async move {
-        let result = run(action, &status).await;
+        let result = run(action, &status, &prompt).await;
         if weak.upgrade().is_some_and(|b| b.root().is_some()) {
             editor.refresh();
             match result {
@@ -342,6 +362,9 @@ fn show(ui: &Model, area: &gtk::Box, radios: Vec<Radio>, devices: Vec<Device>) {
                 controls.append(&check);
                 controls.append(&forget);
                 ui::row(area, &device.name, &details, &controls);
+            } else if !device.paired && !device.blocked && radio.powered {
+                let pair = button("Pair", "pairing-begin", Action::Pair(device.clone()));
+                ui::row(area, &device.name, &details, &pair);
             } else {
                 ui::row(area, &device.name, &details, &ui::label(note, "muted"));
             }

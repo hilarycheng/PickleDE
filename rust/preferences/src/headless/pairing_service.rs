@@ -72,6 +72,7 @@ fn bluetooth_devices() {
                                 ("Address", "02:00:00:00:00:01".to_variant()),
                                 ("Alias", "Test headset".to_variant()),
                                 ("Paired", paired.get().to_variant()),
+                                ("Blocked", false.to_variant()),
                                 ("Connected", active.get().to_variant()),
                             ]),
                         )]),
@@ -172,6 +173,117 @@ fn bluetooth_devices() {
     forget();
     wait_until(|| message().contains("forgotten") && enabled("pairing-power"));
     assert!(!paired.get());
+    let agent = Rc::new(RefCell::new(String::new()));
+    let owner = agent.clone();
+    let bluez=gio::DBusNodeInfo::for_xml(r#"<node>
+        <interface name="org.bluez.AgentManager1">
+            <method name="RegisterAgent"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+            <method name="UnregisterAgent"><arg type="o" direction="in"/></method>
+        </interface>
+        <interface name="org.bluez.Device1"><method name="Pair"/></interface>
+    </node>"#).unwrap();
+    const AGENT: &str = "/org/picklede/Preferences/Pairing";
+    let agent_manager = bus
+        .register_object(
+            "/org/bluez",
+            &bluez.lookup_interface("org.bluez.AgentManager1").unwrap(),
+        )
+        .method_call(move |_, sender, _, _, method, args, call| {
+            assert_eq!(args.child_get::<ObjectPath>(0).as_str(), AGENT);
+            if method == "RegisterAgent" {
+                assert_eq!(args.child_get::<String>(1), "KeyboardDisplay");
+                *owner.borrow_mut() = sender.unwrap().into();
+            } else {
+                assert_eq!(owner.borrow().as_str(), sender.unwrap());
+                owner.borrow_mut().clear();
+            }
+            call.return_value(None);
+        })
+        .build()
+        .unwrap();
+    let foreign = Rc::new(Cell::new(true));
+    let device = bus
+        .register_object(DEVICE, &bluez.lookup_interface(DEV).unwrap())
+        .method_call(glib::clone!(
+            #[strong]
+            agent,
+            #[strong]
+            paired,
+            #[strong]
+            foreign,
+            move |conn, sender, _, _, method, _, call| {
+                assert_eq!(agent.borrow().as_str(), sender.unwrap());
+                assert_eq!(method, "Pair");
+                let path = ObjectPath::try_from(if foreign.get() {
+                    "/org/bluez/hci0/other"
+                } else {
+                    DEVICE
+                })
+                .unwrap();
+                let state = paired.clone();
+                conn.call(
+                    sender,
+                    AGENT,
+                    "org.bluez.Agent1",
+                    "RequestConfirmation",
+                    Some(&(path, 1234u32).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NO_AUTO_START,
+                    5000,
+                    gio::Cancellable::NONE,
+                    move |answer| {
+                        if answer.is_ok() {
+                            state.set(true);
+                            call.return_value(None);
+                        } else {
+                            call.return_dbus_error(
+                                "org.bluez.Error.AuthenticationRejected",
+                                "Declined",
+                            );
+                        }
+                    },
+                );
+            }
+        ))
+        .build()
+        .unwrap();
+
+    press("pairing-begin");
+    wait_until(|| enabled("pairing-begin") && message().contains("failed"));
+    assert!(!paired.get() && !enabled("pairing-accept"));
+    foreign.set(false);
+    press("pairing-begin");
+    wait_until(|| enabled("pairing-deny"));
+    assert!(
+        find::<gtk::Label>(&win, "pairing-question")
+            .text()
+            .contains("001234")
+    );
+    assert!(!paired.get());
+    press("pairing-deny");
+    wait_until(|| {
+        enabled("pairing-begin") && message().contains("failed") && agent.borrow().is_empty()
+    });
+    assert!(!paired.get());
+    press("pairing-begin");
+    wait_until(|| enabled("pairing-accept"));
+    let stopped = agent.borrow().clone();
+    press("pairing-stop");
+    wait_until(|| enabled("pairing-begin") && !alive(&stopped));
+    assert!(!paired.get());
+    press("pairing-begin");
+    wait_until(|| enabled("pairing-accept"));
+    assert!(!paired.get());
+    press("pairing-accept");
+    wait_until(|| {
+        enabled("pairing-power")
+            && paired.get()
+            && message().contains("confirmed")
+            && agent.borrow().is_empty()
+    });
+    assert!(!enabled("pairing-begin"));
+    bus.unregister_object(device).unwrap();
+    bus.unregister_object(agent_manager).unwrap();
     scan.borrow_mut().clear();
     press("pairing-scan");
     wait_until(|| !scan.borrow().is_empty());

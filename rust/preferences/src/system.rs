@@ -186,7 +186,7 @@ pub fn bluetooth(ui: &Model, area: &gtk::Box) {
     ui::row(
         area,
         "Adapters and devices",
-        "Scan for nearby devices or remove a pairing.",
+        "Scan, pair a nearby device or remove a pairing.",
         &button,
     );
     connections::controls(ui, area, connections::Service::Bluetooth);

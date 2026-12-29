@@ -10,7 +10,7 @@ use smithay::{
     },
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     utils::{Logical, Point, SERIAL_COUNTER},
-    wayland::compositor::get_parent,
+    wayland::{compositor::get_parent, selection::data_device::DnDGrab},
 };
 
 use crate::ServerState;
@@ -234,6 +234,7 @@ impl ServerState {
         if self.shell.locked && self.keyboard.is_grabbed() {
             self.keyboard.clone().unset_grab(self)
         }
+        let mut cancel_drag = false;
         let passive_menu = !self.shell.locked
             && self
                 .shell
@@ -254,6 +255,21 @@ impl ServerState {
                         if state == KeyState::Released {
                             data.intercepted.swap_remove(i);
                         }
+                        return FilterResult::Intercept(None);
+                    }
+                    if state == KeyState::Pressed
+                        && !data.shell.locked
+                        && sym.modified_sym() == Keysym::Escape
+                        && !mods.ctrl
+                        && !mods.alt
+                        && !mods.logo
+                        && !mods.shift
+                        && data.pointer.with_grab(|_, grab| {
+                            grab.downcast_ref::<DnDGrab<ServerState>>().is_some()
+                        }) == Some(true)
+                    {
+                        data.intercepted.push(key);
+                        cancel_drag = true;
                         return FilterResult::Intercept(None);
                     }
                     // The focused app must not receive the Escape that closes a passive popup.
@@ -280,6 +296,40 @@ impl ServerState {
                     }
                     FilterResult::Forward
                 });
+        if cancel_drag {
+            // Smithay completes a client drag on ungrab. Leave the destination
+            // first so the old offer is invalidated and the source gets cancelled.
+            let pointer = self.pointer.clone();
+            let location = pointer.current_location();
+            pointer.motion(
+                self,
+                None,
+                &MotionEvent {
+                    location,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+            self.menu_press = None;
+            self.menu_key = None;
+            // Clear held buttons while no surface has pointer focus. Their physical
+            // releases must not be delivered to the client under the pointer.
+            for button in std::mem::take(&mut self.pressed_buttons) {
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button,
+                        state: ButtonState::Released,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                    },
+                );
+            }
+            pointer.frame(self);
+            self.pointer_motion(location, time);
+            return;
+        }
         if state == KeyState::Pressed {
             self.menu_key = (action.is_none() && !self.shell.locked && !self.keyboard.is_grabbed())
                 .then(|| (serial, std::time::Instant::now(), None));

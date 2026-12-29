@@ -132,23 +132,22 @@ fn handlers(ui: &Model, area: &gtk::Box, mime: &'static str) -> Result<()> {
     let local = data.value(DEFAULT, mime).ok();
     let global = parse(original.global.as_deref())?.value(DEFAULT, mime).ok();
     let current = gio::AppInfo::default_for_type(mime, false);
-    let current_id = local
+    // GIO can skip a removed handler and use a later entry or another list.
+    let current_id = current.as_ref().and_then(|app| app.id());
+    let saved = local
         .as_deref()
         .and_then(|s| s.split(';').next())
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .or_else(|| {
-            current
-                .as_ref()
-                .and_then(|app| app.id())
-                .map(|id| id.to_string())
-        });
-    let name = current_id
-        .as_deref()
-        .and_then(gio::DesktopAppInfo::new)
-        .map(|app| app.display_name().to_string())
-        .or_else(|| current_id.clone())
-        .unwrap_or("No default".into());
+        .filter(|s| !s.is_empty());
+    let name = current
+        .as_ref()
+        .map(|app| app.display_name())
+        .unwrap_or_else(|| "No default".into());
+    let mut caption = format!("Current   ·   {name}\n{mime}");
+    if let Some(id) = saved.filter(|id| Some(*id) != current_id.as_deref()) {
+        caption.push_str(&format!("   ·   Saved choice not in use   ·   {id}"));
+    }
+    // A fallback may still be selected explicitly to replace a stale override.
+    let selected_id = saved.or(current_id.as_deref()).map(str::to_owned);
     let risk = wine(local.as_deref().unwrap_or(""))
         || wine(global.as_deref().unwrap_or(""))
         || current
@@ -170,7 +169,7 @@ fn handlers(ui: &Model, area: &gtk::Box, mime: &'static str) -> Result<()> {
         .collect::<Vec<_>>();
     providers.sort_by(|a, b| a.0.cmp(&b.0));
     providers.dedup_by(|a, b| a.2 == b.2);
-    let label = ui::label(&format!("Current   ·   {name}\n{mime}"), "heading");
+    let label = ui::label(&caption, "heading");
     label.set_widget_name("default-current");
     area.append(&label);
     let mut names = vec!["Choose an application…"];
@@ -211,7 +210,7 @@ fn handlers(ui: &Model, area: &gtk::Box, mime: &'static str) -> Result<()> {
             let check = risk || item.is_some_and(|p| p.1);
             warning.set_visible(check);
             button.set_sensitive(
-                item.is_some_and(|v| Some(&v.2) != current_id.as_ref())
+                item.is_some_and(|v| Some(&v.2) != selected_id.as_ref())
                     && (!check || warning.is_active()),
             );
         })

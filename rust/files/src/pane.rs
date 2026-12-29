@@ -40,6 +40,31 @@ pub struct Pane {
     changes: RefCell<Option<glib::SourceId>>,
 }
 
+impl Browser {
+    pub fn released_listing(self: &Rc<Self>, count: usize) {
+        if count < 2_048 {
+            return;
+        }
+        #[cfg(target_env = "gnu")]
+        {
+            // Wait for the tab's GTK rows to drop. A split can release two listings together.
+            if let Some(id) = self.reclaim.take() {
+                id.remove();
+            }
+            let owner = Rc::downgrade(self);
+            let id = glib::timeout_add_local_once(Duration::from_millis(450), move || {
+                let Some(owner) = owner.upgrade() else { return };
+                owner.reclaim.take();
+                // SAFETY: glibc accepts zero padding and synchronizes its own arenas.
+                unsafe {
+                    libc::malloc_trim(0);
+                }
+            });
+            self.reclaim.replace(Some(id));
+        }
+    }
+}
+
 impl Drop for Pane {
     fn drop(&mut self) {
         if let Some(job) = self.reading.take() {
@@ -50,6 +75,9 @@ impl Drop for Pane {
         }
         if let Some(monitor) = self.watch.take() {
             monitor.cancel();
+        }
+        if let Some(owner) = self.owner.upgrade() {
+            owner.released_listing(self.rows.get_mut().len());
         }
     }
 }
@@ -478,7 +506,7 @@ impl Pane {
                     pane.path.set_visible_child_name("crumbs");
                     pane.breadcrumbs();
                 }
-                pane.rows.replace(data);
+                let released = pane.rows.replace(data).len();
                 let up = old.parent().is_some_and(|p| p.equal(&dir));
                 let preferred = pane.preferred.take();
                 pane.populate(preferred.as_ref().or_else(|| up.then_some(&old)));
@@ -486,6 +514,7 @@ impl Pane {
                     pane.watch(&dir);
                 }
                 if let Some(owner) = pane.owner.upgrade() {
+                    owner.released_listing(released);
                     owner.update();
                     if let Some(active) = owner.pane()
                         && Rc::ptr_eq(&active, &pane)

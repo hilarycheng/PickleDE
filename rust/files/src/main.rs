@@ -59,6 +59,8 @@ struct Browser {
     menu_model: gio::Menu,
     actions: gtk::MenuButton,
     images: thumbs::Cache,
+    #[cfg(target_env = "gnu")]
+    reclaim: RefCell<Option<glib::SourceId>>,
     work: RefCell<Option<gio::Cancellable>>,
     offer: RefCell<Option<clipboard::Offer>>,
     drag: RefCell<Option<clipboard::Offer>>,
@@ -117,6 +119,8 @@ impl Browser {
                 .tooltip_text("File actions   Shift + F10")
                 .build(),
             images: Default::default(),
+            #[cfg(target_env = "gnu")]
+            reclaim: RefCell::default(),
             work: Default::default(),
             offer: Default::default(),
             drag: Default::default(),

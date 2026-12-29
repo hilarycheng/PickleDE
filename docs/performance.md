@@ -498,6 +498,35 @@ can include short-lived startup work. Open a tab, split it with F3, press F6 and
 six times. The process kept 13 descriptors and six threads. Its PSS rose from 45,546 to 65,941 KiB
 after the extra views closed. Repeated tab closures need a separate memory check.
 
+### Reusing large Pickle FM folders
+
+The 0.1.0-18 executable kept much of the memory used for listings after the
+corresponding tabs closed. Compare it with the optimized follow-up on glibc,
+in the same 1920 × 1080 private seat. Create 10,000 `account N.txt` files, open
+the directory, wait six seconds, then search for five different four-digit
+numbers with Ctrl + F. Press Enter immediately and verify the full copied path
+with Ctrl + Shift + C each time. Repeat Ctrl + T, F3, F6 and Ctrl + W six times.
+Wait one second, alternate Icons and Details three times, go Home, go Back and
+refresh five times. Sample only the FM process via `smaps_rollup`.
+
+| Step | 0.1.0-18, KiB PSS | Follow-up, KiB PSS |
+| --- | ---: | ---: |
+| Initial listing | 45,842 | 45,864 |
+| After six split tabs closed | 67,964 | 48,804 |
+| After switching views | 65,620 | 49,645 |
+| Home | 65,683 | 41,966 |
+| Back, then five refreshes | 68,119 | 48,102 |
+| Two more split tabs opened and closed | 69,339 | 49,671 |
+
+Both runs ended with 13 descriptors and six threads. The median from Enter to
+the verified path was 77 and 78 ms. These are individual sequential traces,
+including test input and IPC delay. A second baseline retained 66,053 KiB
+after the first six tabs. Two intermediate trials releasing just closed tabs
+and replaced folders retained 49,371 and 49,107 KiB there. The final build
+also schedules recovery after changing views. One delayed glibc trim per
+window coalesces releases of at least 2,048 entries. Smaller lists and filter
+keystrokes do not schedule it. Other allocators need separate measurements.
+
 ### Capture, circle and paste
 
 An isolated GTK test document fills a 1920 × 1080 or 3840 × 2160 output. The compositor saves an

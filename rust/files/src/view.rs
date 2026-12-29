@@ -222,6 +222,7 @@ impl Pane {
         self.populate(None);
         self.focus();
         if let Some(owner) = self.owner.upgrade() {
+            owner.released_listing(self.items.borrow().len());
             match Preferences::save(&owner.file, &self.folder.borrow(), view) {
                 Ok(views) => {
                     owner.prefs.replace(views);

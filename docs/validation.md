@@ -4,6 +4,50 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Pickle Pic navigation while loading
+
+The 2026-12-29 checks compared the extracted amd64 package `0.1.0-22` with a
+second staging tree where only `picklede-pic` changed (commit `0b5693d`). The installed
+package and archive remain unchanged. Use the private Wayland seat and
+disposable home from `scripts/test-apps`, with XWayland disabled, software
+rendering, one idle-priority CPU and a 1920 × 1080 output.
+
+1. Give `photo1.png` (5600 × 4300) and `photo2.png`, `photo3.png`, `photo4.png`
+   and `photo10.png` (400 × 275) distinct solid colors. In Pickle FM, select
+   `photo1.png` and press Space. As soon as Pickle Pic maps, before its title
+   shows the filename, press Right or Page Down. Repeat after the picture
+   appears. The package stayed on 1 and jumped to 3. The fix showed 2 then 3.
+   Left and Page Up now wrap to 10 then 4. Both toolbar buttons passed too.
+2. From 2, use Ctrl+O to open a large `new1.png` in a different folder.
+   Press Page Down when the chooser closes. The package selected the old
+   folder's `photo3.png`. The fix selected `new2.png` both immediately and
+   after waiting. Check the title, center pixels and Ctrl+Shift+C path.
+3. Nine early key sequences, including repeats and reversals, passed 18
+   image and path checks. Navigation recovered from a corrupt first image
+   and a corrupt sibling. On the failed sibling, Copy Path left the cleared
+   clipboard empty and Delete opened no prompt.
+   Closing Pic returned to the same FM selection. Source hashes matched
+   and no test workers remained.
+
+Run `cargo test --locked --offline --manifest-path rust/pic/Cargo.toml --lib --bins -- --test-threads=1`
+in the isolated build environment. All 10 tests passed. With the updated
+release staging directory in `PICKLEDE_RELEASE_DIR`, `bash scripts/headless applications pic 1`
+passed the editor workflow including 100 edits, undo, copy and export.
+
+For timings, use a 1920 × 1080 first image. Launch Pic three times per seat,
+alternating package A and update B in ABBA then BAAB order. Measure to the
+first matching 8 × 8 center pixels. Sample Pic PSS after 550 ms, press Right
+and sample again 500 ms after the next picture appears.
+
+| 12 launches per build | Space to picture, ms | Right to sibling, ms | Pic PSS, KiB | Sibling PSS, KiB |
+| --- | ---: | ---: | ---: | ---: |
+| A median / p95 | 256.72 / 388.14 | 85.85 / 116.79 | 31,896 / 31,975 | 24,241 / 24,339 |
+| B median / p95 | 267.80 / 418.43 | 85.44 / 118.40 | 31,962.5 / 32,085 | 24,306 / 24,444 |
+
+Nearest-rank p95 is the slowest sample here. Times include input and capture
+polling. The small sample cannot establish a hardware startup regression or
+predict physical display latency. The broader desktop launch checks remain open.
+
 ## Local amd64 package 0.1.0-22 on 2026-12-29
 
 Source `443b89a` includes interactive floating controls in `cacdc2b` and

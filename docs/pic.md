@@ -49,6 +49,10 @@ Use the menu for Open or Save As when a narrow tile hides those buttons.
 the space available to the picture. After the first navigation, the status line shows
 the current position and number of pictures in the folder index.
 
+When you open a picture from Pickle FM or with **Ctrl + O**, you can browse
+while it loads. The arrow keys, **Page Up**, **Page Down** and toolbar buttons
+start from the file you just chose.
+
 The first navigation request indexes the current folder in filename order, skipping hidden siblings,
 directories and symbolic links. It uses the file manager's ascending Name order, including
 numeric sequences such as 1, 2 and 10. The file manager's active filter and custom sort apply

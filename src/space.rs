@@ -61,6 +61,13 @@ impl Space {
     pub fn floating(&self, id: Id) -> bool {
         self.floats.iter().any(|(i, _)| *i == id)
     }
+    pub(super) fn float_rect_mut(&mut self, id: Id) -> Option<&mut Rect> {
+        self.floats
+            .iter_mut()
+            .find(|(i, _)| *i == id)
+            .map(|(_, rect)| rect)
+    }
+
     pub fn float_window(&mut self, id: Id, area: Rect) {
         if !self.floating(id) {
             let (w, h) = (area.size.w, area.size.h);

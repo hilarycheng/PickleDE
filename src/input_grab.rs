@@ -11,15 +11,27 @@ use smithay::{
     wayland::compositor::get_parent,
 };
 
-use crate::ServerState;
+use crate::{ServerState, floating_drag::Drag};
 
 pub(super) struct TilingGrab {
     start: GrabStartData<ServerState>,
+    drag: Option<Box<Drag>>,
 }
 
 impl TilingGrab {
     pub(super) fn new(start: GrabStartData<ServerState>) -> Self {
-        Self { start }
+        Self { start, drag: None }
+    }
+
+    pub(super) fn drag(start: GrabStartData<ServerState>, drag: Drag) -> Self {
+        Self {
+            start,
+            drag: Some(Box::new(drag)),
+        }
+    }
+
+    pub(super) fn is_drag(&self) -> bool {
+        self.drag.is_some()
     }
 
     fn focus(&self, data: &ServerState) -> Option<(WlSurface, Point<f64, Logical>)> {
@@ -51,6 +63,14 @@ impl PointerGrab<ServerState> for TilingGrab {
         _focus: Option<(WlSurface, Point<f64, Logical>)>,
         event: &MotionEvent,
     ) {
+        if let Some(drag) = &self.drag {
+            let valid = drag.motion(data, event.location - self.start.location);
+            handle.motion(data, None, event);
+            if !valid {
+                handle.unset_grab(self, data, event.serial, event.time, false);
+            }
+            return;
+        }
         let focus = self.focus(data);
         handle.motion(data, focus, event);
     }
@@ -71,8 +91,12 @@ impl PointerGrab<ServerState> for TilingGrab {
         handle: &mut PointerInnerHandle<'_, ServerState>,
         event: &ButtonEvent,
     ) {
-        handle.button(data, event);
-        if handle.current_pressed().is_empty() {
+        if !self.is_drag() {
+            handle.button(data, event);
+        }
+        if handle.current_pressed().is_empty()
+            || self.is_drag() && !handle.current_pressed().contains(&self.start.button)
+        {
             handle.unset_grab(self, data, event.serial, event.time, false);
         }
     }
@@ -166,5 +190,9 @@ impl PointerGrab<ServerState> for TilingGrab {
         &self.start
     }
 
-    fn unset(&mut self, _: &mut ServerState) {}
+    fn unset(&mut self, data: &mut ServerState) {
+        if let Some(drag) = &self.drag {
+            drag.resizing(data, false);
+        }
+    }
 }

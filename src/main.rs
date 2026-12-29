@@ -9,6 +9,7 @@ mod desktop;
 #[cfg(feature = "standalone")]
 mod direct;
 mod effects;
+mod floating_drag;
 mod frames;
 mod gpu;
 mod gpu_recording;
@@ -74,7 +75,8 @@ use smithay::{
         pointer::{CursorImageStatus, PointerHandle},
     },
     reexports::{
-        pixman::Image, wayland_protocols::xdg::shell::server::xdg_toplevel::WmCapabilities,
+        pixman::Image,
+        wayland_protocols::xdg::shell::server::xdg_toplevel::{ResizeEdge, WmCapabilities},
     },
     utils::{Rectangle, Serial, Transform},
     wayland::{
@@ -973,9 +975,12 @@ impl CompositorHandler for ServerState {
             .toplevel_surfaces()
             .iter()
             .find(|toplevel| toplevel.wl_surface() == surface)
-            && !toplevel.is_initial_configure_sent()
         {
-            self.configure_new_toplevel(toplevel);
+            if !toplevel.is_initial_configure_sent() {
+                self.configure_new_toplevel(toplevel);
+            } else {
+                self.grow_fixed_float(surface);
+            }
         }
     }
 
@@ -1012,6 +1017,22 @@ impl XdgShellHandler for ServerState {
     fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
         self.initial_fullscreen.remove(top.wl_surface());
         self.repaint = true;
+    }
+
+    fn move_request(&mut self, top: ToplevelSurface, seat: wl_seat::WlSeat, serial: Serial) {
+        self.xdg_drag(top, seat, serial, ResizeEdge::None);
+    }
+
+    fn resize_request(
+        &mut self,
+        top: ToplevelSurface,
+        seat: wl_seat::WlSeat,
+        serial: Serial,
+        edge: ResizeEdge,
+    ) {
+        if edge != ResizeEdge::None {
+            self.xdg_drag(top, seat, serial, edge);
+        }
     }
 
     fn new_popup(&mut self, surface: PopupSurface, position: PositionerState) {

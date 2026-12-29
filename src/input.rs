@@ -349,6 +349,16 @@ impl ServerState {
             return;
         }
         if state == ButtonState::Pressed {
+            if was_grabbed
+                && pointer
+                    .with_grab(|_, grab| {
+                        grab.downcast_ref::<crate::input_grab::TilingGrab>()
+                            .is_some_and(|g| g.is_drag())
+                    })
+                    .unwrap_or(false)
+            {
+                return;
+            }
             self.menu_press = None;
             self.menu_key = None;
             let focus = pointer
@@ -394,16 +404,19 @@ impl ServerState {
             if !was_grabbed
                 && focus.is_none()
                 && self.floating_title_at(pointer.current_location()).is_none()
-                && let Some(border) = self
+                && let Some((border, body)) = self
                     .shell
                     .views
                     .iter()
                     .rev()
                     .find(|view| self.border_hit(view, pointer.current_location()))
-                    .and_then(|view| view.border)
+                    .and_then(|view| view.border.map(|border| (border, view.rect)))
             {
                 if self.shell.exclusive().is_none() {
                     self.select_window(border.id);
+                    if button == 0x110 {
+                        self.drag_frame(border.id, Some(body), serial, time);
+                    }
                 }
                 return;
             }
@@ -425,6 +438,9 @@ impl ServerState {
                     return;
                 }
                 self.select_window(id);
+                if button == 0x110 && self.floating_title_at(pointer.current_location()).is_some() {
+                    self.drag_frame(id, None, serial, time);
+                }
                 return;
             }
             if self.pressed_buttons.len() >= 32 || self.pressed_buttons.contains(&button) {

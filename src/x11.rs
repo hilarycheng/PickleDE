@@ -9,6 +9,7 @@ use calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, generic::Generi
 use smithay::{
     delegate_xwayland_shell,
     reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel::ResizeEdge as Edge,
         wayland_server::{Display, DisplayHandle, protocol::wl_surface::WlSurface},
         x11rb::{
             self,
@@ -595,8 +596,30 @@ impl XwmHandler for ServerState {
     fn configure_notify(&mut self, _: XwmId, _: X11Surface, _: Rect, _: Option<u32>) {
         self.repaint = true;
     }
-    fn resize_request(&mut self, _: XwmId, _: X11Surface, _: u32, _: ResizeEdge) {}
-    fn move_request(&mut self, _: XwmId, _: X11Surface, _: u32) {}
+    fn resize_request(&mut self, id: XwmId, window: X11Surface, button: u32, edge: ResizeEdge) {
+        if window.xwm_id() == Some(id) && self.x11.wm.as_ref().is_some_and(|wm| wm.id() == id) {
+            self.x11_drag(
+                window,
+                button,
+                match edge {
+                    ResizeEdge::Top => Edge::Top,
+                    ResizeEdge::Bottom => Edge::Bottom,
+                    ResizeEdge::Left => Edge::Left,
+                    ResizeEdge::Right => Edge::Right,
+                    ResizeEdge::TopLeft => Edge::TopLeft,
+                    ResizeEdge::TopRight => Edge::TopRight,
+                    ResizeEdge::BottomLeft => Edge::BottomLeft,
+                    ResizeEdge::BottomRight => Edge::BottomRight,
+                },
+            );
+        }
+    }
+
+    fn move_request(&mut self, id: XwmId, window: X11Surface, button: u32) {
+        if window.xwm_id() == Some(id) && self.x11.wm.as_ref().is_some_and(|wm| wm.id() == id) {
+            self.x11_drag(window, button, Edge::None);
+        }
+    }
     fn fullscreen_request(&mut self, _: XwmId, w: X11Surface) {
         self.x11_fullscreen(w, true)
     }

@@ -153,7 +153,17 @@ Use **Desktop → Title bar** to preview a style beside the border, gap and open
 
 **Layout → Title height** saves 18–48 pixels in `tab_height`. Switching away from Thin 3D restores that saved height.
 Very narrow rows hide text first. Rows without room for controls keep normal header selection.
-Floating windows use application decorations. Fullscreen hides compositor title bars.
+On floating windows, hold the left mouse button on an empty part of the title
+bar and drag. PickleDE handles its own title strip and requests from applications
+such as MATE Calculator. Release to drop. The window stays in its assigned output
+and work area. With two outputs, use `picklede --ctl move output 2` to send the
+focused window to the second output.
+
+Drag an application resize handle or a visible PickleDE border to resize a
+flexible window. An application can require a fixed size. Calculator changes its
+own size when switching modes. Tiled windows retain their layout. Use
+**Super + Shift + Space** to float one first. Restore maximized windows or leave
+fullscreen before dragging. Fullscreen hides compositor title bars.
 
 ## Gaming mode
 

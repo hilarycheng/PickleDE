@@ -110,6 +110,15 @@ pub fn network(ui: &Model, area: &gtk::Box) {
         "Configure applications that use shared proxy settings.",
         &proxy,
     );
+    let editor = ui.clone();
+    let tunnels = ui::button("VPN & Mobile", move || editor.go("VPN & Mobile"));
+    tunnels.set_widget_name("open-tunnels");
+    ui::row(
+        area,
+        "VPN and mobile data",
+        "Import a trusted OpenVPN profile or create a carrier profile.",
+        &tunnels,
+    );
     connections::controls(ui, area, connections::Service::Network);
     if !config::preview() {
         area.append(&ui::label("Network devices", "heading"));

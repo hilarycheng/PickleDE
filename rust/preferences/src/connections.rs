@@ -14,6 +14,7 @@ use std::{collections::HashMap, ffi::OsStr, time::Duration};
 #[derive(Clone, Copy)]
 pub enum Service {
     Network,
+    Tunnels,
     Bluetooth,
 }
 
@@ -163,6 +164,7 @@ fn profiles(text: &str, permissions: &str) -> Result<Snapshot> {
             "wifi" | "802-11-wireless" => ("Wi-Fi", "network-wireless-symbolic"),
             "vpn" => ("VPN", "network-vpn-symbolic"),
             "wireguard" => ("WireGuard", "network-vpn-symbolic"),
+            "gsm" | "cdma" => ("Mobile", "network-cellular-symbolic"),
             other => (other, "network-wired-symbolic"),
         };
         let mut detail = format!(
@@ -335,8 +337,19 @@ async fn bluez() -> Result<(gio::DBusConnection, Snapshot)> {
 impl Service {
     async fn load(self) -> Result<Snapshot> {
         match self {
-            Self::Network => {
-                let list = profile_list().await?;
+            Self::Network | Self::Tunnels => {
+                let mut list = profile_list().await?;
+                if matches!(self, Self::Tunnels) {
+                    list = list
+                        .lines()
+                        .filter(|line| {
+                            fields(line).get(1).is_some_and(|kind| {
+                                matches!(kind.as_str(), "vpn" | "wireguard" | "gsm" | "cdma")
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                }
                 let permissions = nmcli(&["-t", "general", "permissions"], 3)
                     .await
                     .unwrap_or_default();
@@ -399,6 +412,7 @@ impl Target {
 pub fn controls(ui: &Model, area: &gtk::Box, service: Service) {
     let (prefix, title) = match service {
         Service::Network => ("network", "Saved connections"),
+        Service::Tunnels => ("tunnels", "Saved VPN and mobile profiles"),
         Service::Bluetooth => ("bluetooth", "Paired devices"),
     };
     let title_row = ui::hbox(8);

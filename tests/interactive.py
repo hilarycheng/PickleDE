@@ -118,7 +118,7 @@ class Desktop(unittest.TestCase):
         active("TaskManager", False)
         self.key(29, 125, 57)
         active("Preferences", False)
-        for page in ("network", "sound", "bluetooth", "input-method", "mouse", "touchpad", "layouts", "key-repeat", "display", "power-settings", "system", "date-time", "defaults", "wireless", "ip", "proxy", "panel", "health"):
+        for page in ("network", "sound", "bluetooth", "input-method", "mouse", "touchpad", "layouts", "key-repeat", "display", "power-settings", "system", "date-time", "defaults", "wireless", "ip", "proxy", "vpn", "panel", "health"):
             sp.run(["picklede-tools", "settings", page], env=env, check=True, timeout=4)
             active("Preferences", False)
         close("Preferences")

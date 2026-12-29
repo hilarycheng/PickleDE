@@ -3,6 +3,7 @@ use super::*;
 mod address_service;
 mod associations;
 mod system_clock;
+mod tunnels_service;
 mod wireless_service;
 use gtk::glib;
 use serde_json::json;
@@ -1138,6 +1139,7 @@ esac
     system_clock::check(&bus, &ui, &win);
     wireless_service::check(&bus, &ui, &win);
     address_service::check(&ui, &win);
+    tunnels_service::check(&ui, &win);
     assert_eq!(*ui.draft.borrow(), json!({}));
     win.close();
     pump();

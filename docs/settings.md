@@ -403,6 +403,16 @@ host names or IPs. Exceptions accept comma-separated hosts, wildcard domains and
 Applications decide whether to honor desktop proxy settings. This page never tests the URL or requests
 credentials. Configure an authenticated HTTP endpoint in a dedicated proxy editor.
 
+Open **VPN & Mobile** or `picklede-tools settings vpn` for saved VPN, WireGuard and mobile profiles.
+Use **Browse** to choose a trusted local `.ovpn` file and **Import profile** to add it through the
+NetworkManager OpenVPN plugin. Only import files from a trusted source. The plugin can store certificates,
+credentials and other settings from the file. Use **Edit connections** for other VPN types and authentication.
+
+For a new mobile data profile, enter the APN from your carrier and choose **Create profile**. The profile
+uses metered data, disables automatic connection and limits use to your home network. Connecting requires
+a supported modem, ModemManager and service from your carrier. Check data charges before choosing
+**Connect**. Use **Disconnect** to stop an active connection.
+
 Open **Bluetooth → Paired devices** to connect or disconnect a device through BlueZ.
 Disconnecting a keyboard or mouse can interrupt input. Use **Refresh** after pairing in an external tool.
 Device controls stay disabled in a preview.

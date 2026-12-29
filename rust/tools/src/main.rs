@@ -205,6 +205,7 @@ fn settings(args: &[&str]) -> Result<()> {
         ["datetime" | "panel"] => &["--panel"],
         ["health"] => &["--health"],
         ["power-settings" | "idle"] => &["--power"],
+        ["vpn" | "wwan" | "mobile"] => &["--tunnels"],
         ["proxy"] => &["--proxy"],
         ["ip" | "dns" | "ethernet"] => &["--addresses"],
         ["wireless"] => &["--wifi"],

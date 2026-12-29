@@ -4,6 +4,73 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-32 on 2026-12-30
+
+Revision `bb53995` includes the Pickle Pic fix in `8b6e13f`.
+SHA-256 for the 11,815,620-byte package is
+`8dc19303f926b1dfae250bf9cd9989003b66212f987c9e42c8de77e2852ed2af`.
+Only `picklede-pic` changed across the 32 files from -31. All 14 ELF
+binaries resolved their libraries. File modes, dependencies, desktop and
+MIME registration, session discovery and portal configuration matched.
+
+```bash
+bash scripts/low-priority cargo test --offline --locked --manifest-path rust/pic/Cargo.toml -- --test-threads=1
+archive=dist/picklede_0.1.0-32_amd64.deb
+sha256sum "$archive"
+bash scripts/headless package "$archive"
+root=$(mktemp -d)
+dpkg-deb -x "$archive" "$root"
+PICKLEDE_RELEASE_DIR="$root/opt/PickleDE/bin" bash scripts/headless applications pic 1
+```
+
+Ten Pic tests, 17 session cases, nine interactive checks and the packaged
+editor workload passed. The latter includes launcher discovery, MIME
+activation, theme changes, fullscreen, markup, clipboard and file actions.
+See the [performance comparison](performance.md#pickle-pic-folder-navigation-in-010-32).
+This viewer-only revision did not repeat the compositor VM or renderer
+suites. There was no live installation, hardware or user-library test.
+
+### Editing while a folder is being indexed
+
+Use the private software application seat from `tests/applications.py` at
+1920 × 1080 with XWayland disabled. Create a blue 740 × 340 `0001.png`
+and an orange 700 × 340 `0002.png` in a fresh temporary directory.
+Keep the source bytes for comparison. Add numbered hard links to the
+orange fixture under names starting with `image-` or `test-`. Use a second
+copy outside the directory for half the links at 90,000. This tests
+enumeration and input ordering without writing thousands of photo copies.
+The delay depends on scheduling. Confirm the first photo remains visible
+when the second action begins.
+
+1. Launch `picklede-pic -- /path/to/0001.png` and verify the blue pixels.
+   With 32,000 extra entries, press Right and about 9 ms later press
+   **Ctrl + Shift + S**. On -31 the chooser proposed `0001-marked.png`
+   while the title changed to `0002.png`. Accepting produced the orange
+   700 × 340 image under the blue photo's name. In -32, accepting produced
+   a single 740 × 340 PNG matching every source pixel. Repeat with the two
+   commands delivered consecutively. Right still opened the second photo.
+2. With 90,000 extra entries, press Right followed by **R** after about
+   16 ms. On -31 a sample at 77 ms showed the rotated first image. At
+   264 ms the second image had replaced it without confirmation. In -32
+   the rotation remained. Press Right, cancel the discard prompt, compare
+   pixels, undo and navigate again. Repeat with Rotate, Undo, Right and
+   immediate Redo. On another run send Right and Left together, then
+   Right, Right, Left and Page Up / Down. Check the title and copied path.
+3. Launch File Manager into the folder with 30,000 extra entries. Select
+   the first image and press **Space**, **M**, then Right. Begin drawing
+   a circle about 9 ms later. While holding the button, press Right again.
+   Finish the stroke, cancel the next navigation and compare canvas pixels.
+   Undo and Redo removed and restored the circle. Done and Copy produced
+   an image offer. Right then opened the second file. Closing returned
+   to the first selection. Also repeat the [Save As and folder refresh](#folder-changes-and-drag-cancellation)
+   and [failed image](#leaving-edit-after-a-failed-image) workflows.
+4. Replace the test source with a different image while Save As is open.
+   No marked file appeared. Copy also failed with an empty clipboard. Both
+   actions now explain that the source must be reopened. In every other
+   case the original bytes stayed intact. Closing returned to the starting
+   set of processes. The tests used generated images and tmpfs, with no
+   physical photo library, slow network share or removable media.
+
 ## Local amd64 package 0.1.0-31 on 2026-12-30
 
 Revision `a628bfb` includes the Settings fix at `3157aac`.

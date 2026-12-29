@@ -24,6 +24,50 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## Pickle Pic folder navigation in 0.1.0-32
+
+Use the [isolated viewer test](validation.md#editing-while-a-folder-is-being-indexed)
+with a 1920 × 1080 virtual output, one CPU, nice 19, idle I/O, Cairo,
+Cinder, ordinary OS caches and no XWayland. In tmpfs put two different
+1920 × 1080 PNGs first by name, then 9,998 numbered hard links to the
+second one. Select the first picture in File Manager and press Space.
+Check the focused native window and sample a central 12 × 12 region
+until the expected pixels appear. Press Right to scan the folder and
+show the second photo, then Left to return with the index already built.
+
+Close Pic between launches. Require the original process identities,
+selection and source bytes. Run ten launches per fresh seat in order
+-31, -32, -32, -31. These are new viewer processes with the OS cache
+left alone. Sample viewer PSS every 40 ms, wait 610 ms after returning,
+then measure CPU ticks through another 920 ms and record settled PSS.
+Figures exclude File Manager, test clients and the desktop itself.
+
+| 20 launches per version | -31 | -32 |
+| --- | ---: | ---: |
+| First image in each seat, ms | 267 / 230 | 268 / 264 |
+| Window mapped, median / p95 ms | 195 / 248 | 199.5 / 215 |
+| Space to first pixels, median / p95 ms | 257 / 339 | 263.5 / 297 |
+| Right to next pixels, median / p95 ms | 132.5 / 147 | 134.5 / 141 |
+| Left to previous pixels, median / p95 ms | 113 / 146 | 114.5 / 140 |
+| Settled PSS, median KiB | 31,943.5 | 32,090 |
+| Sampled peak PSS, median / max KiB | 45,402 / 48,153 | 45,340 / 47,756 |
+| CPU ticks over 20 × 920 ms idle | 0 | 0 |
+
+In these samples the first image median rose 6.5 ms and settled PSS
+rose 146.5 KiB. The range from Space to paint was 230–340 ms on -31
+and 255–429 ms on -32. The -32 sample includes one 429 ms
+launch. The batches are too small to attribute these differences to the fix.
+
+P95 uses nearest rank. The compositor query and screenshot polling
+are included in timings. PSS varies with concurrent use of shared
+libraries. Samples can miss peaks. These tests cover enumeration,
+decoding and presentation of synthetic files on software seats,
+without physical disk seeks or hardware scanout.
+
+In the separate packaged editor workload, viewer PSS was 44,414 KiB
+before Edit, 45,068 KiB after opening the tools and 45,249 KiB after
+100 strokes. The pasted pixels matched the saved PNG exactly.
+
 ## Settings search in 0.1.0-31
 
 Compare extracted -30 and -31 in the

@@ -306,6 +306,9 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Add a simple Paint mode with freehand pen, eraser, text, highlighting and crop. Keep ordinary viewing independent.
 - [x] Make Edit and Done visible in Pickle Pic. Verify the pencil, shortcut, accessible names, narrow windows and [fullscreen return](docs/validation.md#pickle-pic-edit-controls).
   - [x] Verify [leaving Edit after a failed image](docs/validation.md#leaving-edit-after-a-failed-image), safe recovery and text annotation from File Manager.
+  - [x] Protect [edits and Save As during the first folder scan](docs/validation.md#editing-while-a-folder-is-being-indexed).
+    Compare exported pixels to the selected photo and verify confirmation,
+    gesture completion, cancelled navigation and changed sources.
 - [x] Evaluate opaque redaction. Flatten edits at export and verify redacted pixels stay hidden.
 - [x] Copy with Ctrl + C without creating another file. Offer Save As and protect the original on cancellation or failure.
 

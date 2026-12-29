@@ -59,6 +59,12 @@ When you open a picture from Pickle File Manager or with **Ctrl + O**, you can b
 while it loads. The arrow keys, **Page Up**, **Page Down** and toolbar buttons
 start from the file you just chose.
 
+During the first folder scan the current photo can still accept edits.
+If you start drawing, rotate, use Undo or Redo, or open Save As, Pic
+stays on that photo. You can use the arrows again when you are ready.
+The folder list stays available. Wait until you see the next photo if
+that is the one you want to change.
+
 The first navigation request indexes the current folder in filename order, skipping hidden siblings,
 directories and symbolic links. It uses the file manager's ascending Name order, including
 numeric sequences such as 1, 2 and 10. The file manager's active filter and custom sort apply

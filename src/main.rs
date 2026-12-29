@@ -11,6 +11,7 @@ mod direct;
 mod effects;
 mod frames;
 mod gpu;
+mod gpu_recording;
 mod gpu_trace;
 mod network;
 use smithay::backend::renderer::gles::GlesRenderer;
@@ -172,6 +173,7 @@ struct ServerState {
     children: Vec<std::process::Child>,
     plugins: std::collections::BTreeMap<String, config::Plugin>,
     health: health::Health,
+    recorder: gpu_recording::Recorder,
     listeners: Vec<(ipc::Sink, std::sync::Weak<()>)>,
     last_snapshot: Option<Arc<String>>,
     last_desktop_status: Option<ipc::DesktopStatus>,
@@ -274,6 +276,7 @@ impl ServerState {
             children: Vec::new(),
             plugins: Default::default(),
             health: Default::default(),
+            recorder: Default::default(),
             listeners: Vec::new(),
             last_snapshot: None,
             last_desktop_status: None,

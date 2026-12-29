@@ -649,6 +649,15 @@ pub fn attach(
             let result = match msg.as_str() {
                 "input-status" if !state.shell.locked => Ok(Arc::new(state.input_status())),
                 "health" if !state.shell.locked => Ok(Arc::new(state.session_health())),
+                "gpu-capture status" if !state.shell.locked => {
+                    Ok(Arc::new(state.recorder.status().into()))
+                }
+                "gpu-capture stop" | "gpu-capture start"
+                    if !state.shell.locked && state.config.gpu_recording =>
+                {
+                    state.set_recording(msg == "gpu-capture start");
+                    Ok(Arc::new("ok".into()))
+                }
                 "clipboard usage" if !state.shell.locked => Ok(Arc::new(state.clipboard.usage())),
                 "shortcuts" if !state.shell.locked => Ok(Arc::new(crate::shortcuts::inventory(
                     &state.config,

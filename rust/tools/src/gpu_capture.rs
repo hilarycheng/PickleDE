@@ -1,4 +1,4 @@
-//! Foreground-only, bounded AMDGPU incident recorder. Never save raw journal messages.
+//! Optional, bounded AMDGPU incident recorder. Never save raw journal messages.
 mod observer;
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{FutureExt, future::Fuse, select_biased};
@@ -10,9 +10,8 @@ use std::{
     ffi::OsStr,
     fs,
     io::Write,
-    os::unix::fs::{DirBuilderExt, MetadataExt},
+    os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt},
     path::Path,
-    process::Command,
     time::Duration,
 };
 
@@ -56,7 +55,7 @@ fn event(raw: &[u8]) -> Option<(i64, Value, bool)> {
         } else if m.contains("ring ") && m.contains("timeout") {
             ("ring-timeout", true)
         } else if m.contains("page fault") {
-            ("page-fault", false)
+            ("page-fault", true)
         } else if m.contains("protection_fault_status")
             || m.contains("permission_faults")
             || m.contains("utcl2")
@@ -239,7 +238,8 @@ async fn collect(
     input: gio::DataInputStream,
     dir: &Path,
     start: i64,
-    trace: Option<&Observer>,
+    mut trace: Option<Observer>,
+    parent: Option<gio::UnixInputStream>,
 ) -> Result<()> {
     let mut history: VecDeque<(i64, Value)> = VecDeque::new();
     let mut current: Option<Incident> = None;
@@ -248,14 +248,30 @@ async fn collect(
     let mut terminate = glib::unix_signal_future(libc::SIGTERM).fuse();
     let mut hangup = glib::unix_signal_future(libc::SIGHUP).fuse();
     let mut line = input.read_line_future(glib::Priority::DEFAULT).fuse();
-    eprintln!("GPU capture active. Stop with Ctrl+C. Only filtered incidents are saved.");
+    let mut command = Fuse::terminated();
+    let session = parent.is_some();
+    if let Some(parent) = &parent {
+        command = parent.read_future([0; 1], glib::Priority::HIGH).fuse();
+        notify(true, if trace.is_some() { b'T' } else { b'J' });
+    } else {
+        eprintln!("GPU capture active. Stop with Ctrl+C. Only filtered incidents are saved.");
+    }
     let end = loop {
         let data = select_biased! {
             _ = interrupt => break "stopped",
             _ = terminate => break "stopped",
             _ = hangup => break "stopped",
+            message = command => {
+                if !matches!(message, Ok(([b'R'],1))) {break "stopped"}
+                // An unlock starts a fresh metadata window. No trace through the lock.
+                drop(trace.take());
+                trace = Observer::attach(true).ok();
+                notify(true, if trace.is_some() { b'T' } else { b'J' });
+                command = parent.as_ref().unwrap().read_future([0;1],glib::Priority::HIGH).fuse();
+                continue;
+            },
             _ = timer => {
-                if let Some(c) = current.take() { c.save(dir,"complete",trace)?; }
+                if let Some(c) = current.take() { c.save(dir,"complete",trace.as_ref()).inspect_err(|_|notify(session,b'D'))?; }
                 continue;
             },
             result = line => match result {
@@ -276,7 +292,8 @@ async fn collect(
         }
         if current.as_ref().is_some_and(|c| us > c.until) {
             if let Some(c) = current.take() {
-                c.save(dir, "complete", trace)?;
+                c.save(dir, "complete", trace.as_ref())
+                    .inspect_err(|_| notify(session, b'D'))?;
             }
             timer = Fuse::terminated();
         }
@@ -307,33 +324,55 @@ async fn collect(
         history.push_back((us, row));
     };
     if let Some(c) = current {
-        c.save(dir, end, trace)?;
+        c.save(dir, end, trace.as_ref())
+            .inspect_err(|_| notify(session, b'D'))?;
     }
     if end == "journal-ended" {
+        notify(session, b'E');
         bail!("GPU capture stopped because the journal stream ended")
     }
     Ok(())
 }
 
-pub fn run(compositor: bool) -> Result<()> {
-    let probe = Command::new(JOURNAL)
-        .args([
-            "--quiet",
-            "--no-pager",
-            "--boot=0",
-            "--dmesg",
-            "--lines=1",
-            "--output=json",
-            "--output-fields=_TRANSPORT",
-        ])
-        .output()
+// Only the managed mode writes one-byte status changes to the login process.
+fn notify(session: bool, byte: u8) {
+    if session {
+        let _ = std::io::stdout().lock().write_all(&[byte]);
+        let _ = std::io::stdout().flush();
+    }
+}
+
+fn check_journal() -> Result<()> {
+    let args = [
+        JOURNAL,
+        "--quiet",
+        "--no-pager",
+        "--boot=0",
+        "--dmesg",
+        "--lines=1",
+        "--output=json",
+        "--output-fields=_TRANSPORT",
+    ];
+    let probe = gio::Subprocess::newv(&args.map(OsStr::new), gio::SubprocessFlags::STDOUT_PIPE)
         .context("GPU capture needs journalctl")?;
+    let result = glib::MainContext::default().block_on(async {
+        glib::future_with_timeout(Duration::from_secs(3), probe.communicate_future(None)).await
+    });
+    if !matches!(result, Ok(Ok(_))) {
+        probe.force_exit();
+        probe.wait(gio::Cancellable::NONE)?;
+    }
+    let (data, _) = result??;
     ensure!(
-        probe.status.success()
-            && serde_json::from_slice::<Value>(&probe.stdout)
-                .is_ok_and(|row| row["_TRANSPORT"] == "kernel"),
+        probe.is_successful()
+            && data.is_some_and(|s| serde_json::from_slice::<Value>(&s)
+                .is_ok_and(|row| row["_TRANSPORT"] == "kernel")),
         "Kernel journal unavailable or empty. GPU capture is off. No access changes were made."
     );
+    Ok(())
+}
+
+fn report_dir() -> Result<(std::path::PathBuf, fs::File)> {
     let dir = std::env::var_os("XDG_STATE_HOME")
         .map(std::path::PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -351,12 +390,41 @@ pub fn run(compositor: bool) -> Result<()> {
         "GPU capture needs a private, user-owned directory"
     );
     let lock = fs::File::open(&dir)?;
+    Ok((dir, lock))
+}
+
+pub fn run(compositor: bool, session: bool) -> Result<()> {
+    use std::os::fd::AsFd;
+    let start = glib::monotonic_time();
+    let parent = if session {
+        ensure!(
+            std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+                && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
+                && ["/proc/self/fd/0", "/proc/self/fd/1"]
+                    .iter()
+                    .all(|p| fs::metadata(p).is_ok_and(|s| s.file_type().is_fifo())),
+            "Start automatic GPU recording from PickleDE Settings."
+        );
+        Some(gio::UnixInputStream::take_fd(
+            std::io::stdin().as_fd().try_clone_to_owned()?,
+        ))
+    } else {
+        None
+    };
+    check_journal().inspect_err(|_| notify(session, b'K'))?;
+    let (dir, lock) = report_dir().inspect_err(|_| notify(session, b'D'))?;
     lock.try_lock()
+        .inspect_err(|_| notify(session, b'B'))
         .context("Another GPU capture may be running")?;
-    let trace = compositor
-        .then(Observer::attach)
-        .transpose()
-        .context("Cannot start compositor trace")?;
+    let trace = if session {
+        // A missing or occupied trace socket must not disable journal diagnostics.
+        Observer::attach(true).ok()
+    } else {
+        compositor
+            .then(|| Observer::attach(false))
+            .transpose()
+            .context("Cannot start compositor trace")?
+    };
     let args = [
         JOURNAL,
         "--quiet",
@@ -376,10 +444,10 @@ pub fn run(compositor: bool) -> Result<()> {
         "+",
         "_COMM=gdm-wayland-ses",
     ];
-    let start = glib::monotonic_time();
-    let child = gio::Subprocess::newv(&args.map(OsStr::new), gio::SubprocessFlags::STDOUT_PIPE)?;
+    let child = gio::Subprocess::newv(&args.map(OsStr::new), gio::SubprocessFlags::STDOUT_PIPE)
+        .inspect_err(|_| notify(session, b'E'))?;
     let input = gio::DataInputStream::new(&child.stdout_pipe().context("Missing journal stream")?);
-    let result = glib::MainContext::default().block_on(collect(input, &dir, start, trace.as_ref()));
+    let result = glib::MainContext::default().block_on(collect(input, &dir, start, trace, parent));
     child.force_exit();
     child.wait(gio::Cancellable::NONE)?;
     result

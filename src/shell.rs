@@ -280,6 +280,7 @@ impl SessionLockHandler for ServerState {
         self.shell.surfaces.clear();
         self.shell.views.clear();
         self.activity();
+        self.recorder.resume_trace();
         self.focus_window();
     }
     fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {

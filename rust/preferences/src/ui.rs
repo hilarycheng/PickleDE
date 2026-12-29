@@ -419,6 +419,7 @@ impl Editor {
                             | "Accessibility"
                             | "Privacy"
                             | "Region & Language"
+                            | "System"
                     )
                 ) {
                     self.refresh();
@@ -523,7 +524,9 @@ fn matches_section(name: &str, text: &str) -> bool {
         "GTK & GNOME" => "fonts cursor",
         "Accessibility" => "universal access contrast",
         "Printers" => "cups printing",
-        "System" => "about hostname fans fan speed rpm sensors cooling",
+        "System" => {
+            "about hostname fans fan speed rpm sensors cooling gpu reset amdgpu fault diagnostics recording reports"
+        }
         "Users" => "accounts",
         _ => "",
     };

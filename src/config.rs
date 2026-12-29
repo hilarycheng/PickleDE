@@ -32,6 +32,8 @@ pub struct Config {
     #[serde(skip)]
     pub software_renderer: bool,
     #[serde(skip)]
+    pub gpu_recording: bool,
+    #[serde(skip)]
     pub title_bar: crate::titlebar::Mode,
     #[serde(skip)]
     pub wallpaper: Option<&'static str>,
@@ -70,6 +72,7 @@ pub struct Config {
 struct DesktopOptions {
     notifications: Notices,
     software_renderer: bool,
+    gpu_recording: bool,
     wayland_only: bool,
     sway_shortcuts: Option<bool>,
     input_method: Option<String>,
@@ -744,6 +747,9 @@ impl Config {
                     config.startup = opts.has_startup();
                     config.notification_motion = opts.notifications.motion;
                     config.software_renderer = opts.software_renderer;
+                    config.gpu_recording = opts.gpu_recording
+                        && env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+                        && env::var_os("PICKLEDE_PREVIEW_DIR").is_none();
                     input_method = opts.input_method;
                     // Existing remaps predate Sway mode. Keep their original action identities.
                     config.sway_shortcuts = opts
@@ -1003,6 +1009,15 @@ impl ServerState {
     }
 
     pub fn launch_with_input(&self, args: &[String], input: Stdio) -> Result<Child, String> {
+        self.launch_with_io(args, input, Stdio::null())
+    }
+
+    pub(crate) fn launch_with_io(
+        &self,
+        args: &[String],
+        input: Stdio,
+        output: Stdio,
+    ) -> Result<Child, String> {
         use nix::sys::signal::{SigSet, Signal};
         use std::os::unix::process::CommandExt;
         let name = self
@@ -1072,12 +1087,13 @@ impl ServerState {
             .env("WAYLAND_DISPLAY", name)
             .env_remove("WAYLAND_SOCKET")
             .stdin(input)
-            .stdout(Stdio::null())
+            .stdout(output)
             .spawn()
             .map_err(|e| format!("cannot launch {}: {e}", args[0]))
     }
 
     pub fn reap(&mut self) {
+        self.reap_recorder();
         if let Some(child) = self.shell.locker.as_mut()
             && let Ok(Some(status)) = child.try_wait()
         {
@@ -1187,7 +1203,11 @@ impl ServerState {
         self.clipboard
             .set_policy(next.clipboard_mib, next.clipboard_text_only);
         self.resize_mode = false;
+        let recording_changed = self.config.gpu_recording != next.gpu_recording;
         self.config = next;
+        if recording_changed {
+            self.set_recording(self.config.gpu_recording);
+        }
         Ok(())
     }
 }

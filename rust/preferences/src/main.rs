@@ -28,6 +28,7 @@ mod power;
 mod printers;
 mod privacy;
 mod proxy;
+mod recording;
 mod region;
 mod search;
 mod services;

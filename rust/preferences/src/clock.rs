@@ -72,6 +72,7 @@ pub fn about(ui: &Model, area: &gtk::Box) {
             ));
         });
     }
+    crate::recording::section(ui, area);
     let speeds = ui::label("Checking fan speeds…", "muted");
     speeds.set_widget_name("system-fans");
     speeds.set_selectable(true);

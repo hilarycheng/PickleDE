@@ -108,7 +108,7 @@ pub(super) struct Observer {
 }
 
 impl Observer {
-    pub(super) fn attach() -> Result<Self> {
+    pub(super) fn attach(session: bool) -> Result<Self> {
         let display = env::var("WAYLAND_DISPLAY")
             .context("Open a PickleDE session for compositor tracing")?;
         let runtime =
@@ -165,6 +165,7 @@ impl Observer {
                     _ => {}
                 }
                 history.ended = true;
+                super::notify(session, b'J');
                 eprintln!("Compositor trace ended. Journal capture continues.");
                 glib::ControlFlow::Break
             },

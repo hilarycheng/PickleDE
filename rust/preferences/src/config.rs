@@ -186,6 +186,10 @@ pub fn validate(options: &Value) -> Result<()> {
             "Unknown calculator"
         );
     }
+    ensure!(
+        options.get("gpu_recording").is_none_or(Value::is_boolean),
+        "Invalid GPU recording preference"
+    );
     for key in ["search_descriptions", "search_keywords"] {
         ensure!(
             options.get(key).is_none_or(Value::is_boolean),

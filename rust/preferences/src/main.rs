@@ -12,6 +12,7 @@ mod pages;
 mod panel;
 mod peripherals;
 mod power;
+mod proxy;
 mod services;
 mod shared;
 mod shortcuts;
@@ -44,6 +45,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--displays", "ShowDisplays", "Displays"),
     ("--power", "ShowPower", "Power & Lock"),
     ("--system", "ShowSystem", "System"),
+    ("--proxy", "ShowProxy", "Proxy"),
     ("--addresses", "ShowAddresses", "IP & DNS"),
     ("--wifi", "ShowWifi", "Wi-Fi"),
     ("--defaults", "ShowDefaults", "Default Apps"),
@@ -95,7 +97,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

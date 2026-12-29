@@ -346,6 +346,7 @@ impl Editor {
             "Power & Lock" => crate::power::page(self, &area),
             "Date & Time" => crate::clock::time(self, &area),
             "System" => crate::clock::about(self, &area),
+            "Proxy" => crate::proxy::page(self, &area),
             "IP & DNS" => crate::addresses::page(self, &area),
             "Wi-Fi" => crate::wireless::page(self, &area),
             "Default Apps" => crate::defaults::page(self, &area),
@@ -399,6 +400,7 @@ impl Editor {
                             | "Mouse & Touchpad"
                             | "Keyboard"
                             | "Power & Lock"
+                            | "Proxy"
                     )
                 ) {
                     self.refresh();
@@ -444,6 +446,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("Power & Lock", "battery-symbolic"),
     ("Date & Time", "preferences-system-time-symbolic"),
     ("System", "computer-symbolic"),
+    ("Proxy", "network-server-symbolic"),
     ("IP & DNS", "network-wired-symbolic"),
     ("Wi-Fi", "network-wireless-symbolic"),
     ("Default Apps", "application-x-executable-symbolic"),

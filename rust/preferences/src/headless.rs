@@ -558,6 +558,66 @@ fn power_services(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applicat
     bus.unregister_object(battery).unwrap();
 }
 
+fn proxy_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
+    let root = gio::Settings::new("org.gnome.system.proxy");
+    let http = gio::Settings::new("org.gnome.system.proxy.http");
+    http.set_boolean("use-authentication", false).unwrap();
+    root.set_string("mode", "none").unwrap();
+    http.set_string("host", "").unwrap();
+    editor.go("Network");
+    find::<gtk::Button>(win, "open-proxy").emit_clicked();
+    let mode = || find::<gtk::DropDown>(win, "proxy-mode");
+    let server = || find::<gtk::Entry>(win, "proxy-HTTP-host");
+    let address = || find::<gtk::Entry>(win, "autoconfig-url");
+    mode().set_selected(2);
+    server().set_text("user@host");
+    editor.save();
+    assert_eq!(root.string("mode"), "none");
+    assert_eq!(http.string("host"), "");
+    server().set_text("private.example");
+    find::<gtk::SpinButton>(win, "proxy-HTTP-port").set_value(3128.);
+    find::<gtk::Entry>(win, "ignore-hosts").set_text("localhost, *.example.org, 192.0.2.0/24");
+    editor.go("System");
+    editor.go("Proxy");
+    assert_eq!(server().text(), "private.example");
+    assert_eq!(root.string("mode"), "none");
+    editor.save();
+    assert!(editor.shared.borrow().is_empty());
+    assert_eq!(root.string("mode"), "manual");
+    assert_eq!(http.int("port"), 3128);
+    assert_eq!(http.string("host"), "private.example");
+    assert_eq!(root.strv("ignore-hosts").len(), 3);
+    mode().set_selected(1);
+    address().set_text("https://user:secret@example.org/sample.pac");
+    editor.save();
+    assert_eq!(root.string("mode"), "manual");
+    assert!(
+        !find::<gtk::Label>(win, "settings-message")
+            .text()
+            .contains("secret")
+    );
+    find::<gtk::Button>(win, "proxy-discard").emit_clicked();
+    assert_eq!(mode().selected(), 2);
+    mode().set_selected(1);
+    address().set_text("https://example.org/sample.pac");
+    editor.save();
+    assert_eq!(root.string("mode"), "auto");
+    assert_eq!(
+        root.string("autoconfig-url"),
+        "https://example.org/sample.pac"
+    );
+    server().set_text("changed.example");
+    http.set_boolean("use-authentication", true).unwrap();
+    editor.save();
+    assert_eq!(http.string("host"), "private.example");
+    find::<gtk::Button>(win, "proxy-discard").emit_clicked();
+    assert!(child(win.upcast_ref(), "proxy-HTTP-host").is_none());
+    mode().set_selected(0);
+    editor.save();
+    assert_eq!(root.string("mode"), "none");
+    assert!(editor.shared.borrow().is_empty());
+}
+
 fn idle_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
     let session = gio::Settings::new("org.gnome.desktop.session");
     let screen = gio::Settings::new("org.gnome.desktop.screensaver");
@@ -724,6 +784,7 @@ fn isolated_settings_and_welcome() {
     pointer_controls(&editor, &win);
     keyboard_controls(&editor, &win);
     idle_controls(&editor, &win);
+    proxy_controls(&editor, &win);
     editor.go("Wallpaper");
     for key in [
         "starlight",

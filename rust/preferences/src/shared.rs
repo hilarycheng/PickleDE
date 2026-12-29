@@ -7,7 +7,7 @@ use std::{collections::BTreeMap, env, path::PathBuf};
 type Key = (&'static str, &'static str);
 pub type Changes = BTreeMap<Key, (glib::Variant, glib::Variant)>;
 
-fn settings(name: &str) -> Option<gio::Settings> {
+pub(super) fn settings(name: &str) -> Option<gio::Settings> {
     if let Some(dir) = env::var_os("PICKLEDE_PREVIEW_DIR") {
         let root = PathBuf::from(dir);
         match env::var("GSETTINGS_BACKEND").as_deref() {
@@ -172,6 +172,7 @@ fn prepare(
 }
 
 pub fn stage(changes: &Changes) -> Result<Vec<gio::Settings>> {
+    crate::proxy::validate(changes)?;
     prepare(changes, settings)
 }
 

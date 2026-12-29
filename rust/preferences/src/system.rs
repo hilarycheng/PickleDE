@@ -101,6 +101,15 @@ pub fn network(ui: &Model, area: &gtk::Box) {
         "Edit a saved connection without reconnecting.",
         &addresses,
     );
+    let editor = ui.clone();
+    let proxy = ui::button("Proxy", move || editor.go("Proxy"));
+    proxy.set_widget_name("open-proxy");
+    ui::row(
+        area,
+        "Desktop proxy",
+        "Configure applications that use shared proxy settings.",
+        &proxy,
+    );
     connections::controls(ui, area, connections::Service::Network);
     if !config::preview() {
         area.append(&ui::label("Network devices", "heading"));

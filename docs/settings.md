@@ -396,6 +396,13 @@ with NetworkManager. It leaves the current link alone. Use **Network** to reconn
 Unsubmitted edits stay in this window until you discard them, refresh the IP list or close Settings.
 For specialized methods, routes and DNS options, use **Edit connections**.
 
+Open **Network → Desktop proxy** or `picklede-tools settings proxy`. Choose **Off**, **Automatic** with
+a trusted HTTP or HTTPS configuration URL, or **Manual** with at least one host and port. Use bare
+host names or IPs. Exceptions accept comma-separated hosts, wildcard domains and IP networks.
+**Apply** saves these shared preferences. **Discard proxy edits** leaves other pending changes intact.
+Applications decide whether to honor desktop proxy settings. This page never tests the URL or requests
+credentials. Configure an authenticated HTTP endpoint in a dedicated proxy editor.
+
 Open **Bluetooth → Paired devices** to connect or disconnect a device through BlueZ.
 Disconnecting a keyboard or mouse can interrupt input. Use **Refresh** after pairing in an external tool.
 Device controls stay disabled in a preview.

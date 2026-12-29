@@ -127,7 +127,12 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --color | --search | --online-accounts | --sharing | --accessibility | --privacy | --permissions | --users | --region | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [{} | --new-window | --welcome | --welcome-login | --startup]",
+                LINKS
+                    .iter()
+                    .map(|(flag, ..)| *flag)
+                    .collect::<Vec<_>>()
+                    .join(" | ")
             );
             return Ok(());
         }

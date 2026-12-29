@@ -454,42 +454,14 @@ impl Editor {
 pub const SECTIONS: &[(&str, &str)] = &[
     ("Layout", "view-grid-symbolic"),
     ("Desktop", "video-display-symbolic"),
-    ("Displays", "computer-symbolic"),
     ("Themes", "applications-graphics-symbolic"),
     ("Wallpaper", "image-x-generic-symbolic"),
     ("GTK & GNOME", "preferences-desktop-font-symbolic"),
     ("Panel", "view-more-horizontal-symbolic"),
     ("Applets", "application-x-addon-symbolic"),
-    ("Startup apps", "system-run-symbolic"),
-    ("Clipboard", "edit-paste-symbolic"),
     ("Notifications", "preferences-system-notifications-symbolic"),
-    ("Power & Lock", "battery-symbolic"),
-    ("Date & Time", "preferences-system-time-symbolic"),
-    ("System", "computer-symbolic"),
+    ("Displays", "computer-symbolic"),
     ("Color & Tablets", "preferences-color-symbolic"),
-    ("Search", "system-search-symbolic"),
-    ("Online Accounts", "goa-panel-symbolic"),
-    ("Sharing", "network-transmit-receive-symbolic"),
-    (
-        "Accessibility",
-        "preferences-desktop-accessibility-symbolic",
-    ),
-    ("Privacy", "security-high-symbolic"),
-    ("App Permissions", "changes-prevent-symbolic"),
-    ("Users", "system-users-symbolic"),
-    ("Region & Language", "preferences-desktop-locale-symbolic"),
-    ("Printers", "printer-symbolic"),
-    ("Audio Profiles", "audio-card-symbolic"),
-    ("Microphones", "audio-input-microphone-symbolic"),
-    ("Bluetooth Devices", "bluetooth-symbolic"),
-    ("VPN & Mobile", "network-vpn-symbolic"),
-    ("Proxy", "network-server-symbolic"),
-    ("IP & DNS", "network-wired-symbolic"),
-    ("Wi-Fi", "network-wireless-symbolic"),
-    ("Default Apps", "application-x-executable-symbolic"),
-    ("Sound", "audio-volume-high-symbolic"),
-    ("Network", "network-wired-symbolic"),
-    ("Bluetooth", "bluetooth-symbolic"),
     ("Mouse & Touchpad", "input-mouse-symbolic"),
     ("Keyboard", "input-keyboard-symbolic"),
     ("Input Method", "input-keyboard-symbolic"),
@@ -497,8 +469,69 @@ pub const SECTIONS: &[(&str, &str)] = &[
         "Shortcuts",
         "preferences-desktop-keyboard-shortcuts-symbolic",
     ),
+    ("Printers", "printer-symbolic"),
+    ("Network", "network-wired-symbolic"),
+    ("Wi-Fi", "network-wireless-symbolic"),
+    ("IP & DNS", "network-wired-symbolic"),
+    ("Proxy", "network-server-symbolic"),
+    ("VPN & Mobile", "network-vpn-symbolic"),
+    ("Bluetooth", "bluetooth-symbolic"),
+    ("Bluetooth Devices", "bluetooth-symbolic"),
+    ("Sharing", "network-transmit-receive-symbolic"),
+    ("Sound", "audio-volume-high-symbolic"),
+    ("Microphones", "audio-input-microphone-symbolic"),
+    ("Audio Profiles", "audio-card-symbolic"),
+    ("Default Apps", "application-x-executable-symbolic"),
+    ("Search", "system-search-symbolic"),
+    ("Startup apps", "system-run-symbolic"),
+    ("Clipboard", "edit-paste-symbolic"),
+    ("App Permissions", "changes-prevent-symbolic"),
+    ("Online Accounts", "goa-panel-symbolic"),
+    ("System", "computer-symbolic"),
+    ("Power & Lock", "battery-symbolic"),
+    ("Date & Time", "preferences-system-time-symbolic"),
+    ("Region & Language", "preferences-desktop-locale-symbolic"),
+    ("Users", "system-users-symbolic"),
+    ("Privacy", "security-high-symbolic"),
+    (
+        "Accessibility",
+        "preferences-desktop-accessibility-symbolic",
+    ),
     ("Session health", "utilities-system-monitor-symbolic"),
 ];
+
+fn matches_section(name: &str, text: &str) -> bool {
+    let keywords = match name {
+        "Mouse & Touchpad" => "trackpad pointer acceleration scroll",
+        "Keyboard" => "xkb typing layout repeat",
+        "Input Method" => "fcitx ime language",
+        "Shortcuts" => "hotkeys keybindings",
+        "Power & Lock" => "battery suspend screen saver idle",
+        "Displays" => "screens monitors arrangement",
+        "Color & Tablets" => "icc colord stylus wacom",
+        "Region & Language" => "locale formats",
+        "Date & Time" => "timezone ntp",
+        "Wi-Fi" => "wifi wireless",
+        "IP & DNS" => "ethernet address ipv4 ipv6",
+        "VPN & Mobile" => "modem wwan broadband",
+        "Bluetooth Devices" => "pairing",
+        "Default Apps" => "applications file associations mime",
+        "App Permissions" => "applications portals",
+        "Microphones" => "recording audio input",
+        "Sound" => "speaker volume output",
+        "Layout" => "workspaces tiling multitasking",
+        "GTK & GNOME" => "fonts cursor",
+        "Accessibility" => "universal access contrast",
+        "Printers" => "cups printing",
+        "System" => "about hostname",
+        "Users" => "accounts",
+        _ => "",
+    };
+    let terms = format!("{} {keywords}", name.to_lowercase());
+    text.to_lowercase()
+        .split_whitespace()
+        .all(|word| terms.contains(word))
+}
 
 pub fn show(
     app: &gtk::Application,
@@ -564,14 +597,23 @@ pub fn show(
     let content = hbox(0);
     win.set_child(Some(&content));
     let nav = vbox(4);
-    nav.add_css_class("rail");
-    nav.set_width_request(207);
-    let side = gtk::ScrolledWindow::builder()
+    let side = vbox(8);
+    side.add_css_class("rail");
+    side.set_visible(false);
+    side.set_width_request(207);
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text("Find a setting")
+        .build();
+    search.set_widget_name("section-filter");
+    search.update_property(&[gtk::accessible::Property::Label("Find a setting")]);
+    side.append(&search);
+    let results = gtk::ScrolledWindow::builder()
         .child(&nav)
-        .visible(false)
+        .vexpand(true)
         .propagate_natural_width(true)
         .hscrollbar_policy(gtk::PolicyType::External)
         .build();
+    side.append(&results);
     content.append(&side);
     let right = vbox(0);
     right.set_hexpand(true);
@@ -585,6 +627,7 @@ pub fn show(
         .hhomogeneous(false)
         .vexpand(true)
         .build();
+    stack.set_widget_name("section-stack");
     right.append(&stack);
     let style = gtk::CssProvider::new();
     gtk::style_context_add_provider_for_display(
@@ -606,12 +649,16 @@ pub fn show(
         window: win.downgrade(),
     });
     ui.restyle();
+    let mut captions = Vec::new();
     let mut links: Vec<gtk::ToggleButton> = Vec::new();
     for (i, &(name, symbol)) in SECTIONS.iter().enumerate() {
-        if let Some(group) = match i {
-            0 => Some("Appearance"),
-            5 => Some("Session"),
-            10 => Some("System"),
+        if let Some(group) = match name {
+            "Layout" => Some("Desktop"),
+            "Displays" => Some("Devices"),
+            "Network" => Some("Connections"),
+            "Sound" => Some("Audio"),
+            "Default Apps" => Some("Applications"),
+            "System" => Some("System"),
             _ => None,
         } {
             let caption = label(&group.to_uppercase(), "category");
@@ -619,6 +666,7 @@ pub fn show(
                 caption.set_margin_top(10);
             }
             nav.append(&caption);
+            captions.push(caption);
         }
         let link = gtk::ToggleButton::new();
         link.set_group(links.first());
@@ -638,6 +686,56 @@ pub fn show(
             .build();
         stack.add_named(&scroll, Some(name));
     }
+    let empty = label("No matching settings", "muted");
+    empty.set_widget_name("section-empty");
+    empty.set_visible(false);
+    nav.append(&empty);
+    let filters = links.clone();
+    search.connect_changed(move |field| {
+        let text = field.text();
+        for caption in &captions {
+            caption.set_visible(text.trim().is_empty());
+        }
+        let mut matched = false;
+        for ((name, _), link) in SECTIONS.iter().zip(&filters) {
+            let show = matches_section(name, &text);
+            matched |= show;
+            link.set_visible(show);
+        }
+        empty.set_visible(!matched);
+        results.vadjustment().set_value(0.);
+    });
+    search.connect_activate(glib::clone!(
+        #[strong]
+        ui,
+        move |field| {
+            let text = field.text();
+            if !text.trim().is_empty()
+                && let Some((name, _)) = SECTIONS.iter().find(|(n, _)| matches_section(n, &text))
+            {
+                field.set_text("");
+                ui.go(name);
+            }
+        }
+    ));
+    let find = gio::SimpleAction::new("find", None);
+    find.connect_activate(glib::clone!(
+        #[weak]
+        search,
+        #[weak]
+        compact,
+        move |_, _| {
+            if search.is_mapped() {
+                search.grab_focus();
+                search.select_region(0, -1);
+            } else {
+                compact.grab_focus();
+                compact.activate();
+            }
+        }
+    ));
+    win.add_action(&find);
+    app.set_accels_for_action("win.find", &["<Control>f"]);
     if config::preview() {
         let preview = label("Preview session\nChanges clear on exit.", "muted");
         preview.set_vexpand(true);

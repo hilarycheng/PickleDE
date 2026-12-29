@@ -4,7 +4,9 @@ Press **Ctrl + Super + Space**, **Super + Alt + Space** or click the panel gear.
 Run `picklede --ctl preferences` to bring Settings forward from a terminal in this session.
 Settings opens in the current tab or split by default. **Super + Shift + Space** toggles floating.
 The header contains close, maximize or restore, **Welcome** and **Apply**.
-At narrow widths, use the section selector in the header.
+Press **Ctrl + F** to find a setting. Enter part of a page name or a term such as `trackpad`,
+`battery` or `wifi`. **Enter** opens the first match. At narrow widths, use the searchable
+section selector in the header. The compact selector matches page names.
 
 Use **Apply** or **Ctrl + Enter** to save. **Escape** or **Ctrl + W** closes the editor.
 Page changes retain pending edits. Closing the window discards unsaved edits.

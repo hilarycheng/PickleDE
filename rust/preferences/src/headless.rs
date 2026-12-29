@@ -812,8 +812,36 @@ fn isolated_settings_and_welcome() {
     app.register(gio::Cancellable::NONE).unwrap();
     let editor = ui::show(&app, state, opts.clone(), "Layout", &display);
     let win = editor.window.upgrade().unwrap();
+    let stack = find::<gtk::Stack>(&win, "section-stack");
+    let search = find::<gtk::SearchEntry>(&win, "section-filter");
+    let empty = find::<gtk::Label>(&win, "section-empty");
+    wait_until(|| search.is_mapped());
+    for (word, target) in [
+        ("  TrAcKPad ", "Mouse & Touchpad"),
+        ("no such item", "Mouse & Touchpad"),
+        ("print cups", "Printers"),
+        ("WiFi", "Wi-Fi"),
+    ] {
+        search.set_text(word);
+        assert_eq!(empty.is_visible(), word == "no such item");
+        search.emit_by_name::<()>("activate", &[]);
+        assert_eq!(stack.visible_child_name().as_deref(), Some(target));
+    }
+    assert_eq!(search.text(), "");
     for &(name, _) in ui::SECTIONS {
         editor.go(name);
+        for &(page, _) in ui::SECTIONS {
+            let child = stack
+                .child_by_name(page)
+                .unwrap()
+                .downcast::<gtk::ScrolledWindow>()
+                .unwrap();
+            assert_eq!(
+                child.child().is_some(),
+                page == name,
+                "Unexpected page mounted: {page}"
+            );
+        }
         pump();
         assert!(win.is_visible());
         assert_eq!(
@@ -832,7 +860,12 @@ fn isolated_settings_and_welcome() {
     let initial = privacy.boolean("disable-camera");
     find::<gtk::Switch>(&win, "disable-camera").set_active(!initial);
     assert!(!find::<gtk::Button>(&win, "open-permissions").is_sensitive());
-    editor.go("Desktop");
+    search.set_text("trackpad");
+    search.emit_by_name::<()>("activate", &[]);
+    assert_eq!(
+        stack.visible_child_name().as_deref(),
+        Some("Mouse & Touchpad")
+    );
     assert_eq!(privacy.boolean("disable-camera"), initial);
     editor.go("Privacy");
     assert_eq!(

@@ -127,8 +127,8 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 
 ### Loading and packaging
 
-- [ ] Map each control in the [panel inventory](session/panels.json) to a native page, optional plugin or external tool.
-- [ ] Document hardware requirements and any GNOME Shell features without a PickleDE equivalent.
+- [x] Map each control in the [panel inventory](session/panels.json) to a native page, optional plugin or external tool. Validate [all mappings](docs/panels.md) against the page list.
+- [x] Document hardware requirements and any GNOME Shell features without a PickleDE equivalent.
 - [ ] Keep one PickleDE DEB. Reuse the existing GTK4 Settings window, navigation and Apply workflow.
 - [x] Build common pages as Rust modules. Keep creating widgets only when the user opens a page.
   - [x] Check every section for a single mounted page. Verify keyboard search, empty results and staged edits across navigation.
@@ -158,7 +158,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
   - [x] Edit IPv4, IPv6 and DNS for saved Ethernet profiles. Verify manual and automatic modes, drafts, invalid fields, write conflicts and denied changes with a private nmcli fixture.
   - [x] Stage shared proxy modes, configuration URLs, manual hosts and exceptions. Test invalid entries, discard and authenticated HTTP endpoint protection on an isolated backend.
   - [x] Exercise OpenVPN import and switching, masked failures, modem absence and metered APN creation with simulated profiles. Validate mobile profile options using offline NetworkManager.
-- [ ] Add Bluetooth pairing and removal, microphone controls, audio profiles, region, language and user accounts.
+- [x] Add Bluetooth pairing and removal, microphone controls, audio profiles, region, language and user accounts.
   - [x] Control adapters and verify scan cancellation, connection cleanup and confirmed removal against private BlueZ, including denial and stale state.
   - [x] Register a temporary per-request Bluetooth agent. Verify the selected device, code display, rejection, cancellation, confirmation, pairing readback and cleanup on a private bus.
   - [x] Switch and mute input devices, preserve channel balance, exclude monitors and check stale data and disconnection on a private PulseAudio server with two silent sources.
@@ -177,7 +177,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
   - [x] Verify description and keyword controls, hiding and restoring applications in the native picker, and Apply without changing file handlers.
 - [x] Assess color management and tablet mapping against compositor support before exposing controls.
   - [x] Check read-only colord inventory, missing providers, disabled devices and records disappearing during refresh. Leave ICC output transforms and stylus mapping unavailable.
-- [ ] Review remaining inventory entries, including workspace behavior and distribution-specific settings.
+- [x] Review remaining inventory entries, including workspace behavior and distribution-specific settings.
 
 ### Acceptance
 

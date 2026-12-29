@@ -646,6 +646,7 @@ These editors depend on installed system services. Installing the desktop does n
 | Suspend | The bridge requests a lock and waits for `lock_confirmed` before releasing its logind delay inhibitor. Logind controls the final deadline. |
 
 The [panel inventory](../session/panels.json) lists GNOME panel entry points and suggested dependencies.
+See [system panel coverage](panels.md) for native pages, optional providers and unsupported hardware controls.
 Run `picklede-tools doctor` to inspect missing commands, schemas and D-Bus names.
 Use `picklede-tools doctor system users` for an individual panel.
 An activatable name only indicates service availability. Some GNOME panels need GNOME Shell or distribution-specific extensions.

@@ -84,6 +84,42 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--health", "ShowHealth", "Session health"),
 ];
 
+#[cfg(test)]
+#[test]
+fn panel_inventory_names_real_settings_pages() {
+    let panels: serde_json::Value =
+        serde_json::from_str(include_str!("../../../session/panels.json")).unwrap();
+    let mut inventory = panels.as_object().unwrap().clone();
+    let guide = include_str!("../../../docs/panels.md");
+    for line in guide.lines().filter(|s| s.starts_with("| `")) {
+        let mut columns = line.split('|').skip(1).map(str::trim);
+        let id = columns.next().unwrap().trim_matches('`');
+        assert!(
+            inventory.remove(id).is_some(),
+            "Duplicate or unknown panel: {id}"
+        );
+        for name in columns.next().unwrap().split(", ") {
+            assert!(
+                ui::SECTIONS.iter().any(|(page, _)| *page == name),
+                "Missing native page for {id}: {name}"
+            );
+        }
+        assert!(!columns.next().unwrap().is_empty());
+    }
+    assert!(
+        inventory.is_empty(),
+        "Unmapped panels: {:?}",
+        inventory.keys()
+    );
+    let mut pages = std::collections::HashSet::new();
+    for (name, _) in ui::SECTIONS {
+        assert!(pages.insert(*name), "Duplicate page: {name}");
+    }
+    for (flag, _, name) in LINKS {
+        assert!(pages.contains(name), "Unknown page for {flag}");
+    }
+}
+
 fn focus(state: &Value, id: &str, display: &str, args: &str) -> Result<bool> {
     let Some(target) = state["windows"]
         .as_array()

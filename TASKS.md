@@ -54,7 +54,7 @@ See the [independent desktop baseline](docs/performance.md#independent-desktop-b
 - [ ] Record median and p95 startup, first-use latency, idle CPU and frame times before and after each change.
 - [ ] Profile compositor buffers, wallpaper copies, idle notification surfaces and screenshot history before changing behavior.
 - [x] Check whether the screencast backend can start on request. [Keep the existing startup order](docs/performance.md#screen-sharing-startup) after testing portal activation, cancellation, capture and revocation.
-- [ ] Evaluate starting XWayland on the first X11 connection. Keep Steam, games, clipboard and tray compatibility.
+- [x] Evaluate [starting XWayland on the first X11 connection](docs/performance.md#starting-xwayland-at-first-use). Keep current startup after reproducing a first-launch failure and a timeout. Preserve existing Steam, game, clipboard and tray handling.
 - [ ] Keep notification delivery, shortcuts, authentication and input available. Measure the cost of any first-use delay.
 - [ ] Require zero extra idle processes for optional apps. Check for retained buffers and workers after repeated open and close cycles.
 
@@ -86,7 +86,8 @@ Keep this workload separate from idle targets. Shared memory savings depend on w
 - [ ] Measure direct login, first X11 launch, Steam idle, gameplay and memory after normal client exit.
 - [ ] Record heap, shared segments and graphics library mappings alongside total PSS and frame times.
 - [ ] Verify deferred startup preserves the first connection, simultaneous launches and tray clients without polling.
-- [ ] Track launch latency separately. Deferral only saves the initial allocation until an X11 client connects.
+  - [x] Compare single and paired launches, mapped and rendered output, X11 clipboard round trips, tray registration and memory after exit with software GLX and an explicit test display. Normal launcher discovery still fails with the experimental delay.
+- [x] Track launch latency separately. The isolated experiment saved only the initial allocation until an X11 client connected.
 
 ## Native Wayland application and service audit
 

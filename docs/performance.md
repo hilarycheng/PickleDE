@@ -53,6 +53,71 @@ included a 450 ms wait for the chooser. With five samples, p95 equals the maximu
   The private environment logged unavailable system services and PipeWire shutdown.
   No physical output, real desktop, camera or audio source was captured.
 
+## Starting XWayland at first use
+
+Keep XWayland's existing launch path. A disposable first-connection experiment saved
+about 29 MiB until an X11 client connected. The desktop's normal launch path failed
+in that state. In a private `picklede --ctl exec xmessage` check, the child reported
+that it could not open a display. The IPC display was still null. In a separate idle
+check the compositor logged a startup timeout, removed the socket and retired the
+test process. At 12.8 s only the four native desktop processes remained.
+
+In `src/x11.rs`, PickleDE publishes DISPLAY and releases waiting login applications
+when XWM initialization succeeds. The startup check assumes a 12 s upper bound.
+A production implementation needs separate reserved, starting and running states,
+a display available to the launcher, login clients and activated services, and a
+timeout that still detects a failed launch. A wrapper alone cannot satisfy those
+requirements. No wrapper, startup policy change or reduced graphics mode ships.
+
+### Isolated comparison on 2026-12-29
+
+Use the original 0.1.0-17 binaries, XWayland 23.2.6, the private application seat,
+one 1920 × 1080 headless Pixman output and the Cinder theme. Start the compositor
+with the panel, notifications and settings bridge. Exclude portals, the IME and
+client PSS. Provide the distribution's xkb data and software DRI libraries read-only.
+Keep the real X socket directory, system bus, home, GPU and network out of the seat.
+Check `xdpyinfo -queryExtensions` for GLX and `glxinfo -B` for llvmpipe. All 20
+trials used LLVM 22.1.5. These are software results.
+
+1. Alternate normal and delayed starts in five fresh pairs for each client count.
+   For the delayed test only, put a private executable named Xwayland first in PATH.
+   Record its display argument in the disposable runtime directory. Block in
+   `poll` on the inherited listener and Wayland connection closure without accepting
+   a client. On readability replace that process with the real Xwayland, preserving
+   its arguments and descriptors. The waiting process used zero clock ticks during
+   each 550 ms idle sample.
+2. Register a private StatusNotifierItem before launch. For timing only, give the
+   clients the reserved display explicitly. Start one or two simultaneous xmessage
+   clients requesting 400 × 200 with background `#135987`, unique titles and a
+   four-second timeout. Check X11 window titles in IPC. Sample the compositor's
+   pixels at (824, 396) after all titles appear. This bounds first visible content
+   and includes query time. It is not a display frame interval.
+3. Sample proportional memory before launch, 450 ms after paint and 600 ms after
+   the last window disappears. Send text from xclip through PickleDE history,
+   restore it and read it back with xclip. Require clean client exits, the same
+   tray registration and no remaining desktop processes after logout. All passed
+   with the explicitly supplied display. XEmbed, Steam, direct login, hardware
+   graphics and game frame times still need dedicated testing.
+
+| Start and clients | First X11 map ms | All mapped ms | Sampled paint ms | XWayland PSS before / open / closed, KiB | Native core PSS before / open / closed, KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Normal, one | 106 / 184 | 128 / 209 | 147 / 242 | 29,755 / 45,506 / 30,295 | 30,595 / 40,423 / 32,713 |
+| Delayed, one | 157 / 168 | 179 / 191 | 198 / 209 | 121 / 45,486 / 30,275 | 30,513 / 40,532 / 32,813 |
+| Normal, two | 139 / 151 | 212 / 219 | 232 / 238 | 29,775 / 61,189 / 30,443 | 30,715 / 48,137 / 32,832 |
+| Delayed, two | 186 / 331 | 266 / 445 | 285 / 476 | 121 / 61,105 / 30,375 | 30,379 / 48,221 / 32,779 |
+
+Times show median / nearest-rank p95 (maximum of five) from the first client launch.
+The all-mapped check samples IPC again even for one client. PSS columns use independent
+medians from `smaps_rollup`. The delayed before sample includes the waiting process.
+
+In separate sums of individual `smaps` entries for normal single-client trials,
+median heap PSS was 2,824 / 3,104 / 3,352 KiB. Shared mappings accounted for
+0 / 15,460 / 0 KiB and private graphics library mappings for 23,066 KiB throughout.
+Two clients raised the shared component to 30,920 KiB, again returning to zero.
+Count heap, then mappings marked shared, then private DRI, GL, EGL, LLVM, Gallium,
+GBM and DRM libraries. Rounding individual mappings yields smaller totals than
+`smaps_rollup`. These figures do not include VRAM.
+
 ## Identify the graphics path
 
 In the test session, run `picklede --ctl query` while unlocked.

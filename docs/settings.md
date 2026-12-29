@@ -361,6 +361,10 @@ immediately. Use **Refresh** after connecting a device or changing settings in a
 The page skips playback monitors and never starts a recording. It uses `pactl` from `pulseaudio-utils`
 with PipeWire's PulseAudio service or PulseAudio. No client stays running for this page.
 
+Choose **Sound → Audio Profiles** for the current profile and available alternatives for each card.
+Finish any calls or recordings before selecting **Use profile**. This changes the card immediately
+and may disconnect both playback and capture devices. Refresh when a headset or card changes.
+
 Enable **Follow system output for all apps** and press **Apply** to route ordinary playback to the system default.
 The Rust settings bridge listens for output changes, reconnections and new playback through PulseAudio compatibility.
 It preserves stream volumes and microphone routing. It skips filters, virtual monitor streams, passthrough formats and streams marked immovable.

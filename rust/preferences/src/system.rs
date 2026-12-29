@@ -294,6 +294,15 @@ pub fn sound(ui: &Model, area: &gtk::Box) {
     );
     crate::sound::controls(ui, area);
     let editor = ui.clone();
+    let profiles = ui::button("Audio Profiles", move || editor.go("Audio Profiles"));
+    profiles.set_widget_name("open-profiles");
+    ui::row(
+        area,
+        "Sound cards",
+        "Choose a different input and output profile.",
+        &profiles,
+    );
+    let editor = ui.clone();
     let button = ui::button("Microphones", move || editor.go("Microphones"));
     button.set_widget_name("open-microphones");
     ui::row(

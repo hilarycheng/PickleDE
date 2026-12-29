@@ -355,6 +355,12 @@ Output, volume and mute changes take effect immediately. The slider preserves th
 The page follows changes from other mixers while visible. Closing it releases the mixer connection.
 An existing application stream can retain an earlier output even after the default changes.
 
+Open **Sound → Microphones** to choose the default input, mute a microphone or set its volume.
+**Set volume** uses 0–100% and preserves channel balance where possible. Input changes take effect
+immediately. Use **Refresh** after connecting a device or changing settings in another mixer.
+The page skips playback monitors and never starts a recording. It uses `pactl` from `pulseaudio-utils`
+with PipeWire's PulseAudio service or PulseAudio. No client stays running for this page.
+
 Enable **Follow system output for all apps** and press **Apply** to route ordinary playback to the system default.
 The Rust settings bridge listens for output changes, reconnections and new playback through PulseAudio compatibility.
 It preserves stream volumes and microphone routing. It skips filters, virtual monitor streams, passthrough formats and streams marked immovable.

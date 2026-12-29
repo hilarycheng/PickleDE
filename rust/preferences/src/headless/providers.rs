@@ -17,6 +17,12 @@ pub(super) fn session(
             .to_str()
             .unwrap()
             .starts_with("picklede-devices.")
+            || home
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("sound-picklede.")
     );
     assert_eq!(env::var_os("XDG_RUNTIME_DIR").unwrap(), home.as_os_str());
     for var in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"] {

@@ -2,6 +2,7 @@
 use super::*;
 mod address_service;
 mod associations;
+mod microphone_service;
 mod pairing_service;
 mod providers;
 mod system_clock;

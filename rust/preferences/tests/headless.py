@@ -50,6 +50,8 @@ def sound(binary, home, env):
             while stream.poll() is None and time.monotonic() < deadline:
                 if sp.check_output(["pactl", address, "list", "short", "sink-inputs"], env=env, timeout=2):
                     test(binary, "sound::tests::private_sound_controls", env)
+                    audio = dict(env, DBUS_SYSTEM_BUS_ADDRESS=env["DBUS_SESSION_BUS_ADDRESS"], PICKLEDE_SESSION="1")
+                    test(binary, "headless::microphone_service::microphones", audio)
                     return
                 time.sleep(0.05)
             raise RuntimeError("The private playback stream failed to start")

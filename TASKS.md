@@ -160,6 +160,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 - [ ] Add Bluetooth pairing and removal, microphone controls, audio profiles, region, language and user accounts.
   - [x] Control adapters and verify scan cancellation, connection cleanup and confirmed removal against private BlueZ, including denial and stale state.
   - [x] Register a temporary per-request Bluetooth agent. Verify the selected device, code display, rejection, cancellation, confirmation, pairing readback and cleanup on a private bus.
+  - [x] Switch and mute input devices, preserve channel balance, exclude monitors and check stale data and disconnection on a private PulseAudio server with two silent sources.
 - [ ] Prioritize an on-demand Printers page. Query CUPS only when opened and show queues, status and the default printer.
 - [ ] Support add, remove, default selection and job cancellation. Test offline devices, authorization and physical print output.
 - [ ] Phase 3 — Cover privacy, application permissions, accessibility, sharing, online accounts and search.

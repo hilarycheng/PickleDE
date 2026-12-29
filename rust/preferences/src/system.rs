@@ -293,6 +293,15 @@ pub fn sound(ui: &Model, area: &gtk::Box) {
         "Control the system output, volume and application playback.",
     );
     crate::sound::controls(ui, area);
+    let editor = ui.clone();
+    let button = ui::button("Microphones", move || editor.go("Microphones"));
+    button.set_widget_name("open-microphones");
+    ui::row(
+        area,
+        "Input devices",
+        "Set the default microphone, input volume and mute state.",
+        &button,
+    );
     ui.switch(
         area,
         "/follow_output",

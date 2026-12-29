@@ -97,6 +97,16 @@ archives requiring ownership, ACLs, hard links or extended attributes. Moves use
 rename on one filesystem. To move across drives, copy, verify the result, then use Trash on
 the originals.
 
+## Archives and network folders
+
+Install File Roller (`file-roller`) to work with archives. Select local files or folders,
+open the file actions menu and choose **Compress**. In Archive Manager type a name ending
+in `.zip` or `.tar.gz` and choose **Create**. To unpack, select one ZIP or compressed tar
+archive, choose **Extract to New Folder** and give it an unused name. The new folder is
+private. Archive Manager handles passwords, progress and cancellation. Check the output
+there before removing a source. An interrupted extraction can leave a partial folder.
+
+The optional `gvfs-backends` package provides network support.
 GIO handles `smb://server/share` and `sftp://server/path` through available GVfs backends.
 Use a mounted location when a service needs separate authentication. Do not put credentials
 in an address. When the Trash backend is absent, the sidebar shows the home Trash.

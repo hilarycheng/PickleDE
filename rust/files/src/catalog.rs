@@ -276,13 +276,25 @@ pub fn location(base: &gio::File, input: &str) -> Result<gio::File, String> {
     if let Some((scheme, rest)) = input.split_once("://") {
         let host = rest.split('/').next().unwrap_or("");
         if !matches!(scheme, "file" | "sftp" | "smb" | "trash")
+            || (matches!(scheme, "sftp" | "smb") && host.is_empty())
             || host.contains('@')
+            || (input.contains(['?', '#']) && scheme != "file")
             || (scheme == "file" && !host.is_empty() && host != "localhost")
         {
             return Err(
                 "Enter a local path, smb://server/share or sftp://server without credentials."
                     .into(),
             );
+        }
+        if matches!(scheme, "sftp" | "smb")
+            && !gio::Vfs::default()
+                .supported_uri_schemes()
+                .iter()
+                .any(|s| s == scheme)
+        {
+            return Err(format!(
+                "No {scheme} service. Install the GVfs backends or open a local mount."
+            ));
         }
         return Ok(gio::File::for_uri(input));
     }

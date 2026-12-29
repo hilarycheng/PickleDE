@@ -29,6 +29,7 @@ recommended = set("""
 """.split())
 recommended.add("mate-calc | gnome-calculator | qalculate-gtk | galculator")
 suggested = set("""
+    file-roller gvfs-backends
     fonts-noto-cjk fcitx5 fcitx5-config-qt fcitx5-chinese-addons fcitx5-table-cangjie3 fcitx5-frontend-all
     gnome-control-center network-manager-gnome pavucontrol playerctl blueman udiskie cups cups-pk-helper accountsservice
 """.split())

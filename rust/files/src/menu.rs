@@ -24,6 +24,10 @@ impl Browser {
                 ("delete", "Delete Permanently…", Delete),
             ],
             &[
+                ("compress", "Compress…", Compress),
+                ("extract", "Extract to New Folder…", Extract),
+            ],
+            &[
                 ("terminal", "Open Terminal Here", Terminal),
                 ("info", "Properties", Properties),
             ],

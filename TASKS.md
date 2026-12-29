@@ -100,7 +100,7 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
 - [ ] Keep gedit as a lightweight editor option. Test CJK input, search, syntax colors and independent editor color schemes.
 - [x] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
 - [x] Compare imv-wayland with Pickle Pic. Load Paint tools only on first edit and release drawing buffers on exit.
-- [ ] Prioritize native file browsing where Caja requires X11. Keep File Roller available for archive operations on demand.
+- [x] Prioritize native file browsing where Caja requires X11. Keep File Roller available for archive operations on demand.
 - [ ] Audit terminal, browser, media, office, scanning, screenshot, clipboard and Open With workflows. Record remaining X11 exceptions.
 - [ ] Check actions launched from Settings, the panel, file manager and notifications as well as direct launches.
 
@@ -236,14 +236,14 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Cover copy, move, paste, rename, new folders, drag and drop, Trash and confirmation before permanent deletion.
 - [x] Show progress, cancellation and conflict handling. Add hidden files, Properties, Open With and Open Terminal Here.
 - [x] Load thumbnails for visible entries first. Bound the cache and cancel requests when the folder changes.
-- [ ] Delegate ZIP and TAR.GZ creation and extraction to File Roller or a compatible external archiver.
-- [ ] Handle missing archive tools gracefully. Leave occasional SMB and SFTP access to GIO and available GVfs backends.
+- [x] Delegate ZIP and TAR.GZ creation and extraction to File Roller or a compatible external archiver.
+- [x] Handle missing archive tools gracefully. Leave occasional SMB and SFTP access to GIO and available GVfs backends.
 
 ### 4. Integration and acceptance
 
 - [ ] Connect panel and screenshot actions. Offer reversible default app changes without replacing existing associations automatically.
 - [ ] Keep the existing single Debian package. Launch apps on demand and exit after the last window closes.
-- [ ] Run isolated Wayland tests for clipboard, file operations, archive handoff, missing handlers and large folders.
+- [x] Run isolated Wayland tests for clipboard, file operations, archive handoff, missing handlers and large folders.
 - [ ] Repeat the baseline measurements and compare desktop login time and PSS with both apps closed.
 
 Initial targets are estimates. Aim for warm launches under 100 ms and no extra resident process at login.

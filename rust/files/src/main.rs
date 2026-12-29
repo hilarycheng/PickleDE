@@ -1,6 +1,7 @@
 //! Pickle FM. Each launch owns one window and exits when its last tab closes.
 #[path = "../../application.rs"]
 mod application;
+mod archive;
 mod catalog;
 mod changes;
 mod clipboard;

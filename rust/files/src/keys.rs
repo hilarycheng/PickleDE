@@ -28,6 +28,8 @@ pub enum Action {
     Terminal,
     CopyPath,
     Menu,
+    Compress,
+    Extract,
     CopyFiles,
     CutFiles,
     Paste,
@@ -49,7 +51,15 @@ impl Pane {
         if !self.ready()
             && matches!(
                 action,
-                Create | Rename | Trash | Delete | CopyFiles | CutFiles | Paste
+                Create
+                    | Rename
+                    | Trash
+                    | Delete
+                    | CopyFiles
+                    | CutFiles
+                    | Paste
+                    | Compress
+                    | Extract
             )
         {
             return;
@@ -61,6 +71,8 @@ impl Pane {
             Terminal => self.terminal(),
             CopyPath => self.copy_path(),
             Menu => owner.actions.popup(),
+            Compress => self.archive(false),
+            Extract => self.archive(true),
             CopyFiles => self.copy_selection(false),
             CutFiles => self.copy_selection(true),
             Paste => self.paste(),

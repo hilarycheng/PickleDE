@@ -146,6 +146,17 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 - [x] Release page subscriptions, timers and temporary resources on exit. Preserve pending edits across page switches.
 - [ ] Exit optional helpers when their work ends. Add no login processes, background polling or permanent plugin host.
 
+## Ordinary sharing and remote control
+
+Prioritize the [per-request permission boundaries](docs/sharing.md) before further specialist settings.
+
+- [x] Audit the installed ScreenCast, RemoteDesktop, EIS and optional server capabilities separately.
+- [ ] Replace manual pre-authorization with an authenticated per-request PickleDE dialog. Require an explicit source and Allow once. Test cancellation, denial, stale callers, expiry and unsupported sources.
+- [ ] Confine capture to each approved source and session. Verify the public portal and private PipeWire graph with simultaneous clients and no access for unrelated clients.
+- [ ] Show who is sharing, what is shared and elapsed time. Stop one session or all. Revoke on lock, output changes, backend exit, requester disappearance and logout.
+- [ ] Verify separate, least-privilege keyboard and pointer consent through the standard RemoteDesktop protocol. Check refusal before approval, view-only operation, revocation and isolation from local security prompts.
+- [ ] Check EIS support with an authorized provider. Keep unsupported device APIs closed and document client limits.
+
 ## Native Control Center — phased coverage
 
 [Mouse, touchpad and keyboard checks](docs/validation.md) use real GTK controls and the bridge on two disposable
@@ -542,3 +553,11 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Switch between recent windows on the current workspace with Alt+Tab and Alt+Shift+Tab.
 
 </details>
+
+## Last phase — personal unattended RDP (deferred)
+
+Start only after daily functionality and ordinary sharing and control pass. This is future design work.
+
+- [ ] Support one explicitly chosen and strongly verified server, bound to its installation and security configuration. Require independent server authentication and encrypted transport. Fail closed on changes.
+- [ ] Separate viewing, keyboard and pointer approval. Distinguish sharing an unlocked session from lock and remote login. Never extend persistent approval to ordinary applications.
+- [ ] Offer local Reject with a visible grace period before any explicitly permitted unattended connection. Keep the local indicator, immediate Stop, disable and revoke. Verify identity changes and revocation before any deployment.

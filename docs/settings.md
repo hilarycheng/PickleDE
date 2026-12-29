@@ -375,6 +375,18 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Region and language
+
+Open **Region & Language** or `picklede-tools settings region`. Select installed UTF-8 locales for the
+application language and for dates, currency and measurements. Choose **Apply** and sign in to PickleDE
+again. **Inherit language and formats** clears both overrides after you apply. The page can show the
+system language through systemd-localed. It leaves system locale files, other desktops and keyboard layouts
+unchanged. Use **Keyboard** for input sources.
+
+The login launcher checks each locale is still installed before applying it to PickleDE and its children.
+An existing `LC_ALL` takes precedence. Applications activated independently by the bus can inherit the
+service manager's environment. Language packs and individual application translations are separate.
+
 ## Printers
 
 Open **Printers** or `picklede-tools settings printers` to query CUPS. Install `cups-client` and configure

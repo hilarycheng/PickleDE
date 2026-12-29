@@ -169,6 +169,14 @@ pub fn validate(options: &Value) -> Result<()> {
             "Invalid {key} settings"
         );
     }
+    for key in ["language_locale", "formats_locale"] {
+        ensure!(
+            options
+                .get(key)
+                .is_none_or(|v| v.as_str().and_then(crate::locale::canonical).is_some()),
+            "Invalid locale preference for {key}"
+        );
+    }
     let effects = &options["effects"];
     ensure!(
         effects

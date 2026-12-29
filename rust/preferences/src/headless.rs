@@ -564,6 +564,35 @@ fn power_services(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applicat
     bus.unregister_object(battery).unwrap();
 }
 
+fn region_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
+    let ready = || child(win.upcast_ref(), "language_locale").is_some();
+    editor.go("Region & Language");
+    wait_until(ready);
+    for key in ["language_locale", "formats_locale"] {
+        let menu = find::<gtk::DropDown>(win, key);
+        assert_eq!(menu.selected(), 0);
+        let names = menu.model().unwrap().downcast::<gtk::StringList>().unwrap();
+        let index = (1..names.n_items())
+            .find(|i| names.string(*i).as_deref() == Some("C.UTF-8"))
+            .unwrap();
+        menu.set_selected(index);
+    }
+    editor.go("Desktop");
+    editor.go("Region & Language");
+    wait_until(ready);
+    assert!(find::<gtk::DropDown>(win, "formats_locale").selected() > 0);
+    assert!(config::read().unwrap().get("language_locale").is_none());
+    editor.save();
+    wait_until(ready);
+    assert_eq!(config::read().unwrap()["language_locale"], "C.UTF-8");
+    assert_eq!(config::read().unwrap()["formats_locale"], "C.UTF-8");
+    find::<gtk::Button>(win, "region-reset").emit_clicked();
+    wait_until(ready);
+    editor.save();
+    assert!(config::read().unwrap().get("language_locale").is_none());
+    assert!(config::read().unwrap().get("formats_locale").is_none());
+}
+
 fn proxy_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
     let root = gio::Settings::new("org.gnome.system.proxy");
     let http = gio::Settings::new("org.gnome.system.proxy.http");
@@ -791,6 +820,7 @@ fn isolated_settings_and_welcome() {
     keyboard_controls(&editor, &win);
     idle_controls(&editor, &win);
     proxy_controls(&editor, &win);
+    region_controls(&editor, &win);
     editor.go("Wallpaper");
     for key in [
         "starlight",

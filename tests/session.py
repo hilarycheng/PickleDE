@@ -33,6 +33,36 @@ print(json.dumps([sys.argv[1:], {key: os.environ[key] for key in keys if key in 
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(b"new login", result.stderr)
 
+        # The same disposable handoff checks only child environment overrides.
+        settings = root / "config/picklede"
+        settings.mkdir(parents=True)
+        prefs = settings / "desktop.json"
+        stub.write_text("""#!/usr/bin/python3
+import json, os
+keys = ['LANG', 'LANGUAGE', 'LC_CTYPE', 'LC_MESSAGES', 'LC_TIME', 'LC_NUMERIC',
+        'LC_MONETARY', 'LC_MEASUREMENT', 'LC_ALL']
+print(json.dumps({key:os.environ.get(key) for key in keys}))
+""")
+        isolated = dict(env, XDG_CONFIG_HOME=str(settings.parent), LANG="C.UTF-8", LANGUAGE="original",
+                        LC_TIME="C", LC_MESSAGES="C")
+        isolated.pop("LC_ALL", None)
+
+        def handoff(values):
+            prefs.write_text(json.dumps(values))
+            return json.loads(sp.check_output([login, "--login"], env=isolated, timeout=4))
+
+        original = handoff({})
+        formats = handoff({"formats_locale":"C.UTF-8"})
+        self.assertEqual(formats["LANGUAGE"], "original")
+        for category in ("LC_TIME", "LC_NUMERIC", "LC_MONETARY", "LC_MEASUREMENT"):
+            self.assertEqual(formats[category], "C.UTF-8")
+        language = handoff({"language_locale":"C.UTF-8"})
+        self.assertEqual(language["LC_MESSAGES"], "C.UTF-8")
+        self.assertEqual(language["LANGUAGE"], "C")
+        self.assertEqual(language["LC_TIME"], "C")
+        self.assertEqual(handoff({"language_locale":"missing_XY.UTF-8", "formats_locale":"../other"}), original)
+        self.assertEqual(handoff({}), original)
+
     @unittest.skipUnless(FULL, "Requires the packaged Rust settings bridge")
     def test_login_after_an_abrupt_compositor_exit(self):
         root = Path.home() / "crashed-login"

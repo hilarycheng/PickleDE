@@ -9,6 +9,8 @@ mod displays;
 #[cfg(test)]
 mod headless;
 mod keyboard;
+#[path = "../../locale.rs"]
+mod locale;
 mod microphones;
 mod pages;
 mod pairing;
@@ -17,6 +19,7 @@ mod peripherals;
 mod power;
 mod printers;
 mod proxy;
+mod region;
 mod services;
 mod shared;
 mod shortcuts;
@@ -50,6 +53,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--displays", "ShowDisplays", "Displays"),
     ("--power", "ShowPower", "Power & Lock"),
     ("--system", "ShowSystem", "System"),
+    ("--region", "ShowRegion", "Region & Language"),
     ("--printers", "ShowPrinters", "Printers"),
     ("--audio-profiles", "ShowAudioProfiles", "Audio Profiles"),
     ("--microphones", "ShowMicrophones", "Microphones"),
@@ -107,7 +111,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --region | --printers | --audio-profiles | --microphones | --pairing | --tunnels | --proxy | --addresses | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

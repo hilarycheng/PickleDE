@@ -346,6 +346,7 @@ impl Editor {
             "Power & Lock" => crate::power::page(self, &area),
             "Date & Time" => crate::clock::time(self, &area),
             "System" => crate::clock::about(self, &area),
+            "Region & Language" => crate::region::page(self, &area),
             "Printers" => crate::printers::page(self, &area),
             "Audio Profiles" => crate::cards::page(self, &area),
             "Microphones" => crate::microphones::page(self, &area),
@@ -406,6 +407,7 @@ impl Editor {
                             | "Keyboard"
                             | "Power & Lock"
                             | "Proxy"
+                            | "Region & Language"
                     )
                 ) {
                     self.refresh();
@@ -416,6 +418,8 @@ impl Editor {
                     "Preferences saved. Use Check devices in Mouse & Touchpad to verify hardware support."
                 } else if [
                     "login_size",
+                    "language_locale",
+                    "formats_locale",
                     "applications",
                     "applets",
                     "applet_apps",
@@ -451,6 +455,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("Power & Lock", "battery-symbolic"),
     ("Date & Time", "preferences-system-time-symbolic"),
     ("System", "computer-symbolic"),
+    ("Region & Language", "preferences-desktop-locale-symbolic"),
     ("Printers", "printer-symbolic"),
     ("Audio Profiles", "audio-card-symbolic"),
     ("Microphones", "audio-input-microphone-symbolic"),

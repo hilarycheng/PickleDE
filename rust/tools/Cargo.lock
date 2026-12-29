@@ -292,6 +292,7 @@ dependencies = [
  "futures-util",
  "gio",
  "glib",
+ "libc",
  "serde_json",
  "tempfile",
  "wayland-client",

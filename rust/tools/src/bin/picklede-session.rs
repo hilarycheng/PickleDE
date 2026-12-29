@@ -10,6 +10,69 @@ use std::{
     process::Command,
 };
 
+#[path = "../../../locale.rs"]
+mod locale;
+
+// Read only a bounded regular desktop file. An absent or removed locale cannot prevent login.
+fn locale_preferences(root: &Path, command: &mut Command) {
+    use std::{fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt};
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(root.join("desktop.json"))
+    else {
+        return;
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= 65536)
+    {
+        return;
+    }
+    let mut bytes = Vec::new();
+    if file.take(65537).read_to_end(&mut bytes).is_err() || bytes.len() > 65536 {
+        return;
+    }
+    let Ok(options) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return;
+    };
+    let installed = |key: &str| -> Option<String> {
+        let name = locale::canonical(options[key].as_str()?)?;
+        let c_name = std::ffi::CString::new(name.as_str()).ok()?;
+        // Use a temporary locale object without changing the process-wide locale.
+        unsafe {
+            let test = libc::newlocale(libc::LC_ALL_MASK, c_name.as_ptr(), std::ptr::null_mut());
+            if test.is_null() {
+                return None;
+            }
+            libc::freelocale(test);
+        }
+        Some(name)
+    };
+    if let Some(language) = installed("language_locale") {
+        command
+            .env("LANG", &language)
+            .env("LC_MESSAGES", &language)
+            .env("LC_CTYPE", &language)
+            .env("LANGUAGE", language.replace(".UTF-8", ""));
+    }
+    if let Some(formats) = installed("formats_locale") {
+        for category in [
+            "LC_TIME",
+            "LC_NUMERIC",
+            "LC_MONETARY",
+            "LC_PAPER",
+            "LC_MEASUREMENT",
+            "LC_NAME",
+            "LC_ADDRESS",
+            "LC_TELEPHONE",
+            "LC_IDENTIFICATION",
+        ] {
+            command.env(category, &formats);
+        }
+    }
+}
+
 fn prepend(key: &str, first: &Path, fallback: &str) -> Result<OsString> {
     let prior = env::var_os(key)
         .filter(|s| !s.is_empty())
@@ -77,6 +140,7 @@ fn run() -> Result<()> {
         c.arg("--").arg(&compositor);
         c
     };
+    locale_preferences(&root, &mut command);
     for name in [
         "DISPLAY",
         "WAYLAND_DISPLAY",

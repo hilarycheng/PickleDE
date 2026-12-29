@@ -43,7 +43,9 @@ impl Service {
                 // These systemd services normally exit between requests.
                 if matches!(
                     self.name,
-                    "org.freedesktop.timedate1" | "org.freedesktop.hostname1"
+                    "org.freedesktop.timedate1"
+                        | "org.freedesktop.hostname1"
+                        | "org.freedesktop.locale1"
                 ) {
                     gio::DBusCallFlags::NONE
                 } else {

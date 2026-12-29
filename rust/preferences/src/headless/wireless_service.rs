@@ -99,6 +99,39 @@ pub(super) fn check(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applic
         })
         .build()
         .unwrap();
+    let switches = Rc::new(Cell::new((true, true, true)));
+    let refuse = Rc::new(Cell::new(true));
+    let unchanged = Rc::new(Cell::new(false));
+    let writes = Rc::new(Cell::new(0));
+    let read = switches.clone();
+    let update = switches.clone();
+    let deny = refuse.clone();
+    let stall = unchanged.clone();
+    let attempts = writes.clone();
+    let power = properties(
+        bus,
+        ROOT,
+        NAME,
+        move || {
+            let (network, hardware, enabled) = read.get();
+            services::Properties::from([
+                ("NetworkingEnabled".into(), network.to_variant()),
+                ("WirelessHardwareEnabled".into(), hardware.to_variant()),
+                ("WirelessEnabled".into(), enabled.to_variant()),
+            ])
+        },
+        move |key, value| {
+            assert_eq!(key, "WirelessEnabled");
+            attempts.set(attempts.get() + 1);
+            if deny.get() {
+                return false;
+            }
+            if !stall.get() {
+                update.set((true, true, value.get::<bool>().unwrap()));
+            }
+            true
+        },
+    );
     let scan = Rc::new(Cell::new(0));
     let requests = scan.clone();
     let wifi = bus
@@ -247,10 +280,54 @@ pub(super) fn check(bus: &gio::DBusConnection, ui: &ui::Model, win: &gtk::Applic
     wait_until(|| loaded() && message().contains("Wi-Fi connected"));
     assert_eq!(activated.get(), 3);
     assert_eq!(scan.get(), 1);
+    press("wifi-power");
+    wait_until(|| loaded() && message().contains("permissions"));
+    assert!(switches.get().2);
+    assert_eq!(writes.get(), 1);
+    refuse.set(false);
+    switches.set((true, false, false));
+    press("wifi-power");
+    let blocked = || child(win.upcast_ref(), "wifi-blocked").is_some();
+    wait_until(|| blocked() && message().contains("status changed"));
+    assert!(
+        find::<gtk::Label>(win, "wifi-blocked")
+            .text()
+            .contains("hardware")
+    );
+    assert_eq!(writes.get(), 1);
+    assert!(child(win.upcast_ref(), "wifi-scan").is_none());
+    switches.set((false, true, true));
+    press("wifi-refresh");
+    wait_until(|| {
+        blocked()
+            && find::<gtk::Label>(win, "wifi-blocked")
+                .text()
+                .contains("networking disabled")
+    });
+    switches.set((true, true, true));
+    press("wifi-refresh");
+    wait_until(loaded);
+    unchanged.set(true);
+    press("wifi-power");
+    wait_until(|| loaded() && message().contains("Could not verify"));
+    unchanged.set(false);
+    press("wifi-power");
+    wait_until(|| {
+        child(win.upcast_ref(), "wifi-power").is_some() && message().contains("turned off")
+    });
+    assert!(!switches.get().2);
+    assert!(child(win.upcast_ref(), "wifi-scan").is_none());
+    assert!(child(win.upcast_ref(), "wifi-connect").is_none());
+    press("wifi-power");
+    wait_until(|| loaded() && message().contains("turned on"));
+    assert!(switches.get().2);
+    assert_eq!(writes.get(), 4);
+    assert_eq!(scan.get(), 1);
+    assert_eq!(activated.get(), 3);
     let draft = ui.draft.borrow().to_string();
     assert!(!draft.contains("fixture-secret") && !draft.contains("私人"));
     ui.go("System");
-    for id in [manager, wifi, dev, point, active] {
+    for id in [manager, wifi, dev, point, active, power] {
         bus.unregister_object(id).unwrap();
     }
 }

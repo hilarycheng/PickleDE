@@ -493,6 +493,10 @@ Ubuntu supplies this editor in `network-manager-gnome`. Some VPN types need extr
 The external editors save their own changes. Opening this page leaves your connections unchanged.
 
 Open **Wi-Fi** or **Network → Available Wi-Fi**. **Refresh** reads NetworkManager's current access points.
+**Turn off Wi-Fi** disconnects wireless links on this computer immediately. **Turn on Wi-Fi**
+can reconnect saved networks automatically. PickleDE checks the state again before and after changing it.
+If NetworkManager has disabled networking or a hardware switch blocks Wi-Fi, address that first and refresh.
+Opening the page does not toggle any switch or request a scan.
 **Scan** explicitly requests a new scan. Select a network and enter its password if necessary.
 **Connect once** requests a volatile profile without autoconnect. It can interrupt the current connection.
 The profile is removed on disconnect. Credentials are sent to NetworkManager through the system bus.

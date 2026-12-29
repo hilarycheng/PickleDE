@@ -162,6 +162,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
   - [x] Show system information and check network time, manual time, zone changes, invalid dates and denied requests against private services.
 - [ ] Phase 2 — Complete Wi-Fi discovery and authentication, Ethernet, IP, DNS, proxy, VPN and mobile broadband.
   - [x] Exercise native Wi-Fi discovery, explicit scanning, temporary personal profiles, stale access points and authorization denial on a simulated NetworkManager.
+  - [x] Turn Wi-Fi off and back on through NetworkManager. Check global or hardware blocks, stale reads, authorization denial and unchanged service state using a private bus.
   - [x] Connect to a hidden Wi-Fi network on a selected adapter without a visible access point. Validate WPA2, WPA3 and open profiles offline and reject stale devices.
   - [x] Edit IPv4, IPv6 and DNS for saved Ethernet profiles. Verify manual and automatic modes, drafts, invalid fields, write conflicts and denied changes with a private nmcli fixture.
   - [x] Stage shared proxy modes, configuration URLs, manual hosts and exceptions. Test invalid entries, discard and authenticated HTTP endpoint protection on an isolated backend.

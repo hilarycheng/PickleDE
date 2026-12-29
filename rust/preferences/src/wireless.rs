@@ -98,7 +98,118 @@ fn identity(props: &Properties) -> Option<(Vec<u8>, Security)> {
     Some((ssid, security))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Switches {
+    network: bool,
+    hardware: bool,
+    enabled: bool,
+}
+
+impl Switches {
+    fn read(props: &Properties) -> Option<Self> {
+        Some(Self {
+            network: props.get("NetworkingEnabled")?.get()?,
+            hardware: props.get("WirelessHardwareEnabled")?.get()?,
+            enabled: props.get("WirelessEnabled")?.get()?,
+        })
+    }
+
+    fn active(self) -> bool {
+        self.network && self.hardware && self.enabled
+    }
+
+    async fn toggle(self, bus: &gio::DBusConnection) -> Result<()> {
+        let service = services::Service {
+            name: NM,
+            path: ROOT,
+            interface: NM,
+        };
+        ensure!(
+            self.network && self.hardware && Self::read(&service.read(bus).await?) == Some(self),
+            "Wi-Fi status changed. Refresh before trying again."
+        );
+        service
+            .set(bus, "WirelessEnabled", (!self.enabled).to_variant())
+            .await?;
+        let expected = Self {
+            enabled: !self.enabled,
+            ..self
+        };
+        ensure!(
+            Self::read(&service.read(bus).await?) == Some(expected),
+            "Could not verify the Wi-Fi switch. Check the adapter and refresh."
+        );
+        Ok(())
+    }
+
+    fn show(self, ui: &Model, area: &gtk::Box, bus: gio::DBusConnection) {
+        if !self.network || !self.hardware {
+            let reason = if !self.network {
+                "NetworkManager has networking disabled. Enable networking before using Wi-Fi."
+            } else {
+                "The hardware switch is blocking Wi-Fi. Check the adapter and refresh."
+            };
+            let status = ui::label(reason, "muted");
+            status.set_widget_name("wifi-blocked");
+            area.append(&status);
+            return;
+        }
+        let (action, note) = if self.enabled {
+            (
+                "Turn off Wi-Fi",
+                "Turning it off disconnects all Wi-Fi connections on this computer immediately.",
+            )
+        } else {
+            (
+                "Turn on Wi-Fi",
+                "Turning it on can reconnect saved networks automatically.",
+            )
+        };
+        let toggle = gtk::Button::with_label(action);
+        toggle.set_widget_name("wifi-power");
+        let editor = ui.clone();
+        let content = area.downgrade();
+        toggle.connect_clicked(move |button| {
+            let Some(page) = content.upgrade() else {
+                return;
+            };
+            page.set_sensitive(false);
+            let weak = button.downgrade();
+            let bus = bus.clone();
+            let editor = editor.clone();
+            glib::spawn_future_local(async move {
+                let result = self.toggle(&bus).await;
+                if weak.upgrade().is_some_and(|b| b.root().is_some()) {
+                    editor.refresh();
+                    match result {
+                        Ok(()) => editor.note(
+                            if self.enabled {
+                                "Wi-Fi turned off."
+                            } else {
+                                "Wi-Fi turned on."
+                            },
+                            false,
+                        ),
+                        Err(e) => editor.note(&e.to_string(), true),
+                    }
+                }
+            });
+        });
+        ui::row(
+            area,
+            if self.enabled {
+                "Wi-Fi is on"
+            } else {
+                "Wi-Fi is off"
+            },
+            note,
+            &toggle,
+        );
+    }
+}
+
 struct Snapshot {
+    switches: Option<Switches>,
     radios: Vec<(ObjectPath, String)>,
     networks: Vec<Network>,
 }
@@ -108,6 +219,11 @@ async fn available(bus: &gio::DBusConnection) -> Result<Snapshot> {
         .await?
         .get::<(Vec<ObjectPath>,)>()
         .context("Invalid device list.")?;
+    let switches = properties(bus, ROOT, NM)
+        .await
+        .ok()
+        .as_ref()
+        .and_then(Switches::read);
     let mut radios = Vec::new();
     let mut networks = Vec::new();
     for device in devices {
@@ -126,11 +242,14 @@ async fn available(bus: &gio::DBusConnection) -> Result<Snapshot> {
         else {
             continue;
         };
+        radios.push((device.clone(), name.to_owned()));
+        if switches.is_some_and(|s| !s.active()) {
+            continue;
+        }
         let radio = properties(bus, &device, WIFI).await?;
         let active = radio
             .get("ActiveAccessPoint")
             .and_then(|v| v.get::<ObjectPath>());
-        radios.push((device.clone(), name.to_owned()));
         for path in radio
             .get("AccessPoints")
             .and_then(|v| v.get::<Vec<ObjectPath>>())
@@ -173,6 +292,7 @@ async fn available(bus: &gio::DBusConnection) -> Result<Snapshot> {
         }
     }
     Ok(Snapshot {
+        switches,
         radios,
         networks: unique,
     })
@@ -296,6 +416,19 @@ async fn join(bus: &gio::DBusConnection, net: Network, args: Variant) -> Result<
 }
 
 fn controls(ui: &Model, area: &gtk::Box, bus: gio::DBusConnection, snapshot: Snapshot) {
+    if let Some(switches) = snapshot.switches {
+        if !snapshot.radios.is_empty() || !switches.network || !switches.hardware {
+            switches.show(ui, area, bus.clone());
+            if !switches.active() {
+                return;
+            }
+        }
+    } else if !snapshot.radios.is_empty() {
+        area.append(&ui::label(
+            "The Wi-Fi switch is unavailable. Check NetworkManager and refresh.",
+            "muted",
+        ));
+    }
     if snapshot.radios.is_empty() {
         area.append(&ui::label(
             "No managed Wi-Fi adapter is available. Check NetworkManager and the wireless switch.",

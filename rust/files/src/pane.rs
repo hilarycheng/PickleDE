@@ -170,8 +170,11 @@ impl Pane {
         let columns = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         columns.add_css_class("columns");
         heading.append(&columns);
+        // A fading overlay can repaint a large list throughout both transitions.
+        // Keep a stable scrollbar only when the contents overflow.
         let scroll = gtk::ScrolledWindow::builder()
             .vexpand(true)
+            .overlay_scrolling(false)
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
         root.append(&scroll);

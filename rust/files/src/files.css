@@ -40,6 +40,14 @@ window.pickle .columns {
     border-bottom: 1px solid @line;
     font-size: 9.5pt;
 }
+window.pickle .pane scrollbar {
+    background-color: @surface;
+    border-color: @line;
+}
+window.pickle .pane scrollbar slider:not(:disabled) { background-color: @muted; }
+window.pickle .pane scrollbar slider:hover, window.pickle .pane scrollbar slider:active {
+    background-color: @accent;
+}
 window.pickle .file { padding: 4px 14px; }
 window.pickle .tile { padding: 9px 7px; }
 window.pickle .minor { color: @muted; }

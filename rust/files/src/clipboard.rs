@@ -376,12 +376,66 @@ impl Pane {
         self.attach_drop(&row, Some(item.downgrade()));
     }
 
+    fn drop_folder(&self, slot: Option<&glib::WeakRef<gtk::ListItem>>) -> gio::File {
+        slot.and_then(|s| s.upgrade())
+            .and_then(|i| self.entry(i.position()))
+            .filter(|v| v.folder)
+            .map(|v| v.file.clone())
+            .unwrap_or_else(|| self.folder.borrow().clone())
+    }
+
     pub fn attach_drop(
         self: &Rc<Self>,
         widget: &gtk::Widget,
         slot: Option<glib::WeakRef<gtk::ListItem>>,
     ) {
         let receiver = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+        // Update only when the target changes. Never inspect the payload or scan a folder on hover.
+        let weak = Rc::downgrade(self);
+        let item = slot.clone();
+        receiver.connect_current_drop_notify(move |target| {
+            let (Some(pane), Some(widget)) = (weak.upgrade(), target.widget()) else {
+                return;
+            };
+            // A row can lose the drag while its containing list still accepts it.
+            let entered = target.current_drop().is_some();
+            if item.is_none() {
+                pane.drop_inside_list.set(entered);
+            }
+            if !entered {
+                widget.remove_css_class("copy-folder");
+                if !pane.drop_inside_list.get() {
+                    pane.root.remove_css_class("receiving");
+                    pane.drop_hint.set_visible(false);
+                    return;
+                }
+            }
+            if !pane.ready()
+                || pane
+                    .owner
+                    .upgrade()
+                    .is_none_or(|o| o.work.borrow().is_some())
+            {
+                return;
+            }
+            let dir = pane.drop_folder(item.as_ref().filter(|_| entered));
+            let trash = catalog::trash();
+            if dir.equal(&trash) || dir.has_prefix(&trash) {
+                pane.drop_hint
+                    .set_text("Use Delete to move items to Trash.");
+            } else if !dir.is_native() {
+                pane.drop_hint
+                    .set_text("Choose a local destination or a mounted folder.");
+            } else {
+                if !dir.equal(&*pane.folder.borrow()) {
+                    widget.add_css_class("copy-folder");
+                }
+                pane.root.add_css_class("receiving");
+                pane.drop_hint
+                    .set_text(&format!("Copy to {}", dir.parse_name()));
+            }
+            pane.drop_hint.set_visible(true);
+        });
         let weak = Rc::downgrade(self);
         receiver.connect_drop(move |target, value, _, _| {
             let Some(pane) = weak.upgrade() else {
@@ -393,13 +447,7 @@ impl Pane {
             if !pane.ready() || owner.work.borrow().is_some() {
                 return false;
             }
-            let dir = slot
-                .as_ref()
-                .and_then(|s| s.upgrade())
-                .and_then(|i| pane.entry(i.position()))
-                .filter(|v| v.folder)
-                .map(|v| v.file.clone())
-                .unwrap_or_else(|| pane.folder.borrow().clone());
+            let dir = pane.drop_folder(slot.as_ref());
             let Ok(files) = value.get::<gdk::FileList>() else {
                 return false;
             };

@@ -1,4 +1,4 @@
-//! Pickle FM. Each launch owns one window and exits when its last tab closes.
+//! Pickle File Manager. Each launch owns one window and exits when its last tab closes.
 #[path = "../../application.rs"]
 mod application;
 mod archive;
@@ -24,6 +24,8 @@ use std::{
     path::PathBuf,
     rc::{Rc, Weak},
 };
+
+const APP_NAME: &str = "Pickle File Manager";
 
 fn launch(tool: &str, args: &[&OsStr]) -> Result<(), String> {
     let path = std::env::current_exe()
@@ -78,7 +80,7 @@ impl Browser {
     fn new(app: &gtk::Application, folder: gio::File) -> Rc<Self> {
         let window = gtk::ApplicationWindow::builder()
             .application(app)
-            .title("Pickle FM")
+            .title(APP_NAME)
             .decorated(false)
             .default_width(1050)
             .default_height(700)
@@ -290,7 +292,7 @@ impl Browser {
                 }
             }
             self.window.set_title(Some(&format!(
-                "{} — Pickle FM",
+                "{} — {APP_NAME}",
                 catalog::label(&current.folder.borrow())
             )));
         }
@@ -376,7 +378,7 @@ impl Browser {
 }
 
 fn main() -> glib::ExitCode {
-    glib::set_application_name("Pickle FM");
+    glib::set_application_name(APP_NAME);
     glib::set_prgname(Some("org.picklede.Files"));
     let mut args = std::env::args_os().skip(1).peekable();
     args.next_if(|s| s == "--");
@@ -390,7 +392,7 @@ fn main() -> glib::ExitCode {
             match catalog::location(&home, arg.to_str().unwrap()) {
                 Ok(dir) => dir,
                 Err(reason) => {
-                    eprintln!("Pickle FM: {reason}");
+                    eprintln!("{APP_NAME}: {reason}");
                     return glib::ExitCode::FAILURE;
                 }
             }

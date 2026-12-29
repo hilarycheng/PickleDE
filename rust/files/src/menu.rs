@@ -57,6 +57,8 @@ impl Browser {
             ("size", "Sort by Size", Order(Sort::Size)),
             ("type", "Sort by Type", Order(Sort::Type)),
             ("modified", "Sort by Modified", Order(Sort::Modified)),
+            ("split", "Dual Pane    F3", Split),
+            ("switch-pane", "Switch Panes    F6", Switch),
             ("details", "Details", Details),
             ("icons", "Icons", Icons),
             ("hidden", "Show or Hide Hidden Files", Hidden),

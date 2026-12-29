@@ -228,7 +228,13 @@ impl Pane {
 }
 
 impl Browser {
-    pub fn tool(self: &Rc<Self>, bar: &gtk::Box, icon: &str, label: &str, action: Action) {
+    pub fn tool(
+        self: &Rc<Self>,
+        bar: &gtk::Box,
+        icon: &str,
+        label: &str,
+        action: Action,
+    ) -> gtk::Button {
         let widget = button(icon, label);
         let weak = Rc::downgrade(self);
         widget.connect_clicked(move |_| {
@@ -239,6 +245,7 @@ impl Browser {
             }
         });
         bar.append(&widget);
+        widget
     }
 
     pub fn commands(self: &Rc<Self>, bar: &gtk::Box, width: &gtk::Adjustment) {
@@ -279,7 +286,18 @@ impl Browser {
         bar.append(&views);
         self.tool(&views, "view-list-symbolic", "Details   Ctrl + 1", Details);
         self.tool(&views, "view-grid-symbolic", "Icons   Ctrl + 2", Icons);
-        self.tool(bar, "view-dual-symbolic", "Split view   F3", Split);
+        let split = self.tool(
+            bar,
+            "view-dual-symbolic",
+            "Dual Pane (F3)   ·   Switch panes (F6)\nDrag to copy. To move, use Cut and Paste.",
+            Split,
+        );
+        let contents = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        contents.append(&gtk::Image::from_icon_name("view-dual-symbolic"));
+        let caption = gtk::Label::new(Some("Dual Pane"));
+        pane::show_above(width, &caption, 720);
+        contents.append(&caption);
+        split.set_child(Some(&contents));
         self.tool(
             bar,
             "view-reveal-symbolic",

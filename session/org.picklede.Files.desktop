@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Pickle FM
+Name=Pickle File Manager
 GenericName=File Manager
 Comment=Browse folders and open documents
 Exec=picklede-fm -- %u
 TryExec=picklede-fm
 Icon=system-file-manager
 Categories=System;FileTools;FileManager;
-Keywords=Files;File Manager;Folders;Documents;Downloads;Explorer;
+Keywords=Files;FM;Pickle FM;File Manager;Folders;Documents;Downloads;Explorer;
 MimeType=inode/directory;

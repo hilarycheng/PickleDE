@@ -35,6 +35,8 @@ pub struct Pane {
     pub view: Cell<View>,
     pub thumbs: thumbs::Page,
     status: gtk::Label,
+    pub drop_hint: gtk::Label,
+    pub drop_inside_list: Cell<bool>,
     reading: RefCell<Option<glib::JoinHandle<()>>>,
     watch: RefCell<Option<gio::FileMonitor>>,
     changes: RefCell<Option<glib::SourceId>>,
@@ -178,6 +180,21 @@ impl Pane {
             .build();
         status.add_css_class("status");
         root.append(&status);
+        // Preserve selection counts and errors while a drag temporarily replaces the footer.
+        let drop_hint = gtk::Label::builder()
+            .visible(false)
+            .xalign(0.)
+            .single_line_mode(true)
+            .ellipsize(gtk::pango::EllipsizeMode::Middle)
+            .build();
+        drop_hint.add_css_class("status");
+        drop_hint.add_css_class("drop-hint");
+        drop_hint
+            .bind_property("visible", &status, "visible")
+            .invert_boolean()
+            .sync_create()
+            .build();
+        root.append(&drop_hint);
         let model = gtk::StringList::new(&[]);
         let selection = gtk::MultiSelection::new(Some(model.clone()));
         let pane = Rc::new(Self {
@@ -204,6 +221,8 @@ impl Pane {
             items: Default::default(),
             view: Cell::new(owner.prefs.borrow().get(&folder)),
             status,
+            drop_hint,
+            drop_inside_list: Cell::new(false),
             thumbs: Default::default(),
             reading: Default::default(),
             watch: Default::default(),

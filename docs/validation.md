@@ -4,6 +4,72 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-33 on 2026-12-30
+
+Revision `ee9e432` includes the File Manager change in `1ac1625`.
+SHA-256 for the 11,819,598-byte package is
+`946ed070f3d2eadd55fb757e9a258d60b864f7328aa9a009b53bbcb28ae70b2a`.
+Only `picklede-fm` changed among 32 files from -32. All 14 ELF programs
+resolved their libraries. File modes, dependencies, session and portal
+configuration, desktop entries and MIME registration matched.
+
+```bash
+bash scripts/low-priority cargo test --offline --locked --manifest-path rust/files/Cargo.toml -- --test-threads=1
+archive=dist/picklede_0.1.0-33_amd64.deb
+sha256sum "$archive"
+bash scripts/headless package "$archive"
+```
+
+Eight File Manager tests, 17 session cases and nine interactive checks
+passed. The X11 popup helper ran separately. See [transfer timing and
+memory](performance.md#file-manager-transfer-prompts-in-010-33). This
+application-only revision did not repeat the VM or renderer suites.
+No live installation, real user files, network mount or physical seat.
+
+### File Manager transfer prompts
+
+Use the private software seat from `tests/applications.py` with a
+1920 × 1080 virtual output and XWayland disabled. Launch two processes
+with `picklede-fm -- FOLDER`. In the first window, select a synthetic
+`Item 00000.txt` and press Ctrl+C or Ctrl+X. In the other, press Ctrl+V.
+
+1. For Cut, replace the source by renaming a different file over it
+   while **Move Here** is open. Also try rewriting the same inode.
+   In separate runs, start with a same-named destination with distinct
+   bytes and replace the source while **Keep Both** is open. Test Copy,
+   Cut and a pointer drag between two horizontally tiled windows.
+   On -32 a replacement could be copied or moved after confirmation.
+   On -33 the transfer stopped with a selection change. The replacement
+   stayed in place, the existing destination was intact and no numbered
+   copy or staging file appeared.
+2. With two files cut, modify only the second during confirmation.
+   The first moved, the second stayed and the result reported one
+   completion. Remove the second before pasting in another trial.
+   The missing path was reported before any move or confirmation.
+3. With unchanged sources, confirm a move, cancel the first prompt
+   and try **Keep Both**, **Skip** and **Cancel** in separate conflicts.
+   Check source and destination bytes including the numbered copy.
+   Only an explicit move removed the source. Repeat a move and copy
+   back with F3, F6 and the clipboard in one window.
+4. In a source and two target folders, drag over A, cross to B, release
+   and compare the **Copy to** cue with the destination. Only B received
+   a copy, including an immediate motion and release in one input burst.
+   In the sampled crossing the B cue appeared in 58 ms. The destination
+   with spaces, #, % and 圖 resolved exactly. The seat lacked a font for
+   the last character and displayed its missing-glyph box.
+   Escape before release survived further motion, conflict cancellation
+   left all bytes unchanged and the cue cleared. A new drag worked.
+5. Select a photo alongside 700 text files, scroll, press Space, draw in
+   Pic and save a new PNG. Its pixels changed, the source bytes did not.
+   Closing Pic preserved the selection and visible rows in File Manager.
+
+A clipboard from another process supplies paths. For a cut the receiving
+window checks device, inode and change time on a worker before asking for
+confirmation, within the existing five-second clipboard budget. A conflict
+retry reuses the first identity. A single-file move shows the file name
+and destination. The check cannot cover changes before the first snapshot
+or exclude all concurrent writes. Completed items are not rolled back.
+
 ## Local amd64 package 0.1.0-32 on 2026-12-30
 
 Revision `bb53995` includes the Pickle Pic fix in `8b6e13f`.

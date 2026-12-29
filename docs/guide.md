@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-32_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-33_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,10 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-33 checks for [source changes](files.md#copy-and-move)
+while confirming a move or handling an existing file name. Let transfers
+finish and reopen File Manager to use the change from -32.
 
 Version 0.1.0-32 keeps [Pickle Pic edits and Save As](pic.md#browse-and-manage-pictures)
 on the displayed photo during a folder scan. Complete any edits and reopen

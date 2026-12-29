@@ -319,6 +319,8 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Make File Manager and Dual Pane discoverable. Verify search aliases, directory defaults, drag destinations, cancellation and explicit move in [0.1.0-26](docs/validation.md#file-manager-dual-pane).
 - [x] Support familiar navigation and editing shortcuts, mouse history buttons and Ctrl + wheel icon sizing.
 - [x] Cover copy, move, paste, rename, new folders, drag and drop, Trash and confirmation before permanent deletion.
+  - [x] Stop at a [changed source during transfer prompts](docs/validation.md#file-manager-transfer-prompts).
+    Verify cross-window paste and drag, partial batches and the original copy and move behavior.
 - [x] Show progress, cancellation and conflict handling. Add hidden files, Properties, Open With and Open Terminal Here.
 - [x] Load thumbnails for visible entries first. Bound the cache and cancel requests when the folder changes.
 - [x] Delegate ZIP and TAR.GZ creation and extraction to File Roller or a compatible external archiver.

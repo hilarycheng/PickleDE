@@ -24,6 +24,39 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## File Manager transfer prompts in 0.1.0-33
+
+Run two independent File Manager processes on the same private Wayland
+seat. In one, cut 1,000 local text files from tmpfs using Ctrl+A and
+Ctrl+X. In the other, paste into an empty folder. Time Ctrl+V until the
+compositor reports the new **Move Here** dialog, checking every 4 ms.
+This includes input and query overhead. Allow 89 ms, press Escape and
+wait for the dialog to close. Repeat 20 times with 70 ms between cycles.
+Check the count in the first and last prompt, the bytes of all 1,000
+source files, the empty destination and the return to baseline on exit.
+
+Use fresh 1920 × 1080 seats in order -32, -33, -33, -32. The first -33
+run used the staged binary identical to the archive, the second used the
+extracted package. Use one CPU, nice 19, idle I/O, Cairo, Cinder, ordinary
+OS caches and no XWayland. Sample each process's PSS every 40 ms. Compare
+combined PSS before the first paste and after the last dismissal, 420 ms
+to settle and another 1.9 s idle. Sum CPU ticks across both processes in
+that idle interval at 100 ticks/s.
+
+| Revision and run | Median / p95 ms | Combined PSS before → after (KiB) | Highest single process sample (KiB) | Idle ticks |
+| --- | ---: | ---: | ---: | ---: |
+| -32 first | 54 / 72 | 57,343 → 61,567 | 32,122 | 0 |
+| -33 first | 53 / 57 | 61,633 → 64,961 | 34,117 | 0 |
+| -33 second | 58 / 66 | 59,867 → 64,012 | 33,893 | 0 |
+| -32 second | 64 / 126 | 61,396 → 64,789 | 34,113 | 0 |
+
+Across 40 prompts per version the median and p95 were 57 and 126 ms on
+-32 (48–128 ms), 53.5 and 65 ms on -33 (43–68 ms). Seven slow samples
+in the second -32 run account for much of the difference. These trials
+show no obvious slowdown from checking the cut sources before asking.
+They cannot establish a speedup or predict metadata latency on a cold
+disk or a network share. See the [transfer checks](validation.md#file-manager-transfer-prompts).
+
 ## Pickle Pic folder navigation in 0.1.0-32
 
 Use the [isolated viewer test](validation.md#editing-while-a-folder-is-being-indexed)

@@ -131,6 +131,12 @@ links themselves and refuses to descend across mounts. Recursive removal needs L
 File lists use the standard URI list and the copied-files clipboard format, with a
 1 MiB and 10,000-item limit. Plain text is never interpreted as a file operation. An external
 cut asks before moving any source.
+When moving one file from another window, check its name and the destination
+before choosing **Move Here**.
+If a source changes during confirmation or while **Keep Both** is open,
+the transfer stops at that file. Check any completed items, refresh the
+source and select it again. External clipboard lists contain paths.
+PickleDE can check a source only once it receives the list.
 
 A conflict offers **Cancel**, **Skip** or **Keep Both**. Keep Both adds a number before the
 extension. No destination is overwritten. Larger batches show progress and a Cancel button.

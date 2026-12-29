@@ -4,6 +4,66 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-34 on 2026-12-30
+
+Revision `26a41a0` includes `ca2d7e9`. SHA-256 for the 11,819,958-byte
+package is
+`c1330bb712e6ee1aada9d77cacedd96c641c9c5af3e74919170a4dc1e90ae32a`.
+Only `picklede` changed among the 32 files from -33. The stripped candidate
+matched the extracted compositor. All 14 programs resolved their libraries.
+The file modes, dependencies, MIME handlers, session and portal entries
+matched the previous release.
+
+```bash
+bash scripts/low-priority cargo test --offline --locked --features standalone --bin picklede wallpaper::tests:: -- --test-threads=1
+archive=dist/picklede_0.1.0-34_amd64.deb
+sha256sum "$archive"
+bash scripts/headless package "$archive"
+root=$(mktemp -d)
+dpkg-deb -x "$archive" "$root"
+bash scripts/headless gpu "$root/opt/PickleDE/bin/picklede"
+```
+
+Six existing wallpaper tests passed, covering placement, cropping,
+software fallback, queue bounds, rendering and blank or locked frames.
+The package passed 17 session cases and nine interactive checks with
+the X11 popup helper run separately. Software GLES on llvmpipe, auto,
+Pixman and missing-driver fallback passed full and cropped frame tests.
+
+### Local wallpaper from File Manager and Pic
+
+Use the [wallpaper memory workload](performance.md#local-wallpaper-memory-in-010-34).
+Start File Manager on a folder with a 3840 × 2160 PNG. Use Space, wait
+for Pic to show the expected title and pixels, press Ctrl+B, and click
+**Set Wallpaper**. Only a private GSettings keyfile was in use.
+
+- Both the light and dark URIs matched the escaped local file name with
+  a space, # and 圖. The desktop used zoom mode. The original bytes
+  were unchanged. Closing both apps returned the original four processes.
+- In separate prompts change the private placement to centered, set a
+  desktop override or replace the file before confirmation. Each action
+  stopped with a visible reason. Both URIs and the newer setting survived.
+- Launch `picklede-tools settings background`. Select **Solid theme color**
+  and press Escape. The original wallpaper stayed visible. Select it again
+  and apply with Ctrl+Enter, then reopen Settings, choose **Use system
+  wallpaper** and apply. Closing Settings exposed the expected pixels each
+  time and left no extra workers.
+
+- With an explicit empty `GLIBC_TUNABLES` in a fresh test session, four
+  processes retained 102,980 KiB after three cycles and a final solid
+  color. Both large anonymous mappings returned. An explicit allocator
+  preference therefore kept the earlier behavior on this system.
+
+Ten package workloads passed. In addition to the wallpaper checks, repeat
+[the transfer cases](#file-manager-transfer-prompts) for 1,000 cut files
+and cancel, rapid A → B drag, Escape and conflict cancellation. Use a
+700-file folder for Pic markup, Save As and return to the scrolled File
+Manager list. Restore an earlier PNG from clipboard history and compare
+every pixel after pasting into a private GTK window. Repeat the
+[10,000-entry preview timings](performance.md#pickle-pic-folder-navigation-in-010-32).
+All used synthetic files, the private session bus and software rendering.
+No live installation, physical GPU, direct-seat VM rerun or hardware login.
+
 ## Local amd64 package 0.1.0-33 on 2026-12-30
 
 Revision `ee9e432` includes the File Manager change in `1ac1625`.

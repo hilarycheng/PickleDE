@@ -24,6 +24,135 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## Local wallpaper memory in 0.1.0-34
+
+A 4K wallpaper could leave about 60 MiB in worker allocations on glibc
+after switching to solid color. The serving compositor now makes the same
+256 KiB mmap threshold request as Pic before starting its workers. It skips
+the request if any `MALLOC_*` or `GLIBC_TUNABLES` setting is present.
+The policy applies to this process's allocator and can affect other large
+allocations in the compositor. No environment variable is exported, and
+the launcher, CLI, workers in separate programs and system settings keep
+their allocation policy. The active picture remains ready to draw.
+
+Run the [private File Manager and Pic seat](validation.md#file-manager-transfer-prompts)
+with XWayland disabled, one 1920 × 1080 software output, GTK Cairo, Cinder,
+one CPU at nice 19 and idle I/O. Use the private keyfile settings backend
+for both apps and the desktop. Create a solid #135987 3840 × 2160 RGB
+PNG called `A 01#圖.png` on tmpfs. Select it in File Manager, press Space,
+wait for the title and pixels, press Ctrl+B and confirm. Check both
+background URIs and zoom mode. Close the apps, verify the original
+processes and sample a central 12 × 12 region on the desktop.
+
+For three cycles set the disposable desktop override to solid, reload,
+verify #1c1a19, then clear the override, reload and verify the picture.
+Measure time from writing the cleared override to the matching crop,
+including reload, IPC, capture and polling every 25 ms. Finish on solid.
+Check original bytes and no extra process after each cycle. Use
+`/proc/PID/smaps_rollup` for proportional set size (PSS) and inspect
+large compositor mappings in `smaps`. Allow 840 ms after closing the
+apps, 380 ms after the 500 ms solid switch and 760 ms after each
+restored picture. Check CPU ticks over 2.4 s on the last picture and
+the final solid color at 100 ticks/s.
+
+Two seats per revision in order -33, -34, -33, -34. The first -34
+compositor was the staged binary, byte-identical to the one in the
+archive. The last seat used the extracted archive. The baseline was
+the released -33 package. Core means compositor, panel, notification
+service and settings bridge. All PSS figures are in KiB.
+
+| Version | Login core | After Pic | Last picture | Final solid | Compositor on solid | Sampled compositor peak during restores | Final picture / solid CPU ticks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| -33 first | 37,949 | 55,382 | 110,138 | 102,058 | 90,632 | 98,687 | 0 / 1 |
+| -34 first | 40,094 | 49,769 | 49,988 | 42,169 | 30,506 | 59,004 | 0 / 2 |
+| -33 second | 40,029 | 55,595 | 110,377 | 102,281 | 90,762 | 98,822 | 2 / 1 |
+| -34 second | 36,585 | 51,720 | 51,948 | 42,387 | 30,651 | 59,682 | 0 / 1 |
+
+The paired reduction at final solid color was 59,889 and 59,894 KiB
+(about 58.5 MiB). The two anonymous 30 MiB regions from -33 disappeared.
+Both versions still mapped two 8,100 KiB shared frame buffers and a
+private region of about 8,104 KiB at that point. Shared frame PSS varied
+at login. The parent compositor is outside the totals. Samples every
+40 ms can miss short-lived allocations. These figures describe repeated
+4K picture changes on this software seat, not a saving on every login.
+
+Across six restores per version the median / nearest-rank p95 time
+to the first matching pixels was 373.5 / 387 ms on -33 and 424.5 /
+471 ms on -34. A separate test of Space in a 10,000-entry folder also
+showed slower first pixels on -34. Ten new Pic processes on one fresh
+seat per version gave 280.5 / 393 ms and 395 / 432 ms. The first seven
+-33 launches and the first three -34 launches were in the 264–286 ms
+range. Later launches reached 393 and 432 ms respectively. Both versions
+measured zero Pic CPU ticks over ten 920 ms idle intervals. Median
+settled Pic PSS was 32,267.5 and 32,883 KiB.
+
+Repeat on four fresh seats per workload in order -34, -33, -33, -34,
+six operations per seat, one CPU with idle scheduling. Use the same
+image checks and normal OS cache. For wallpaper sample PSS outside the
+timed interval, wait 220 ms after verifying solid and 320 ms after
+verifying the image. Sum compositor process user and system ticks from
+`/proc/PID/stat` across each restore. For previews, close Pic 210 ms
+after returning to the original image instead of waiting to measure
+idle. Measure process ticks at the first matching crop and after that
+210 ms interval. CPU time excludes the parent, IPC clients and test
+driver. Values have 10 ms resolution. These are small sequential trials
+on a shared machine, not a hardware frame-time benchmark.
+
+| 4K restoration, 12 changes each | -33 median / p95 | -34 median / p95 |
+| --- | ---: | ---: |
+| Reload to matching pixels | 349.5 / 398 ms | 358.5 / 402 ms |
+| Compositor CPU | 155 / 190 ms | 165 / 200 ms |
+| Compositor PSS after restore | 99,143.5 / 117,168 KiB | 38,551.5 / 39,047 KiB |
+
+The second trial reduced the difference in wall time to 9 ms at the
+median. The extra 10 ms of median compositor CPU time equals one tick.
+Allow for some additional work on an explicit wallpaper change. The
+memory difference was much larger and repeated across seats. No new
+idle worker, timer or per-frame processing was introduced.
+
+| Preview measure, 12 launches each | -33 median / p95 (ms) | -34 median / p95 (ms) |
+| --- | ---: | ---: |
+| Space to mapped Pic | 202 / 210 | 201 / 348 |
+| Space to matching pixels | 269.5 / 290 | 272.5 / 485 |
+| Right to second image | 136.5 / 145 | 142 / 259 |
+| Left to first image | 113 / 130 | 118.5 / 207 |
+| Compositor CPU to first pixels | 20 / 30 | 20 / 30 |
+| Pic CPU to first pixels | 145 / 150 | 140 / 260 |
+
+The first four -34 previews in the reversed trial took 457–485 ms,
+including about 260 ms of Pic CPU per launch. The next eight took
+253–293 ms and 140–150 ms of Pic CPU. Both archives have the same Pic
+binary. The final six launches had a 270 ms median. The earlier -33
+trial also slowed down mid-run. The alternating trials give closer
+medians but retain slower outliers on -34. They do not establish the
+cause or rule out a tail-latency regression.
+
+See the [UI and package checks](validation.md#local-wallpaper-from-file-manager-and-pic).
+The [original measurements and control trials](#local-wallpaper-memory-in-010-33)
+explain why trimming the heap after decoding was discarded.
+
+## Local wallpaper memory in 0.1.0-33
+
+Use the [same private procedure](#local-wallpaper-memory-in-010-34).
+
+On the first -33 seat, four-process PSS rose from 37,949 KiB at login
+to 55,382 KiB after closing the apps. The next three picture readings
+were 85,830, 110,133 and 110,138 KiB. Solid color removed the expected
+8,100 KiB image. Two private anonymous regions still accounted for
+30,436 and 30,420 KiB PSS on the final solid color. The compositor alone
+used 90,632 KiB then, and the four processes used 102,058 KiB. No CPU
+ticks accrued on the final picture and one panel tick on solid. The
+plateau does not establish an unbounded leak.
+
+Two diagnostic runs used the same steps. Asking glibc to trim after the
+decode on the worker still left 109,331 KiB on solid. That experiment
+was discarded. In another fresh -33 seat, only the private desktop
+process tree inherited `MALLOC_MMAP_THRESHOLD_=262144` at launch.
+The last image used 50,086 KiB across the four processes, the final
+solid color 41,993 KiB and the compositor 30,512 KiB. The two 30 MiB
+regions were absent. This test also affected helper allocation behavior.
+The [compositor-only test](#local-wallpaper-memory-in-010-34) isolates the change.
+
 ## File Manager transfer prompts in 0.1.0-33
 
 Run two independent File Manager processes on the same private Wayland

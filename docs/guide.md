@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-33_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-34_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,10 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-34 reduces [memory retained after large local wallpaper changes](performance.md#local-wallpaper-memory-in-010-34)
+on Linux with glibc. Save your work and sign out and back in to run the
+new compositor. Existing wallpaper choices and pictures are unchanged.
 
 Version 0.1.0-33 checks for [source changes](files.md#copy-and-move)
 while confirming a move or handling an existing file name. Let transfers

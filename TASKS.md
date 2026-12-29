@@ -106,6 +106,9 @@ See the [independent desktop baseline](docs/performance.md#independent-desktop-b
 - [ ] Compare like-for-like hardware, renderer, wallpaper, resolution, services and workload. Keep direct and headless results separate.
 - [ ] Record median and p95 startup, first-use latency, idle CPU and frame times before and after each change.
 - [ ] Profile compositor buffers, wallpaper copies, idle notification surfaces and screenshot history before changing behavior.
+  - [x] Measure the [local wallpaper and compositor buffers](docs/performance.md#local-wallpaper-memory-in-010-34)
+    after setting a 4K image from Pic and switching between it and a solid color.
+    Check File Manager, Settings, explicit allocator preferences and source bytes.
 - [x] Check whether the screencast backend can start on request. [Keep the existing startup order](docs/performance.md#screen-sharing-startup) after testing portal activation, cancellation, capture and revocation.
 - [x] Evaluate [starting XWayland on the first X11 connection](docs/performance.md#starting-xwayland-at-first-use). Keep current startup after reproducing a first-launch failure and a timeout. Preserve existing Steam, game, clipboard and tray handling.
 - [ ] Keep notification delivery, shortcuts, authentication and input available. Measure the cost of any first-use delay.

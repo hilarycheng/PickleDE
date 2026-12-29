@@ -68,6 +68,12 @@ impl Viewer {
         if self.copying.get() {
             return;
         }
+        // Done only hides the tools. It must still work while a sibling loads
+        // or after decoding it failed and the previous document was cleared.
+        if matches!(action, Markup) && self.markup.get() {
+            self.toggle_markup();
+            return;
+        }
         if self.queue.replacing.get() && !matches!(action, Next | Previous | Fullscreen | Close) {
             return;
         }

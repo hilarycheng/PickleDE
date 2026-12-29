@@ -1,9 +1,12 @@
+#[path = "../../application.rs"]
+mod application;
+mod controls;
 mod export;
 mod shapes;
 
 use gtk::{cairo::ImageSurface, gdk, gio, glib, prelude::*};
 use picklede_pic::{Size, Stamp, decode};
-use shapes::{Mark, Point, View};
+use shapes::{Layout, MAX_EDITS, MAX_POINTS, Mark, Point, Tool, View};
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -22,14 +25,61 @@ struct Document {
     size: Size,
     pixels: ImageSurface,
     marks: Vec<Mark>,
+    redo: Vec<Mark>,
+    zoom: Option<f64>,
+    pan: Point,
+}
+
+impl Document {
+    fn layout(&self) -> Layout {
+        Layout::after(self.size, &self.marks)
+    }
+
+    fn view(&self, canvas: &gtk::DrawingArea) -> View {
+        self.layout()
+            .view((canvas.width(), canvas.height()), self.zoom, self.pan)
+    }
+
+    fn reset_view(&mut self) {
+        self.zoom = None;
+        self.pan = (0., 0.);
+    }
+
+    fn push(&mut self, mark: Mark) -> bool {
+        if !mark.valid() {
+            return true;
+        }
+        if self.marks.len() >= MAX_EDITS
+            || self.marks.iter().map(|m| m.points.len()).sum::<usize>() + mark.points.len()
+                > MAX_POINTS
+        {
+            return false;
+        }
+        if matches!(mark.tool, Tool::Crop | Tool::Rotate) {
+            self.reset_view();
+        }
+        self.marks.push(mark);
+        self.redo.clear();
+        true
+    }
 }
 
 struct Viewer {
     window: gtk::ApplicationWindow,
     canvas: gtk::DrawingArea,
     message: gtk::Label,
+    header: gtk::Box,
+    title: gtk::Label,
+    exported: Cell<bool>,
+    _monitor: Option<gio::FileMonitor>,
     image: RefCell<Option<Document>>,
-    gesture: Cell<Option<Point>>,
+    gesture: Cell<Option<(Point, Point)>>,
+    draft: RefCell<Option<Mark>>,
+    tool: Cell<Tool>,
+    width: Cell<f64>,
+    color: Cell<[u8; 3]>,
+    text: gtk::Entry,
+    edit_bar: gtk::ScrolledWindow,
     markup: Cell<bool>,
     copying: Cell<bool>,
     cancel: RefCell<Arc<AtomicBool>>,
@@ -44,13 +94,29 @@ impl Viewer {
             .default_height(640)
             .decorated(false)
             .build();
+        window.add_css_class("pickle");
+        let monitor = application::style(
+            &window,
+            "window.pickle .canvas { background-color: @base; }",
+        );
         let canvas = gtk::DrawingArea::builder()
             .vexpand(true)
             .hexpand(true)
             .build();
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        let message = gtk::Label::new(Some("Opening image…"));
+        canvas.add_css_class("canvas");
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        column.append(&header);
+        let message = gtk::Label::new(Some("Open an image with Ctrl+O"));
+        message.add_css_class("status");
         message.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        let edit_bar = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Automatic)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        edit_bar.set_visible(markup);
+        column.append(&edit_bar);
         column.append(&canvas);
         column.append(&message);
         window.set_child(Some(&column));
@@ -58,12 +124,34 @@ impl Viewer {
             window,
             canvas,
             message,
+            header,
+            title: gtk::Label::builder()
+                .hexpand(true)
+                .xalign(0.)
+                .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                .label("Pickle Pic")
+                .build(),
+            exported: Cell::new(false),
+            _monitor: monitor,
             image: RefCell::default(),
             gesture: Cell::default(),
+            draft: RefCell::default(),
+            tool: Cell::default(),
+            width: Cell::new(6.),
+            color: Cell::new([240, 147, 43]),
+            text: gtk::Entry::builder()
+                .placeholder_text("Annotation")
+                .max_length(256)
+                .build(),
+            edit_bar,
             markup: Cell::new(markup),
             copying: Cell::default(),
             cancel: RefCell::default(),
         });
+        viewer.controls();
+        if markup {
+            viewer.edit_controls();
+        }
         viewer.connect();
         viewer
     }
@@ -85,6 +173,10 @@ impl Viewer {
             };
             match result.unwrap_or_else(|_| Err("Image loader stopped".into())) {
                 Ok(frame) => {
+                    viewer
+                        .title
+                        .set_text(&path.file_name().unwrap_or_default().to_string_lossy());
+                    viewer.exported.set(false);
                     viewer.window.set_title(Some(&format!(
                         "{} — Pickle Pic",
                         path.file_name().unwrap_or_default().to_string_lossy()
@@ -99,6 +191,9 @@ impl Viewer {
                         size: frame.size,
                         pixels: frame.pixels.into_inner(),
                         marks: Vec::new(),
+                        redo: Vec::new(),
+                        zoom: None,
+                        pan: (0., 0.),
                     }));
                     viewer.canvas.queue_draw();
                 }
@@ -107,68 +202,283 @@ impl Viewer {
         });
     }
 
+    fn toggle_markup(self: &Rc<Self>) {
+        let on = !self.markup.get();
+        self.markup.set(on);
+        if on && self.edit_bar.child().is_none() {
+            self.edit_controls();
+        }
+        self.edit_bar
+            .set_visible(on && !self.window.is_fullscreen());
+        self.draft.take();
+        self.gesture.set(None);
+        self.canvas
+            .set_cursor_from_name(Some(if on { "crosshair" } else { "grab" }));
+        self.canvas.grab_focus();
+        self.canvas.queue_draw();
+    }
+
+    fn edit_controls(self: &Rc<Self>) {
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        bar.add_css_class("bar");
+        self.edit_bar.set_child(Some(&bar));
+        let tools = gtk::DropDown::from_strings(&Tool::TOOLS.map(Tool::name));
+        tools.set_tooltip_text(Some("Drawing tool"));
+        tools.update_property(&[gtk::accessible::Property::Label("Drawing tool")]);
+        tools.connect_selected_notify(glib::clone!(
+            #[weak(rename_to=viewer)]
+            self,
+            move |menu| {
+                let Some(&tool) = Tool::TOOLS.get(menu.selected() as usize) else {
+                    return;
+                };
+                viewer.tool.set(tool);
+                viewer.text.set_visible(tool == Tool::Text);
+                if tool == Tool::Text {
+                    viewer.text.grab_focus();
+                } else {
+                    viewer.canvas.grab_focus();
+                }
+                viewer.message.set_text(match tool {
+                    Tool::Redact => {
+                        "Opaque black • Drag to hide content. Only exported PNGs are redacted."
+                    }
+                    Tool::Eraser => "Erase annotations • To remove an opaque redaction, use Undo.",
+                    Tool::Text => {
+                        "Type in the annotation box and click on the image to place text."
+                    }
+                    Tool::Crop => "Drag to crop the image. Undo restores the previous bounds.",
+                    _ => "Drag on the image to draw • Ctrl+Z to undo • Ctrl+C to copy",
+                });
+            }
+        ));
+        bar.append(&tools);
+        self.text.set_visible(false);
+        self.text
+            .set_tooltip_text(Some("Text to place on the image"));
+        self.text.connect_activate(glib::clone!(
+            #[weak(rename_to=viewer)]
+            self,
+            move |_| {
+                viewer.canvas.grab_focus();
+            }
+        ));
+        bar.append(&self.text);
+        let dialog = gtk::ColorDialog::builder()
+            .with_alpha(false)
+            .title("Stroke color")
+            .build();
+        let color = gtk::ColorDialogButton::new(Some(dialog));
+        color.set_tooltip_text(Some("Stroke color"));
+        color.set_rgba(&gdk::RGBA::new(240. / 255., 147. / 255., 43. / 255., 1.));
+        color.connect_rgba_notify(glib::clone!(
+            #[weak(rename_to=viewer)]
+            self,
+            move |color| {
+                let c = color.rgba();
+                viewer
+                    .color
+                    .set([c.red(), c.green(), c.blue()].map(|n| (n * 255.).round() as u8));
+            }
+        ));
+        bar.append(&color);
+        let width = gtk::SpinButton::with_range(1., 64., 1.);
+        width.set_value(self.width.get());
+        width.set_tooltip_text(Some("Line width in image pixels"));
+        width.update_property(&[gtk::accessible::Property::Label("Line width in pixels")]);
+        width.connect_value_changed(glib::clone!(
+            #[weak(rename_to=viewer)]
+            self,
+            move |control| viewer.width.set(control.value())
+        ));
+        bar.append(&width);
+        bar.append(&gtk::Label::new(Some("px")));
+        for (label, forward) in [("Undo", false), ("Redo", true)] {
+            let button = gtk::Button::with_label(label);
+            button.connect_clicked(glib::clone!(
+                #[weak(rename_to=viewer)]
+                self,
+                move |_| viewer.history(forward)
+            ));
+            bar.append(&button);
+        }
+        let done = gtk::Button::with_label("Done");
+        done.connect_clicked(glib::clone!(
+            #[weak(rename_to=viewer)]
+            self,
+            move |_| viewer.toggle_markup()
+        ));
+        bar.append(&done);
+    }
+
+    fn history(&self, forward: bool) {
+        self.draft.take();
+        self.gesture.set(None);
+        if let Some(doc) = self.image.borrow_mut().as_mut() {
+            let (source, target) = if forward {
+                (&mut doc.redo, &mut doc.marks)
+            } else {
+                (&mut doc.marks, &mut doc.redo)
+            };
+            if let Some(op) = source.pop() {
+                let geometry = matches!(op.tool, Tool::Crop | Tool::Rotate);
+                self.exported.set(false);
+                target.push(op);
+                if geometry {
+                    doc.reset_view();
+                }
+            }
+        }
+        self.caption();
+    }
+
+    fn caption(&self) {
+        self.canvas.queue_draw();
+        if let Some(doc) = self.image.borrow().as_ref() {
+            let (w, h) = doc.layout().output();
+            self.message.set_text(&format!(
+                "{} × {}    ·    {:.0}%    ·    {} edits",
+                w,
+                h,
+                doc.view(&self.canvas).scale * 100.,
+                doc.marks.len()
+            ));
+        }
+    }
+
+    fn edit(&self, mark: Mark) {
+        self.exported.set(false);
+        if self
+            .image
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|d| !d.push(mark))
+        {
+            self.message
+                .set_text("Edit limit reached. Save a new PNG before continuing.");
+            self.canvas.queue_draw();
+        } else {
+            self.caption();
+        }
+    }
+
+    fn move_pointer(&self, dx: f64, dy: f64) {
+        let Some((start, pan)) = self.gesture.get() else {
+            return;
+        };
+        if let Some(doc) = self.image.borrow_mut().as_mut() {
+            if let Some(mark) = self.draft.borrow_mut().as_mut() {
+                mark.update(
+                    doc.view(&self.canvas)
+                        .image_point((start.0 + dx, start.1 + dy)),
+                );
+            } else {
+                doc.pan = (pan.0 + dx, pan.1 + dy);
+                doc.pan = doc.view(&self.canvas).pan;
+            }
+            self.canvas.queue_draw();
+        }
+    }
+
+    fn drag_controls(self: &Rc<Self>) {
+        self.canvas.set_focusable(true);
+        self.canvas.set_cursor_from_name(Some(if self.markup.get() {
+            "crosshair"
+        } else {
+            "grab"
+        }));
+        for button in [1, 2] {
+            let drag = gtk::GestureDrag::new();
+            drag.set_button(button);
+            drag.connect_drag_begin(glib::clone!(
+                #[weak(rename_to=viewer)]
+                self,
+                move |_, x, y| {
+                    viewer.canvas.grab_focus();
+                    let image = viewer.image.borrow();
+                    let Some(doc) = image.as_ref() else { return };
+                    let view = doc.view(&viewer.canvas);
+                    viewer.gesture.set(Some(((x, y), view.pan)));
+                    if button == 1 && viewer.markup.get() {
+                        let mut mark = Mark::new(
+                            viewer.tool.get(),
+                            view.image_point((x, y)),
+                            viewer.width.get(),
+                            viewer.color.get(),
+                        );
+                        if mark.tool == Tool::Text {
+                            mark.text = viewer.text.text().to_string();
+                        }
+                        viewer.draft.replace(Some(mark));
+                    }
+                }
+            ));
+            drag.connect_drag_update(glib::clone!(
+                #[weak(rename_to=viewer)]
+                self,
+                move |_, dx, dy| viewer.move_pointer(dx, dy)
+            ));
+            drag.connect_cancel(glib::clone!(
+                #[weak(rename_to=viewer)]
+                self,
+                move |_, _| {
+                    viewer.draft.take();
+                    viewer.gesture.set(None);
+                    viewer.canvas.queue_draw();
+                }
+            ));
+            drag.connect_drag_end(glib::clone!(
+                #[weak(rename_to=viewer)]
+                self,
+                move |_, dx, dy| {
+                    viewer.move_pointer(dx, dy);
+                    viewer.gesture.set(None);
+                    if let Some(mark) = viewer.draft.take() {
+                        viewer.edit(mark);
+                    }
+                }
+            ));
+            self.canvas.add_controller(drag);
+        }
+    }
+
     fn connect(self: &Rc<Self>) {
         self.canvas.set_draw_func(glib::clone!(
             #[weak(rename_to = viewer)]
             self,
-            move |_, cr, width, height| {
+            move |canvas, cr, _, _| {
                 if let Some(doc) = viewer.image.borrow().as_ref() {
-                    let view = View::fit((width, height), doc.size);
-                    if let Err(error) = view.paint(cr, doc.size, &doc.pixels, &doc.marks) {
+                    let view = doc.view(canvas);
+                    if let Err(error) = view.paint(
+                        cr,
+                        doc.size,
+                        &doc.pixels,
+                        &doc.marks,
+                        viewer.draft.borrow().as_ref(),
+                    ) {
                         viewer.message.set_text(&error.to_string());
                     }
                 }
             }
         ));
-        let drag = gtk::GestureDrag::new();
-        drag.connect_drag_begin(glib::clone!(
-            #[weak(rename_to = viewer)]
-            self,
-            move |_, x, y| viewer.gesture.set(Some((x, y)))
-        ));
-        drag.connect_drag_end(glib::clone!(
-            #[weak(rename_to = viewer)]
-            self,
-            move |_, dx, dy| {
-                let Some(start) = viewer.gesture.take() else {
-                    return;
-                };
-                if let Some(doc) = viewer
-                    .image
-                    .borrow_mut()
-                    .as_mut()
-                    .filter(|_| viewer.markup.get())
-                {
-                    let view = View::fit((viewer.canvas.width(), viewer.canvas.height()), doc.size);
-                    doc.marks.push(Mark {
-                        from: view.image_point(start),
-                        to: view.image_point((start.0 + dx, start.1 + dy)),
-                        width: 6.,
-                        color: [240, 147, 43],
-                    });
-                    viewer.canvas.queue_draw();
-                }
-            }
-        ));
-        self.canvas.add_controller(drag);
+        self.drag_controls();
         let keys = gtk::EventControllerKey::new();
         keys.connect_key_pressed(glib::clone!(
             #[weak(rename_to = viewer)]
             self,
             #[upgrade_or]
             glib::Propagation::Proceed,
-            move |_, key, _, state| {
-                if state.contains(gdk::ModifierType::CONTROL_MASK) && key == gdk::Key::c {
-                    viewer.copy();
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
-            }
+            move |_, key, _, state| viewer.command(key, state)
         ));
         self.window.add_controller(keys);
     }
 
-    fn copy(self: &Rc<Self>) {
+    fn export(self: &Rc<Self>, destination: Option<PathBuf>) {
+        if self.gesture.get().is_some() {
+            self.message
+                .set_text("Finish the current stroke before exporting");
+            return;
+        }
         let image = self.image.borrow();
         let Some(doc) = image.as_ref() else { return };
         if self.copying.replace(true) {
@@ -176,18 +486,34 @@ impl Viewer {
         }
         let (path, stamp, marks) = (doc.path.clone(), doc.stamp, doc.marks.clone());
         let weak = Rc::downgrade(self);
-        self.message.set_text("Copying…");
+        let save = destination.is_some();
+        self.window.set_sensitive(false);
+        self.message
+            .set_text(if save { "Saving…" } else { "Copying…" });
         glib::spawn_future_local(async move {
             let result = gio::spawn_blocking(move || {
-                export::flatten(&path, stamp, &marks).and_then(|png| export::copy(&png))
+                export::flatten(&path, stamp, &marks).and_then(|png| match destination {
+                    Some(out) => export::save(&out, &png),
+                    None => export::copy(&png),
+                })
             })
             .await
             .unwrap_or_else(|_| Err("Image export stopped".into()));
             if let Some(viewer) = weak.upgrade() {
                 viewer.copying.set(false);
-                viewer
-                    .message
-                    .set_text(result.err().as_deref().unwrap_or("Image copied"));
+                viewer.window.set_sensitive(true);
+                viewer.canvas.grab_focus();
+                match result {
+                    Ok(()) => {
+                        viewer.exported.set(true);
+                        viewer.message.set_text(if save {
+                            "Saved a new PNG"
+                        } else {
+                            "Image copied"
+                        });
+                    }
+                    Err(error) => viewer.message.set_text(&error),
+                }
             }
         });
     }

@@ -1,4 +1,4 @@
-use crate::shapes::{Mark, View};
+use crate::shapes::{Layout, Mark, paint_marks};
 use gtk::{
     cairo::{self, Context, ImageSurface},
     gdk,
@@ -20,18 +20,29 @@ pub fn flatten(path: &Path, expected: Stamp, marks: &[Mark]) -> Result<Vec<u8>, 
     if loaded.stamp != expected {
         return Err("Source changed. Reopen it before copying.".into());
     }
-    let size = loaded.size;
-    let canvas = ImageSurface::create(cairo::Format::ARgb32, size.0, size.1).map_err(problem)?;
-    let cr = Context::new(&canvas).map_err(problem)?;
-    View::fit(size, size)
-        .paint(&cr, size, &loaded.pixels.into_inner(), marks)
-        .map_err(problem)?;
-    drop(cr);
+    let layout = Layout::after(loaded.size, marks);
+    let size = layout.output();
+    let source = loaded.pixels.into_inner();
+    let canvas = if layout.turns == 0 && loaded.size == size {
+        // The worker owns a fresh decode. Drawing onto it saves one full-size pixel allocation.
+        let cr = Context::new(&source).map_err(problem)?;
+        paint_marks(&cr, marks, None).map_err(problem)?;
+        source
+    } else {
+        let surface =
+            ImageSurface::create(cairo::Format::ARgb32, size.0, size.1).map_err(problem)?;
+        let cr = Context::new(&surface).map_err(problem)?;
+        layout
+            .view(size, None, (0., 0.))
+            .paint(&cr, loaded.size, &source, marks, None)
+            .map_err(problem)?;
+        surface
+    };
     let pixels =
         gdk::pixbuf_get_from_surface(&canvas, 0, 0, size.0, size.1).ok_or("Cannot export image")?;
     drop(canvas);
     pixels
-        .save_to_bufferv("png", &[("compression", "2")])
+        .save_to_bufferv("png", &[("compression", "1")])
         .map_err(problem)
 }
 
@@ -58,3 +69,29 @@ pub fn copy(png: &[u8]) -> Result<(), String> {
         Err("PickleDE could not copy the image".into())
     }
 }
+
+pub fn save(path: &Path, png: &[u8]) -> Result<(), String> {
+    if !path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("png"))
+    {
+        return Err("Use a .png file name".into());
+    }
+    let dir = path.parent().ok_or("Choose a local folder")?;
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(problem)?;
+    file.write_all(png).map_err(problem)?;
+    file.as_file().sync_all().map_err(problem)?;
+    // Save As never replaces an existing file, including the source or a symlink to it.
+    file.persist_noclobber(path).map_err(|e| {
+        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+            "That name already exists. Choose a new PNG name.".to_owned()
+        } else {
+            problem(e)
+        }
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "export_tests.rs"]
+mod tests;

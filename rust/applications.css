@@ -1,0 +1,44 @@
+@define-color surface mix(@base,@ink,0.065);
+@define-color line mix(@base,@ink,0.15);
+@define-color muted mix(@base,@ink,0.7);
+window.pickle, window.pickle .view, window.pickle popover > contents {
+    background-color: @base;
+    color: @ink;
+}
+window.pickle .bar {
+    padding: 5px 9px;
+    background-color: @surface;
+    border-bottom: 1px solid @line;
+}
+window.pickle .status {
+    border-top: 1px solid @line;
+    color: @muted;
+    font-size: 9.5pt;
+    padding: 5px 12px;
+}
+window.pickle button {
+    background: transparent;
+    box-shadow: none;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: @ink;
+    text-shadow: none;
+    padding: 5px 9px;
+    min-height: 21px;
+    min-width: 16px;
+}
+window.pickle button:hover, window.pickle button:checked,
+window.pickle .view:selected { background-color: @selection; color: @accent; }
+window.pickle button:active, window.pickle button.highlight {
+    color: @accent;
+    background-color: alpha(@accent,0.12);
+    border-color: alpha(@accent,0.28);
+}
+window.pickle entry, window.pickle spinbutton {
+    background: @base;
+    border: 1px solid @line;
+    color: @ink;
+}
+window.pickle separator { background: @line; }
+window.pickle :focus-visible { outline-color: @accent; }
+window.pickle .title { color: @ink; font-weight: bold; }

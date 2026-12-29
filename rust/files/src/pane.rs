@@ -8,6 +8,7 @@ pub enum Travel {
     Back,
     Forward,
     Reload,
+    Monitor,
 }
 
 pub struct Pane {
@@ -264,7 +265,7 @@ impl Pane {
                 && pane.ready()
                 && pane.filter_changed.get()
             {
-                pane.populate(None);
+                pane.populate(None, false);
             }
         });
         let weak = Rc::downgrade(&pane);
@@ -282,7 +283,7 @@ impl Pane {
                 }
                 // Enter can arrive before SearchEntry's delayed search-changed signal.
                 if pane.filter_changed.get() {
-                    pane.populate(None);
+                    pane.populate(None, false);
                 }
                 if pane.model.n_items() == 0 {
                     pane.message("No matching files in this folder");
@@ -379,7 +380,7 @@ impl Pane {
         self.search.set_text("");
         self.search.set_visible(false);
         if self.filter_changed.get() && self.ready() {
-            self.populate(None);
+            self.populate(None, false);
         }
         self.focus();
     }
@@ -467,9 +468,13 @@ impl Pane {
         if let Some(id) = self.changes.take() {
             id.remove();
         }
-        self.thumbs.stop();
-        self.scroll.set_sensitive(false);
-        self.message("Loading…");
+        let monitor = mode == Travel::Monitor;
+        let reload = monitor || mode == Travel::Reload;
+        if !monitor {
+            self.thumbs.stop();
+            self.scroll.set_sensitive(false);
+            self.message("Loading…");
+        }
         let weak = Rc::downgrade(self);
         self.reading
             .replace(Some(glib::spawn_future_local(async move {
@@ -494,7 +499,7 @@ impl Pane {
                     }
                 };
                 let old = pane.folder.replace(dir.clone());
-                if mode != Travel::Reload {
+                if !reload {
                     let (source, dest) = if mode == Travel::Back {
                         (&pane.back, &pane.forward)
                     } else {
@@ -522,23 +527,26 @@ impl Pane {
                     }
                 }
                 // A monitor update must not dismiss an address or redirect its Enter key.
-                let editing = mode == Travel::Reload
-                    && pane.path.visible_child_name().as_deref() == Some("edit");
-                if !editing {
+                let editing = reload && pane.path.visible_child_name().as_deref() == Some("edit");
+                if !monitor && !editing {
                     pane.path.set_visible_child_name("crumbs");
                     pane.breadcrumbs();
                 }
                 let released = pane.rows.replace(data).len();
                 let up = old.parent().is_some_and(|p| p.equal(&dir));
                 let preferred = pane.preferred.take();
-                pane.populate(preferred.as_ref().or_else(|| up.then_some(&old)));
-                if mode != Travel::Reload || pane.watch.borrow().is_none() {
+                pane.populate(preferred.as_ref().or_else(|| up.then_some(&old)), monitor);
+                if monitor {
+                    pane.request_images();
+                }
+                if !reload || pane.watch.borrow().is_none() {
                     pane.watch(&dir);
                 }
                 if let Some(owner) = pane.owner.upgrade() {
                     owner.released_listing(released);
                     owner.update();
-                    if let Some(active) = owner.pane()
+                    if !monitor
+                        && let Some(active) = owner.pane()
                         && Rc::ptr_eq(&active, &pane)
                         && !editing
                         && !pane.search.is_visible()
@@ -579,7 +587,7 @@ impl Pane {
                         }
                         p.changes.take();
                         if p.folder.borrow().equal(&watched) {
-                            p.reload();
+                            p.load(watched.clone(), Travel::Monitor);
                         }
                         glib::ControlFlow::Break
                     },

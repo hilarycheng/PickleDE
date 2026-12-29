@@ -118,6 +118,18 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn unchanged(&self, other: &Self) -> bool {
+        self.id.is_some()
+            && self.id == other.id
+            && self.name == other.name
+            && self.bytes == other.bytes
+            && self.modified == other.modified
+            && self.folder == other.folder
+            && self.regular == other.regular
+            && self.link == other.link
+            && self.file.equal(&other.file)
+    }
+
     pub fn kind(&self) -> &str {
         if self.link {
             return "Link";

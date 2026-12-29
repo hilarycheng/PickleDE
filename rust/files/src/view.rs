@@ -237,7 +237,7 @@ impl Pane {
         }
         self.view.set(view);
         self.rebuild();
-        self.populate(None);
+        self.populate(None, false);
         self.focus();
         if let Some(owner) = self.owner.upgrade() {
             owner.released_listing(self.items.borrow().len());
@@ -257,7 +257,7 @@ impl Pane {
         self.set_view(view);
     }
 
-    pub fn populate(&self, preferred: Option<&gio::File>) {
+    pub fn populate(&self, preferred: Option<&gio::File>, monitor: bool) {
         let mut chosen = std::collections::HashSet::new();
         if let Some(f) = preferred {
             chosen.insert(f.uri());
@@ -276,11 +276,53 @@ impl Pane {
                 }
             }
         }
-        let names = rows.iter().map(|e| e.name.as_str()).collect::<Vec<_>>();
-        self.items.replace(rows.clone());
-        self.model.splice(0, self.model.n_items(), &names);
+        // Preserve GTK's scroll anchor and bound thumbnails outside the changed range.
+        let previous = self.items.replace(rows.clone());
+        let (start, tail) = if monitor {
+            let start = previous
+                .iter()
+                .zip(&rows)
+                .take_while(|(a, b)| a.unchanged(b))
+                .count();
+            let tail = previous[start..]
+                .iter()
+                .rev()
+                .zip(rows[start..].iter().rev())
+                .take_while(|(a, b)| a.unchanged(b))
+                .count();
+            (start, tail)
+        } else {
+            (0, 0)
+        };
+        let remove = previous.len() - start - tail;
+        drop(previous);
+        // Replacing a focused row clears GTK's keyboard cursor. Only restore it if
+        // it was in view, so scrolling away or typing in an entry takes priority.
+        let refocus = monitor
+            && positions.len() == 1
+            && (start..rows.len() - tail).contains(&(positions[0] as usize))
+            && self
+                .scroll
+                .child()
+                .and_then(|w| w.focus_child())
+                .and_then(|w| w.compute_bounds(&self.scroll))
+                .is_some_and(|b| b.y() >= 0. && b.y() + b.height() <= self.scroll.height() as f32);
+        let names = rows[start..rows.len() - tail]
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>();
+        if remove != 0 || !names.is_empty() {
+            self.model.splice(start as u32, remove as u32, &names);
+        }
         if let Some(first) = positions.first() {
-            self.select(*first);
+            if monitor {
+                self.selection.select_item(*first, true);
+                if refocus {
+                    self.focus();
+                }
+            } else {
+                self.select(*first);
+            }
             if positions.len() > 1 {
                 let set = gtk::Bitset::new_empty();
                 for index in positions {

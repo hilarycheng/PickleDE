@@ -4,6 +4,60 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-21 on 2026-12-29
+
+Source `1052bec`, with graphics metadata in `71f89f1` and login management
+in `3028dd3`, produced `picklede_0.1.0-21_amd64.deb` (11,735,122 bytes).
+SHA-256 `7ae290491d40f4415a1f804b58f65f07da25121c6540df1870c87f2cb7978fef`.
+Only `picklede`, `picklede-tools` and `picklede-preferences` changed among
+the 14 executables relative to -20. Use the [activation guide](gpu-capture.md)
+and [paired timings](performance.md).
+
+1. Run `bash scripts/build-session`, stage with `scripts/package-session`
+   in a new temporary directory, verify control fields and extract with
+   `dpkg-deb -x`. Run `bash scripts/headless package "$archive"` with a
+   separate temporary home. The package passed all 17 session checks and nine
+   interactive tests. The private X11 popup helper is invoked by its parent
+   test and skipped as a standalone case.
+2. On the package seat in `scripts/test-apps`, use private PID, mount, bus
+   and network namespaces. Supply a fresh machine ID, writable temporary
+   runtime and home, no host journal, and software rendering. Feed synthetic
+   journal export data to the Ubuntu 24.04 journal importer via stdin only
+   with `--split-mode=none` and a private output file under the seat's
+   `/run/log/journal/$machine_id`. Use the current boot's monotonic timestamps,
+   a synthetic kernel transport and a harmless initial event. Verify the
+   normal `journalctl` probe and follow stream in that namespace.
+3. Launch `picklede-tools settings system`, enable the switch and Apply.
+   A page fault, timeout and reset emitted into the synthetic journal produced
+   a complete report automatically. The test filename was absent. Open folder
+   reached Pickle FM. Stop for now, Resume, reload and a duplicate manual
+   start left at most one managed collector and one reader. The saved option
+   survived a confirmed logout. A new compositor with the same temporary
+   profile started recording automatically and preserved a partial report
+   on logout during a fault. Hiding the synthetic journal on a third login
+   gave an unavailable status and no running recorder. Restoring it and choosing
+   Retry worked. Switching off and applying left no recorder on a fourth login.
+   All four logouts cleared both processes within 165 ms in this test.
+4. Repeat the journal fixtures described for -20 below with the -21 tools
+   binary. Missing access, historical reset suppression, eight-file rotation,
+   an unrelated file and a 384/128 event flood passed. The timed report used
+   1,137 bytes. The flooded partial report used 36,995 bytes, with 876 post
+   events discarded. Feed a fragmented `PGT1` stream from a private socket
+   using the little-endian layout in `rust/display_trace.rs`. A stream of
+   72,000 records retained 65,536, counted three intentionally missing sequence
+   numbers across a wrap and stored 223 samples. Unsupported handshakes failed.
+5. In private Pixman and software GLES sessions with FM and Pic, capture via
+   `picklede-tools gpu-capture --compositor`. Both timelines spanned a synthetic
+   trigger with no gaps (443/266 and 176/152 events). A second observer was
+   rejected. Stop released the reader and lock disconnected the observer.
+   The matching trace implementation was also exercised on disposable
+   `scripts/headless-vkms` guests with one software CPU, no network and a
+   temporary socket observer. Direct VKMS paired all 19 flip submissions,
+   completions and reusable slots. Software virgl paired all 37, with five
+   successful DMA-BUF imports. The observer attached after initial modesetting.
+   No physical reset, fault injection, ftrace, device dump read, host kernel
+   change, hardware installation, PAM unlock or hardware frame timing was tested.
+
 ## Local amd64 package 0.1.0-20 on 2026-12-29
 
 Source `33c8c7d` produced `picklede_0.1.0-20_amd64.deb`, 11,688,136 bytes.

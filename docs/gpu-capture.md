@@ -1,20 +1,44 @@
 # Capture an AMDGPU incident
 
-The recorder is off by default. Run it in a terminal as your ordinary user before
-working normally. Keep the terminal open and stop with **Ctrl+C**.
+## Automatic recording in 0.1.0-21
+
+After installing, sign in to the new PickleDE session. Open **Settings → System**
+(or `/opt/PickleDE/bin/picklede-tools settings system`), enable **Record GPU resets
+automatically** and choose **Apply**. The switch defaults to off. The saved
+`gpu_recording` boolean in the ordinary PickleDE desktop preferences also
+takes effect on the next sign-in. No terminal or extra login service is needed.
+
+Check the status below the switch. **Watching for faults and resets** means
+both sources are active. A journal-only status means the graphics observer could
+not connect or was disconnected. Use **Refresh** for a current status.
+**Stop for now** pauses until **Resume** or the next sign-in. Turn the switch
+off and apply to disable recording across logins. **Open folder** opens Pickle FM.
+The session owns the recorder through a pipe. On logout or pipe closure it
+finishes a pending report and stops its reader. A lock ends compositor tracing.
+The journal remains active. Unlock requests a fresh compositor history.
+
+## Manual recording
+
+To record only the journal, run the first command as your ordinary user.
+For additional compositor timing use the second command instead. Stop with
+**Ctrl+C**. The automatic and manual modes share one exclusive reports folder.
+The manual graphics observer stays disconnected after locking.
 
 ```bash
 /opt/PickleDE/bin/picklede-tools gpu-capture
+/opt/PickleDE/bin/picklede-tools gpu-capture --compositor
 ```
 
-It uses the current boot's journal through `/usr/bin/journalctl`. If the kernel
-journal is empty or unreadable, capture exits. No permission change, login service,
-driver option or restart is required by the recorder. Do not provoke a reset.
+Both modes use the current boot's journal through `/usr/bin/journalctl`.
+An empty, inaccessible or unavailable kernel journal stops recording. Check
+the status and retry once the journal is available. No elevated privilege is
+requested. A sudden power loss or failure of the journal can lose events.
+Do not provoke a reset.
 
 ## What to expect
 
-A GPU or ring reset or an AMDGPU ring timeout after startup triggers a report.
-Standalone page faults are context. The recorder retains up to 384 matching
+An AMDGPU page fault, ring timeout, GPU reset or ring reset after startup
+triggers a report. The recorder retains up to 384 matching
 events from the preceding 60 seconds. It keeps the first triggering event and
 up to 127 later records. A further trigger extends the 10-second tail, up to
 30 seconds from the first trigger. The recorder sleeps between input and
@@ -39,5 +63,48 @@ The recorder inspects AMD device dump availability at trigger and completion.
 It never reads the contents, which could include private graphics data. It
 stores no raw journal messages, command lines, screenshots or video. Events
 that the kernel or display manager does not send to the accessible journal
-can be missing. No ftrace, renderer instrumentation, direct scanout, DMA-BUF
-or fence tracing is enabled by this tool.
+can be missing.
+
+## Compositor metadata
+
+The single, optional `watch gpu-trace` subscriber receives 16-byte records
+from the session control socket. Timestamps use the same Linux monotonic
+clock as the journal. A slow reader loses records instead of stalling rendering.
+The reader stores up to 65,536 records (1 MiB of event data). The incident
+includes counts in the time window and selected samples near the trigger,
+across the interval and for each observed operation. A busy desktop can evict
+older events before 60 seconds. `evicted_since_start`, `disconnected` and
+`sequence_gaps_since_start` help interpret missing samples. Sequence deltas
+wrap at 65,536. Reports near the size limit drop samples first and then the
+optional compositor section if necessary.
+
+Events cover surface commits, destruction of client buffer objects, renderer
+DMA-BUF import outcomes, Pixman and GLES rendering, EGL swap, parent SHM
+submit and release, scanout composition, legacy modesets, page flip submission,
+completion, slot reuse and recovery paths. A buffer destruction does not prove
+the client's release time. Slots refer to the compositor's own buffers. This
+renderer uses legacy KMS flips. No atomic commit, client direct scanout, explicit
+GPU fence or per-client release timing is inferred. No pixels, window titles,
+input events or application identifiers enter the graphics stream.
+
+## Separate administrator diagnostics
+
+These optional steps require an authorised administrator on a maintenance
+machine. They are outside the recorder and were not run in package tests.
+
+- For ftrace, use a private root shell with `umask 077`. Check
+  `/sys/kernel/tracing/available_events` and the exact event format first.
+  Use a new, uniquely named directory under `/sys/kernel/tracing/instances/`.
+  In that instance only, set `tracing_on` to 0, select `mono` in `trace_clock`
+  if supported and set a small `buffer_size_kb` per CPU. Enable just the
+  reviewed event, for example `events/drm/drm_vblank_event/enable` if present.
+  Set `tracing_on` to 1 for a short observation, then 0. Copy `trace` into a
+  private file, disable the selected event and remove only that instance.
+  If instances or permissions are unavailable, stop. Leave global tracing alone.
+- A naturally occurring device dump may expire quickly. Verify the resolved
+  `/sys/class/devcoredump/devcdN/failing_device/driver` is `amdgpu` before
+  deciding whether to collect it. Only with separate approval, read that exact
+  `data` file into restricted local storage with an explicit byte limit, for
+  example `head -c 16777216` to retain at most 16 MiB. Mark possible truncation.
+  Never write to the sysfs file or force a dump. Raw data can contain private
+  memory. Do not upload or share it.

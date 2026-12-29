@@ -5,6 +5,52 @@ Record the backend from the session query before comparing two sessions.
 The [Settings guide](settings.md#renderer-and-updates) explains how to change renderers.
 For the measurements available for a specific package, check its accompanying `dist/Verification.md`.
 
+## Automatic GPU recording in 0.1.0-21
+
+On 2026-12-29 the packaged recorder and real `journalctl` added about 4.3 MiB
+of proportional memory on a private 1920×1080 nested Pixman seat. No report was
+written without an incident. CPU percentages are shares of one logical CPU.
+
+| Median over three runs per mode | Off | On |
+| --- | ---: | ---: |
+| Desktop CPU, idle with three windows open | 6.98% | 7.32% |
+| Desktop CPU, window activity | 34.71% | 34.86% |
+| Desktop PSS, idle / active (KiB) | 103137 / 103095 | 107485 / 107407 |
+| Desktop RSS, idle / active (KiB) | 233264 / 233264 | 248456 / 248380 |
+| Recorder and reader CPU, idle / active | 0 / 0 | 0.21% / 1.15% |
+| Recorder and reader PSS, idle / active (KiB) | 0 / 0 | 4375 / 4407 |
+| Recorder and reader RSS, idle / active (KiB) | 0 / 0 | 15208 / 15240 |
+| Commit to frame callback, p50 / p95 (ms) | 15.93 / 17.02 | 15.76 / 17.05 |
+| Callbacks over 16.667 ms, pooled | 73 / 540 | 67 / 540 |
+| Missed 60 Hz target including client wakeup, pooled | 271 / 540 | 279 / 540 |
+
+To reproduce, use the [private package session](validation.md) with one idle-priority
+CPU, an isolated synthetic journal and the same packaged FM and Pic windows.
+Tile them horizontally with a third xdg-shell client. Warm up once. Use the order
+off/on, on/off, off/on with fresh recorder starts. For each run take about 3.22 s
+idle and about 3.04 s active. Alternate pointer focus between the file list and
+image six times, with three navigation or zoom keys per visit. In parallel submit
+180 frames paced at 60 Hz on a 640×420 SHM client with 56 changing rows. Measure
+from each commit until its frame callback on CLOCK_MONOTONIC. All 1,080 requests
+returned. Callbacks measure client responsiveness, not physical scanout or dropped
+frames. One active run reached 21.07 ms p95. Small differences are within the
+variation of this short, low-priority software test.
+
+Sum per-thread `schedstat` CPU time and read `smaps_rollup` and `io` in the
+private PID namespace. Desktop totals cover the compositor, panel, settings
+bridge, notifications, FM, Pic and any recorder and journal reader. The parent
+seat, input and timing fixtures are excluded. RSS double-counts shared pages.
+No-fault runs showed zero report files and zero tracked disk write bytes.
+The synthetic journal is small. Real journal history, GPU drivers, refresh
+rates and other workloads can change these costs.
+
+A separate synthetic fault and reset following the last run produced a 23,356-byte
+JSON report in 10.045 s on private temporary storage. It covered 2,572 compositor
+events before and 393 after, 348 samples and no sequence gaps. The two recording
+processes averaged 0.10% of a core over that quiet tail and ended at 5,113 KiB
+PSS and 15,984 KiB RSS. This measures the full interval, not the peak cost of
+saving the report or physical storage latency.
+
 ## Screen sharing startup
 
 Keep the configured screencast backend under compositor supervision at login. On

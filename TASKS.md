@@ -12,6 +12,14 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 3. Finish ordinary per-request ScreenCast and RemoteDesktop approval and control.
 4. Leave persistent personal RDP for the final deferred phase. Do not enable it in these rounds.
 
+## Local GPU diagnostics
+
+- [x] Provide a default-off [automatic GPU recorder](docs/gpu-capture.md), manual stop,
+  status and a reports directory in System. Verify persistence, shutdown, quotas,
+  synthetic incidents and virtual display timing in [0.1.0-21](docs/validation.md).
+- [ ] Compare a naturally occurring AMDGPU reset on a physical seat with the recorded timeline.
+  Never trigger a reset for this check.
+
 ## Working rules
 
 - Follow the sections in dependency order.

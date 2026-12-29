@@ -2,6 +2,7 @@
 #[path = "../../calculator.rs"]
 mod calculator;
 mod doctor;
+mod gpu_capture;
 mod region;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -317,6 +318,13 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        ["gpu-capture"] => gpu_capture::run(),
+        ["gpu-capture", "--help"] => {
+            println!(
+                "picklede-tools gpu-capture\nWatch AMDGPU events until Ctrl+C. Save up to eight private incident reports under $XDG_STATE_HOME/picklede/gpu-capture (default ~/.local/state/picklede/gpu-capture). Requires read access to the kernel journal. No raw device dumps."
+            );
+            Ok(())
+        }
         ["doctor", "session"] => doctor::session(),
         ["doctor", panel @ ..] => doctor::panels(&panel.join(" ")),
         ["settings", panels @ ..] => settings(panels),
@@ -330,7 +338,7 @@ fn main() -> Result<()> {
         }
         ["status"] => run("picklede", &["--ctl", "status"]),
         _ => bail!(
-            "Expected launch, place, windows, workspace, power, clipboard, tasks, calculator, screen, region, doctor, settings, system-panel, files or status"
+            "Expected launch, place, windows, workspace, power, clipboard, tasks, calculator, screen, region, gpu-capture, doctor, settings, system-panel, files or status"
         ),
     }
 }

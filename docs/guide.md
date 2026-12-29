@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-29_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-30_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,11 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-30 shows a [notification](settings.md#notifications) when a
+default application rejects the Files shortcut or an Open or Folder action
+on a saved screenshot. The image stays in its original directory. Save
+work and log back into PickleDE for the updated notification service.
 
 Version 0.1.0-29 keeps newly launched local file viewers on
 [File Manager's workspace](settings.md#app-workspaces) after you move it.

@@ -405,6 +405,9 @@ Click the preview or **Copy to Clipboard** to copy the original PNG. A **Copied 
 **Folder** opens the screenshot directory. The packaged shortcut for direct markup is
 **Ctrl + Shift + Print**. Remap it in **Shortcuts → Tools** if the profile offers it.
 Closing the notification leaves the saved file in place. Clipboard-only captures show a confirmation.
+If a default app rejects **Open**, **Folder** or the panel's **Files** shortcut,
+a message identifies what could not open. Check **Settings → Default Apps**
+for the PNG or folder handler. The screenshot stays in `~/Pictures/Screenshots`.
 The service accepts RGB or RGBA pixel data and local PNG or JPEG files. It never downloads remote image URLs.
 The attachment limit is 8 MiB, with 8,192 pixels per side and 8,847,360 pixels overall.
 Unsupported images leave the notification text and controls available within the message size limit.

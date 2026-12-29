@@ -111,6 +111,9 @@ See the [independent desktop baseline](docs/performance.md#independent-desktop-b
 - [ ] Keep notification delivery, shortcuts, authentication and input available. Measure the cost of any first-use delay.
 - [x] Require zero extra idle processes for daily apps. Check retained buffers and workers through 30 closes. Record the one-time desktop allocations.
 - [ ] Extend the same before-and-after idle accounting to the remaining optional helpers. Include screenshot selection, clipboard history, lock, authentication and terminal handoff.
+  - [x] Measure [on-demand desktop actions](docs/performance.md#on-demand-desktop-actions-in-010-30)
+    through the picker, region overlay, notification actions, clipboard history and terminal.
+    Check the private lock and absence of a login service separately. Authenticated unlock remains open.
 
 ### Wayland and XWayland memory baseline
 
@@ -166,6 +169,8 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
   - [x] Verify [handler fallback and restoration](docs/validation.md#default-handler-fallback)
     from Settings, the Files shortcut, screenshot notifications and a running FM window.
     Match the actual viewer and preserve paths, source bytes and global associations.
+  - [x] Report [failed file and folder activation](docs/validation.md#failed-file-and-folder-activation)
+    from screenshot notifications and the Files shortcut. Check delayed, rejected and successful replies.
   - [x] Verify [early image navigation](docs/validation.md#pickle-pic-navigation-while-loading) from Pickle FM's Space preview and after changing folders in Pickle Pic.
   - [x] Check [folder changes and drag cancellation](docs/validation.md#folder-changes-and-drag-cancellation) after a Pickle Pic export, a rapid change of drop target and Escape before release.
 

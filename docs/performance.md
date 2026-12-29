@@ -24,6 +24,83 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## On-demand desktop actions in 0.1.0-30
+
+Use the [packaged release](validation.md#failed-file-and-folder-activation)
+and -29 in separate 1920 × 1080 private software seats. Keep one
+low-priority CPU, Cinder, Cairo, ordinary OS caches and the four native
+desktop processes. Omit XWayland, user autostart, real hardware, system bus,
+input method and portals. Measurements exclude the parent compositor,
+test driver and private D-Bus daemon. The original PID, executable and
+start time of **every** process had to return after each action.
+
+Run two passes in the same login. Press Print and cancel. Open the region
+selector with Shift + Print and cancel. Save three 350 × 220 regions,
+choosing Open, Folder and Copy separately. Close the viewers. Let the
+confirmation expire. Cancel **Super + C** and use **Super + Return** to
+start Alacritty 0.13.2 with the private shell, then type `exit`. Measure
+until the native window has focus or a pixel changes under the selector.
+Mapping can precede the first usable frame. Sample PSS 390 ms later.
+Measure close until the original processes return, including typing for
+the terminal. Read the four-process PSS another 500 ms later.
+
+Each cell gives the two passes in order. PSS is in KiB. Only the first
+column of timings is from -29. The remaining columns are from -30.
+
+| Action | -29 start ms | Start ms | Open core | Open helper | Close ms | Closed core |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Print picker | 127 / 124 | 131 / 132 | 36754 / 42807 | 21669 / 21560 | 22 / 24 | 36412 / 42627 |
+| Region selector | 29 / 122 | 30 / 32 | 36500 / 42628 | 1359 / 1376 | 23 / 21 | 36501 / 42620 |
+| Open → Pic | 201 / 176 | 221 / 202 | 49280 / 49988 | 27883 / 27906 | 30 / 27 | 41968 / 42660 |
+| Folder → File Manager | 215 / 222 | 214 / 206 | 49825 / 50013 | 33471 / 35321 | 75 / 72 | 42489 / 42676 |
+| Clipboard history | 184 / 202 | 194 / 206 | 43336 / 43587 | 22696 / 22771 | 24 / 24 | 42607 / 42849 |
+| Alacritty and shell | 295 / 181 | 306 / 190 | 46413 / 46658 | 108873 / 99828 | 246 / 243 | 42627 / 42852 |
+
+The terminal column includes the shell. The PickleDE terminal launcher
+replaced itself. Software graphics in this test can make the terminal
+expensive. The optional Ptyra provider and physical
+GPU memory were outside this check. No persistent helper was added.
+
+Read the same PSS counters and measure CPU during a three-second idle
+interval just before and just after each two-pass workload. One tick is
+10 ms of CPU time.
+
+| Process | -29 before | -29 after | -30 before | -30 after |
+| --- | ---: | ---: | ---: | ---: |
+| Compositor | 24812 | 27922 | 24723 | 27248 |
+| Panel | 8973 | 7401 | 7241 | 6941 |
+| Notifications | 2073 | 6363 | 2101 | 6326 |
+| Settings bridge | 2408 | 2411 | 2334 | 2342 |
+| **Total** | 38266 | 44097 | 36399 | 42857 |
+| CPU ticks in 3 s | 0 | 1 | 1 | 0 |
+
+The two initial Open timings were higher on -30. Repeat the action
+ten times per login on -29, -30, -30 and -29 in order. Open a new 350 × 220
+PNG from its notification, check the focused viewer title against the file,
+close it after 260 ms and sample PSS 250 ms after the original processes
+return. With 20 launches per version, the median and nearest-rank p95
+to focus were 169 and 213 ms on -29, 154.5 and 192 ms on -30. The corresponding
+times to confirm the filename were 182.5 and 225 ms, then 176.5 and 200 ms.
+Median notification PSS after closing Pic was 6,193 KiB versus 6,185.5 KiB.
+The short-run slowdown did not recur consistently. A small number of
+software-rendered logins cannot establish a hardware speedup.
+
+In another disposable -30 seat use the supplied Sway bindings. Two normal
+`picklede-auth` launches without logind returned failure in 12 ms each
+and left no process. Its 18 ms `--check` verified the polkit library
+only. **Ctrl + Shift + L** took 72 ms to the first confirmed protected
+frame. The locked query omitted window data. Screenshot and clipboard
+usage requests both failed with zero output bytes. After Print, Super + C
+and Super + Return, only the expected lock process had appeared. The four
+original processes used 44,275 KiB PSS. The lock process protects its
+memory details, so record only the public RSS estimate of 12,148 KiB
+separately. No CPU ticks accrued over three seconds. The harness stopped the
+private compositor while still locked. The locker reported a broken
+pipe after its Wayland socket closed.
+
+No password was submitted. Authentication with a real agent, successful
+unlock, post-unlock memory and physical seat recovery remain unmeasured.
+
 ## File Manager launches and scrollbars in 0.1.0-29
 
 Use one private software Wayland seat with Cairo, 1920 × 1080, one

@@ -4,6 +4,78 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-30 on 2026-12-30
+
+Revision `8950b95` contains the launch feedback changes at `520a2dc`.
+The 11,813,622-byte archive has SHA-256
+`79be86dac209aad0f28afa4fd664616c1b7a62dae9c844392f5e4d8b19cb6859`.
+Only `picklede-notifications` and `picklede-tools` changed among the 32
+files compared with -29. All 14 binaries resolved their libraries. File
+modes, dependency declarations, portal configuration and MIME registration
+matched. The existing GIO crate now exposes the launch API available since
+GLib 2.60. This test used Ubuntu's GLib 2.80.0.
+
+```bash
+bash scripts/low-priority cargo test --locked --offline --manifest-path rust/notifications/Cargo.toml -- --test-threads=1
+bash scripts/low-priority cargo test --locked --offline --manifest-path rust/tools/Cargo.toml --bin picklede-tools -- --test-threads=1
+archive=dist/picklede_0.1.0-30_amd64.deb
+sha256sum "$archive"
+bash scripts/headless package "$archive"
+root=$(mktemp -d)
+dpkg-deb -x "$archive" "$root"
+```
+
+All 19 ordinary notification tests, two tools tests, 17 session checks
+and nine interactive cases passed. Run `display::tests::headless` alone with
+`--exact --ignored --test-threads=1` on the notification test binary inside
+the private application seat. With `HOME`, `PICKLEDE_PREVIEW_DIR` and
+`XDG_RUNTIME_DIR` set to its private `/tmp/seat`, a temporary session bus
+and `WAYLAND_DISPLAY=picklede-0`, this case also passed.
+
+### Failed file and folder activation
+
+Use the [private desktop](#default-handler-fallback) with binaries from
+`$root/opt/PickleDE/bin`, XWayland off and the panel's symbolic shortcut bar.
+Set the temporary PNG and directory defaults to a desktop entry with
+`DBusActivatable=true` and a separate Exec that only records arguments. Run
+a private `org.freedesktop.Application` service matching the desktop ID. Record
+Open calls and return `org.freedesktop.DBus.Error.Failed`.
+
+1. Select **Shift + Print** and drag from (180, 130) to (530, 350).
+   In separate runs, select **Open** or **Folder**. Locate the action
+   row from the card's bottom. Wrapping the generated PNG name moved the
+   row from y=337 to y=357. A fixed-coordinate click can miss the target.
+2. Click **Files** on the shortcut bar. Also run `picklede-tools files`.
+   On -29 all these actions lost the rejection. The command exited 0.
+   On -30 each request delivered exactly one URI for the PNG, its parent
+   directory or Home. The Exec fallback never ran. The notification
+   reported the failed target. The Home command exited 1 and the shortcut
+   suggested **Settings → Default Apps**.
+3. Delay the response to **Open**. While the service waits, show another
+   notification, dismiss it, open the **Print** picker and cancel. The
+   error appeared only after rejection. A successful reply produced no
+   error. Replacing the PNG with a symbolic link before clicking Open
+   produced an error without invoking the handler.
+4. Restore Pic and File Manager with a missing desktop ID first for
+   directories. Both the shortcut and command opened exactly one native
+   File Manager window. **Ctrl + L**, Select All and Copy returned the test
+   home. Waiting for the command PID took 19 ms on both builds. A reader
+   waiting for EOF on captured output pipes can wait until the launched
+   app closes because it inherits them on both builds.
+5. With Pic and File Manager selected, open a saved region via Folder
+   and Enter, then try Open, Markup and Copy separately. Open showed the
+   picture and Markup displayed the drawing controls. After copying the PNG,
+   copy a text path. Open **Super + C**, filter by `png` and press Escape.
+   The text remained current. Reopen the list, filter again, press Enter
+   and paste into the GTK target in `tests/paste.py`.
+   All 350 × 220 pixels matched. Original bytes and MIME files stayed
+   unchanged. The test returned to its original processes after each close.
+
+See [resource usage and lock limits](performance.md#on-demand-desktop-actions-in-010-30).
+No host login, real polkit transaction, private desktop image or live
+installation was used. An application can still report successful
+activation and then exit without displaying a window.
+
 ## Local amd64 package 0.1.0-29 on 2026-12-30
 
 Revision `d6eea27` includes File Manager launch handling in `e42f0dc`

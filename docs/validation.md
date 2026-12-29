@@ -4,6 +4,40 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-19 on 2026-12-29
+
+The archive is 11,648,502 bytes. Its SHA-256 is
+`9bd0a26f180544a5db2206e6b394e56146d49ebd140ab541d9248ff21f001433`.
+The package includes the large-folder recovery in `6e90c96` and personal wired
+profiles in `f3d338e`. The [installation guide](guide.md) uses this version.
+
+Run `bash scripts/headless default`, `standalone`, `gpu "$binary"` and
+`package "$archive"` through `scripts/low-priority`. The default and standalone
+suites passed 219 and 225 checks. The package passed 17 session and nine interactive
+checks, including the X11 popup driver. GLES used llvmpipe. Automatic, Pixman and
+missing-driver trials matched the expected display and crop colours. Known XKB
+symbol warnings and the X11 shutdown diagnostic did not affect the results.
+Every executable resolved its libraries on the test host. The only files outside
+`/opt/PickleDE` were the session entry and portal selection file.
+
+Run `scripts/headless applications` for Pic, fan fixtures, Task Manager and MATE
+Calculator. Use `PICKLEDE_TEST_PACKAGE` in the private application seat and repeat
+the [file handoff](#pickle-fm-and-pickle-pic-package-on-2026-12-29), large-folder
+and wired controls below. Saved and restored both folder and PNG associations.
+The panel and screenshot folder action opened FM. Enter on the image opened Pic.
+The picker, search, preview, split copy, rename and default-cancel Delete worked in
+50 and 10,000 entries. Both originals and copies matched. The wired mock passed
+all seven request cases and Cancel using the archive's Settings.
+
+For the login smoke test, extract the package in the application seat, keep the
+packaged service commands and replace only the direct output with the private
+nested 1920 × 1080 display. Provide a private `/tmp/.X11-unix`, Fcitx5, PipeWire,
+the GTK and wlr portals and a second empty bus in place of the system bus.
+Without the X11 socket directory the server correctly reported unavailable.
+With it, `xdpyinfo` saw the expected mode, the public portal replied, Settings
+opened and closed and logout stopped the desktop. The empty system bus cannot
+provide authentication. These tests left the installed session untouched.
+
 ## Pickle FM and Pickle Pic package on 2026-12-29
 
 The local amd64 0.1.0-18 archive contains 14 executable programs. Its SHA-256 is
@@ -95,6 +129,7 @@ native controls from hardware requirements, optional providers and unsupported o
 | `dd1f927` | Compare 20 alternating pairs of headless desktop starts at 1080p and open Settings twice per session. All 80 closes left the same four residents. See the [per-process results](performance.md#packaged-desktop-comparison-on-2026-12-29). | With 0.1.0-18 the desktop appeared in 115 ms at the median. Idle PSS was 36.4 MiB including wallpaper and 31.3 MiB with a solid color after three changes. No physical login or direct GPU timings. |
 | `6e90c96` | Eight file tests passed. Run the [10,000-file trace](performance.md#reusing-large-pickle-fm-folders), then launch FM from the picker on 50 and 10,000 entries. Switch views, refresh, create a folder, search, Space to Pic, copy in a split, rename, press Enter at the Delete prompt and verify both files byte for byte. All windows exited. | Optimized glibc build in a private Wayland seat. Five refreshes settled at 48,102 vs 68,119 KiB. No physical disk or network benchmark. |
 | `a4dc960` | On 0.1.0-18 run the [40 Settings deep links](performance.md#settings-page-startup-and-exit) forward and backward in the private application seat. Check focused native windows, 40 distinct heading crops, unchanged configuration, PSS, exact process and listener sets after each exit. All 80 passed, median per-close desktop change 0 KiB. | Software seat and private bus. Provider readiness and direct login are separate tests. |
+| `f3d338e` | Run the full private Settings suite and open --network in the application seat. Simulate nmcli metadata and the NetworkManager device, AddConnection and GetSettings methods. Click Cancel, then exercise duplicate name, replaced address, unmanaged and Wi-Fi devices, denial and wrong autoconnect. No unexpected writes. libnm 1.46 accepted the actual request, confirmed one test user, IPv4 and IPv6 auto and autoconnect off. Saved connections showed the new wired entry without activation. | Synthetic service replies and offline validation only. No real network, user account, authentication dialog or link change. |
 
 The fan round passed seven Task Manager, 45 panel and 42 Settings unit tests. One separately
 authorized, read-only host check ran `fans::tests::local_fan_readings` in the Task Manager
@@ -215,7 +250,7 @@ The package test runs programs from the archive. Review the source and contents 
 It extracts the payload into a temporary tree and leaves the installed session untouched.
 
 ```bash
-archive="dist/picklede_0.1.0-18_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-19_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"

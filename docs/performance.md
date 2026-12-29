@@ -569,6 +569,27 @@ can include short-lived startup work. Open a tab, split it with F3, press F6 and
 six times. The process kept 13 descriptors and six threads. Its PSS rose from 45,546 to 65,941 KiB
 after the extra views closed. Repeated tab closures need a separate memory check.
 
+### Pickle FM and Pic in 0.1.0-19
+
+Repeat [the preceding application workloads](#packaged-daily-apps-on-2026-12-29)
+on the new archive. Each pair is median / slowest or highest of five.
+Absolute times vary on a shared machine with idle scheduling. The viewer binary
+was unchanged and slower in this run. Use paired trials for causal comparisons.
+
+| Workload | Usable ms | Idle MiB | Peak MiB | Sample CPU % | Exit ms | Closed Δ MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FM, 50 files | 330 / 434 | 35.7 / 35.8 | 36.5 / 36.6 | 1 / 1.99 | 46 / 92 | +2.7 / +2.7 |
+| FM, 10,000 files | 580 / 596 | 44.7 / 44.9 | 45.5 / 45.7 | 1.99 / 2.99 | 81 / 83 | +2.7 / +2.7 |
+| Pic, 1080p | 363 / 368 | 36.5 / 36.6 | 43.3 / 46.7 | 0 / 0 | 37 / 49 | +2.4 / +2.5 |
+| Pic, 4K | 736 / 794 | 81.0 / 81.1 | 133.5 / 134.2 | 0 / 0 | 86 / 88 | +2.9 / +3.0 |
+
+The first launch and median reopen took 434 / 328 ms for a small folder,
+580 / 556.5 ms for 10,000 files, 365 / 362.5 ms for 1080p and 794 / 730 ms
+for 4K. All closes restored the original process set. Capture to paste took
+1,517 / 1,526 ms at 1080p and 2,983 / 3,388 ms at 4K. Viewer-first editing
+measured 40,583 KiB before Markup, 41,002 with tools and 41,157 after 100 edits.
+Warm startup and large-image memory remain above the initial targets.
+
 ### Reusing large Pickle FM folders
 
 The 0.1.0-18 executable kept much of the memory used for listings after the

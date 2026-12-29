@@ -375,6 +375,19 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Users
+
+Open **Users** or `picklede-tools settings users` to manage your display name and cached local accounts.
+The page uses AccountsService and polkit. A missing service leaves this page unavailable. A directory
+of every login on the network is outside its scope. **Save name** and the account buttons take effect
+immediately.
+
+For another account, confirm the role or access change first. Locking an account does not end an existing
+session. PickleDE prevents removal of the last known enabled administrator's access and prevents changing
+your own role or lock state. **Add a standard local account** creates a standard account only.
+Use the system account tool to set a password before sign-in. PickleDE Settings never asks for passwords or
+deletes home directories. The optional external account editor remains available where installed.
+
 ## Region and language
 
 Open **Region & Language** or `picklede-tools settings region`. Select installed UTF-8 locales for the

@@ -285,7 +285,7 @@ impl Editor {
         let launch = button(label, move || ui.report(config::launch(args)));
         let missing = if glib::find_program_in_path(config::program(args[0])).is_none() {
             Some(args[0])
-        } else if let ["picklede-tools", "system-panel", panel] = args {
+        } else if let ["picklede-tools", "system-panel", panel, ..] = args {
             let (fallback, choices) = match *panel {
                 "network" | "wifi" => (
                     "nm-connection-editor",
@@ -346,6 +346,7 @@ impl Editor {
             "Power & Lock" => crate::power::page(self, &area),
             "Date & Time" => crate::clock::time(self, &area),
             "System" => crate::clock::about(self, &area),
+            "Users" => crate::users::page(self, &area),
             "Region & Language" => crate::region::page(self, &area),
             "Printers" => crate::printers::page(self, &area),
             "Audio Profiles" => crate::cards::page(self, &area),
@@ -455,6 +456,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("Power & Lock", "battery-symbolic"),
     ("Date & Time", "preferences-system-time-symbolic"),
     ("System", "computer-symbolic"),
+    ("Users", "system-users-symbolic"),
     ("Region & Language", "preferences-desktop-locale-symbolic"),
     ("Printers", "printer-symbolic"),
     ("Audio Profiles", "audio-card-symbolic"),

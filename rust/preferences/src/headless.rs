@@ -9,6 +9,7 @@ mod printer_service;
 mod providers;
 mod system_clock;
 mod tunnels_service;
+mod users_service;
 mod wireless_service;
 use gtk::glib;
 use serde_json::json;

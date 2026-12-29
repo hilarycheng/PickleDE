@@ -29,7 +29,7 @@ recommended = set("""
 """.split())
 suggested = set("""
     fonts-noto-cjk fcitx5 fcitx5-config-qt fcitx5-chinese-addons fcitx5-table-cangjie3 fcitx5-frontend-all
-    gnome-control-center network-manager-gnome pavucontrol playerctl blueman udiskie cups cups-pk-helper
+    gnome-control-center network-manager-gnome pavucontrol playerctl blueman udiskie cups cups-pk-helper accountsservice
 """.split())
 if not os.getenv("PICKLEDE_RELEASE_DIR"):
     sp.run([repo / "scripts/build-session"], cwd=repo, check=True)

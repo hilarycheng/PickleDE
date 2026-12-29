@@ -342,7 +342,28 @@ fn notify(session: bool, byte: u8) {
     }
 }
 
-fn check_journal() -> Result<()> {
+// Only a managed login may retry an empty or timed-out probe. Watch pipe
+// hangup without consuming a resume command or starting a polling timer.
+async fn check_journal(session: bool) -> Result<bool> {
+    let mut stopped = Fuse::terminated();
+    if session {
+        stopped = glib::SourceFuture::new(|sender| {
+            let mut sender = Some(sender);
+            glib::source::unix_fd_source_new(
+                libc::STDIN_FILENO,
+                glib::IOCondition::HUP | glib::IOCondition::ERR,
+                None,
+                glib::Priority::HIGH,
+                move |_, _| {
+                    if let Some(tx) = sender.take() {
+                        let _ = tx.send(());
+                    }
+                    glib::ControlFlow::Break
+                },
+            )
+        })
+        .fuse();
+    }
     let args = [
         JOURNAL,
         "--quiet",
@@ -353,23 +374,55 @@ fn check_journal() -> Result<()> {
         "--output=json",
         "--output-fields=_TRANSPORT",
     ];
-    let probe = gio::Subprocess::newv(&args.map(OsStr::new), gio::SubprocessFlags::STDOUT_PIPE)
-        .context("GPU capture needs journalctl")?;
-    let result = glib::MainContext::default().block_on(async {
-        glib::future_with_timeout(Duration::from_secs(3), probe.communicate_future(None)).await
-    });
-    if !matches!(result, Ok(Ok(_))) {
-        probe.force_exit();
-        probe.wait(gio::Cancellable::NONE)?;
+    let mut retry = session;
+    loop {
+        let probe = gio::Subprocess::newv(&args.map(OsStr::new), gio::SubprocessFlags::STDOUT_PIPE)
+            .inspect_err(|_| notify(session, b'K'))
+            .context("GPU capture needs journalctl")?;
+        let mut result = probe.communicate_future(None).fuse();
+        // Include the retry and delay inside the Settings startup status window.
+        let limit = if session && !retry { 1700 } else { 3000 };
+        let mut timeout = glib::timeout_future(Duration::from_millis(limit)).fuse();
+        let stop = || {
+            probe.force_exit();
+            let _ = probe.wait(gio::Cancellable::NONE);
+        };
+        let (status, reason) = select_biased! {
+            _ = stopped => {
+                stop();
+                return Ok(false);
+            },
+            data = result => match data {
+                Ok((data, _)) if probe.is_successful() => {
+                    if data.is_some_and(|s| serde_json::from_slice::<Value>(&s)
+                        .is_ok_and(|row| row["_TRANSPORT"] == "kernel")) {
+                        return Ok(true);
+                    }
+                    (b'N', "No readable kernel entry in the current boot.")
+                }
+                other => {
+                    if other.is_err() {
+                        stop();
+                    }
+                    (b'K', "Cannot read the kernel journal.")
+                }
+            },
+            _ = timeout => {
+                stop();
+                (b'W', "Kernel journal check timed out.")
+            },
+        };
+        if !retry || status == b'K' {
+            notify(session, status);
+            bail!("{reason} GPU capture is off. No access changes were made.");
+        }
+        retry = false;
+        let mut delay = glib::timeout_future(Duration::from_millis(500)).fuse();
+        select_biased! {
+            _ = stopped => return Ok(false),
+            _ = delay => {}
+        }
     }
-    let (data, _) = result??;
-    ensure!(
-        probe.is_successful()
-            && data.is_some_and(|s| serde_json::from_slice::<Value>(&s)
-                .is_ok_and(|row| row["_TRANSPORT"] == "kernel")),
-        "Kernel journal unavailable or empty. GPU capture is off. No access changes were made."
-    );
-    Ok(())
 }
 
 fn report_dir() -> Result<(std::path::PathBuf, fs::File)> {
@@ -411,7 +464,9 @@ pub fn run(compositor: bool, session: bool) -> Result<()> {
     } else {
         None
     };
-    check_journal().inspect_err(|_| notify(session, b'K'))?;
+    if !glib::MainContext::default().block_on(check_journal(session))? {
+        return Ok(());
+    }
     let (dir, lock) = report_dir().inspect_err(|_| notify(session, b'D'))?;
     lock.try_lock()
         .inspect_err(|_| notify(session, b'B'))

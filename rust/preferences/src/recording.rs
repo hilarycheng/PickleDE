@@ -26,7 +26,15 @@ fn describe(state: &str) -> (&'static str, Option<&'static str>) {
         "stopping" => ("Stopping…", None),
         "paused" => ("Stopped until the next sign-in", Some("Resume")),
         "kernel-unavailable" => (
-            "Not recording · Cannot read the kernel journal. Access may be restricted, the journal empty or journalctl unavailable.",
+            "Not recording · Cannot read the kernel journal. Access may be restricted or journalctl unavailable.",
+            Some("Retry"),
+        ),
+        "kernel-empty" => (
+            "Not recording · No readable kernel entry for this boot after two checks. The journal may be empty or access restricted.",
+            Some("Retry"),
+        ),
+        "kernel-timeout" => (
+            "Not recording · The kernel journal check timed out after retrying.",
             Some("Retry"),
         ),
         "busy" => (

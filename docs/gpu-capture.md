@@ -1,6 +1,6 @@
 # Capture an AMDGPU incident
 
-## Automatic recording in 0.1.0-21
+## Automatic recording since 0.1.0-21
 
 After installing, sign in to the new PickleDE session. Open **Settings → System**
 (or `/opt/PickleDE/bin/picklede-tools settings system`), enable **Record GPU resets
@@ -16,6 +16,26 @@ off and apply to disable recording across logins. **Open folder** opens Pickle F
 The session owns the recorder through a pipe. On logout or pipe closure it
 finishes a pending report and stops its reader. A lock ends compositor tracing.
 The journal remains active. Unlock requests a fresh compositor history.
+
+### Startup status in 0.1.0-22
+
+A saved switch means recording is requested. Check the status to confirm it
+is running. Run `/opt/PickleDE/bin/picklede --ctl gpu-capture status` inside
+the signed-in desktop to check without changing the session.
+
+| Status | Meaning |
+| --- | --- |
+| `tracing` | The kernel journal and compositor observer are active. |
+| `journal-only` | The journal reader is active without compositor timing. |
+| `kernel-empty` | No readable kernel entry for the current boot after two probes. This can include restricted visibility. |
+| `kernel-timeout` | The second attempt timed out. |
+| `kernel-unavailable` | The journal command could not start or returned an error. |
+
+Only an empty, invalid or timed-out initial result triggers one automatic
+retry in managed mode. The first check has a three-second limit. After a
+500 ms delay the second has 1.7 seconds. An explicit command failure stops
+immediately. **Retry** runs a fresh check. There is no background polling
+or change to journal access. A stop or logout cancels a pending check.
 
 ## Manual recording
 

@@ -24,6 +24,8 @@ impl Recorder {
                 b'T' => "tracing",
                 b'J' => "journal-only",
                 b'K' => "kernel-unavailable",
+                b'N' => "kernel-empty",
+                b'W' => "kernel-timeout",
                 b'B' => "busy",
                 b'D' => "storage-unavailable",
                 b'E' => "journal-ended",

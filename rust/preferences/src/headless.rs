@@ -1,5 +1,6 @@
 //! Integration checks require a dedicated software compositor and disposable XDG directories.
 use super::*;
+mod associations;
 mod system_clock;
 use gtk::glib;
 use serde_json::json;

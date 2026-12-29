@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
-GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays")
+GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays", "defaults")
 
 
 def prefix(group):
@@ -115,6 +115,24 @@ def isolated(group, compositor, binary):
             test(binary, "headless::persist_pointer", env)
             env["PICKLEDE_SCROLL"] = "check-" + env["PICKLEDE_SCROLL"]
             test(binary, "headless::persist_pointer", env)
+        elif group == "defaults":
+            for directory in ("icons", "mime", "glib-2.0"):
+                (home / "data" / directory).symlink_to(Path("/usr/share") / directory, target_is_directory=True)
+            apps = home / "data/applications"
+            apps.mkdir()
+            types = ["application/pdf", "text/plain", "inode/directory", "image/png", "image/jpeg",
+                     "image/gif", "image/bmp", "image/webp", "application/zip", "application/x-tar",
+                     "application/x-compressed-tar"]
+            for provider in ("Fixture", "wine-extension-fixture"):
+                (apps / f"{provider}.desktop").write_text(
+                    f"[Desktop Entry]\nType=Application\nName={provider}\nExec=/usr/bin/true %f\nMimeType={';'.join(types)};\n")
+            (apps / "mimeinfo.cache").write_text("[MIME Cache]\n" + "".join(
+                f"{mime}=Fixture.desktop;wine-extension-fixture.desktop;\n" for mime in types))
+            (home / "config/mimeapps.list").write_text("[Default Applications]\n" + "".join(
+                f"{mime}=wine-extension-fixture.desktop;\n" for mime in types))
+            env.update(PICKLEDE_SESSION="1", XDG_CURRENT_DESKTOP="PickleDE",
+                       XDG_DATA_DIRS=str(home / "data"), XDG_CONFIG_DIRS=str(home / "config"))
+            test(binary, "headless::associations::reversible_handlers", env)
         elif group == "devices":
             # The Rust test registers the simulated BlueZ service on this private bus.
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address

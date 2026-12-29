@@ -110,6 +110,10 @@ Keep, Revert, page and window closure, conflicts with another writer and a real 
 A compositor unit test also forces expiry and covers session lock, screen sharing and a new output count.
 Physical modes, scale, hotplug and driver behavior require separate verification.
 
+The `--only defaults` group uses two fixture desktop files. It verifies the effective application through a
+fresh `gio mime` process for each of eleven formats after changing and restoring it from the GTK controls.
+The original simulated Wine list stays byte-identical. No account associations or installed applications are changed.
+
 The locker test terminates its own test child twice and checks that the display stays locked.
 It sends no credentials. The panel benchmark separates identical readings from changing readings.
 

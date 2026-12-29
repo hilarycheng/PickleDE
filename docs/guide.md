@@ -113,6 +113,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | Command | Purpose |
 | --- | --- |
 | `picklede-preferences --welcome` | Replay the first login guide |
+| `picklede-preferences --defaults` | Choose or restore per-format default applications for PickleDE |
 | `picklede-preferences --system` | Show desktop, OS and system information |
 | `picklede-preferences --datetime` | Check network time or set a time zone, date and time |
 | `picklede-preferences --power` | Inspect battery and power profiles or configure idle locking |

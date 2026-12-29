@@ -95,7 +95,7 @@ services, skips, launch time to usable content, peak and idle PSS and any worker
 Keep XWayland compatibility, nested presentation and physical login results separate.
 
 - [ ] Test each application with XWayland disabled. Confirm a mapped Wayland window and exercise real document workflows.
-- [ ] Offer reversible default handlers for PDF, images, text, folders and archives. Check for Wine associations before changing defaults.
+- [x] Offer reversible default handlers for PDF, images, text, folders and archives. Check for Wine associations before changing defaults.
 - [ ] Keep Evince for PDF. Verify search, zoom, copy, print preview and printing through CUPS.
 - [ ] Keep gedit as a lightweight editor option. Test CJK input, search, syntax colors and independent editor color schemes.
 - [ ] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
@@ -149,7 +149,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 - [x] Preview supported monitor changes and restore the last working arrangement when the user cancels or confirmation expires.
 
 - [x] Phase 1 — Add mouse, touchpad, keyboard layouts, key repeat and live monitor configuration with timed rollback.
-- [ ] Add power profiles, battery, idle timeout, screen lock, date, time zone, default applications and system information.
+- [x] Add power profiles, battery, idle timeout, screen lock, date, time zone, default applications and system information.
   - [x] Test staged idle and lock timing, battery reads, immediate profile changes and permission failures with private services.
   - [x] Show system information and check network time, manual time, zone changes, invalid dates and denied requests against private services.
 - [ ] Phase 2 — Complete Wi-Fi discovery and authentication, Ethernet, IP, DNS, proxy, VPN and mobile broadband.

@@ -423,6 +423,19 @@ For a Cangjie 3 profile with Ctrl + Space, press Ctrl + Space, then A and Space.
 Press Ctrl + Space again to return to English. Your Fcitx5 shortcuts and dictionaries stay intact.
 Optional Ubuntu packages include `fcitx5`, `fcitx5-config-qt`, `fcitx5-table-cangjie3` and `fcitx5-frontend-all`.
 
+## Default applications
+
+Open **Default Apps** or run `picklede-tools settings defaults` in a PickleDE login session.
+Select a format, choose one of its installed handlers, then press **Use for this format**.
+Review any Wine warning first. The change takes effect independently of **Apply**.
+**Restore previous choice** returns that format to its original PickleDE association or to the inherited choice.
+Use **Refresh** if another tool changed the file. Previews cannot change handlers.
+
+PickleDE uses the desktop-specific `picklede-mimeapps.list` under the configuration root.
+The `X-PickleDE Restore` section preserves prior choices across restarts. The global `mimeapps.list`
+is left untouched. PDF, text, folders, PNG, JPEG, WebP, GIF, BMP, ZIP, TAR and TAR.GZ have separate entries.
+Already running programs may need to refresh their application list.
+
 ## System, date and time
 
 Open **System** or run `picklede-tools settings system` to check the desktop version, system architecture,

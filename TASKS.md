@@ -9,8 +9,9 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
    image viewer, keyboard and pointer. Measure response time and memory, fix observed defects,
    and verify the packaged applications together.
 2. Complete the independent desktop and native Control Center checks.
-3. Finish ordinary per-request ScreenCast and RemoteDesktop approval and control.
-4. Leave persistent personal RDP for the final deferred phase. Do not enable it in these rounds.
+3. Complete the remaining everyday tools, performance work and desktop acceptance; review Pickle Text Viewer before implementation.
+4. Defer ScreenCast and ordinary RemoteDesktop approval and control until the final phase, after the everyday desktop and tools. Do not start this work in earlier rounds.
+5. Leave persistent personal RDP last, after ordinary sharing and control pass. Do not enable it in earlier rounds.
 
 ## Responsiveness comes first
 
@@ -638,7 +639,7 @@ Keep each scenario focused and reuse the same headless fixtures.
 
 ## Ordinary sharing and remote control
 
-After the everyday applications, desktop and Control Center, enforce the [per-request permission boundaries](docs/sharing.md).
+Deferred to the final phase by the owner on 2026-12-30. Start only after the everyday applications, desktop, Control Center, performance and other tools are complete. Enforce the [per-request permission boundaries](docs/sharing.md).
 
 - [x] Audit the installed ScreenCast, RemoteDesktop, EIS and optional server capabilities separately.
 - [ ] Replace manual pre-authorization with an authenticated per-request PickleDE dialog. Require an explicit source and Allow once. Test cancellation, denial, stale callers, expiry and unsupported sources.

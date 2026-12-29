@@ -21,6 +21,47 @@ pub(super) enum Action {
     Close,
 }
 
+fn edit_button(bar: &gtk::ScrolledWindow, canvas: &gtk::DrawingArea) -> gtk::Button {
+    use gtk::accessible::Property;
+
+    let button = gtk::Button::new();
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let icon = gtk::Image::new();
+    let label = gtk::Label::builder().width_chars(5).build();
+    content.append(&icon);
+    content.append(&label);
+    button.set_child(Some(&content));
+    let update = glib::clone!(
+        #[weak]
+        button,
+        #[strong]
+        label,
+        move |bar: &gtk::ScrolledWindow| {
+            let (glyph, name, hint) = if bar.get_visible() {
+                (
+                    "object-select-symbolic",
+                    "Done",
+                    "Hide tools and keep edits",
+                )
+            } else {
+                ("document-edit-symbolic", "Edit", "Draw, crop or add text")
+            };
+            icon.set_icon_name(Some(glyph));
+            label.set_text(name);
+            button.set_tooltip_text(Some(&format!("{hint}  (M)")));
+            button.update_property(&[
+                Property::Label(name),
+                Property::Description(hint),
+                Property::KeyShortcuts("m"),
+            ]);
+        }
+    );
+    update(bar);
+    bar.connect_visible_notify(update);
+    canvas.connect_resize(move |_, w, _| label.set_visible(w >= 200));
+    button
+}
+
 impl Viewer {
     fn run(self: &Rc<Self>, action: Action) {
         use Action::*;
@@ -93,7 +134,7 @@ impl Viewer {
             (CopyPath, "Copy Path    Ctrl+Shift+C"),
             (Wallpaper, "Set as Wallpaper…    Ctrl+B"),
             (Trash, "Move to Trash…    Delete"),
-            (Markup, "Markup    M"),
+            (Markup, "Toggle Editing    M"),
             (Rotate, "Rotate Right    R"),
             (Fit, "Fit    0"),
             (Actual, "Actual Size    1"),
@@ -160,28 +201,21 @@ impl Viewer {
         self.header.append(&tools);
         self.canvas
             .connect_resize(move |_, w, _| tools.set_visible(w >= 760));
-        for (action, label) in [(Markup, "Markup"), (Copy, "Copy")] {
-            let button = gtk::Button::with_label(label);
-            if matches!(action, Copy) {
-                button.add_css_class("highlight");
-                button.set_tooltip_text(Some("Copy Image  Ctrl+C"));
-            } else {
-                button.set_tooltip_text(Some("Toggle markup tools  M"));
-                if self.edit_bar.get_visible() {
-                    button.set_label("Done");
-                }
-                self.edit_bar.connect_visible_notify(glib::clone!(
-                    #[weak]
-                    button,
-                    move |bar| button.set_label(if bar.get_visible() { "Done" } else { "Markup" })
-                ));
-            }
+        let edit = edit_button(&self.edit_bar, &self.canvas);
+        let copy = gtk::Button::with_label("Copy");
+        copy.add_css_class("highlight");
+        copy.set_tooltip_text(Some("Copy Image  Ctrl+C"));
+        for (action, button) in [(Markup, edit), (Copy, copy)] {
             button.connect_clicked(glib::clone!(
                 #[weak(rename_to=viewer)]
                 self,
                 move |_| viewer.run(action)
             ));
             self.header.append(&button);
+            if matches!(action, Copy) {
+                self.canvas
+                    .connect_resize(move |_, w, _| button.set_visible(w >= 260));
+            }
         }
         icon(
             Save,

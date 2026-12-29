@@ -114,7 +114,14 @@ impl Viewer {
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let handle = gtk::WindowHandle::new();
         handle.set_child(Some(&header));
-        column.append(&handle);
+        // A wide toolbar must not set the canvas minimum during a resize or fullscreen exit.
+        let header_view = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .kinetic_scrolling(false)
+            .child(&handle)
+            .build();
+        column.append(&header_view);
         let message = gtk::Label::new(Some("Open an image with Ctrl+O"));
         message.add_css_class("status");
         message.set_ellipsize(gtk::pango::EllipsizeMode::Middle);

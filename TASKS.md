@@ -30,9 +30,10 @@ Keep the Rust compositor, current configuration, IPC, placement and recovery pat
 Support GTK 3, GTK 4, GIO and GSettings. Shared schemas can be used without running a GNOME desktop.
 Retain optional GNOME Control Center integration for installed panels. Keep its desktop identity local to the editor.
 Display managers, keyrings and account providers remain replaceable or optional.
+See [the private login handoff](docs/validation.md#login-handoff-and-optional-editor) for the virtual display substitution and hardware limits.
 
-- [ ] Start a disposable PickleDE session without GNOME Shell, Mutter, GNOME Session, GNOME Settings Daemon or GNOME Control Center. Check login, essential services, application launch and shutdown.
-- [ ] Confirm the same controls work with optional GNOME integration installed. Preserve existing shortcuts, profiles, handlers and session identity.
+- [x] Start a disposable PickleDE session without GNOME Shell, Mutter, GNOME Session, GNOME Settings Daemon or GNOME Control Center. Check login, essential services, application launch and shutdown.
+- [x] Confirm the same controls work with optional GNOME integration installed. Preserve existing shortcuts, profiles, handlers and session identity.
 
 ## Startup, memory and responsiveness baseline
 
@@ -185,7 +186,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 
 ### Acceptance
 
-- [ ] Test with and without GNOME Control Center. Verify existing launchers, shortcuts and fallback tools.
+- [x] Test with and without GNOME Control Center. Verify existing launchers, shortcuts and fallback tools.
 - [ ] Test absent hardware, authorization cancellation, service failures, repeated navigation and helper shutdown on a private bus.
 - [ ] Compare login time, idle PSS, Settings startup, first page open and memory after closing each panel.
 - [ ] Verify unopened plugins start no processes. Check that repeated visits leave no extra listeners or helpers.

@@ -31,6 +31,7 @@ native controls from hardware requirements, optional providers and unsupported o
 | `c5b4689` | In both the home Trash and a private GVfs 1.54.4 Trash, delete a file with CJK, space and percent in its name. Open Trash, press Ctrl + Shift + R, cancel, then confirm. Original bytes and name returned, metadata retired. Directories and links restored without touching link targets. | An existing destination, a name created while the confirmation was open and malformed home metadata all stopped restoration. No real account data or mounts used. |
 | `25f5427` | Repeat the [gedit test](applications.md#text-editing-and-input) with Cangjie 3 and a synthetic Python document. Two successful saves, correct search selection and syntax pixels. | Fcitx5 is an optional session service. No real input configuration changed. |
 | `4ff9b98` | Use File actions → Open With on PDF and text files with and without the isolated gedit service entry. Both handlers opened documents when present. Missing activation displayed the D-Bus error. Eight Files unit tests passed. | See [Evince and CUPS](applications.md#documents-and-printing) for the two-page spool check and outstanding Preview button. |
+| `e7271ae` | Repeat the [office, portal and media checks](applications.md#office-documents). Four Office saves, native GTK text paste, two image handoffs, two WebKit page visits, two fullscreen videos, a virtual scan and blank Remmina profiles passed. | Firefox reached first-run terms. No consent, physical scanner, remote connection, audio device or real user profile was used. Remmina required Quit with the tray enabled. |
 
 The fan round passed seven Task Manager, 45 panel and 42 Settings unit tests. One separately
 authorized, read-only host check ran `fans::tests::local_fan_readings` in the Task Manager
@@ -38,6 +39,47 @@ test binary with `--ignored --exact --nocapture`. The active amdgpu monitor repo
 nct6683 channels 1–3 reported 573, 703 and 676 RPM. These are momentary observations without
 channel labels. No fan role, sleeping-GPU power measurement, PWM write or fan control is implied.
 No host settings or driver changes were required.
+
+### Login handoff and optional editor
+
+At `e7271ae`, stage the installed files under `/tmp/seat` inside the application
+sandbox. Resolve `PickleDE.desktop`'s Exec path against that root. Keep the shipped
+profile apart from turning XWayland off. Use a private keyfile backend, the session
+bus and a second empty D-Bus daemon standing in for the system bus. Launch
+`picklede-session --login` with stale display, desktop and socket names. Only at the
+last handoff, verify the requested `--serve --direct --config` arguments and replace
+`--direct` with `--nested` in a disposable executable wrapper. Restore the staged
+binary before exec. Give it the 1920 × 1080 virtual parent. This checks login
+environment handling and the desktop lifecycle. It does not exercise a display
+manager, DRM, libinput or a real login seat.
+
+1. Confirm stale socket names are gone and the three desktop identity variables
+   all say PickleDE. Check the private bin and data paths have priority. Do not
+   expose GNOME Shell, Mutter, GNOME Session, GNOME Settings Daemon, XWayland or
+   the operator's profiles. The first login showed Welcome. Closing it recorded
+   completion. The second login did not reopen it.
+2. Verify Panel, Notifications and Settings bridge are running. With no logind,
+   polkit session or screencast executable, Session health reported unavailable
+   authentication and screen sharing. No claim of successful authentication is
+   implied. Super + comma opened PickleDE Settings, the picker opened Pickle FM
+   and Ctrl + Shift + Escape opened Task Manager. Each closed with the same core
+   processes still running.
+3. Open `picklede-tools settings mouse`, toggle mouse natural scrolling and
+   verify `picklede --ctl input-status` changes only after Ctrl + Enter. Reopen,
+   compare the switch and query, log out through the private socket and repeat
+   with the reverse value. Off → On → On after login → Off passed. The profile
+   stayed byte-identical and desktop JSON retained its existing values. Logout
+   returned 0 and released the bus name and all desktop workers both times.
+4. Repeat with the distribution's GNOME Control Center 46.7 and its panel files.
+   `picklede-tools system-panel mouse` opened the optional editor as
+   `org.gnome.Settings` with GNOME identity only in that process. Without the
+   editor this command fell back to native Settings. The same independent checks
+   passed in both variants. With no system bus address available at all, the
+   external editor aborted during initialization. Native Settings still worked.
+5. On the shared Mouse & Touchpad page in GNOME Control Center, select Right for
+   Primary Button and then restore Left. The compositor reported `left_handed`
+   true and then false while `natural_scroll` stayed true. With no physical
+   pointer, the external page exposed only general controls.
 
 ## Companion application checks
 

@@ -208,9 +208,27 @@ impl Pane {
         self.items.borrow().get(index as usize).cloned()
     }
     pub fn focus(&self) {
-        if let Some(w) = self.scroll.child() {
-            w.grab_focus();
+        let Some(view) = self.scroll.child() else {
+            return;
+        };
+        let selected = self.selection.selection();
+        if selected.size() == 1 {
+            // Restore GTK's keyboard position and Shift range anchor after replacing the model.
+            let index = selected.minimum();
+            let mut child = view.first_child();
+            while let Some(item) = child {
+                if item.state_flags().contains(gtk::StateFlags::SELECTED) && item.grab_focus() {
+                    let _ = gtk::prelude::WidgetExt::activate_action(
+                        &view,
+                        "list.select-item",
+                        Some(&(index, false, false).to_variant()),
+                    );
+                    return;
+                }
+                child = item.next_sibling();
+            }
         }
+        view.grab_focus();
     }
 
     pub fn set_view(self: &Rc<Self>, view: View) {

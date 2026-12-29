@@ -269,8 +269,8 @@ impl Pane {
                     pane.message("No matching files in this folder");
                     return;
                 }
-                pane.focus();
                 pane.select(0);
+                pane.focus();
             }
         });
         let weak = Rc::downgrade(&pane);
@@ -359,6 +359,9 @@ impl Pane {
     pub fn end_search(&self) {
         self.search.set_text("");
         self.search.set_visible(false);
+        if self.filter_changed.get() && self.ready() {
+            self.populate(None);
+        }
         self.focus();
     }
     pub fn cancel_entry(&self) -> bool {

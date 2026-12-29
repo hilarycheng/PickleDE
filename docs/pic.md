@@ -79,9 +79,11 @@ to a new PNG and reopen it before setting wallpaper. Keep that file in place. Th
 wallpapers to 32 MiB, 8,192 pixels per side and 16,777,216 pixels overall.
 
 If an image cannot open, the canvas shows its name and the error, even in fullscreen.
-Use the arrows to continue browsing or **Ctrl + O** to choose another file. Copy, Save and
-Trash cannot act on the previous picture. The viewer leaves fullscreen to show file dialogs
-and confirmation prompts.
+If the tools are open, use **Done**, **M** or **Esc** to hide them. In fullscreen,
+press **Esc** once to return to the window first. Use the arrows to continue
+browsing or **Ctrl + O** to choose another file. Copy, Save As, Set as Wallpaper
+and Trash cannot act on the previous picture. The viewer leaves fullscreen to
+show file dialogs and confirmation prompts.
 
 **Move to Trash** closes the picture and discards unsaved edits only after confirmation and a
 successful move. If the file changed or Trash is unavailable, the viewer leaves the file in place.

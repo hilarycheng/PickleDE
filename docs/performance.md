@@ -24,6 +24,35 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## Pickle Pic editing after an unreadable file in 0.1.0-28
+
+Run the -27 and -28 viewers on one private 1920 × 1080 software Wayland
+seat with normal caches and one low-priority CPU. Use the same synthetic
+1920 × 1080 opaque PNG on tmpfs. Start a new viewer process each time in
+the order old, new, new, old, old, new. Time the first mapped window and
+the first frame containing the expected centre pixels separately. In each
+window press M and Esc three times each. Measure until toolbar pixels appear
+and disappear. Count process CPU at 100 Hz during a 1.55 s idle interval
+per window. Sample viewer PSS roughly every 40 ms through exit.
+
+| Viewer measurement | -27 | -28 |
+| --- | ---: | ---: |
+| Median first map, three launches | 173 ms | 179 ms |
+| Median first painted image | 271 ms | 254 ms |
+| First painted image range | 247–292 ms | 247–266 ms |
+| Median Edit, nine trials | 57 ms | 58 ms |
+| Median Escape, nine trials | 55 ms | 55 ms |
+| Median final PSS | 36.37 MiB | 36.24 MiB |
+| Highest sampled PSS | 42.87 MiB | 43.27 MiB |
+| Idle CPU ticks across three intervals | 0 | 0 |
+
+At this scale the changes in first map and paint went in opposite
+directions. The input measurements include command dispatch, rendering,
+polling and screenshot capture. They cannot resolve a one-millisecond
+difference in handling a key. These short samples do not establish cold
+disk latency, long-term idle cost or hardware performance. No viewer
+process was left after closing a window.
+
 ## File Manager folder changes in 0.1.0-27
 
 Compare -26 with the File Manager from `685d4f6` in one private 1920 × 1080

@@ -4,6 +4,81 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-28 on 2026-12-30
+
+Revision `6c229ca` includes the Pickle Pic correction in `1aff923`.
+The 11,801,064-byte archive has SHA-256
+`bbeaf750d3e8353702309e90a1a443cfb84c8688ac1ac7cbd363f6d147dd7020`.
+Only `opt/PickleDE/bin/picklede-pic` changed across 32 files compared with
+-27. Modes, dependencies, MIME cache, session entry and portal configuration
+matched. All 14 executables resolved their libraries.
+
+```bash
+bash scripts/low-priority cargo test --offline --locked --manifest-path rust/pic/Cargo.toml -- --test-threads=1
+archive=dist/picklede_0.1.0-28_amd64.deb
+bash scripts/headless package "$archive"
+root=$(mktemp -d)
+dpkg-deb -x "$archive" "$root"
+PICKLEDE_RELEASE_DIR="$root/opt/PickleDE/bin" bash scripts/headless applications pic 1
+```
+
+All ten Pic unit tests, the Pic editor workload, 17 packaged session tests
+and nine interactive cases passed. The editor workload measured 39,166 KiB
+before editing, 540 KiB more after opening the tools and another 334 KiB
+after 100 edits. Keep the temporary extraction for the following checks and remove it afterwards.
+
+The compositor and session binaries are identical in -27 and -28. The source
+at this revision passed `bash scripts/headless standalone` with 181 unit tests,
+one smoke test and 43 Wayland tests. `bash scripts/headless default` passed
+165 unit, nine interactive, one session harness, one smoke and 43 Wayland
+tests. The private seat driver and X11 helper are run by their parent cases.
+Run `bash scripts/headless gpu "$root/opt/PickleDE/bin/picklede"` on the
+extraction. GLES on llvmpipe, automatic and explicit Pixman and missing
+driver fallback all passed full, cropped and host colour checks.
+
+For [direct input in a virtual seat](guide.md#virtual-native-seat-acceptance),
+use the Ubuntu guest image `linux-image-6.8.0-155-generic` version
+`6.8.0-155.155`, SHA-256
+`eab1d540837a2c00ef51d32292eeaebff4513356c8de77de90889c989b1723fd`
+and matching VKMS module. Export `PICKLEDE_KERNEL` and `PICKLEDE_VKMS`
+for that guest. Set `PICKLEDE_LOGIN_BIN` and `PICKLEDE_BIN` to the
+extracted `picklede-session` and `picklede`. The single-vCPU offline
+`scripts/headless-vkms --direct` run passed login, confirmed logout,
+page flips, retained updates, four-corner colours and clicks, pointer
+lock, relative motion, keyboard and cursor alignment. No host kernel
+change, hardware passthrough or physical input was involved.
+
+### Leaving Edit after a failed image
+
+Use the same private software Wayland seat as the [folder change check](#folder-changes-and-drag-cancellation).
+Create `A10.png` and `C12.png` with distinct colours. Put invalid bytes in
+`B11.png`. Select A in File Manager, press Space, M and Right. In -27 the
+viewer correctly cleared the previous image, but **Done**, M and even
+repeated Escape could no longer hide the tools. The same click on a valid
+image worked.
+
+1. In -28 click **Done** on B. Repeat with M. Both returned to viewing the
+   error. Pressing M again could not start a new edit on an empty canvas.
+2. While editing, reach B, press **F11** and then **Esc**. The first Escape
+   left fullscreen. The second hid the tools. Right opened C and copying its
+   path returned the correct file. A final Escape from view returned to File Manager.
+3. Clear the private clipboard before arriving at B. Try Copy, Copy Path,
+   Save As, Delete and Set as Wallpaper while the tools are visible and
+   again after hiding them. No dialog opened. The clipboard stayed empty
+   and all three files remained byte-identical. Direct `--markup` launches
+   with a corrupt PNG or no document also allowed Escape.
+4. On a valid image choose **Text**, type `room 1 mark 0m-r`, select and
+   copy text, then delete a character. Place the label, press Right, cancel
+   discarding edits and copy the annotated image. The clipboard held a PNG
+   and the source files were unchanged. Closing restored the original
+   process set.
+
+See [the paired viewer measurements](performance.md#pickle-pic-editing-after-an-unreadable-file-in-010-28).
+A separate workspace test found that Enter could open the default handler
+on its own workspace while Space followed File Manager. It was reproduced
+on -28 with File Manager assigned to 3, moved to 5 and Pic assigned to 8.
+No live settings, accounts or physical devices were used.
+
 ## Local amd64 package 0.1.0-27 on 2026-12-30
 
 Revision `d9bf466` includes File Manager `685d4f6` and Wayland input

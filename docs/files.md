@@ -18,7 +18,11 @@ Press Enter to select the first result, then Enter to open it. **Esc** cancels a
 address edit. After clearing a search or returning to a parent folder, use the arrow keys
 from the restored item. Hold **Shift** to extend that selection. Enter uses the text you
 just typed, even before the search preview updates.
-A local folder refresh keeps an address or search edit in progress. A folder read in progress can be replaced by opening another location.
+If another app saves a file in this folder, File Manager keeps your place
+and any address or search edit in progress. Select a photo, scroll away
+and open it with **Space**. Saving a marked copy in Pickle Pic leaves the
+original selected without scrolling back to it. You can also open another
+location while a folder is still loading.
 
 | Action | Keys |
 | --- | --- |
@@ -108,7 +112,9 @@ links themselves and refuses to descend across mounts. Recursive removal needs L
    listing. The highlighted address and **Copy to** footer show the destination.
    A framed folder receives the files inside it. Empty space or a regular file
    targets the pane's current folder. Moving off the listing clears the hint.
-   This works in Details and Icons.
+   This works in Details and Icons. On PickleDE, press **Esc** before
+   releasing the mouse button to cancel a pending drag. The frame and
+   destination hint disappear. Releasing after cancellation copies nothing.
 3. To **move** within a filesystem, select the items, press **Ctrl + X**,
    switch to the destination with **F6** and press **Ctrl + V**. Keep the
    source window open until the paste finishes.

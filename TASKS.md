@@ -165,6 +165,7 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
     from Settings, the Files shortcut, screenshot notifications and a running FM window.
     Match the actual viewer and preserve paths, source bytes and global associations.
   - [x] Verify [early image navigation](docs/validation.md#pickle-pic-navigation-while-loading) from Pickle FM's Space preview and after changing folders in Pickle Pic.
+  - [x] Check [folder changes and drag cancellation](docs/validation.md#folder-changes-and-drag-cancellation) after a Pickle Pic export, a rapid change of drop target and Escape before release.
 
 ## Native Control Center — inventory and loading
 

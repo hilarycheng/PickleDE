@@ -24,6 +24,44 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## File Manager folder changes in 0.1.0-27
+
+Compare -26 with the File Manager from `685d4f6` in one private 1920 × 1080
+software Wayland session. Both used the same compositor before the separate
+Escape fix. Pin the whole group to one low-priority CPU. Use a fresh home
+and 10,000 numbered text files on tmpfs. Run in order old, new, new, old
+with normal OS caches. Time the first mapped window and first visible rows
+separately. Select the first file. Calibrate footer screenshots with and
+without one extra file sorted last. Alternate creation and removal twice per
+launch. Measure from the change to the corresponding footer, including the
+existing 220 ms monitor delay. Count File Manager user and system ticks at
+100 Hz through 370 ms past the footer change. Sample PSS around every 40 ms
+from launch through the updates.
+
+| File Manager measurement | -26 | -27 |
+| --- | ---: | ---: |
+| Median first map, two launches | 217.5 ms | 208 ms |
+| Median first rows, two launches | 440 ms | 456.5 ms |
+| Median update, eight changes | 537.5 ms | 481 ms |
+| Range across the eight changes | 521–714 ms | 344–632 ms |
+| Median CPU time per change | 365 ms | 230 ms |
+| Median final PSS | 38.80 MiB | 38.25 MiB |
+| Highest sampled PSS | 48.14 MiB | 41.27 MiB |
+
+The first rows took 16.5 ms longer in this small sample. These runs cannot
+establish a general startup difference or cold SSD performance. Updates
+still enumerate and sort the directory. The new model splice leaves an
+unchanged prefix and suffix in place and avoids scrolling to a selection
+outside the viewport. The new code adds no polling.
+
+A 1.55 s interval starting 2.13 s after the calibration write with the
+pointer over a row was noisy, with 1 and 31 ticks on -26 and 30 and 28
+ticks on -27. In a separate run, move the pointer away and
+sample every 0.5 s. Both builds did work after selection and in the first
+interval after the file changes. Neither recorded further process CPU
+ticks over 8.5 s after creation and 4.5 s after deletion. This is a short
+settled observation at 10 ms resolution.
+
 ## File Manager dual pane in 0.1.0-26
 
 Compared the packaged -25 and -26 executables with 10,000 generated local

@@ -4,6 +4,69 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-27 on 2026-12-30
+
+Revision `d9bf466` includes File Manager `685d4f6` and Wayland input
+`37f4760`. The 11,800,934-byte archive has SHA-256
+`786a9f125162a6165b55ec2a9d15dfa634f22f1dc296822e71020efdc2b507cf`.
+Compare SHA-256 and modes in fresh extractions of -26 and -27. Only
+`picklede-fm` and `picklede` changed among 32 files. Both match the
+staged builds. The other 12 executables were reused. All 14 resolved
+their libraries. Dependency fields, desktop entries, MIME cache,
+portal configuration and session registration stayed the same.
+
+```bash
+bash scripts/low-priority cargo test --offline --locked --manifest-path rust/files/Cargo.toml -- --test-threads=1
+bash scripts/low-priority dbus-run-session --config-file=tests/session-bus.conf -- cargo test --locked --offline --features standalone --bin picklede input_tests:: -- --test-threads=1
+desktop-file-validate session/org.picklede.Files.desktop
+bash scripts/headless package dist/picklede_0.1.0-27_amd64.deb
+```
+
+Eight File Manager and 25 compositor input tests passed. Desktop entry
+validation passed. The extracted package passed 17 session and nine
+interactive tests. The X11 popup helper runs inside its parent case.
+
+### Folder changes and drag cancellation
+
+Use the private software Wayland seat in [the dual-pane check](#file-manager-dual-pane).
+Run these cases against an extracted package in a disposable home. Capture
+only the test window and compare source bytes before and after each case.
+
+1. Select the first of 1,200 files, scroll about 40 rows down and create a
+   PNG sorted last from another process. Compare the visible names, selection
+   and the next click. Repeat in Details with no selection and two selected
+   files, then in Icons with one. In -26 a selection pulled the view back
+   to the top. In -27 all four stayed put. Also insert three earlier names
+   and check right-click, left-click and Shift + Down on the visible rows.
+   Changing metadata under the selection kept the next Down on the adjacent
+   row. Address editing, filtering and F2 still worked. Replacing a PNG
+   updated its thumbnail and Space preview. Deleting it cleared the selection.
+2. In a directory with 700 text files and `A99.png`, select the PNG and
+   scroll it out of view. Press Space to preview it in floating Pickle Pic.
+   Use **M** to draw a mark, **M** again to finish, then **Ctrl + Shift + S**
+   and Enter to save. Close Pic. In -27 the same rows remained visible
+   and the original was still selected and byte-identical. The new
+   `A99-marked.png` had different pixels at the original 800 × 480 size.
+3. Press **F3**, open a different directory in the right pane and create
+   two subfolders `A photos` and `B other #20% 圖`. Drag a file from the left
+   over A and then B. The outline and **Copy to** path followed B. Releasing
+   there placed one byte-identical copy inside B and none inside A, even
+   when the motion and release arrived together. Every original remained.
+4. Repeat with another file. While still holding the button, press **Esc**,
+   cross back to A and release. In -26 the destination could still receive a
+   file. In -27 the cue cleared before release. A private Wayland trace showed
+   the destination leave followed by source cancellation, with no drop.
+   Sending Escape, pointer motion and release together also left all bytes
+   unchanged. The next drag and click worked. Cancelling a duplicate-name
+   conflict left both sides intact and cleared the cue. The first check
+   expected just one window immediately after cancellation. The second
+   window was the **Transfer cancelled** summary with zero completed and
+   zero skipped. Confirm it, press Enter and check the original listing.
+
+See [timing and PSS](performance.md#file-manager-folder-changes-in-010-27).
+No live upgrade, physical pointer, touch drag, remote volume or cold disk was
+tested. The plain Escape shortcut requires the updated PickleDE compositor.
+
 ## Local amd64 package 0.1.0-26 on 2026-12-29
 
 Revision `d7fea00` packages the File Manager change in `75a57ac`.

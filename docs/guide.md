@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-26_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-27_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,11 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-27 keeps [File Manager](files.md#browse-files) in place when
+another app saves a file. To cancel a pending drag, press **Esc** before
+releasing the mouse button. Reopen File Manager for the folder refresh fix.
+Save your work and log back into PickleDE to load the compositor shortcut.
 
 Version 0.1.0-26 gives [Pickle File Manager](files.md#copy-and-move) its full
 name in the launcher. Reopen it and choose **Dual Pane** or press **F3**.

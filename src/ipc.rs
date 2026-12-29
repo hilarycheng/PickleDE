@@ -631,6 +631,7 @@ pub fn attach(
                 return;
             }
             let result = match msg.as_str() {
+                "input-status" if !state.shell.locked => Ok(Arc::new(state.input_status())),
                 "health" if !state.shell.locked => Ok(Arc::new(state.session_health())),
                 "clipboard usage" if !state.shell.locked => Ok(Arc::new(state.clipboard.usage())),
                 "shortcuts" if !state.shell.locked => Ok(Arc::new(crate::shortcuts::inventory(

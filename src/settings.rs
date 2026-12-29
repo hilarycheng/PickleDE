@@ -3,7 +3,7 @@ use serde::Deserialize;
 use smithay::input::keyboard::XkbConfig;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PointerSettings {
     pub speed: f64,
@@ -44,6 +44,24 @@ pub struct Preferences {
 }
 
 impl ServerState {
+    // On demand only. Never expose custom commands, device names or paths.
+    pub fn input_status(&self) -> String {
+        let prefs = self.preferences.as_ref();
+        #[cfg(feature = "standalone")]
+        let devices = self.pointer_devices();
+        #[cfg(not(feature = "standalone"))]
+        let devices = serde_json::Value::Null;
+        serde_json::json!({
+            "mouse": prefs.and_then(|p| p.mouse.as_ref()),
+            "touchpad": prefs.and_then(|p| p.touchpad.as_ref()),
+            "keyboard": prefs.map(|p| serde_json::json!({
+                "layout": p.layout, "variant": p.variant, "rate": p.rate, "delay": p.delay
+            })),
+            "devices": devices
+        })
+        .to_string()
+    }
+
     pub fn preferences(&mut self, json: &str) -> Result<(), String> {
         let mut prefs: Preferences = serde_json::from_str(json).map_err(|e| e.to_string())?;
         if prefs.layout.is_empty()
@@ -145,6 +163,10 @@ mod tests {
         assert_eq!(prefs.delay, 500);
         assert_eq!(prefs.idle_lock, 9);
         assert!(prefs.mouse.is_none() && prefs.touchpad.is_none() && prefs.background.is_none());
+        let status: serde_json::Value = serde_json::from_str(&state.input_status()).unwrap();
+        assert!(status["mouse"].is_null() && status["devices"].is_null());
+        assert_eq!(status["keyboard"]["layout"], "gb");
+        assert!(!state.input_status().contains("alacritty"));
         let mut native: serde_json::Value = serde_json::from_str(&msg[9..]).unwrap();
         native["mouse"] = serde_json::json!({
             "speed": 0.25, "natural_scroll": true, "left_handed": false
@@ -166,6 +188,11 @@ mod tests {
             assert!(state.preferences(&invalid.to_string()).is_err());
         }
         let prefs = state.preferences.as_ref().unwrap();
+        let status: serde_json::Value = serde_json::from_str(&state.input_status()).unwrap();
+        assert_eq!(status["mouse"]["natural_scroll"], true);
+        assert_eq!(status["touchpad"]["speed"], -0.5);
+        assert!(status["devices"].is_null());
+        assert!(!state.input_status().contains("example.png"));
         assert_eq!(prefs.mouse.as_ref().unwrap().send_events, "enabled");
         assert!(prefs.touchpad.as_ref().unwrap().tap_to_click);
         assert_eq!(prefs.background.as_ref().unwrap().mode, "fit");

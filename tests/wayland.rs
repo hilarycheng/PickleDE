@@ -1305,7 +1305,8 @@ fn nested_frame_reaches_a_private_parent_and_closes_cleanly() {
         "-c\n1c1a19\n"
     );
     for args in [
-        &["clipboard", "search", "example"][..],
+        &["input-status"][..],
+        &["clipboard", "search", "example"],
         &["clipboard", "usage"],
         &["clipboard", "clear"],
     ] {

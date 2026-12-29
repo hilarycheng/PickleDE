@@ -15,7 +15,7 @@ use smithay::{
         session::Session,
     },
     input::pointer::{AxisFrame, RelativeMotionEvent},
-    reexports::input::{Device, Libinput, SendEventsMode},
+    reexports::input::{Device, DeviceCapability, DeviceConfigResult, Libinput, SendEventsMode},
     utils::{Logical, Point},
 };
 use std::io;
@@ -73,16 +73,40 @@ fn configure(device: &mut Device, mouse: &Option<PointerSettings>, pad: &Option<
     let Some(cfg) = (if touchpad { pad } else { mouse }) else {
         return;
     };
-    let _ = device.config_accel_set_speed(cfg.speed);
-    let _ = device.config_scroll_set_natural_scroll_enabled(cfg.natural_scroll);
-    let _ = device.config_left_handed_set(cfg.left_handed);
+    if !device.has_capability(DeviceCapability::Pointer) {
+        return;
+    }
+    let report = |key: &str, result: DeviceConfigResult| {
+        if let Err(error) = result {
+            let kind = if touchpad { "touchpad" } else { "mouse" };
+            eprintln!("PickleDE: libinput rejected {kind} {key} ({error:?})");
+        }
+    };
+    if device.config_accel_is_available() {
+        report("speed", device.config_accel_set_speed(cfg.speed));
+    }
+    if device.config_scroll_has_natural_scroll() {
+        report(
+            "natural scrolling",
+            device.config_scroll_set_natural_scroll_enabled(cfg.natural_scroll),
+        );
+    }
+    if device.config_left_handed_is_available() {
+        report("handedness", device.config_left_handed_set(cfg.left_handed));
+    }
     if touchpad {
-        let _ = device.config_tap_set_enabled(cfg.tap_to_click);
-        let _ = device.config_send_events_set_mode(match cfg.send_events.as_str() {
-            "disabled" => SendEventsMode::DISABLED,
-            "disabled-on-external-mouse" => SendEventsMode::DISABLED_ON_EXTERNAL_MOUSE,
-            _ => SendEventsMode::ENABLED,
-        });
+        report(
+            "tap to click",
+            device.config_tap_set_enabled(cfg.tap_to_click),
+        );
+        report(
+            "send events",
+            device.config_send_events_set_mode(match cfg.send_events.as_str() {
+                "disabled" => SendEventsMode::DISABLED,
+                "disabled-on-external-mouse" => SendEventsMode::DISABLED_ON_EXTERNAL_MOUSE,
+                _ => SendEventsMode::ENABLED,
+            }),
+        );
     }
 }
 
@@ -101,6 +125,24 @@ fn vt(key: u32) -> Option<i32> {
 }
 
 impl ServerState {
+    pub(crate) fn pointer_devices(&self) -> serde_json::Value {
+        let Some(backend) = self.direct.as_ref().filter(|d| !d.paused) else {
+            return serde_json::Value::Null;
+        };
+        serde_json::Value::Array(backend.input.devices.iter()
+            .filter(|d| d.has_capability(DeviceCapability::Pointer))
+            .map(|d| {
+                let pad = d.config_tap_finger_count() > 0;
+                serde_json::json!({
+                    "kind": if pad { "touchpad" } else { "mouse" },
+                    "speed": d.config_accel_is_available().then(|| d.config_accel_speed()),
+                    "natural_scroll": d.config_scroll_has_natural_scroll().then(|| d.config_scroll_natural_scroll_enabled()),
+                    "left_handed": d.config_left_handed_is_available().then(|| d.config_left_handed()),
+                    "tap_to_click": pad.then(|| d.config_tap_enabled())
+                })
+            }).collect())
+    }
+
     fn direct_input(&mut self, event: InputEvent<LibinputInputBackend>) {
         let Some(backend) = self.direct.as_mut().filter(|d| !d.paused) else {
             return;

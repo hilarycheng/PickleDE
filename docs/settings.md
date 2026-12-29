@@ -85,6 +85,23 @@ Use the [window shortcuts](guide.md#window-shortcuts) to change the current layo
 **Layout → Login resolution** and **Renderer** take effect at the next login.
 Keep **Automatic · Native** for the monitor's preferred mode. Manual modes require support from the display.
 
+### App workspaces
+
+Open **Settings → Layout → App workspaces**. Choose a running app from
+**Open windows** or enter its exact Wayland application ID or X11 class.
+Select workspace 1–10, press **Set**, then **Apply**. Change the number beside
+a saved app or use its delete button and **Apply** to remove the default.
+Existing windows stay where they are.
+
+For example, set Pickle FM (`org.picklede.Files`) to workspace 3. A new FM window
+opens there. Press **Super + Shift + 5** to move it. A new Space preview and its
+Open Image dialog now open on 5. Starting Pickle Pic separately still uses its
+own placement. Moving only the preview leaves the next preview with FM.
+
+An explicit launch destination or a locked profile rule takes priority.
+Titles and similar names do not establish parentage. For apps that reuse a
+previously running service, see [Placement and locks](guide.md#placement-and-locks).
+
 ### Window borders and spacing
 
 Open **Settings → Desktop**. Choose a **Window border** style, adjust **Window spacing** and press **Apply**.
@@ -273,20 +290,43 @@ Other options include battery, brightness, media controls and the system tray.
 The radio button appears by default. Use **Panel → Hong Kong radio** to hide it.
 Use **Arrange widgets** to move it. The settings key is `panel.radio` and the position ID is `radio`.
 
-The list includes Hong Kong's 14 AM and FM channels. The panel plays their online streams.
+The list includes 14 Hong Kong AM and FM channels. Eleven support direct
+background playback. Three open their broadcaster's web player.
 The menu stays open as you move the pointer. Press **Esc** or click outside to dismiss it.
 Select a station to play it. Select another to switch, or select the same station again to stop.
 The **Stop** row and a right-click on the panel button also stop playback.
 Long station and programme names scroll inside the panel button. Short labels stay still.
 Scroll over the radio button or use **−** and **+** in the menu to change radio volume.
 Each step changes the level by five percentage points between 0% and 130%.
-The panel keeps this level across station changes until the panel exits.
+The player keeps its volume across station changes and panel restarts during playback.
 A 4 dB boost and peak limiter apply to the radio stream. Start below 100% when using headphones.
-Direct playback starts one audio-only `mpv` process. Hiding the widget or closing the panel stops it.
 Install `fonts-noto-cjk` if Chinese station names appear as boxes.
 
+#### Radio after logout
+
+1. Open **Settings → Panel → Radio after logout**. Check whether account
+   lingering is already on. To keep your user services running after the last
+   logout, choose **Enable…** and confirm. This is an immediate account-wide
+   login manager setting. It can also start other user services at boot.
+   Your system may ask for authorization. **Apply** does not change lingering.
+2. Select a direct station. PickleDE starts one audio-only `mpv` user service
+   on demand. No station starts automatically at login or boot. You can switch
+   workspaces, restart the panel or sign out while it plays. Other people
+   may hear the audio at the login screen.
+3. Sign back into PickleDE as the same user. The panel reconnects to the
+   playing station and reads its volume. Use **Stop** or right-click Radio.
+   Hiding the widget from a connected panel also stops playback.
+   Without a panel, run `systemctl --user stop picklede-radio.service` as
+   the same user. The player exits and the temporary unit is collected.
+
+Use **Disable…** to turn off account lingering only if your other user services
+do not need it. Stopping Radio leaves that setting alone. If the user manager
+is absent, the panel can play locally until the panel closes. A working source,
+network and audio output are still needed. Some sound devices lose access at logout,
+especially if another user takes the seat. PickleDE does not override device permissions.
+
 **Web ↗** opens the broadcaster's website. Commercial Radio uses its own web player.
-The website also opens when the panel cannot start `mpv`.
+The website also opens if local playback cannot start because `mpv` is missing.
 If a stream fails, select the station to retry or right-click it for the website.
 Browser playback uses the browser's own controls.
 

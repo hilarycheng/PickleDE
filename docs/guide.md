@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-22_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-23_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,11 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-23 adds [app workspace defaults](settings.md#app-workspaces)
+and [background Radio](settings.md#radio-after-logout). Account lingering
+requires a separate confirmation and working audio access after the last logout.
+Pickle Pic now handles navigation while the first image is still loading.
 
 Version 0.1.0-22 supports [floating title-bar drag and resizing](settings.md#window-title-bars)
 on the assigned output. Try holding the left button over the middle of MATE
@@ -516,6 +521,21 @@ Focusing a window by ID preserves placement and raises it on its assigned worksp
 It restores tiling if another fullscreen window covers the target. Unknown IDs leave the current focus unchanged.
 
 ## Placement and locks
+
+Use [App workspaces](settings.md#app-workspaces) for an editable default.
+For example, `"app_workspaces": {"org.picklede.Files": 3}` in `desktop.json`
+sends future Pickle FM windows to workspace 3. The map accepts up to 128
+exact, case-sensitive application IDs or X11 classes. Use the numbers 1–10.
+The default changes only the initial workspace of an unlocked profile rule.
+Explicit placement, locks and existing windows keep their destinations.
+
+A mapped native owner can pass its current workspace to a new child process
+even when the child has a different ID. PickleDE checks the Wayland peer's
+Linux ancestry up to 24 parents and verifies the owner's process start time.
+Moving a child does not redirect a sibling. X11 dialogs use their transient
+parent. Separate X11 processes without that link, services launched elsewhere
+and processes whose parents exited or cannot be verified may need an explicit
+rule. A shared window title or process group alone does not establish this link.
 
 Add named regions as output-local rectangles in pixels. Rules match the first exact app ID or prefix ending in `*`.
 The supplied profiles set `half_screen_regions = true` at the top level to match the current output size.

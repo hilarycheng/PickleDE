@@ -4,6 +4,99 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-23 on 2026-12-29
+
+The source at `b4b5f6b` includes the workspace changes in `3e29bc0`, the
+background player and Settings in `fd502a8`, and the Pic fix in `0b5693d`.
+The archive has 11,794,032 bytes. Its SHA-256 is
+`bd7490a0eef3fe2aec23a5276bd1d5a32c3264a3b80d901672c3abd35b4c38e4`.
+
+Run with a disposable home, private session bus, disconnected host system bus,
+one CPU at nice 19, software rendering, and no live display or audio connection.
+The compositor's standalone binary tests passed 181 checks. The private seat
+ran separately. The panel's `radio::` and Preferences' `config::` filters
+passed nine and three tests respectively.
+
+```sh
+bash scripts/build-session
+PICKLEDE_RELEASE_DIR="$PWD/target/release" scripts/package-session "$TMPDIR/picklede_0.1.0-23_amd64.deb"
+bash scripts/headless package "$TMPDIR/picklede_0.1.0-23_amd64.deb"
+```
+
+The package passed 17 session checks and nine interactive checks, including
+the private X11 popup helper. Extract with `dpkg-deb -x` into a new directory.
+Compare file modes, hashes and control metadata with -22. The same 32 files
+are present. The compositor, Settings UI, panel and Pic changed. The other
+files, dependencies and MIME mappings matched and all 14 amd64 executables
+resolved their libraries. No package was installed on the host.
+
+### App workspace checks
+
+Use the extracted `opt/PickleDE/bin` as `PICKLEDE_RELEASE_DIR` on the
+1920 × 1080 software seat from `scripts/test-apps`. With XWayland off,
+compare the ID, workspace and group from `picklede --ctl query` at each step.
+
+1. Choose the running Pickle FM in **Layout → App workspaces**. Set workspace
+   3. Before Apply the file was unchanged. After Apply the existing window
+   remained on 1. Reopening FM placed it on 3, together with its Space preview
+   and the preview's Ctrl+O dialog. Super + Shift + 5 moved FM. The next
+   preview and chooser appeared on 5. A separate Pic launched on 2 stayed
+   there in another group.
+2. Change 3 to 10 and apply. The live window stayed on 5. Relaunching
+   used 10, explicit launch on 4 used 4, and removal restored the active
+   workspace (6). An existing locked floating profile on 4 still rejected
+   movement until unlocked. The next preview then followed FM to 5.
+3. With FM set to 3 and Pic set to 8, move only a preview to 6. Its dialog
+   appeared on 6. The next preview from FM originally appeared on 6 as
+   well. After the fix it appeared on 3. Independent Pic still opened on 8.
+4. Reload workspaces 0 and 11, a wildcard, an empty ID, a line break in
+   an ID, a Boolean destination and 129 entries. Each reload failed while
+   keeping the last good settings. No extra worker or modified picture
+   remained after closing the applications.
+5. Repeat the [large image check](#pickle-pic-navigation-while-loading)
+   with Right, Page Down, Left and Page Up immediately after Pic maps.
+   The first two selections for each key matched the expected title,
+   displayed pixels and copied path. Closing Pic returned to the FM selection.
+
+### Background radio checks
+
+- On a private D-Bus service double for `org.freedesktop.login1`, open
+  **Panel → Radio after logout**. Page load, Esc and the default Return
+  sent no changes. Explicit Enable and Disable requested the current UID
+  and read back the setting. A denied request and a response without a
+  state change did not report success. A later confirmed retry succeeded.
+- On the private seat, use a service double to capture the real panel's
+  `systemd-run` arguments. Redirect direct stations to silent PCM with
+  networking disabled. Use a null output and a real mpv IPC socket. No
+  player appeared before selection. Change the first station to the second,
+  set 90%, switch to workspace 3 and restart the panel. One PID kept playing
+  with the selected station and volume. No display environment or graphics
+  device descriptor was present. The reconnected panel changed volume to
+  95%. Stop, right-click, selecting the same station and hiding the widget
+  ended playback. Showing the widget again stayed silent. A refused or stalled
+  launch left no player. Cancelling during startup and retrying also passed.
+  A single three-second sample of mpv with silent PCM and null output gave
+  0.33% of one CPU, 32,899 KiB PSS and 68,524 KiB RSS. This quick check
+  excludes the network and does not estimate compressed-stream playback.
+- For a real last logout, boot an isolated single-vCPU QEMU guest with no
+  network, disks, host mounts or sound hardware. Use a disposable PAM account,
+  systemd 255, logind with `UserStopDelaySec=1s` and `KillUserProcesses=yes`,
+  and lingering enabled only inside the guest. Start PipeWire 1.0.5,
+  WirePlumber and pipewire-pulse as user services. Set a virtual null sink
+  as default. Replay the panel's service request with the guest runtime path
+  and a 180-second silent WAV in place of the broadcast. Verify the private
+  runtime directory mode 0700 and IPC peer UID, then set volume to 90%.
+- End PAM session c1. Confirm zero sessions with `loginctl list-sessions`
+  before and after five seconds. A second PAM login c2 could still read
+  and stop the player. The same PID 137 reported native PipeWire, 港台第一台
+  and 90% at 3.646, 10.153 and 13.679 seconds of playback. After Stop, the
+  service was inactive, the runtime directory disappeared and the PipeWire
+  output stream count was zero. An earlier PulseAudio-only guest also
+  advanced through logout (0.478, 7.066 and 9.589 seconds).
+- This separates real desktop UI checks from the guest service lifecycle.
+  No live account, public broadcast, physical speaker or device permissions
+  were tested. Physical devices may be withdrawn when seat ownership changes.
+
 ## Pickle Pic navigation while loading
 
 The 2026-12-29 checks compared the extracted amd64 package `0.1.0-22` with a

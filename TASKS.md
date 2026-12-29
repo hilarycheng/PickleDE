@@ -12,6 +12,18 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 3. Finish ordinary per-request ScreenCast and RemoteDesktop approval and control.
 4. Leave persistent personal RDP for the final deferred phase. Do not enable it in these rounds.
 
+## App workspaces and background Radio
+
+- [x] Add editable default workspaces for applications and follow identified
+  children and dialogs after moving the parent. Verify overrides, removal
+  and unrelated launches in [0.1.0-23](docs/validation.md#app-workspace-checks).
+- [x] Play direct stations in a single audio-only user service. Reconnect
+  after a panel restart, retain station and volume, and provide explicit
+  account lingering controls. Verify a zero-session logout, second login
+  and Stop with a [virtual audio output](docs/validation.md#background-radio-checks).
+- [ ] Check audible playback and output availability across a physical
+  last logout and return, including changes of seat ownership.
+
 ## Floating windows
 
 - [x] Drag native application headers and PickleDE title strips, honor size hints

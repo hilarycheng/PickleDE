@@ -57,7 +57,8 @@ memory. Closing Files discards the cache. No thumbnails are written to disk.
 ## File actions
 
 **Open With** lists installed applications for the selected document's MIME type. Choosing
-one launches it once. To change the default, use **Settings → Default Apps**. **Open
+one launches it once. If its activation service is missing, Files reports that error.
+To change the default, use **Settings → Default Apps**. **Open
 Terminal Here** starts the PickleDE terminal launcher in the current local folder. Install
 Ptyra or Alacritty if neither is available.
 

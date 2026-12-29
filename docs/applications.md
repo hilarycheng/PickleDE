@@ -22,6 +22,7 @@ See [desktop and app benchmarks](performance.md) for the baseline and
 | Provider and readiness condition | Map ms | Usable ms | Idle PSS | Sampled peak PSS | Exit ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | gedit 46.2, Python keywords painted | 652 / 647 | 974 / 929 | 50,373 / 54,514 | 58,508 / 62,786 | 122 / 120 |
+| Evince 46.3.1, first PDF page painted | 1,034 / 635 | 1,423 / 1,658 | 55,843 / 55,644 | 68,178 / 68,252 | 67 / 224 |
 
 ## Text editing and input
 
@@ -46,3 +47,42 @@ as `auto`, select `fcitx5` in the disposable preferences, then reload. The GTK c
 The private bus intentionally lacked the settings portal. Fcitx5 logged the missing
 service. GTK also logged a widget-event diagnostic during an initial search trial.
 Use the saved file and clipboard checks above to verify actual input.
+
+## Documents and printing
+
+Keep Evince 46.3.1. Create a two-page PDF with Cairo, a 500 × 680 point page and a
+`#135987` rectangle over the first 235 points on both pages. Put “First page” and
+“daffodil” on separate pages. Run `evince report.pdf` and check the native app ID, page
+pixels and page indicator. Ctrl + plus enlarged the marker from 1,333 to 1,600 pixels.
+Ctrl + F found “daffodil” on page 2. Select All and Copy returned text from both pages.
+
+For printing, expose only CUPS 2.4.7 and its clients inside the private app sandbox.
+Run `cupsd -f` with custom `-s` and `-c` files. Put ServerRoot, StateDir, RequestRoot,
+TempDir and CacheDir under the disposable home. Listen only on a Unix socket there,
+point CUPS_SERVER at that socket and retain job files for the duration of the check.
+With no host sockets, devices or network available, use a temporary raw queue named
+OfficeTest with a null sink. Raw queues are deprecated. They serve only to examine a
+print job here. In Evince choose Ctrl + P, OfficeTest, All Pages, then Print. The scheduler
+logged completion and `lpstat -W completed -o OfficeTest` listed the job. `pdftotext`
+read both expected pages from the spooled PDF. No physical print, device discovery,
+color profile or printer-specific filter was exercised.
+
+**Preview remains partially verified.** `evince-previewer report.pdf` opened a native
+window and painted a 1,333-pixel marker. The Print dialog’s Preview button closed the
+dialog without displaying a preview. A diagnostic run of the packaged helper reported
+`EPERM` during child launch under isolation. No security restrictions were relaxed.
+Recheck the button in a separate test login. The private bus lacked the optional
+Evince document registration daemon and colord. These warnings did not prevent search,
+copy or spooling.
+
+## Open With
+
+From Pickle FM, press Ctrl + O on a PDF and on a text file. Select Document Viewer
+and gedit respectively. Both opened the chosen files and copied their actual contents.
+Both exited on closing the final window. Neither MIME list changed.
+
+The PDF handler used its desktop command. gedit's desktop entry instead requests D-Bus
+activation. The activation test exposed just the packaged `org.gnome.gedit.service` file
+to the private bus. PickleDE's settings bridge published the Wayland display there.
+Removing that service entry while retaining the desktop file produced a visible
+“Could not start the application” message. No second launch was attempted.

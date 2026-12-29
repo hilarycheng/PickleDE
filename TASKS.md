@@ -98,7 +98,7 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
 
 - [ ] Test each application with XWayland disabled. Confirm a mapped Wayland window and exercise real document workflows.
 - [x] Offer reversible default handlers for PDF, images, text, folders and archives. Check for Wine associations before changing defaults.
-- [ ] Keep Evince for PDF. Verify search, zoom, copy, print preview and printing through CUPS.
+- [ ] Keep Evince for PDF. Search, zoom, copy, standalone preview and private CUPS spooling passed. Recheck the [Print dialog Preview button](docs/applications.md#documents-and-printing) in a separate test login.
 - [x] Keep gedit as a lightweight editor option. Test CJK input, search, syntax colors and independent editor color schemes.
 - [x] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
 - [x] Compare imv-wayland with Pickle Pic. Load Paint tools only on first edit and release drawing buffers on exit.

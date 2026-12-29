@@ -299,6 +299,52 @@ All 80 closes left the original four processes. Idle PSS increased in ten pairs 
 in ten. The first Settings map took longer in 14 of 20 pairs. The wide timing tails warrant
 repeating these measurements on the full build and on hardware before attributing a slowdown.
 
+### Packaged desktop comparison on 2026-12-29
+
+Run `bash scripts/headless desktop "$PICKLEDE_RELEASE_DIR/picklede"` in 20 fresh pairs.
+Alternate which build starts first. Use the original 0.1.0-17 archive with the staging
+script and session assets at `90c6ba3`, then the [0.1.0-18 archive](validation.md#pickle-fm-and-pickle-pic-package-on-2026-12-29)
+with its matching scripts at `64e7d95`. The desktop measurement driver is identical.
+Use one CPU, nice 19, software Mesa, a headless Pixman output at 1920 × 1080, Nightfall,
+no XWayland and two Settings launches per session. The middle columns report median / p95.
+The last column is the median of the 20 differences within each pair.
+
+| Measurement | 0.1.0-17 | 0.1.0-18 | Paired change |
+| --- | ---: | ---: | ---: |
+| First visible desktop, ms | 119 / 172 | 115 / 175 | -4 |
+| Socket ready, ms | 32 / 34 | 32 / 32 | 0 |
+| Idle PSS, KiB | 37014 / 37384 | 37262 / 37482 | +154.5 |
+| After closing, KiB | 37154 / 37461 | 37298 / 37486 | +80 |
+| First Settings window, ms | 1630 / 5959 | 1578.5 / 3981 | -44.5 |
+| Second Settings window, ms | 626.5 / 1363 | 654 / 1360 | +50 |
+| First Settings, non-core KiB | 244827 / 245340 | 246787.5 / 247322 | +1824.5 |
+| Second Settings, non-core KiB | 174374.5 / 174817 | 176508.5 / 176915 | +2071 |
+| After close minus idle, KiB | 80.5 / 2087 | 14.5 / 92 | -64 |
+| Idle CPU, % | 0 / 0.333 | 0 / 0.333 | 0 |
+| Compositor, KiB | 23441 / 23567 | 23523 / 23696 | +74 |
+| Notifications, KiB | 2221 / 2263 | 2220.5 / 2256 | +2.5 |
+| Panel, KiB | 9224 / 9347 | 9312 / 9421 | +76 |
+| Settings bridge, KiB | 2174 / 2205 | 2175.5 / 2191 | -5 |
+
+All 80 Settings closes restored exactly the original compositor, panel, notifications
+and settings bridge. Neither FM nor Pic ran at startup or after either Settings close.
+The Settings readings include non-core processes 400 ms after mapping with GTK's automatic
+software rendering. The [daily app table](#packaged-daily-apps-on-2026-12-29) uses GTK Cairo.
+These are different workloads. Neither includes a display manager, physical login, an active
+sound or network stack, input method or full portal set.
+
+The second Settings map took 50 ms longer within a typical pair. The first map was
+44.5 ms earlier. Large p95 variation at idle priority makes the first-use difference
+inconclusive. Paired idle PSS rose by 154.5 KiB. The four-process median was 36.4 MiB.
+
+After three rounds switching Daybreak → Nightfall → Solid, median core PSS on 0.1.0-18
+was 38,165.5 KiB for Nightfall and 32,099 KiB for Solid. The corresponding 0.1.0-17
+medians were 38,214 and 32,138 KiB. The Pixman framebuffer stores 1920 × 1080 × 4
+bytes (7.91 MiB). The packed built-in texture stores 1920 × 1080 × 3 bytes (5.93 MiB).
+The measured change is consistent with one released texture. Simply removing this texture
+leaves the tested desktop far above 19 MiB. The current 10–19 MiB stretch range is infeasible
+for this profile without further changes. Other graphics paths need separate measurement.
+
 ### Optional Trash service
 
 The private local Files session returned to the same four desktop processes after Trash

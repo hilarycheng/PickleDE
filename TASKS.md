@@ -56,7 +56,7 @@ See the [independent desktop baseline](docs/performance.md#independent-desktop-b
 - [x] Measure the four native core processes and other descendants separately at 1080p idle and after each Settings and launcher close. Require the tool processes to exit.
 
 - [ ] Benchmark an empty 1920 × 1080 session after login and again after opening and closing each optional tool.
-- [ ] Explore 10–19 MiB idle PSS for the combined PickleDE processes as a stretch goal. Establish feasibility before promising it.
+- [x] Explore 10–19 MiB idle PSS for the combined PickleDE processes as a stretch goal. Establish feasibility before promising it. [This headless profile remains above 19 MiB](docs/performance.md#packaged-desktop-comparison-on-2026-12-29).
 - [x] Report the compositor, panel, notifications, settings bridge and any resident helpers separately and together.
 - [ ] Also report whole-session costs including XWayland, input methods and portals. Track graphics buffers separately where measurable.
 - [ ] Compare like-for-like hardware, renderer, wallpaper, resolution, services and workload. Keep direct and headless results separate.
@@ -265,7 +265,7 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Connect panel and screenshot actions. Offer reversible default app changes without replacing existing associations automatically.
 - [x] Keep the existing single Debian package. Launch apps on demand and exit after the last window closes.
 - [x] Run isolated Wayland tests for clipboard, file operations, archive handoff, missing handlers and large folders.
-- [ ] Repeat the baseline measurements and compare desktop login time and PSS with both apps closed.
+- [x] Repeat the baseline measurements and compare desktop login time and PSS with both apps closed. The [packaged desktop comparison](docs/performance.md#packaged-desktop-comparison-on-2026-12-29) covers headless session startup. Physical login remains open below.
 
 Initial targets are estimates. Aim for warm launches under 100 ms and no extra resident process at login.
 Target 15–25 MiB PSS for ordinary folders and 25–40 MiB for large folders.

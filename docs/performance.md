@@ -5,6 +5,54 @@ Record the backend from the session query before comparing two sessions.
 The [Settings guide](settings.md#renderer-and-updates) explains how to change renderers.
 For the measurements available for a specific package, check its accompanying `dist/Verification.md`.
 
+## Screen sharing startup
+
+Keep the configured screencast backend under compositor supervision at login. On
+2026-12-29 the normal ordering worked in five fresh private sessions. In a separate
+late-start test, a GTK portal request caused D-Bus to start the distribution's wlr
+service first. That process was not the compositor's registered child. It could not
+see the private screencopy interface and exited. The desktop portal then published
+no ScreenCast interface. Loading the registered child 56 ms after a profile reload
+gave it the correct bus name, but the already running front end still lacked
+ScreenCast 800 ms later. Do not grant all Wayland clients access or restart the
+user's portal to save this allocation.
+
+Use the [isolated application seat](applications.md#reproduce-the-private-session)
+and `tests/pipewire.conf` with a private `picklede-test` socket. This graph has no
+device discovery or realtime scheduling. Use PipeWire 1.0.5, GStreamer pipewiresrc
+1.0.5, xdg-desktop-portal 1.18.4, GTK 1.15.1, wlr 0.7.1 and slurp 1.5.0. Bind the
+packaged portal configuration, GTK and wlr descriptors, and private D-Bus service
+files. Reproduce the two orders with the wlr profile line added using a private
+reload, either before portal activation or after the first Settings read. Include
+the distribution's wlr D-Bus activation file for the late-start test.
+
+| Stage | Median ms | Nearest-rank p95 ms | Median wlr PSS (KiB) | Median combined service PSS (KiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Reload to wlr name ownership | 57 | 67 | 1,763 | 3,115 |
+| First desktop portal call to ScreenCast version | 188 | 207 | 1,672 | 18,969 |
+| CreateSession to first Start response | 623 | 627 | 1,720 | 19,085 |
+| CreateSession to first full frame | 783 | 816 | — | — |
+| Half a second after revocation | — | — | 1,695 | 19,595 |
+
+The first combined sample covers PipeWire and wlr. Later samples include the front
+end, GTK and the permission store. Exclude these services when comparing the four
+native processes alone. The different time intervals are not additive. Selection
+included a 450 ms wait for the chooser. With five samples, p95 equals the maximum.
+
+* Check with `wayland-info` that ordinary clients never see screencopy. Cancel
+  SelectSources in slurp and require response 1 and no stream. In another trial,
+  select the output without a compositor grant. Start returned 2 and created no node.
+* Use `picklede --ctl share start` in the isolated session. Select the virtual
+  display. Require a single source node and a PipeWire remote descriptor connected
+  to the private socket. Link that node and a private GStreamer consumer with
+  `pw-link`. The first complete frame was 8,294,400 bytes. Pixel (925, 543) had
+  BGR bytes `87 59 13`, matching the solid synthetic Wayland window.
+* Press Super + Shift + P. Check the grant is off, the old node is gone and the
+  registered backend has a new bus owner. Grant again, start another stream, close
+  that session and stop sharing. Each trial ended with only the graph driver.
+  The private environment logged unavailable system services and PipeWire shutdown.
+  No physical output, real desktop, camera or audio source was captured.
+
 ## Identify the graphics path
 
 In the test session, run `picklede --ctl query` while unlocked.

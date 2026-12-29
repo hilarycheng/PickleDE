@@ -90,6 +90,12 @@ pub fn heading(area: &gtk::Box, title: &str, detail: &str) {
 pub fn dropdown(names: &[&str], selected: usize) -> gtk::DropDown {
     let list = gtk::DropDown::from_strings(names);
     list.set_selected(selected as u32);
+    // The popup's custom labels do not supply text to GTK's search filter.
+    list.set_expression(Some(gtk::StringObject::this_expression("string")));
+    // GTK 4.12 added substring matching. Keep prefix search on older builds.
+    if list.has_property("search-match-mode") {
+        list.set_property("search-match-mode", gtk::StringFilterMatchMode::Substring);
+    }
     list.set_enable_search(names.len() > 7);
     let factory = gtk::SignalListItemFactory::new();
     let min_chars = names

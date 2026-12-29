@@ -205,14 +205,11 @@ fn profiles(text: &str) -> Vec<Profile> {
         {
             continue;
         }
-        for family in ["ipv4", "ipv6"] {
+        // Leave the family visible even when a long profile name is ellipsized.
+        for (family, version) in [("ipv4", "IPv4"), ("ipv6", "IPv6")] {
             items.push(Profile {
                 id: id.clone(),
-                title: format!(
-                    "{name}   ·   {kind}   ·   {}   ·   {}",
-                    family.to_uppercase(),
-                    &id[..8]
-                ),
+                title: format!("{version} · {name} · {kind} · {}", &id[..8]),
                 family,
             });
         }
@@ -501,7 +498,8 @@ mod tests {
                 "12345678-abcd-1234-5678-123456789abc:{kind}:::test\\:network"
             ));
             assert_eq!(list.len(), 2);
-            assert!(list[1].title.contains("test:network"));
+            assert!(list[0].title.starts_with("IPv4 · test:network"));
+            assert!(list[1].title.starts_with("IPv6 · test:network"));
         }
     }
 }

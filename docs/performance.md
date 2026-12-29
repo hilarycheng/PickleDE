@@ -162,6 +162,30 @@ The four-process profile excludes the authentication agent, input methods, priva
 test driver and physical GPU memory. The parent is also excluded in nested mode. Mapping includes IPC and
 polling. Actual login latency, hardware frame times and whole-session PSS require separate measurements.
 
+### Mouse, touchpad and keyboard comparison
+
+A follow-up used 20 pairs with the same isolated workload. The first build alternated
+between the original archive above and the optimized input snapshot at `90c6ba3`
+(archive SHA-256 `60536f5ab6cd481f0c7a62853612e92c8cf3546230cedf8ec68841d453d00c0c`).
+This snapshot predates the display and service pages. The last column uses the median of the
+20 pairwise differences. Each of the other columns gives a median and p95.
+
+| Measurement | Original | Input snapshot | Paired change |
+| --- | ---: | ---: | ---: |
+| Socket ready, ms | 32 / 34 | 32.5 / 35 | 0 |
+| Panel and wallpaper visible, ms | 120 / 293 | 121 / 256 | −2.5 |
+| Idle CPU, % of one processor | 0 / 0.333 | 0 / 0.333 | 0 |
+| Four-process idle PSS, KiB | 36,148 / 37,344 | 36,068 / 37,376 | −54.5 |
+| Settings first map, ms | 1,710.5 / 3,722 | 1,745 / 3,735 | +30.5 |
+| Settings relaunch, ms | 646 / 1,380 | 654 / 1,472 | +1.5 |
+| Settings first map + 400 ms, UI PSS in KiB | 244,685 / 245,279 | 245,030 / 245,674 | +337.5 |
+| Settings relaunch + 400 ms, UI PSS in KiB | 173,823.5 / 174,571 | 174,284.5 / 174,848 | +262 |
+| Core 500 ms after second close, KiB | 36,122.5 / 37,337 | 36,572 / 37,388 | +19.5 |
+
+All 80 closes left the original four processes. Idle PSS increased in ten pairs and decreased
+in ten. The first Settings map took longer in 14 of 20 pairs. The wide timing tails warrant
+repeating these measurements on the full build and on hardware before attributing a slowdown.
+
 ## Accelerated XWayland in 0.1.0-12
 
 This test compared 0.1.0-11 with 0.1.0-12 on a Radeon RX 6600 and Xeon E3-1230 v3.

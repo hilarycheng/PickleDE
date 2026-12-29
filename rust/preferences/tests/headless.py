@@ -8,6 +8,7 @@ import argparse
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -118,7 +119,12 @@ def main():
                 parser.error(f"Missing {tool}. Sound tests require pulseaudio and pulseaudio-utils.")
     with tempfile.TemporaryDirectory(prefix="picklede-pref-build.", dir="/tmp") as work:
         target = Path(os.environ.get("CARGO_TARGET_DIR", Path(work) / "target")).resolve()
-        binary = build("preferences", True, args.release, target)
+        built = build("preferences", True, args.release, target)
+        # The gallery resolves wallpaper assets relative to the executable, as in the DEB.
+        binary = Path(work) / "bin/picklede-preferences"
+        binary.parent.mkdir()
+        shutil.copy2(built, binary)
+        (Path(work) / "wallpapers").symlink_to(ROOT / "session", target_is_directory=True)
         for group in groups:
             with tempfile.TemporaryDirectory(prefix=prefix(group), dir="/tmp") as tmp:
                 home = Path(tmp)

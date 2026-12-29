@@ -201,7 +201,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 
 - [x] Test with and without GNOME Control Center. Verify existing launchers, shortcuts and fallback tools.
 - [x] Test absent hardware, authorization cancellation, service failures, repeated navigation and helper shutdown on a private bus.
-- [ ] Compare login time, idle PSS, Settings startup, first page open and memory after closing each panel.
+- [x] Compare [headless startup and idle PSS](docs/performance.md#packaged-desktop-comparison-on-2026-12-29) with the earlier package. Measure [each Settings page through exit](docs/performance.md#settings-page-startup-and-exit). Keep physical login below.
 - [x] Verify unopened plugins start no processes. Check that repeated visits leave no extra listeners or helpers.
 
 ## Everyday applications — Calculator, Pickle Pic, Pickle FM and Task Manager

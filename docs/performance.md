@@ -345,6 +345,77 @@ The measured change is consistent with one released texture. Simply removing thi
 leaves the tested desktop far above 19 MiB. The current 10–19 MiB stretch range is infeasible
 for this profile without further changes. Other graphics paths need separate measurement.
 
+### Settings page startup and exit
+
+Use the same 0.1.0-18 archive in the private 1920 × 1080 application seat.
+Use Cairo, software rendering, no XWayland and no live system services. Launch
+`picklede-preferences` with each direct page flag in [panel order](panels.md)
+as listed below, then repeat in reverse. Close every instance with Ctrl + W.
+Time from launch to a focused Wayland window. In pass A wait another 290 ms
+and save a checksum of the heading at (249, 95), 454 × 38 pixels. In pass B
+time from launch until the same heading appears. All 40 headings were distinct.
+This measures the page opening before any slow service necessarily replies.
+
+Read editor PSS from `smaps_rollup` after the heading check and settling delay.
+After exit, wait for the window, process and bus rules to return to baseline,
+then allow 140 ms before reading the four desktop processes. The last column
+is the cumulative change since the initial 38,761 KiB, including memory kept
+from earlier windows. It cannot be attributed to the last visited page alone.
+
+| Page | Focus A / B, ms | Heading B, ms | Editor A / B, MiB | Desktop after A / B, KiB change |
+| --- | ---: | ---: | ---: | ---: |
+| Layout | 405 / 405 | 470 | 36.9 / 36.7 | +2182 / +2738 |
+| Desktop | 356 / 306 | 323 | 39.0 / 38.7 | +2522 / +2738 |
+| Themes | 294 / 301 | 314 | 37.7 / 37.9 | +2582 / +2738 |
+| Wallpaper | 297 / 294 | 309 | 38.3 / 38.1 | +2582 / +2735 |
+| GTK & GNOME | 354 / 361 | 377 | 37.4 / 37.1 | +2582 / +2738 |
+| Panel | 513 / 513 | 528 | 39.3 / 39.4 | +2590 / +2623 |
+| Applets | 288 / 289 | 303 | 36.5 / 36.4 | +2590 / +2622 |
+| Notifications | 298 / 294 | 308 | 36.6 / 36.9 | +2590 / +2622 |
+| Displays | 354 / 356 | 370 | 36.1 / 36.0 | +2594 / +2622 |
+| Color & Tablets | 406 / 403 | 419 | 36.1 / 36.0 | +2594 / +2622 |
+| Mouse & Touchpad | 354 / 357 | 368 | 36.4 / 36.6 | +2594 / +2622 |
+| Keyboard | 351 / 352 | 365 | 37.8 / 37.8 | +2598 / +2622 |
+| Input Method | 289 / 294 | 314 | 36.2 / 36.2 | +2606 / +2622 |
+| Shortcuts | 355 / 354 | 371 | 37.2 / 37.0 | +2646 / +2619 |
+| Printers | 240 / 240 | 258 | 35.9 / 35.7 | +2646 / +2587 |
+| Network | 445 / 468 | 490 | 36.3 / 36.1 | +2646 / +2587 |
+| Wi-Fi | 255 / 257 | 272 | 36.0 / 36.0 | +2651 / +2579 |
+| IP & DNS | 247 / 246 | 261 | 35.9 / 35.7 | +2651 / +2579 |
+| Proxy | 354 / 346 | 361 | 36.9 / 36.3 | +2655 / +2575 |
+| VPN & Mobile | 294 / 301 | 326 | 36.4 / 36.4 | +2655 / +2575 |
+| Bluetooth | 298 / 359 | 369 | 36.0 / 36.0 | +2655 / +2575 |
+| Bluetooth Devices | 245 / 300 | 310 | 36.1 / 35.8 | +2655 / +2573 |
+| Sharing | 349 / 355 | 372 | 36.3 / 36.2 | +2655 / +2570 |
+| Sound | 359 / 362 | 377 | 37.2 / 37.2 | +2655 / +2570 |
+| Microphones | 242 / 242 | 256 | 35.9 / 35.8 | +2655 / +2566 |
+| Audio Profiles | 362 / 252 | 266 | 35.8 / 35.8 | +2546 / +2566 |
+| Default Apps | 683 / 251 | 264 | 36.6 / 36.5 | +2538 / +2558 |
+| Search | 574 / 299 | 314 | 36.3 / 36.1 | +2542 / +2558 |
+| Startup apps | 250 / 232 | 246 | 36.7 / 36.5 | +2542 / +2558 |
+| Clipboard | 437 / 304 | 321 | 36.4 / 36.4 | +2546 / +2558 |
+| App Permissions | 599 / 254 | 270 | 35.9 / 35.9 | +2546 / +2558 |
+| Online Accounts | 570 / 301 | 317 | 35.9 / 35.8 | +2550 / +2558 |
+| System | 444 / 309 | 323 | 35.9 / 36.1 | +2550 / +2558 |
+| Power & Lock | 442 / 510 | 526 | 36.6 / 36.6 | +2550 / +2558 |
+| Date & Time | 314 / 271 | 285 | 35.9 / 35.7 | +2550 / +2558 |
+| Region & Language | 309 / 295 | 315 | 36.0 / 35.8 | +2558 / +2558 |
+| Users | 384 / 267 | 287 | 35.7 / 35.9 | +2558 / +2558 |
+| Privacy | 439 / 461 | 477 | 36.3 / 36.2 | +2558 / +2558 |
+| Accessibility | 366 / 382 | 394 | 36.4 / 36.3 | +2558 / +2558 |
+| Session health | 349 / 451 | 467 | 35.9 / 35.8 | +2558 / +2558 |
+
+Across the 40 pages, median / p95 focus times were 354 / 574 ms and
+302.5 / 468 ms. The repeated heading appeared at 322 / 490 ms. Median
+time from the close key returning to process and window exit was 50 ms
+in both passes. The median incremental change after each visit was 0 KiB
+and p95 was +40 KiB. The first visit accounted for 2,182 KiB of the final
+2,738 KiB increase. All 80 closes restored the same four processes and
+five bus rules. The preferences file stayed byte-identical. This software
+seat and the preceding desktop startup comparison use different renderers.
+Keep their absolute PSS and timing figures separate. A display manager,
+real providers and accelerated rendering still need a dedicated login.
+
 ### Optional Trash service
 
 The private local Files session returned to the same four desktop processes after Trash

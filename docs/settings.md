@@ -375,6 +375,15 @@ Disabling it stops future corrections and leaves current routes in place.
 Choose 1%, 2%, 5% or 10%. The default is 5%. Remap Volume Up, Volume Down and Mute under **Shortcuts**.
 The supplied key commands use `wpctl`. The session expects PipeWire, pipewire-pulse and WirePlumber.
 
+## Printers
+
+Open **Printers** or `picklede-tools settings printers` to query CUPS. Install `cups-client` and configure
+a CUPS print service. The page shows queue status, the default destination and your pending jobs.
+Use **Refresh** after changes. **Use as default** sets the destination for your account through
+`lpoptions`. Environment overrides such as `LPDEST` or `PRINTER` can take precedence. To cancel a job,
+check its queue and number, select **Confirm**, then choose **Cancel job**. Pages already sent to
+the printer may still print.
+
 ## Network, Bluetooth and input method
 
 Open **Network** for device status, active profiles, IP addresses, gateways and DNS servers.

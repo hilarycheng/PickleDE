@@ -5,6 +5,7 @@ mod associations;
 mod card_service;
 mod microphone_service;
 mod pairing_service;
+mod printer_service;
 mod providers;
 mod system_clock;
 mod tunnels_service;

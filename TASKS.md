@@ -162,8 +162,9 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
   - [x] Register a temporary per-request Bluetooth agent. Verify the selected device, code display, rejection, cancellation, confirmation, pairing readback and cleanup on a private bus.
   - [x] Switch and mute input devices, preserve channel balance, exclude monitors and check stale data and disconnection on a private PulseAudio server with two silent sources.
   - [x] Inspect and change available sound card profiles. Test missing cards, denial, conflicts and verified activation against a private profile fixture.
-- [ ] Prioritize an on-demand Printers page. Query CUPS only when opened and show queues, status and the default printer.
+- [x] Prioritize an on-demand Printers page. Query CUPS only when opened and show queues, status and the default printer.
 - [ ] Support add, remove, default selection and job cancellation. Test offline devices, authorization and physical print output.
+  - [x] Check missing and offline queues, per-user defaults and confirmed job cancellation using private clients. Verify lpstat output on a private IPP Unix socket.
 - [ ] Phase 3 — Cover privacy, application permissions, accessibility, sharing, online accounts and search.
 - [ ] Assess color management and tablet mapping against compositor support before exposing controls.
 - [ ] Review remaining inventory entries, including workspace behavior and distribution-specific settings.

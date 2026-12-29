@@ -127,6 +127,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | `picklede-preferences --shortcuts` | Open keyboard shortcuts |
 | `picklede-preferences --theme` | Choose a desktop and GTK palette in Settings |
 | `picklede-preferences --startup-apps` | Edit the login app list |
+| `picklede-preferences --printers` | Inspect queues, select a default printer and cancel your print jobs |
 | `picklede-preferences --audio-profiles` | Inspect and switch available sound card profiles |
 | `picklede-preferences --microphones` | Set the default input, mute a microphone or adjust its volume |
 | `picklede-preferences --sound` | Choose an output, adjust volume and mute |

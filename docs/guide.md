@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-21_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-22_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,12 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-22 supports [floating title-bar drag and resizing](settings.md#window-title-bars)
+on the assigned output. Try holding the left button over the middle of MATE
+Calculator's header. **Super + Shift + Space** toggles floating. Automatic GPU
+recording now retries one temporary startup failure and explains failures in
+[Settings](gpu-capture.md#startup-status-in-010-22).
 
 Version 0.1.0-21 adds automatic local [AMDGPU incident recording](gpu-capture.md).
 After signing in to the new version, open **Settings → System**, turn on

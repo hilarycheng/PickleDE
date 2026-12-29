@@ -43,6 +43,12 @@ profiles. Use a dedicated editor for color-critical work.
 
 ## Browse and manage pictures
 
+The header can move a floating window. Hover over the title to read a long filename.
+Use the menu for Open or Save As when a narrow tile hides those buttons.
+**Markup** changes to **Done** while the tools are visible. The fit percentage follows
+the space available to the picture. After the first navigation, the status line shows
+the current position and number of pictures in the folder index.
+
 The first navigation request indexes the current folder in filename order, skipping hidden siblings,
 directories and symbolic links. It uses the file manager's ascending Name order, including
 numeric sequences such as 1, 2 and 10. The file manager's active filter and custom sort apply

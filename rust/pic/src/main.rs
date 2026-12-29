@@ -71,6 +71,7 @@ struct Viewer {
     window: gtk::ApplicationWindow,
     canvas: gtk::DrawingArea,
     message: gtk::Label,
+    last_caption: RefCell<String>,
     notice: gtk::Label,
     header: gtk::Box,
     title: gtk::Label,
@@ -111,7 +112,9 @@ impl Viewer {
         let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
         canvas.add_css_class("canvas");
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        column.append(&header);
+        let handle = gtk::WindowHandle::new();
+        handle.set_child(Some(&header));
+        column.append(&handle);
         let message = gtk::Label::new(Some("Open an image with Ctrl+O"));
         message.add_css_class("status");
         message.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
@@ -143,6 +146,7 @@ impl Viewer {
             window,
             canvas,
             message,
+            last_caption: RefCell::default(),
             notice,
             header,
             title: gtk::Label::builder()
@@ -162,6 +166,8 @@ impl Viewer {
             color: Cell::new([240, 147, 43]),
             text: gtk::Entry::builder()
                 .placeholder_text("Annotation")
+                .width_chars(8)
+                .max_width_chars(24)
                 .max_length(256)
                 .build(),
             edit_bar,
@@ -246,6 +252,7 @@ impl Viewer {
                     .to_string_lossy()
                     .replace(char::is_control, "�");
                 viewer.title.set_text(&name);
+                viewer.title.set_tooltip_text(Some(&name));
                 viewer
                     .window
                     .set_title(Some(&format!("{name} — Pickle Pic")));
@@ -391,9 +398,16 @@ impl Viewer {
             move |control| viewer.width.set(control.value())
         ));
         bar.append(&width);
-        bar.append(&gtk::Label::new(Some("px")));
-        for (label, forward) in [("Undo", false), ("Redo", true)] {
-            let button = gtk::Button::with_label(label);
+        let unit = gtk::Label::new(Some("px"));
+        unit.set_visible(self.canvas.width() >= 410);
+        bar.append(&unit);
+        self.canvas
+            .connect_resize(move |_, w, _| unit.set_visible(w >= 410));
+        for (icon, hint, forward) in [
+            ("edit-undo-symbolic", "Undo  Ctrl+Z", false),
+            ("edit-redo-symbolic", "Redo  Ctrl+Y", true),
+        ] {
+            let button = application::button(icon, hint);
             button.connect_clicked(glib::clone!(
                 #[weak(rename_to=viewer)]
                 self,
@@ -401,13 +415,6 @@ impl Viewer {
             ));
             bar.append(&button);
         }
-        let done = gtk::Button::with_label("Done");
-        done.connect_clicked(glib::clone!(
-            #[weak(rename_to=viewer)]
-            self,
-            move |_| viewer.toggle_markup()
-        ));
-        bar.append(&done);
     }
 
     fn history(self: &Rc<Self>, forward: bool) {
@@ -441,13 +448,20 @@ impl Viewer {
         self.release_pixels();
         if let Some(doc) = self.image.borrow().as_ref() {
             let (w, h) = doc.layout().output();
-            self.message.set_text(&format!(
-                "{} × {}    ·    {:.0}%    ·    {} edits",
-                w,
-                h,
-                doc.view(&self.canvas).scale * 100.,
-                doc.marks.len()
-            ));
+            let total = self.queue.files.borrow().len();
+            let position = if total > 1 {
+                format!("{} / {total}    ·    ", self.queue.cursor.get() + 1)
+            } else {
+                String::new()
+            };
+            let count = doc.marks.len();
+            let label = if count == 1 { "edit" } else { "edits" };
+            let caption = format!(
+                "{position}{w} × {h}    ·    {:.0}%    ·    {count} {label}",
+                doc.view(&self.canvas).scale * 100.
+            );
+            self.message.set_text(&caption);
+            self.last_caption.replace(caption);
         }
     }
 
@@ -562,8 +576,14 @@ impl Viewer {
             self,
             move |_, _, _| {
                 viewer.sharpen();
-                // A canvas resize can leave a full-size temporary in the Cairo allocator.
-                viewer.release_pixels();
+                // Fit follows the available height. Preserve any tips, errors or export status.
+                if !viewer.queue.replacing.get()
+                    && viewer.message.text().as_str() == viewer.last_caption.borrow().as_str()
+                {
+                    viewer.caption();
+                } else {
+                    viewer.release_pixels();
+                }
             }
         ));
         self.canvas.set_draw_func(glib::clone!(

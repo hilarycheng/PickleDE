@@ -124,6 +124,15 @@ impl Viewer {
                 move |_| viewer.run(action)
             ));
             self.header.append(&button);
+            // Keep every command in the menu when a small tile cannot fit the full strip.
+            let minimum = match action {
+                Open | Save => 440,
+                Previous | Next => 344,
+                _ => return,
+            };
+            button.set_visible(false);
+            self.canvas
+                .connect_resize(move |_, w, _| button.set_visible(w >= minimum));
         };
         icon(Open, "document-open-symbolic", "Open Image  Ctrl+O");
         icon(Previous, "go-previous-symbolic", "Previous Image  ←");
@@ -147,6 +156,7 @@ impl Viewer {
             ));
             tools.append(&button);
         }
+        tools.set_visible(false);
         self.header.append(&tools);
         self.canvas
             .connect_resize(move |_, w, _| tools.set_visible(w >= 760));
@@ -154,6 +164,17 @@ impl Viewer {
             let button = gtk::Button::with_label(label);
             if matches!(action, Copy) {
                 button.add_css_class("highlight");
+                button.set_tooltip_text(Some("Copy Image  Ctrl+C"));
+            } else {
+                button.set_tooltip_text(Some("Toggle markup tools  M"));
+                if self.edit_bar.get_visible() {
+                    button.set_label("Done");
+                }
+                self.edit_bar.connect_visible_notify(glib::clone!(
+                    #[weak]
+                    button,
+                    move |bar| button.set_label(if bar.get_visible() { "Done" } else { "Markup" })
+                ));
             }
             button.connect_clicked(glib::clone!(
                 #[weak(rename_to=viewer)]
@@ -167,6 +188,7 @@ impl Viewer {
             "document-save-as-symbolic",
             "Save a new PNG  Ctrl+Shift+S",
         );
+        icon(Close, "window-close-symbolic", "Close  Ctrl+W");
         self.window.connect_fullscreened_notify(glib::clone!(
             #[weak(rename_to=viewer)]
             self,

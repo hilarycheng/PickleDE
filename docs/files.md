@@ -26,6 +26,7 @@ address edit. A folder read in progress can be replaced by opening another locat
 | Change icon size | **Ctrl + wheel** or **Ctrl + plus / minus** |
 | Show hidden files | **Ctrl + H** |
 | Select all | **Ctrl + A** |
+| Copy, cut and paste | **Ctrl + C**, **Ctrl + X**, **Ctrl + V** |
 | New folder or rename | **Ctrl + Shift + N**, **F2** |
 | Move to Trash | **Delete**, then confirm |
 | Delete permanently | **Shift + Delete**, then confirm |
@@ -52,6 +53,26 @@ a file or a folder's contents changed since the last listing.
 dialogs default to Cancel. The permanent operation checks file identity, removes symbolic
 links themselves and refuses to descend across mounts. Recursive removal needs Linux
 `openat2` and stops at 128 levels. Cancelling a batch cannot restore items already removed.
+
+## Copy and move
+
+Select items with Ctrl or Shift and click. Drag selected items onto a folder or into a second
+pane to copy. To move them, use Cut and Paste. Keep the source window open until the paste
+finishes. File lists use the standard URI list and the copied-files clipboard format, with a
+1 MiB and 10,000-item limit. Plain text is never interpreted as a file operation. An external
+cut asks before moving any source.
+
+A conflict offers **Cancel**, **Skip** or **Keep Both**. Keep Both adds a number before the
+extension. No destination is overwritten. Larger batches show progress and a Cancel button.
+Press **Esc** in that window to stop. Completed items remain. Each new local copy is assembled
+privately in the destination before its final name appears. Cancellation or a normal error
+discards the unfinished item.
+
+Copy supports ordinary files, symbolic links and directory trees up to 128 levels. It includes
+hidden children and refuses special files and nested mounts. Use a backup utility for
+archives requiring ownership, ACLs, hard links or extended attributes. Moves use a no-replace
+rename on one filesystem. To move across drives, copy, verify the result, then use Trash on
+the originals.
 
 GIO handles `smb://server/share` and `sftp://server/path` through available GVfs backends.
 Use a mounted location when a service needs separate authentication. Do not put credentials

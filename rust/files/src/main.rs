@@ -3,9 +3,11 @@
 mod application;
 mod catalog;
 mod changes;
+mod clipboard;
 mod keys;
 mod local;
 mod pane;
+mod transfer;
 mod view;
 use application::button;
 use catalog::{Entry, Preferences, Sort, View};
@@ -51,6 +53,8 @@ impl Tab {
 struct Browser {
     window: gtk::ApplicationWindow,
     work: RefCell<Option<gio::Cancellable>>,
+    offer: RefCell<Option<clipboard::Offer>>,
+    drag: RefCell<Option<clipboard::Offer>>,
     tabs: RefCell<Vec<Rc<Tab>>>,
     book: gtk::Notebook,
     sidebar: gtk::ScrolledWindow,
@@ -99,6 +103,8 @@ impl Browser {
         let this = Rc::new(Self {
             window,
             work: Default::default(),
+            offer: Default::default(),
+            drag: Default::default(),
             tabs: Default::default(),
             book,
             sidebar,

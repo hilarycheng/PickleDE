@@ -49,7 +49,13 @@ fn make_item(_: &gtk::SignalListItemFactory, object: &glib::Object, icons: bool)
 impl Pane {
     fn factory(self: &Rc<Self>, icons: bool) -> gtk::SignalListItemFactory {
         let factory = gtk::SignalListItemFactory::new();
-        factory.connect_setup(move |f, o| make_item(f, o, icons));
+        let weak = Rc::downgrade(self);
+        factory.connect_setup(move |f, o| {
+            make_item(f, o, icons);
+            if let Some(pane) = weak.upgrade() {
+                pane.attach_drag(o.downcast_ref::<gtk::ListItem>().unwrap());
+            }
+        });
         let weak = Rc::downgrade(self);
         factory.connect_bind(move |_, object| {
             let Some(pane) = weak.upgrade() else { return };
@@ -88,7 +94,6 @@ impl Pane {
             let grid = gtk::GridView::new(Some(self.selection.clone()), Some(factory));
             grid.set_min_columns(1);
             grid.set_max_columns(16);
-            grid.set_enable_rubberband(true);
             grid.connect_activate(move |_, i| {
                 if let Some(pane) = weak.upgrade() {
                     pane.open(i)
@@ -97,7 +102,6 @@ impl Pane {
             grid.upcast()
         } else {
             let list = gtk::ListView::new(Some(self.selection.clone()), Some(factory));
-            list.set_enable_rubberband(true);
             list.connect_activate(move |_, i| {
                 if let Some(pane) = weak.upgrade() {
                     pane.open(i)
@@ -106,6 +110,7 @@ impl Pane {
             list.upcast()
         };
         widget.add_css_class("listing");
+        self.attach_drop(&widget, None);
         self.scroll.set_child(Some(&widget));
         self.columns.set_visible(!view.icons);
         self.columns();

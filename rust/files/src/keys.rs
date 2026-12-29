@@ -22,6 +22,9 @@ pub enum Action {
     PrevTab,
     Sidebar,
     Preview,
+    CopyFiles,
+    CutFiles,
+    Paste,
     Create,
     Rename,
     Trash,
@@ -37,10 +40,18 @@ impl Pane {
         if owner.work.borrow().is_some() {
             return;
         }
-        if !self.ready() && matches!(action, Create | Rename | Trash | Delete) {
+        if !self.ready()
+            && matches!(
+                action,
+                Create | Rename | Trash | Delete | CopyFiles | CutFiles | Paste
+            )
+        {
             return;
         }
         match action {
+            CopyFiles => self.copy_selection(false),
+            CutFiles => self.copy_selection(true),
+            Paste => self.paste(),
             Create => self.choose_name(true),
             Rename => self.choose_name(false),
             Trash => self.remove_selected(false),
@@ -124,6 +135,9 @@ impl Pane {
             (false, true, false, K::Home) => Home,
             (false, false, false, K::F5) | (true, false, false, K::r) => Refresh,
             _ if editing => return false,
+            (true, false, false, K::c) => CopyFiles,
+            (true, false, false, K::x) => CutFiles,
+            (true, false, false, K::v) => Paste,
             (true, false, true, K::n) => Create,
             (false, false, false, K::F2) => Rename,
             (false, false, false, K::Delete | K::KP_Delete) => Trash,
@@ -193,6 +207,10 @@ impl Browser {
         );
         self.tool(bar, "document-edit-symbolic", "Rename   F2", Rename);
         self.tool(bar, "user-trash-symbolic", "Move to Trash   Delete", Trash);
+        bar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        self.tool(bar, "edit-cut-symbolic", "Cut   Ctrl + X", CutFiles);
+        self.tool(bar, "edit-copy-symbolic", "Copy   Ctrl + C", CopyFiles);
+        self.tool(bar, "edit-paste-symbolic", "Paste   Ctrl + V", Paste);
         let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         space.set_hexpand(true);
         bar.append(&space);

@@ -112,7 +112,7 @@ pub struct Progress {
     pub cancel: gio::Cancellable,
     pub counter: Counter,
     owner: Rc<Browser>,
-    panel: gtk::Window,
+    pub panel: gtk::Window,
     timer: Option<glib::SourceId>,
 }
 impl Progress {

@@ -232,8 +232,8 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 
 - [x] Start with Windows Explorer conventions. See [Pickle FM](docs/files.md). Include breadcrumbs, an editable address bar, search, Quick Access, drives and Trash.
 - [x] Add tabs, Details and Icon views, per-folder view preferences, F3 split view and Space preview through Pickle Pic.
-- [ ] Support familiar navigation and editing shortcuts, mouse history buttons and Ctrl + wheel icon sizing.
-- [ ] Cover copy, move, paste, rename, new folders, drag and drop, Trash and confirmation before permanent deletion.
+- [x] Support familiar navigation and editing shortcuts, mouse history buttons and Ctrl + wheel icon sizing.
+- [x] Cover copy, move, paste, rename, new folders, drag and drop, Trash and confirmation before permanent deletion.
 - [ ] Show progress, cancellation and conflict handling. Add hidden files, Properties, Open With and Open Terminal Here.
 - [ ] Load thumbnails for visible entries first. Bound the cache and cancel requests when the folder changes.
 - [ ] Delegate ZIP and TAR.GZ creation and extraction to File Roller or a compatible external archiver.

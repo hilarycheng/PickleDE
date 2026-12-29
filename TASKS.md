@@ -105,7 +105,9 @@ See the [independent desktop baseline](docs/performance.md#independent-desktop-b
 - [x] Report whole-test-session costs including XWayland, input methods and portals. Track observable shared memory and graphics mappings separately.
 - [ ] Compare like-for-like hardware, renderer, wallpaper, resolution, services and workload. Keep direct and headless results separate.
 - [ ] Record median and p95 startup, first-use latency, idle CPU and frame times before and after each change.
-- [ ] Profile compositor buffers, wallpaper copies, idle notification surfaces and screenshot history before changing behavior.
+- [x] Profile compositor buffers, wallpaper copies, idle notification surfaces and screenshot history before changing behavior.
+  - [x] Profile [notification surfaces and screenshot history](docs/performance.md#notification-surfaces-and-screenshot-history-in-010-34)
+    on the private software seat. Check dismissal, eviction, cancellation, clear and paste.
   - [x] Measure the [local wallpaper and compositor buffers](docs/performance.md#local-wallpaper-memory-in-010-34)
     after setting a 4K image from Pic and switching between it and a solid color.
     Check File Manager, Settings, explicit allocator preferences and source bytes.

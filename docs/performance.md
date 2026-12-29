@@ -24,6 +24,59 @@ state, input path, renderer, workload, CPU scheduling and any outliers.
   from changes in shared mappings. Preserve features, report regressions
   and use measurements to decide where to optimize.
 
+## Notification surfaces and screenshot history in 0.1.0-34
+
+Use the same extracted package, software seat and accounting as the
+[wallpaper test](#local-wallpaper-memory-in-010-34). Set the test profile's
+`clipboard_mib` to 6. Load a 1920 × 1080 RGB PNG made from
+`random.Random(217).randbytes(1920 * 1080 * 3)` through the private
+light and dark wallpaper keys. This gives large, distinct PNGs and a
+known background. Never use real desktop images or a personal clipboard.
+
+1. Check `picklede --ctl clipboard usage` is empty. For i from 0 to 6,
+   press Shift+Print, wait for the selection overlay and drag a region
+   from (157 + 31i, 142 + 6i) of width 1040 + 6i and height 640. Verify
+   a new saved PNG and its dimensions. Dismiss the first notification
+   with ×. For the other six click the image to copy, verify the newest
+   history entry matches the saved byte count, then close the confirmation.
+2. Check history sizes in newest-first order after every copy. Drop the
+   oldest expected entries until the retained bytes fit 6,291,456.
+   The six copies took the count through 1, 2, 3, 3, 3 and 3. The last
+   three occupied 6,168,590 bytes. Dismissal alone saved no history.
+3. Open `picklede-preferences --clipboard` and choose **Clear history**.
+   Enter activated **Cancel** and preserved the totals. Choose **Clear
+   history** again and click **Clear now**. Check zero saved entries and
+   bytes, the disabled button, and all seven files' original SHA-256s.
+   Paste with Ctrl+V into the GTK test receiver. Every pixel matched
+   the last 2,067,728-byte PNG. History stayed empty.
+4. Check the initial processes after each action. Inspect the
+   `memfd:picklede-notification` mappings of the compositor and notification
+   service in the private PID namespace. Each shared buffer is listed
+   once below even though both processes see it. The empty queue clears
+   the windows and canvas in `rust/notifications/src/display.rs`.
+
+| State | Core PSS (KiB) | Compositor PSS (KiB) | Notifications PSS (KiB) | Shared card (KiB) | History bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before first capture | 45,697 | 33,164 | 2,187 | 0 | 0 |
+| First preview | 51,035 | 33,546 | 7,673 | 468 | 0 |
+| First dismissal | 50,571 | 33,312 | 7,439 | 0 | 0 |
+| First copy confirmation | 53,088 | 35,315 | 7,959 | 96 | 2,010,094 |
+| Six copies, all dismissed | 56,124 | 39,278 | 7,559 | 0 | 6,168,590 |
+| Cleared, current offer retained | 53,742 | 37,031 | 7,488 | 0 | 0 |
+| After paste and receiver exit | 53,758 | 37,043 | 7,488 | 0 | 0 |
+
+Every dismissal removed the card mappings. The notification service
+kept about 5.2 MiB more PSS after first use. Clearing saved bytes did not
+clear the active offer or reduce PSS by the same number of bytes.
+Neither observation alone establishes a leak. After the first dismissal
+and the last copy, wait 2.5 s to account for delayed cleanup. In five
+2.25 s idle intervals (before capture, first dismissal, six copies,
+clear and paste), the four core processes accrued one tick in total,
+in the compositor after clear. With seven shots, Shift+Print to overlay
+had a 32 ms median and a 34 ms maximum. To a saved file and visible
+card it took 204 and 238 ms, including the synthetic selection. These
+are short trials on tmpfs with one scale and virtual output.
+
 ## Local wallpaper memory in 0.1.0-34
 
 A 4K wallpaper could leave about 60 MiB in worker allocations on glibc

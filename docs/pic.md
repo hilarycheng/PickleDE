@@ -9,6 +9,9 @@ not edit the account's MIME defaults.
 | --- | --- |
 | Fit, actual pixels, zoom in or out | **0**, **1**, **+** or **−**, or the scroll wheel |
 | Pan a zoomed picture | Drag in view mode or use the middle button |
+| Previous or next image | **Left** and **Right**, or **Page Up** and **Page Down** |
+| Set as wallpaper | **Ctrl + B**, then confirm |
+| Move original to Trash | **Delete**, then confirm |
 | Rotate clockwise | **R** |
 | Leave or enter fullscreen | **F11** |
 | Toggle drawing tools | **M** |
@@ -35,6 +38,23 @@ exports use **Save As**, which requires a new local name ending in `.png`. It ne
 an existing file or symbolic link. Export decodes the original again at full resolution and
 refuses a changed source. Color conversion and flattening can change image metadata and color
 profiles. Use a dedicated editor for color-critical work.
+
+## Browse and manage pictures
+
+The first navigation request indexes the current folder in filename order, skipping hidden siblings,
+directories and symbolic links. Reopen a picture to refresh the list. The viewer indexes up to
+100,000 entries with an 8 MiB path budget. Rapid navigation keeps one active decode and the
+latest request. JPEG and PNG decoders receive the display size. Zooming in requests more detail.
+Other supported formats may need a full frame before scaling.
+
+**Set as Wallpaper** uses the original local JPEG, PNG or WebP for both light and dark themes with
+zoom fill. It needs a matching system image loader and writable background preferences. Choose
+**Settings → Wallpaper → Use system wallpaper** first if a desktop override is active. Save edits
+to a new PNG and reopen it before setting wallpaper. Keep that file in place. The desktop limits
+wallpapers to 32 MiB, 8,192 pixels per side and 16,777,216 pixels overall.
+
+**Move to Trash** closes the picture and discards unsaved edits only after confirmation and a
+successful move. If the file changed or Trash is unavailable, the viewer leaves the file in place.
 
 ## Supported files and limits
 

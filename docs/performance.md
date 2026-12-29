@@ -279,6 +279,8 @@ in either direction. External helpers and GPU allocations are outside the per-ap
 | Satty • 4K | 2152 / 1419 | 326.6 / 300.0 | 517.3 / 488.5 | 0.0 / 0.0 | 80 / 139 | +2.3 / +2.6 |
 | Pic prototype • 1080p | 723 / 552 | 27.5 / 27.4 | 49.3 / 49.0 | 0.0 / 0.0 | 47 / 32 | +2.5 / +2.6 |
 | Pic prototype • 4K | 695 / 1403 | 50.9 / 50.7 | 160.3 / 160.6 | 0.0 / 0.0 | 55 / 51 | +2.5 / +2.7 |
+| Pic with Paint • 1080p | 392 / 305 | 43.4 / 43.5 | 56.4 / 56.5 | 0.0 / 0.0 | 106 / 27 | +2.4 / +2.5 |
+| Pic with Paint • 4K | 484 / 435 | 83.5 / 83.5 | 159.8 / 168.1 | 0.0 / 0.0 | 48 / 51 | +2.8 / +2.8 |
 
 File Roller kept working after the first rows appeared in a 10,000-entry ZIP. The quiet samples
 ended 27.9 and 15.8 seconds after first rows. Closing the smaller archive sooner left File Roller
@@ -303,6 +305,8 @@ setup, interposed idle sampling and post-paste pixel checks. Times below are mil
 | Pic prototype • 1080p | 126 / 117 | 1110 / 1082 | 3394 / 3185 |
 | Satty • 4K | 113 / 113 | 2872 / 2530 | 6373 / 6623 |
 | Pic prototype • 4K | 180 / 359 | 3161 / 4209 | 6471 / 8257 |
+| Pic with Paint • 1080p | 88 / 81 | 622 / 454 | 2068 / 1301 |
+| Pic with Paint • 4K | 101 / 100 | 815 / 808 | 2199 / 2338 |
 
 **Decision.** Include simple markup on demand in Pickle Pic. The prototype kept far less resident
 memory, used the existing GTK stack and retained a full-resolution clipboard image without another
@@ -313,6 +317,22 @@ export. These figures cannot stand in for final full-detail viewing, startup or 
 Neither application met the aspirational 100 ms warm-start target on this virtual seat.
 
 ### Pickle Pic editor checks
+
+The Pic with Paint rows above use the optimized 0.1.0 viewer with folder navigation and
+display-size decoding. Run `bash scripts/headless applications picklede-pic 2` with each output
+size. Both pairs preserved the source and delivered 4,939 or 9,056 solid stroke pixels. The editor
+uses substantially more PSS than the smaller prototype preview, particularly at 4K. The warm
+launch and memory targets remain open. The virtual seat and CPU scheduling affect all samples.
+
+On a 1080p screenshot, toggle fullscreen twice, zoom, fit, show and hide markup, then request the
+next picture 18 times and go back once in a 20-image folder. In two separate private trials,
+releasing unused glibc pages after decode reduced initial PSS from 60,660 to 39,525 KiB and the
+post-burst sample from 84,880 to 47,857 KiB. This is one comparison, not a steady-state bound.
+An additional seat check reached Frame 17, verified pan, fit, actual size, rotation and undo, then
+cancelled and accepted Ctrl + B. Both background URIs pointed to that image and the compositor
+showed its marker. Cancelling Delete preserved a second original. Confirming moved its exact bytes
+and trash metadata to the test home's Trash. No real wallpaper or files were changed.
+
 
 Run `bash scripts/headless applications pic 1` against a staged build. The registered app opens from
 the picker, follows Cinder → Paper → Cinder and opens an image via its MIME entry. After exercising

@@ -4,7 +4,11 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Open,
+    Previous,
+    Next,
     CopyPath,
+    Wallpaper,
+    Trash,
     Copy,
     Save,
     Markup,
@@ -23,8 +27,15 @@ impl Viewer {
         if self.copying.get() {
             return;
         }
+        if self.queue.replacing.get() && !matches!(action, Next | Previous | Fullscreen | Close) {
+            return;
+        }
         match action {
             Open => self.choose_file(false),
+            Previous => self.navigate(-1),
+            Next => self.navigate(1),
+            Wallpaper => self.wallpaper(),
+            Trash => self.trash(),
             CopyPath => {
                 if let Some(doc) = self.image.borrow().as_ref() {
                     if let Some(text) = doc.path.to_str() {
@@ -66,9 +77,13 @@ impl Viewer {
         let items = gtk::Box::new(gtk::Orientation::Vertical, 2);
         for (action, label) in [
             (Open, "Open Image    Ctrl+O"),
+            (Previous, "Previous Image    ←"),
+            (Next, "Next Image    →"),
             (Save, "Save As…    Ctrl+Shift+S"),
             (Copy, "Copy Image    Ctrl+C"),
             (CopyPath, "Copy Path    Ctrl+Shift+C"),
+            (Wallpaper, "Set as Wallpaper…    Ctrl+B"),
+            (Trash, "Move to Trash…    Delete"),
             (Markup, "Markup    M"),
             (Rotate, "Rotate Right    R"),
             (Fit, "Fit    0"),
@@ -102,6 +117,8 @@ impl Viewer {
             self.header.append(&button);
         };
         icon(Open, "document-open-symbolic", "Open Image  Ctrl+O");
+        icon(Previous, "go-previous-symbolic", "Previous Image  ←");
+        icon(Next, "go-next-symbolic", "Next Image  →");
         self.title.add_css_class("title");
         self.header.append(&self.title);
         let tools = gtk::Box::new(gtk::Orientation::Horizontal, 3);
@@ -123,7 +140,7 @@ impl Viewer {
         }
         self.header.append(&tools);
         self.canvas
-            .connect_resize(move |_, w, _| tools.set_visible(w >= 680));
+            .connect_resize(move |_, w, _| tools.set_visible(w >= 760));
         for (action, label) in [(Markup, "Markup"), (Copy, "Copy")] {
             let button = gtk::Button::with_label(label);
             if matches!(action, Copy) {
@@ -264,7 +281,7 @@ impl Viewer {
         });
     }
 
-    fn magnify(&self, by: f64) {
+    fn magnify(self: &Rc<Self>, by: f64) {
         let zoom = self
             .image
             .borrow()
@@ -273,12 +290,13 @@ impl Viewer {
         self.zoom(zoom)
     }
 
-    fn zoom(&self, scale: Option<f64>) {
+    fn zoom(self: &Rc<Self>, scale: Option<f64>) {
         if let Some(doc) = self.image.borrow_mut().as_mut() {
             doc.zoom = scale.map(|n| n.clamp(0.01, 32.));
             doc.pan = doc.view(&self.canvas).pan;
         }
         self.caption();
+        self.sharpen();
     }
 
     pub(super) fn command(
@@ -302,11 +320,15 @@ impl Viewer {
             }
             (true, gdk::Key::s | gdk::Key::S) => Save,
             (true, gdk::Key::o) => Open,
+            (true, gdk::Key::b) => Wallpaper,
+            (false, gdk::Key::Delete) => Trash,
             (true, gdk::Key::w) => Close,
             (true, gdk::Key::z | gdk::Key::Z | gdk::Key::y) => {
                 self.history(shift || key == gdk::Key::y);
                 return glib::Propagation::Stop;
             }
+            (false, gdk::Key::Left | gdk::Key::Page_Up) => Previous,
+            (false, gdk::Key::Right | gdk::Key::Page_Down) => Next,
             (false, gdk::Key::m) => Markup,
             (false, gdk::Key::r) => Rotate,
             (_, gdk::Key::_0 | gdk::Key::KP_0) => Fit,

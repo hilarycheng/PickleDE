@@ -1,7 +1,9 @@
 #[path = "../../application.rs"]
 mod application;
+mod browser;
 mod controls;
 mod export;
+mod local;
 mod shapes;
 
 use gtk::{cairo::ImageSurface, gdk, gio, glib, prelude::*};
@@ -22,6 +24,7 @@ const APP_ID: &str = "org.picklede.Pic";
 struct Document {
     path: PathBuf,
     stamp: Stamp,
+    format: image::ImageFormat,
     size: Size,
     pixels: ImageSurface,
     marks: Vec<Mark>,
@@ -73,6 +76,7 @@ struct Viewer {
     exported: Cell<bool>,
     _monitor: Option<gio::FileMonitor>,
     image: RefCell<Option<Document>>,
+    queue: browser::Queue,
     gesture: Cell<Option<(Point, Point)>>,
     draft: RefCell<Option<Mark>>,
     tool: Cell<Tool>,
@@ -134,6 +138,7 @@ impl Viewer {
             exported: Cell::new(false),
             _monitor: monitor,
             image: RefCell::default(),
+            queue: browser::Queue::default(),
             gesture: Cell::default(),
             draft: RefCell::default(),
             tool: Cell::default(),
@@ -157,21 +162,85 @@ impl Viewer {
     }
 
     fn open(self: &Rc<Self>, path: PathBuf) {
+        self.queue.reset();
+        let absolute = std::path::absolute(&path).unwrap_or(path);
+        self.load(absolute, None);
+    }
+
+    fn load(self: &Rc<Self>, path: PathBuf, refine: Option<Size>) {
+        if refine.is_none() {
+            self.draft.take();
+            self.gesture.set(None);
+            self.queue.replacing.set(true);
+            self.canvas.set_sensitive(false);
+            self.message.set_text("Opening image…");
+        }
+        let bounds = refine.unwrap_or_else(|| {
+            if self.canvas.width() > 1 && self.canvas.height() > 1 {
+                (self.canvas.width(), self.canvas.height())
+            } else {
+                (960, 640)
+            }
+        });
+        self.queue.pending.replace(Some(browser::Request {
+            path,
+            bounds,
+            refine: refine.is_some(),
+        }));
+        self.cancel.borrow().store(true, Ordering::Relaxed);
+        self.start_load();
+    }
+
+    fn start_load(self: &Rc<Self>) {
+        if self.queue.busy.get() {
+            return;
+        }
+        let Some(browser::Request {
+            path,
+            bounds: bound,
+            refine,
+        }) = self.queue.pending.take()
+        else {
+            return;
+        };
+        self.queue.busy.set(true);
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel
             .replace(cancel.clone())
             .store(true, Ordering::Relaxed);
-        let bound = (self.canvas.width().max(960), self.canvas.height().max(640));
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             let requested = path.clone();
             let ticket = cancel.clone();
             let result =
                 gio::spawn_blocking(move || decode(&requested, Some(bound), &ticket)).await;
-            let Some(viewer) = weak.upgrade().filter(|_| !cancel.load(Ordering::Relaxed)) else {
+            let Some(viewer) = weak.upgrade() else { return };
+            viewer.queue.busy.set(false);
+            if cancel.load(Ordering::Relaxed) {
+                viewer.start_load();
                 return;
-            };
+            }
+            viewer.release_pixels();
+            if !refine {
+                viewer.queue.replacing.set(false);
+                viewer.canvas.set_sensitive(true);
+                viewer.canvas.grab_focus();
+            }
             match result.unwrap_or_else(|_| Err("Image loader stopped".into())) {
+                Ok(frame) if refine => {
+                    if let Some(doc) = viewer.image.borrow_mut().as_mut()
+                        && doc.path == path
+                    {
+                        if frame.stamp == doc.stamp && frame.size == doc.size {
+                            doc.pixels = frame.pixels.into_inner();
+                            viewer.canvas.queue_draw();
+                        } else {
+                            viewer
+                                .message
+                                .set_text("The file changed. Reopen it to see the new image.");
+                        }
+                    }
+                }
                 Ok(frame) => {
                     viewer
                         .title
@@ -181,13 +250,10 @@ impl Viewer {
                         "{} — Pickle Pic",
                         path.file_name().unwrap_or_default().to_string_lossy()
                     )));
-                    viewer.message.set_text(&format!(
-                        "{} × {}    Ctrl+C   Copy Image",
-                        frame.size.0, frame.size.1
-                    ));
                     viewer.image.replace(Some(Document {
                         path,
                         stamp: frame.stamp,
+                        format: frame.format,
                         size: frame.size,
                         pixels: frame.pixels.into_inner(),
                         marks: Vec::new(),
@@ -195,7 +261,8 @@ impl Viewer {
                         zoom: None,
                         pan: (0., 0.),
                     }));
-                    viewer.canvas.queue_draw();
+                    viewer.caption();
+                    viewer.sharpen();
                 }
                 Err(error) => viewer.message.set_text(&error),
             }
@@ -311,7 +378,10 @@ impl Viewer {
         bar.append(&done);
     }
 
-    fn history(&self, forward: bool) {
+    fn history(self: &Rc<Self>, forward: bool) {
+        if self.queue.replacing.get() {
+            return;
+        }
         self.draft.take();
         self.gesture.set(None);
         if let Some(doc) = self.image.borrow_mut().as_mut() {
@@ -330,6 +400,7 @@ impl Viewer {
             }
         }
         self.caption();
+        self.sharpen();
     }
 
     fn caption(&self) {
@@ -346,7 +417,11 @@ impl Viewer {
         }
     }
 
-    fn edit(&self, mark: Mark) {
+    fn edit(self: &Rc<Self>, mark: Mark) {
+        if self.queue.replacing.get() {
+            return;
+        }
+        let geometry = matches!(mark.tool, Tool::Crop | Tool::Rotate);
         self.exported.set(false);
         if self
             .image
@@ -359,6 +434,9 @@ impl Viewer {
             self.canvas.queue_draw();
         } else {
             self.caption();
+            if geometry {
+                self.sharpen();
+            }
         }
     }
 
@@ -443,6 +521,11 @@ impl Viewer {
     }
 
     fn connect(self: &Rc<Self>) {
+        self.canvas.connect_resize(glib::clone!(
+            #[weak(rename_to=viewer)]
+            self,
+            move |_, _, _| viewer.sharpen()
+        ));
         self.canvas.set_draw_func(glib::clone!(
             #[weak(rename_to = viewer)]
             self,
@@ -474,6 +557,9 @@ impl Viewer {
     }
 
     fn export(self: &Rc<Self>, destination: Option<PathBuf>) {
+        if self.queue.replacing.get() {
+            return;
+        }
         if self.gesture.get().is_some() {
             self.message
                 .set_text("Finish the current stroke before exporting");
@@ -501,6 +587,7 @@ impl Viewer {
             .unwrap_or_else(|_| Err("Image export stopped".into()));
             if let Some(viewer) = weak.upgrade() {
                 viewer.copying.set(false);
+                viewer.release_pixels();
                 viewer.window.set_sensitive(true);
                 viewer.canvas.grab_focus();
                 match result {

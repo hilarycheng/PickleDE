@@ -1241,6 +1241,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    // A large local wallpaper can raise glibc's dynamic mmap threshold. Later
+    // decodes then leave tens of MiB in worker arenas after switching to solid.
+    #[cfg(all(feature = "standalone", target_os = "linux", target_env = "gnu"))]
+    if serve
+        && std::env::var_os("GLIBC_TUNABLES").is_none()
+        && !std::env::vars_os().any(|(key, _)| key.as_encoded_bytes().starts_with(b"MALLOC_"))
+    {
+        // SAFETY: configure only this compositor before starting any threads.
+        // Keep the allocator's default behavior if it declines the request.
+        unsafe {
+            nix::libc::mallopt(nix::libc::M_MMAP_THRESHOLD, 256 * 1024);
+        }
+    }
+
     let display = Display::<ServerState>::new()?;
     if serve {
         if direct && (nested || native || keyboard_fd.is_some() || pointer_fd.is_some()) {

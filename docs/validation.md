@@ -4,6 +4,72 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-26 on 2026-12-29
+
+Revision `d7fea00` packages the File Manager change in `75a57ac`.
+The 11,800,890-byte archive has SHA-256
+`6e65a58ac209b37815046f2014dbc5b0a2022721f6fc45209c2ebe0a8d8a4952`.
+Compare a fresh `dpkg-deb -x` extraction with -25 using content hashes and
+modes. Of 32 files, only `opt/PickleDE/bin/picklede-fm` and
+`opt/PickleDE/share/picklede/applications/org.picklede.Files.desktop` changed.
+The other 13 executables were reused from verified -25. All 14 resolved
+their libraries. The dependency fields, session entry, portal routing and
+MIME cache were unchanged.
+
+```bash
+bash scripts/low-priority cargo test --offline --locked --manifest-path rust/files/Cargo.toml -- --test-threads=1
+desktop-file-validate session/org.picklede.Files.desktop
+bash scripts/headless package dist/picklede_0.1.0-26_amd64.deb
+```
+
+All eight File Manager tests, desktop file validation, 17 session tests
+and nine interactive tests passed. The X11 popup helper is ignored as an
+independent test and invoked by the popup case.
+
+### File Manager dual pane
+
+Use a private software seat as in `scripts/test-apps`, one low-priority CPU,
+a 1920 × 1080 output, disposable home, independent bus, no XWayland, host
+devices or network. Use the extracted `opt/PickleDE/bin` as
+`PICKLEDE_RELEASE_DIR` with the matching desktop file. Run these checks with
+synthetic local files only.
+
+1. Press Super + D and try `file manager`, `files`, `fm`, `pickle fm` and
+   `pickle file manager`. Enter opened **Home — Pickle File Manager** each time.
+   Name search still worked with description and keyword matches disabled.
+2. Query GIO for `inode/directory` before adding a personal default on the
+   seat with one folder handler. Repeat with the PickleDE list selecting
+   `org.picklede.Files.desktop` and a generic list naming a different app.
+   Both resolved to the original ID and new display name. Use GIO to open
+   `Photos 02 #50% 相片` by URI. Ctrl + L, Ctrl + A and Ctrl + C returned its
+   exact path. Compare MIME lists and preferences before and after launch.
+3. Create two folders named `source` and `target`. Start the File Manager
+   in source, press F3 and use Ctrl + L to navigate the right pane to
+   target. Add an ordinary file and a subfolder there. Drag a source item
+   across blank space, file and subfolder twice. The address, folder
+   outline and **Copy to** footer followed the real destination. The -25
+   file outline had implied a regular file was itself a drop destination.
+   In an early build returning from a row to the blank list lost the hint.
+   The six-position repeat passed after tracking the containing list.
+4. Drop on the subfolder, then test a two-file selection, crossing the
+   divider and dropping in empty space. Check names and bytes in both
+   folders and that the original selection is intact. In Icons (Ctrl + 2),
+   drag `beta #20% 二.txt` into the subfolder, then move a different item by
+   Ctrl + X, F6 and Ctrl + V. Only the explicit cut removed a source.
+5. Release a drag over the toolbar. The original footer returned with no
+   copy. Repeat a drop on an occupied name with different contents. The
+   progress and conflict windows appeared. Press Escape and acknowledge
+   the cancellation message. Both existing payloads stayed unchanged.
+6. Float `org.picklede.Files` at 500 × 650. Use the compact toolbar icon
+   and **File actions → View and Navigation**. Dual Pane and Switch Panes
+   matched F3 and F6. Check the full label in a wide window and the
+   shortcut and copy/move tooltip in both sizes. Closing the last tab
+   returned to the original four desktop processes.
+
+See the [10,000-file measurements](performance.md#file-manager-dual-pane-in-010-26).
+The private tests do not cover a live upgrade, physical drag feel, third-party
+file managers, mounted remote shares or spoken screen-reader output.
+
 ## Local amd64 package 0.1.0-25 on 2026-12-29
 
 Revision `7c31ea9` packages the viewer fix in `989e021`. The 11,797,182-byte

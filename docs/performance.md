@@ -5,6 +5,81 @@ Record the backend from the session query before comparing two sessions.
 The [Settings guide](settings.md#renderer-and-updates) explains how to change renderers.
 For the measurements available for a specific package, check its accompanying `dist/Verification.md`.
 
+## Latency and memory policy
+
+Prioritize the time from an action to the first useful response. Measure
+window mapping separately from usable content. Test the first launch in a
+fresh profile and repeated operations in the same window. Record the cache
+state, input path, renderer, workload, CPU scheduling and any outliers.
+
+- Prepare inexpensive controls and models before the action that needs them
+  when this preserves first use. Keep recent state available within a budget
+  across ordinary focus, pane and tab switches. Avoid repeated teardown and
+  reconstruction. Keep the existing close and exit behavior.
+- Size previews for the viewport. Bound heavy buffers, caches and outstanding
+  requests. Cancel stale work and process large changes incrementally.
+  Keep expensive applications on demand.
+- React to events, coalesce bursts and avoid idle polling. Measure settled
+  and peak PSS, process CPU time and idle CPU. Separate private allocations
+  from changes in shared mappings. Preserve features, report regressions
+  and use measurements to decide where to optimize.
+
+## File Manager dual pane in 0.1.0-26
+
+Compared the packaged -25 and -26 executables with 10,000 generated local
+text files in one folder. The private 1920 × 1080 Wayland seat used Cairo,
+one idle-priority CPU and memory-backed temporary storage. Each run launched
+a new process. The first launch used a fresh profile with the normal OS cache.
+No disk caches were flushed. These results measure process startup. Cold SSD
+reads remain untested.
+
+Run each build four times on separate seats, then interleave four launches
+per version on one seat in the order 25, 26, 26, 25, 26, 25, 25, 26. On
+each launch, wait for the mapped window and visible left-hand rows. Press
+F3 and wait for right-hand rows, then leave both panes idle for 1.55 s.
+Switch focus six times with F6. Create a second tab and use Ctrl + Tab six
+times to alternate between populated single and dual layouts. Observe the
+active address border and listings via compositor captures. Close the tab
+and application, then confirm a return to the four-process baseline. Sample
+File Manager PSS from `smaps_rollup` roughly every 40 ms. Read user and
+system CPU ticks from `/proc/PID/stat` before and after each idle interval.
+The clock resolution was 10 ms per tick.
+
+| Median unless specified | -25 | -26 |
+| --- | ---: | ---: |
+| Fresh-profile map / first rows, one run (ms) | 256 / 534 | 249 / 543 |
+| Map, eight launches (ms) | 229 | 236.5 |
+| First rows (ms) | 543.5 | 553 |
+| First rows, full range (ms) | 490–1,992 | 503–1,394 |
+| F3 to second listing (ms) | 363 | 358.5 |
+| F6, 48 focus changes (ms) | 64 | 68 |
+| Ctrl + Tab, 48 switches (ms) | 94.5 | 88 |
+| One pane PSS (MiB) | 41.17 | 38.17 |
+| Two panes PSS (MiB) | 49.25 | 47.60 |
+| Largest sampled PSS during the workflow (MiB) | 61.43 | 61.62 |
+| File Manager idle CPU ticks over eight samples | 0 | 0 |
+
+The increases for mapping, first rows and F6 were small relative to the
+variation between runs. The observation loop includes IPC, a 9 ms polling
+delay and frame delivery. It cannot establish a few milliseconds of gain or loss. There
+were no idle CPU ticks over 12.4 seconds of observation per build. This
+does not establish zero cost over a longer period. F3 enumerates a second
+listing. Switching existing panes and tabs keeps their state. Drop hints
+react only to changes of drag target and reuse the current folder and
+visible row metadata. No file scans or new idle timers are involved.
+
+A separate shorter check reversed the version order for four more launches
+per version. It collected anonymous PSS after opening each layout, without
+the idle and tab phases. In that slower interval, -25 and -26 respectively
+had median first rows of 1,191.5 and 1,279 ms, F3 of 866.5 and 890.5 ms,
+and F6 of 153.5 and 143 ms. Median anonymous PSS was 21.38 and 21.30 MiB
+for one pane, 30.67 and 30.73 MiB for two. Total PSS includes shared pages
+whose attribution varied. The lower total median in the table is insufficient
+evidence of a memory saving. Across both interleaved checks, mean process
+CPU time through the first settled listing was 549 and 560 ms respectively.
+These measurements leave room to improve first use. A physical check on
+a stable system is still needed before claiming latency parity.
+
 ## Automatic GPU recording in 0.1.0-21
 
 On 2026-12-29 the packaged recorder and real `journalctl` added about 4.3 MiB

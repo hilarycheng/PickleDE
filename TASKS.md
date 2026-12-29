@@ -5,12 +5,23 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
 ## Current delivery order
 
-1. Prioritize Pickle FM and Pickle Pic. Test everyday workflows from the actual file manager,
+1. Prioritize Pickle File Manager and Pickle Pic. Test everyday workflows from the actual file manager,
    image viewer, keyboard and pointer. Measure response time and memory, fix observed defects,
    and verify the packaged applications together.
 2. Complete the independent desktop and native Control Center checks.
 3. Finish ordinary per-request ScreenCast and RemoteDesktop approval and control.
 4. Leave persistent personal RDP for the final deferred phase. Do not enable it in these rounds.
+
+## Responsiveness comes first
+
+Make the first action feel immediate. Keep cheap controls, active models and
+frequently reused state ready within a memory budget. Avoid unloading and
+rebuilding them on normal pane, tab and app switches. Load expensive previews
+for visible content, cap caches and cancel obsolete jobs. Coalesce changes
+and use events while idle. Do not add a background process to prewarm an app.
+Measure first use, repeated actions, idle CPU and steady and peak memory before
+and after a change. Preserve features and investigate measured slowdowns.
+See [desktop performance](docs/performance.md#latency-and-memory-policy).
 
 ## App workspaces and background Radio
 
@@ -241,7 +252,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
 - [x] Compare [headless startup and idle PSS](docs/performance.md#packaged-desktop-comparison-on-2026-12-29) with the earlier package. Measure [each Settings page through exit](docs/performance.md#settings-page-startup-and-exit). Keep physical login below.
 - [x] Verify unopened plugins start no processes. Check that repeated visits leave no extra listeners or helpers.
 
-## Everyday applications — Calculator, Pickle Pic, Pickle FM and Task Manager
+## Everyday applications — Calculator, Pickle Pic, Pickle File Manager and Task Manager
 
 The first workflow to test is simple. Capture a region, circle a detail and paste the marked image into chat.
 Keep the original PNG intact. Choose the annotation tool after measuring the alternatives.
@@ -284,10 +295,11 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Evaluate opaque redaction. Flatten edits at export and verify redacted pixels stay hidden.
 - [x] Copy with Ctrl + C without creating another file. Offer Save As and protect the original on cancellation or failure.
 
-### 3. Pickle FM
+### 3. Pickle File Manager
 
-- [x] Start with Windows Explorer conventions. See [Pickle FM](docs/files.md). Include breadcrumbs, an editable address bar, search, Quick Access, drives and Trash.
+- [x] Start with Windows Explorer conventions. See [Pickle File Manager](docs/files.md). Include breadcrumbs, an editable address bar, search, Quick Access, drives and Trash.
 - [x] Add tabs, Details and Icon views, per-folder view preferences, F3 split view and Space preview through Pickle Pic.
+- [x] Make File Manager and Dual Pane discoverable. Verify search aliases, directory defaults, drag destinations, cancellation and explicit move in [0.1.0-26](docs/validation.md#file-manager-dual-pane).
 - [x] Support familiar navigation and editing shortcuts, mouse history buttons and Ctrl + wheel icon sizing.
 - [x] Cover copy, move, paste, rename, new folders, drag and drop, Trash and confirmation before permanent deletion.
 - [x] Show progress, cancellation and conflict handling. Add hidden files, Properties, Open With and Open Terminal Here.

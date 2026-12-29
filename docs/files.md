@@ -1,6 +1,10 @@
-# Pickle FM
+# Pickle File Manager
 
-Open **Pickle FM** in the application picker or run `picklede-fm -- /path/to/folder`.
+Press **Super + D** and search for **File Manager**. With keyword search
+enabled, **Files**, **FM** and **Pickle FM** work too.
+Choose **Pickle File Manager** or run `picklede-fm -- /path/to/folder`.
+The Wayland app ID remains `org.picklede.Files` and the desktop file is still
+`org.picklede.Files.desktop`.
 Choose **Settings → Default Apps → Folders** to make it the handler for directories. The
 panel's Files shortcut and **Folder** on a saved screenshot use the selected handler.
 Installation registers a choice for this desktop and leaves personal MIME lists alone.
@@ -47,7 +51,7 @@ Photo 10. [Pickle Pic](pic.md) uses this order for sibling images. Only explicit
 `~/.config/picklede/files.json`. Up to 128 local folders fit within 64 KiB. Changes to
 network locations stay in the open pane.
 
-In a narrow window FM folds Quick Access and secondary buttons. The top-left sidebar
+In a narrow window File Manager folds Quick Access and secondary buttons. The top-left sidebar
 button overrides that choice for this window. Each pane fits its own columns, preserves
 filename extensions and shows the current folder when the entire path would not fit.
 Hover a shortened name to see it in full. Use **File actions → View and Navigation** to
@@ -96,9 +100,20 @@ links themselves and refuses to descend across mounts. Recursive removal needs L
 
 ## Copy and move
 
-Select items with Ctrl or Shift and click. Drag selected items onto a folder or into a second
-pane to copy. To move them, use Cut and Paste. Keep the source window open until the paste
-finishes. File lists use the standard URI list and the copied-files clipboard format, with a
+1. Click **Dual Pane** or press **F3**. The second pane opens in the same
+   folder. Open the destination there. **F6** switches focus without closing
+   either pane. The compact toolbar keeps the split icon and tooltip. Both
+   actions also appear in **File actions → View and Navigation**.
+2. To **copy**, select items with Ctrl or Shift and drag them to the other
+   listing. The highlighted address and **Copy to** footer show the destination.
+   A framed folder receives the files inside it. Empty space or a regular file
+   targets the pane's current folder. Moving off the listing clears the hint.
+   This works in Details and Icons.
+3. To **move** within a filesystem, select the items, press **Ctrl + X**,
+   switch to the destination with **F6** and press **Ctrl + V**. Keep the
+   source window open until the paste finishes.
+
+File lists use the standard URI list and the copied-files clipboard format, with a
 1 MiB and 10,000-item limit. Plain text is never interpreted as a file operation. An external
 cut asks before moving any source.
 
@@ -127,3 +142,21 @@ The optional `gvfs-backends` package provides network support.
 GIO handles `smb://server/share` and `sftp://server/path` through available GVfs backends.
 Use a mounted location when a service needs separate authentication. Do not put credentials
 in an address. When the Trash backend is absent, the sidebar shows the home Trash.
+
+## Interaction references
+
+These products informed the choice of visible controls and drop feedback.
+The File Manager keeps its existing copy and conflict rules.
+
+| Reference | Useful cue | Pickle File Manager decision |
+| --- | --- | --- |
+| [Thunar](https://www.xfce.org/about/tour420/) | Split-pane focus color and keyboard switching | Keep the active path visible and the drop destination distinct. Expose F6 next to F3. |
+| [Double Commander](https://doublecmd.github.io/doc/en/help.html) | Frames the destination folder and offers distinct drop actions | Frame folders only. State **Copy to** before release. Keep move explicit. |
+| [Dolphin](https://docs.kde.org/stable_kf6/en/dolphin/dolphin/dolphin-view.html) | Dragging applies to the selected group | Preserve the full selection while crossing panes. |
+| [Files dual pane](https://files.community/docs/features/dual-pane) and [tabs](https://files.community/docs/features/tabs) | A discoverable folder action opens another pane. An accent outline identifies a tab under a drag. | Expose Dual Pane in the toolbar and menu. Highlight the receiving pane and folder. |
+| [Windows File Explorer](https://support.microsoft.com/en-us/windows/deployment/updates-lifecycle/inside-this-update) | Breadcrumbs can be destinations | Keep breadcrumbs as navigation here. The footer names the actual destination. |
+| [File Pilot](https://filepilot.tech/) | Panel and tab commands have mouse and keyboard access | Show shortcuts beside menu actions. Keep an icon in compact windows. |
+
+Candidate follow-ups include opening a selected folder in the other pane
+and testing deliberate hover on a tab or breadcrumb. Check accidental
+activation, cancellation and latency before changing any drag behavior.

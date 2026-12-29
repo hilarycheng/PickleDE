@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-25_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-26_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,11 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-26 gives [Pickle File Manager](files.md#copy-and-move) its full
+name in the launcher. Reopen it and choose **Dual Pane** or press **F3**.
+Drag to copy and check **Copy to** before releasing the button. To move,
+use **Ctrl + X**, **F6** and **Ctrl + V**. Existing folder defaults still apply.
 
 Version 0.1.0-25 adds a pencil and **Edit** button to [Pickle Pic](pic.md#annotate-a-screenshot).
 The header fits narrow windows again after resizing or leaving fullscreen.
@@ -531,7 +536,7 @@ It restores tiling if another fullscreen window covers the target. Unknown IDs l
 
 Use [App workspaces](settings.md#app-workspaces) for an editable default.
 For example, `"app_workspaces": {"org.picklede.Files": 3}` in `desktop.json`
-sends future Pickle FM windows to workspace 3. The map accepts up to 128
+sends future Pickle File Manager windows to workspace 3. The map accepts up to 128
 exact, case-sensitive application IDs or X11 classes. Use the numbers 1–10.
 The default changes only the initial workspace of an unlocked profile rule.
 Explicit placement, locks and existing windows keep their destinations.

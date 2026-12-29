@@ -93,10 +93,10 @@ Select workspace 1–10, press **Set**, then **Apply**. Change the number beside
 a saved app or use its delete button and **Apply** to remove the default.
 Existing windows stay where they are.
 
-For example, set Pickle FM (`org.picklede.Files`) to workspace 3. A new FM window
+For example, set Pickle File Manager (`org.picklede.Files`) to workspace 3. A new window
 opens there. Press **Super + Shift + 5** to move it. A new Space preview and its
 Open Image dialog now open on 5. Starting Pickle Pic separately still uses its
-own placement. Moving only the preview leaves the next preview with FM.
+own placement. Moving only the preview leaves the next preview with File Manager.
 
 An explicit launch destination or a locked profile rule takes priority.
 Titles and similar names do not establish parentage. For apps that reuse a
@@ -243,7 +243,7 @@ Settings stages these changes until the compositor accepts the desktop update.
 
 | Control | Behavior |
 | --- | --- |
-| Color scheme | Choose Default, Light, Dark or Follow desktop. The Themes page previews your selection. Pickle FM and Pickle Pic follow light and dark changes while open unless you selected a named desktop theme. |
+| Color scheme | Choose Default, Light, Dark or Follow desktop. The Themes page previews your selection. Pickle File Manager and Pickle Pic follow light and dark changes while open unless you selected a named desktop theme. |
 | GTK theme and accent | Select a local GTK theme. The GNOME accent control appears when available. App support varies. |
 | Icons and cursor | Choose installed themes and adjust cursor size. A compositor can supply its own pointer. |
 | Fonts and text scale | Choose interface, document and monospace fonts. Text scale ranges from 0.5 to 3.0. |

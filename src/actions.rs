@@ -135,6 +135,9 @@ impl ServerState {
             return self.restore(id.parse().map_err(|_| "invalid item number")?);
         }
         if command == "share start" {
+            if self.previewing_outputs() {
+                return Err("finish the display preview before screen sharing".into());
+            }
             self.access.enabled = true;
             return Ok(());
         }

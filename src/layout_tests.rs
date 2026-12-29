@@ -990,6 +990,59 @@ fn client_receives_resize_focus_fullscreen_and_close() {
 }
 
 #[test]
+fn monitor_preview_expires_without_a_client_and_respects_newer_changes() {
+    use std::time::{Duration, Instant};
+    let display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    let later = || Instant::now() + Duration::from_secs(16);
+    assert!(state.command("outputs preview 1 vertical 1").is_err());
+    state.command("outputs 2 horizontal").unwrap();
+    for command in [
+        "outputs preview 3 vertical 1",
+        "outputs preview 2 vertical 0",
+        "outputs preview 2 horizontal 1",
+        "outputs keep 1",
+        "outputs revert 1",
+    ] {
+        assert!(state.command(command).is_err(), "{command}");
+    }
+    state.command("share start").unwrap();
+    assert!(state.command("outputs preview 2 vertical 1").is_err());
+    assert!(state.access.enabled);
+    state.command("share stop").unwrap();
+    let visible = state.desktop.visible.clone();
+    state.command("outputs preview 2 vertical 1").unwrap();
+    assert!(state.desktop.vertical);
+    assert!(state.command("share start").is_err());
+    assert!(state.command("outputs preview 2 horizontal 2").is_err());
+    assert!(state.command("outputs revert 2").is_err());
+    assert!(state.command("outputs keep 2").is_err());
+    state.expire_outputs(Instant::now());
+    assert!(state.desktop.vertical);
+    state.expire_outputs(later());
+    assert!(!state.desktop.vertical);
+    assert!(state.command("outputs keep 1").is_err());
+    state.command("outputs preview 2 vertical 2").unwrap();
+    state.command("outputs revert 2").unwrap();
+    assert!(!state.desktop.vertical);
+    state.command("outputs preview 2 vertical 3").unwrap();
+    state.command("outputs keep 3").unwrap();
+    state.expire_outputs(later());
+    assert!(state.desktop.vertical);
+    assert_eq!(state.desktop.visible, visible);
+    state.command("outputs preview 2 horizontal 4").unwrap();
+    state.command("outputs 1 horizontal").unwrap();
+    state.expire_outputs(later());
+    assert!(!state.desktop.vertical);
+    assert_eq!(state.desktop.visible.len(), 1);
+    assert!(state.command("outputs revert 4").is_err());
+    state.command("outputs 2 horizontal").unwrap();
+    state.command("outputs preview 2 vertical 5").unwrap();
+    state.isolate();
+    assert!(!state.desktop.vertical && !state.previewing_outputs());
+}
+
+#[test]
 fn workspace_keys_moves_and_output_removal_keep_windows_reachable() {
     use smithay::backend::input::KeyState;
     use smithay::input::keyboard::Keycode;

@@ -473,6 +473,9 @@ impl ServerState {
     }
 
     pub fn isolate(&mut self) {
+        if let Err(error) = self.restore_outputs() {
+            eprintln!("PickleDE: failed to restore outputs on lock: {error}");
+        }
         self.menu_press = None;
         self.menu_key = None;
         self.decorations.pressed = None;
@@ -537,6 +540,7 @@ impl ServerState {
     }
 
     pub fn idle(&mut self) {
+        self.expire_outputs(Instant::now());
         // Descendants outside the child list do not send us SIGCHLD.
         self.prune_launches();
         if let LockerRecovery::Delay(since) = self.shell.recovery

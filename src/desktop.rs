@@ -6,13 +6,23 @@ use crate::{
 use smithay::backend::{allocator::Fourcc, renderer::Offscreen};
 use smithay::reexports::wayland_server::{Resource, protocol::wl_output};
 
+use std::time::{Duration, Instant};
+
 pub const MAX_OUTPUTS: usize = 4;
+
+#[derive(Clone, Copy)]
+struct OutputPreview {
+    token: u64,
+    previous: bool,
+    expires: Instant,
+}
 pub struct Desktop {
     pub spaces: [Space; 10],
     pub active: usize,
     pub visible: Vec<usize>,
     pub assigned: [usize; 10],
     pub vertical: bool,
+    preview: Option<OutputPreview>,
 }
 
 impl Default for Desktop {
@@ -23,6 +33,7 @@ impl Default for Desktop {
             visible: vec![0],
             assigned: [0; 10],
             vertical: false,
+            preview: None,
         }
     }
 }
@@ -225,6 +236,8 @@ impl ServerState {
                     .map_err(|e| e.to_string())?;
             }
         }
+        // Hotplug and explicit output changes supersede an older confirmation dialog.
+        self.desktop.preview = None;
         self.desktop.count(count, additions);
         self.desktop.vertical = vertical;
         self.output_info();
@@ -271,6 +284,28 @@ impl ServerState {
         Ok(())
     }
 
+    pub fn previewing_outputs(&self) -> bool {
+        self.desktop.preview.is_some()
+    }
+
+    pub fn restore_outputs(&mut self) -> Result<(), String> {
+        if let Some(trial) = self.desktop.preview {
+            self.outputs(self.desktop.visible.len(), trial.previous)?;
+        }
+        Ok(())
+    }
+
+    pub fn expire_outputs(&mut self, now: Instant) {
+        if self
+            .desktop
+            .preview
+            .is_some_and(|trial| trial.expires <= now)
+            && let Err(error) = self.restore_outputs()
+        {
+            eprintln!("PickleDE: failed to restore output arrangement: {error}");
+        }
+    }
+
     pub fn desktop_command(&mut self, words: &[&str]) -> Result<bool, String> {
         let n = self.desktop.visible.len();
         match words {
@@ -296,6 +331,49 @@ impl ServerState {
                 let ws = self.desktop.locate(id).ok_or("unknown window ID")?;
                 self.desktop.spaces[ws].reveal(id);
                 self.desktop.select(id);
+            }
+            [
+                "outputs",
+                "preview",
+                count,
+                axis @ ("horizontal" | "vertical"),
+                id,
+            ] => {
+                let token = id.parse::<u64>().map_err(|_| "invalid preview ID")?;
+                let previous = self.desktop.vertical;
+                let vertical = *axis == "vertical";
+                if token == 0
+                    || n < 2
+                    || number(count, MAX_OUTPUTS)? + 1 != n
+                    || previous == vertical
+                {
+                    return Err("the display arrangement changed or is unavailable".into());
+                }
+                if self.previewing_outputs() || self.access.enabled {
+                    return Err("finish the current display preview or screen sharing first".into());
+                }
+                self.outputs(n, vertical)?;
+                self.desktop.preview = Some(OutputPreview {
+                    token,
+                    previous,
+                    expires: Instant::now() + Duration::from_secs(15),
+                });
+            }
+            ["outputs", action @ ("keep" | "revert"), id] => {
+                self.expire_outputs(Instant::now());
+                let token = id.parse::<u64>().map_err(|_| "invalid preview ID")?;
+                if self
+                    .desktop
+                    .preview
+                    .is_none_or(|p| p.token != token || p.expires <= Instant::now())
+                {
+                    return Err("the display preview is no longer active".into());
+                }
+                if *action == "keep" {
+                    self.desktop.preview = None;
+                } else {
+                    self.restore_outputs()?;
+                }
             }
             ["outputs", count] => {
                 self.outputs(number(count, MAX_OUTPUTS)? + 1, self.desktop.vertical)?

@@ -486,6 +486,7 @@ impl ServerState {
         self.clipboard.cancel_transfers(&self.handle);
         self.x11.pending_focus = None;
         self.revoke_sharing();
+        crate::gpu_trace::stop();
         self.shell.locked = true;
         self.shell.lock_confirmed = false;
         self.frame_damage = None;

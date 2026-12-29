@@ -529,6 +529,7 @@ impl Host {
             self.events.lock_frame = LockFrame::Waiting;
         }
         self.surface.commit();
+        crate::gpu_trace::record(crate::gpu_trace::Op::HostSubmit, 0, i as u8);
         self.events.busy[i] = true;
         self.deferred = false;
         self.queue.flush().map_err(io::Error::other)
@@ -794,6 +795,7 @@ impl Dispatch<wl_buffer::WlBuffer, usize> for Events {
         _: &QueueHandle<Self>,
     ) {
         if *i < 2 {
+            crate::gpu_trace::record(crate::gpu_trace::Op::HostRelease, 0, *i as u8);
             s.busy[*i] = false
         } else if (3..=4).contains(i) {
             s.cursor_state.busy[*i - 3] = false;

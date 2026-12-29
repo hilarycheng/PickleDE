@@ -360,6 +360,7 @@ impl Backend {
                 if !error.is::<io::Error>() {
                     return Err(error);
                 }
+                crate::gpu_trace::record(crate::gpu_trace::Op::Deferred, head.route.crtc.into(), 0);
                 eprintln!("PickleDE: {} scanout deferred: {error}", head.route.name);
                 head.blocked = true;
                 self.retry_at = Some(Instant::now() + Duration::from_secs(1));
@@ -483,6 +484,7 @@ impl ServerState {
             h.pending
                 .is_some_and(|t| t.elapsed() > Duration::from_secs(1))
         }) {
+            crate::gpu_trace::mark(crate::gpu_trace::Op::Timeout);
             eprintln!("PickleDE: page flip timed out. Rechecking displays.");
             for head in &mut d.heads {
                 head.invalidate(&d.card);

@@ -1,7 +1,9 @@
 //! Foreground-only, bounded AMDGPU incident recorder. Never save raw journal messages.
+mod observer;
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{FutureExt, future::Fuse, select_biased};
 use gio::prelude::*;
+use observer::Observer;
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -175,13 +177,26 @@ struct Incident {
 }
 
 impl Incident {
-    fn save(self, dir: &Path, end: &str) -> Result<()> {
+    fn save(self, dir: &Path, end: &str, trace: Option<&Observer>) -> Result<()> {
         let stamp = glib::real_time();
-        let data = serde_json::to_vec(&json!({
+        let mut report = json!({
             "format":FORMAT, "trigger_mono_us":self.first, "until_mono_us":self.until,
             "saved_unix_us":stamp, "end":end, "dump_at_trigger":self.dump, "dump_at_end":device_dump(),
             "before":self.before, "after":self.after, "post_dropped":self.lost
-        }))?;
+        });
+        if let Some(trace) = trace {
+            report["compositor"] = trace.summary(self.first, self.until);
+        }
+        let mut data = serde_json::to_vec(&report)?;
+        // Preserve the journal report even when a full trace would exceed its quota.
+        if data.len() > MAX_BYTES && trace.is_some() {
+            report["compositor"]["samples"] = json!([]);
+            data = serde_json::to_vec(&report)?;
+            if data.len() > MAX_BYTES {
+                report.as_object_mut().unwrap().remove("compositor");
+                data = serde_json::to_vec(&report)?;
+            }
+        }
         ensure!(data.len() <= MAX_BYTES, "GPU report exceeds 128 KiB");
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(&data)?;
@@ -220,7 +235,12 @@ impl Incident {
     }
 }
 
-async fn collect(input: gio::DataInputStream, dir: &Path, start: i64) -> Result<()> {
+async fn collect(
+    input: gio::DataInputStream,
+    dir: &Path,
+    start: i64,
+    trace: Option<&Observer>,
+) -> Result<()> {
     let mut history: VecDeque<(i64, Value)> = VecDeque::new();
     let mut current: Option<Incident> = None;
     let mut timer = Fuse::terminated();
@@ -235,7 +255,7 @@ async fn collect(input: gio::DataInputStream, dir: &Path, start: i64) -> Result<
             _ = terminate => break "stopped",
             _ = hangup => break "stopped",
             _ = timer => {
-                if let Some(c) = current.take() { c.save(dir,"complete")?; }
+                if let Some(c) = current.take() { c.save(dir,"complete",trace)?; }
                 continue;
             },
             result = line => match result {
@@ -256,7 +276,7 @@ async fn collect(input: gio::DataInputStream, dir: &Path, start: i64) -> Result<
         }
         if current.as_ref().is_some_and(|c| us > c.until) {
             if let Some(c) = current.take() {
-                c.save(dir, "complete")?;
+                c.save(dir, "complete", trace)?;
             }
             timer = Fuse::terminated();
         }
@@ -287,7 +307,7 @@ async fn collect(input: gio::DataInputStream, dir: &Path, start: i64) -> Result<
         history.push_back((us, row));
     };
     if let Some(c) = current {
-        c.save(dir, end)?;
+        c.save(dir, end, trace)?;
     }
     if end == "journal-ended" {
         bail!("GPU capture stopped because the journal stream ended")
@@ -295,7 +315,7 @@ async fn collect(input: gio::DataInputStream, dir: &Path, start: i64) -> Result<
     Ok(())
 }
 
-pub fn run() -> Result<()> {
+pub fn run(compositor: bool) -> Result<()> {
     let probe = Command::new(JOURNAL)
         .args([
             "--quiet",
@@ -333,6 +353,10 @@ pub fn run() -> Result<()> {
     let lock = fs::File::open(&dir)?;
     lock.try_lock()
         .context("Another GPU capture may be running")?;
+    let trace = compositor
+        .then(Observer::attach)
+        .transpose()
+        .context("Cannot start compositor trace")?;
     let args = [
         JOURNAL,
         "--quiet",
@@ -355,7 +379,7 @@ pub fn run() -> Result<()> {
     let start = glib::monotonic_time();
     let child = gio::Subprocess::newv(&args.map(OsStr::new), gio::SubprocessFlags::STDOUT_PIPE)?;
     let input = gio::DataInputStream::new(&child.stdout_pipe().context("Missing journal stream")?);
-    let result = glib::MainContext::default().block_on(collect(input, &dir, start));
+    let result = glib::MainContext::default().block_on(collect(input, &dir, start, trace.as_ref()));
     child.force_exit();
     child.wait(gio::Cancellable::NONE)?;
     result

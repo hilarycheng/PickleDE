@@ -396,6 +396,7 @@ enum Message {
         Option<io::PipeWriter>,
     ),
     WatchClosed,
+    GpuTrace(std::sync::Weak<UnixStream>),
     ImportPermission(SyncSender<Result<Arc<std::sync::atomic::AtomicBool>, String>>),
     CopyScreenshot(
         Arc<std::sync::atomic::AtomicBool>,
@@ -426,6 +427,19 @@ fn serve(stream: UnixStream, tx: channel::SyncSender<Message>) -> io::Result<()>
         return writeln!(reply(), "error invalid request");
     }
     msg.pop();
+    if msg == "watch gpu-trace" {
+        // The single trace subscriber owns its socket until it closes or the session locks.
+        stream.set_read_timeout(None)?;
+        let peer = Arc::new(stream);
+        if tx
+            .try_send(Message::GpuTrace(Arc::downgrade(&peer)))
+            .is_err()
+        {
+            return writeln!(ControlWriter::new(&peer), "error busy");
+        }
+        let _ = (&*peer).read(&mut [0]);
+        return Ok(());
+    }
     if msg == "clipboard png" {
         // Reserve a capture slot before reading an image. A lock revokes pending copies.
         let (send, receive) = mpsc::sync_channel(1);
@@ -618,6 +632,8 @@ pub fn attach(
             } else {
                 state.clipboard.search_snapshot()
             });
+        } else if let channel::Event::Msg(Message::GpuTrace(peer)) = event {
+            crate::gpu_trace::attach(peer, state.shell.locked || state.shell.blank);
         } else if let channel::Event::Msg(Message::WatchClosed) = event {
             state.listeners.retain(|(_, live)| live.strong_count() != 0);
             if !state.listeners.iter().any(|(sink, _)| !sink.desktop_only) {

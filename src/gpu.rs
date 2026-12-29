@@ -321,7 +321,9 @@ impl Gpu {
             flipped.add(area);
         }
         let dirty = flipped.as_mut_slice();
+        crate::gpu_trace::mark(crate::gpu_trace::Op::SwapBegin);
         window.swap_buffers((!dirty.is_empty()).then_some(dirty))?;
+        crate::gpu_trace::mark(crate::gpu_trace::Op::Swapped);
         Ok(())
     }
 
@@ -449,13 +451,17 @@ impl DmabufHandler for ServerState {
         &mut self.dmabuf
     }
     fn dmabuf_imported(&mut self, _: &DmabufGlobal, buffer: Dmabuf, notifier: ImportNotifier) {
+        use crate::gpu_trace::{Op, mark};
+        mark(Op::ImportStart);
         if self
             .gpu
             .as_mut()
             .is_some_and(|gpu| gpu.renderer.import_dmabuf(&buffer, None).is_ok())
         {
+            mark(Op::Imported);
             let _ = notifier.successful::<Self>();
         } else {
+            mark(Op::ImportFailed);
             notifier.failed();
         }
     }

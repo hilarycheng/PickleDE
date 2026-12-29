@@ -318,10 +318,11 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        ["gpu-capture"] => gpu_capture::run(),
+        ["gpu-capture"] => gpu_capture::run(false),
+        ["gpu-capture", "--compositor"] => gpu_capture::run(true),
         ["gpu-capture", "--help"] => {
             println!(
-                "picklede-tools gpu-capture\nWatch AMDGPU events until Ctrl+C. Save up to eight private incident reports under $XDG_STATE_HOME/picklede/gpu-capture (default ~/.local/state/picklede/gpu-capture). Requires read access to the kernel journal. No raw device dumps."
+                "picklede-tools gpu-capture [--compositor]\nOptional compositor metadata stops at lock or disconnect.\nWatch AMDGPU events until Ctrl+C. Save up to eight private incident reports under $XDG_STATE_HOME/picklede/gpu-capture (default ~/.local/state/picklede/gpu-capture). Requires read access to the kernel journal. No raw device dumps."
             );
             Ok(())
         }

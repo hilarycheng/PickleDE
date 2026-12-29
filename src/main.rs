@@ -11,6 +11,7 @@ mod direct;
 mod effects;
 mod frames;
 mod gpu;
+mod gpu_trace;
 mod network;
 use smithay::backend::renderer::gles::GlesRenderer;
 mod health;
@@ -387,6 +388,7 @@ impl ServerState {
             }
             match self.draw_frame() {
                 Err(e) if self.gpu.is_some() => {
+                    gpu_trace::mark(gpu_trace::Op::Recover);
                     self.recover_graphics(&e.to_string())?;
                     return self.draw_frame();
                 }
@@ -658,6 +660,7 @@ impl ServerState {
                 }
 
                 let sync = frame.finish()?;
+                gpu_trace::mark(gpu_trace::Op::Rendered);
                 (regions, tracker, sync)
             }};
         }
@@ -672,6 +675,7 @@ impl ServerState {
             );
         }
         if let Some(gpu) = &mut self.gpu {
+            gpu_trace::mark(gpu_trace::Op::Gles);
             gpu.prepare(
                 &mut self.renderer,
                 screen_size,
@@ -720,6 +724,7 @@ impl ServerState {
                     .renderer
                     .create_buffer(Fourcc::Argb8888, screen_size.into())?;
             }
+            gpu_trace::mark(gpu_trace::Op::Pixman);
             let (regions, tracker, sync) = render_scene!(
                 PixmanRenderer,
                 DesktopElement,
@@ -730,6 +735,7 @@ impl ServerState {
             );
             let damage = regions.as_slice();
             self.renderer.wait(&sync)?;
+            gpu_trace::mark(gpu_trace::Op::PixmanWait);
             if let Some(host) = &mut self.host
                 && (!damage.is_empty() || host.deferred)
             {
@@ -873,7 +879,9 @@ impl ShmHandler for ServerState {
 }
 
 impl BufferHandler for ServerState {
-    fn buffer_destroyed(&mut self, _: &wl_buffer::WlBuffer) {}
+    fn buffer_destroyed(&mut self, _: &wl_buffer::WlBuffer) {
+        gpu_trace::mark(gpu_trace::Op::BufferDestroyed);
+    }
 }
 
 impl SeatHandler for ServerState {
@@ -928,6 +936,7 @@ impl CompositorHandler for ServerState {
     }
 
     fn commit(&mut self, surface: &wl_surface::WlSurface) {
+        gpu_trace::mark(gpu_trace::Op::SurfaceCommit);
         on_commit_buffer_handler::<Self>(surface);
         if smithay::wayland::compositor::get_role(surface)
             == Some(smithay::wayland::seat::CURSOR_IMAGE_ROLE)

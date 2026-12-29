@@ -1,5 +1,6 @@
 //! Own two scanout buffers per connector. Flip completion, never a busy loop, releases the front buffer.
 use super::{Error, Rect, Source, cursor::Cursor};
+use crate::gpu_trace::{Op, record};
 use crate::{damage::Damage, desktop::MAX_OUTPUTS, gpu::Gpu, output_size};
 use smithay::{
     backend::{
@@ -292,6 +293,8 @@ impl Head {
         {
             return;
         }
+        record(Op::Complete, self.route.crtc.into(), next as u8);
+        record(Op::Reusable, self.route.crtc.into(), (1 - next) as u8);
         self.pending = None;
         self.front = Some(next);
         self.locked = self.pending_lock;
@@ -309,6 +312,7 @@ impl Head {
         }
     }
     pub fn invalidate(&mut self, card: &DrmDeviceFd) {
+        record(Op::Invalidated, self.route.crtc.into(), 0);
         self.pending = None;
         let active = card
             .get_crtc(self.route.crtc)
@@ -368,6 +372,7 @@ impl Head {
         let size = self.route.size();
         let slot = &mut self.slots[next];
         let dirty = slot.stale.as_slice();
+        record(Op::ScanoutBegin, self.route.crtc.into(), next as u8);
         let fb = match (&mut slot.storage, source) {
             (Storage::Gpu { fb, dma, .. }, Source::Gpu(gpu)) => {
                 let mut target = gpu.renderer.bind(dma)?;
@@ -453,7 +458,9 @@ impl Head {
             _ => return Err("KMS renderer and scanout mismatch".into()),
         };
         let crtc = self.route.crtc;
+        record(Op::ScanoutReady, crtc.into(), next as u8);
         if self.front.is_none() || self.modeset {
+            record(Op::SetCrtc, crtc.into(), next as u8);
             card.set_crtc(
                 crtc,
                 Some(fb),
@@ -461,11 +468,14 @@ impl Head {
                 &[self.route.port],
                 Some(self.route.mode),
             )?;
+            record(Op::ModeReady, crtc.into(), next as u8);
             self.front = Some(next);
             self.modeset = false;
             self.locked = lock;
         } else {
+            record(Op::PageFlip, crtc.into(), next as u8);
             card.page_flip(crtc, fb, PageFlipFlags::EVENT, None)?;
+            record(Op::Queued, crtc.into(), next as u8);
             self.pending = Some(Instant::now());
             self.pending_lock = lock;
         }

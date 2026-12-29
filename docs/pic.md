@@ -44,7 +44,9 @@ profiles. Use a dedicated editor for color-critical work.
 ## Browse and manage pictures
 
 The first navigation request indexes the current folder in filename order, skipping hidden siblings,
-directories and symbolic links. Reopen a picture to refresh the list. The viewer indexes up to
+directories and symbolic links. It uses the file manager's ascending Name order, including
+numeric sequences such as 1, 2 and 10. The file manager's active filter and custom sort apply
+only to its own view. Reopen a picture to refresh the list. The viewer indexes up to
 100,000 entries with an 8 MiB path budget. Rapid navigation keeps one active decode and the
 latest request. JPEG and PNG decoders receive the display size. Zooming in requests more detail.
 Other supported formats may need a full frame before scaling.

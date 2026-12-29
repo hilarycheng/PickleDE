@@ -40,7 +40,8 @@ A local folder refresh keeps an address or search edit in progress. A folder rea
 | Preview a local image in [Pickle Pic](pic.md) | **Space** |
 
 Click the Name, Size, Type or Modified heading to sort. Click again to reverse. Folders stay
-first. Only explicit view changes are saved, in `$XDG_CONFIG_HOME/picklede/files.json` or
+first. Name order ignores case and treats digit runs as numbers, so Photo 2 comes before
+Photo 10. [Pickle Pic](pic.md) uses this order for sibling images. Only explicit view changes are saved, in `$XDG_CONFIG_HOME/picklede/files.json` or
 `~/.config/picklede/files.json`. Up to 128 local folders fit within 64 KiB. Changes to
 network locations stay in the open pane.
 

@@ -58,8 +58,19 @@ fn siblings(path: &Path) -> Result<Vec<PathBuf>, String> {
     if !files.iter().any(|v| v == path) {
         files.push(path.to_owned())
     }
-    files.sort_unstable();
-    Ok(files)
+    // Fold each basename once on the worker. Only paths survive the sort.
+    let mut keyed: Vec<_> = files
+        .into_iter()
+        .map(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let key = name.replace(char::is_control, "�").to_lowercase();
+            (path, key)
+        })
+        .collect();
+    keyed.sort_unstable_by(|(a, ka), (b, kb)| {
+        picklede_pic::filename_order(ka, kb).then_with(|| a.cmp(b))
+    });
+    Ok(keyed.into_iter().map(|(path, _)| path).collect())
 }
 
 impl Viewer {
@@ -107,7 +118,7 @@ impl Viewer {
                 viewer
                     .queue
                     .cursor
-                    .set(files.binary_search(&path).unwrap_or_default());
+                    .set(files.iter().position(|p| p == &path).unwrap_or_default());
                 viewer.queue.files.replace(files);
             }
             let files = viewer.queue.files.borrow();
@@ -183,7 +194,15 @@ mod tests {
     #[test]
     fn folder_navigation_filters_and_orders_siblings_without_following_links() {
         let dir = tempfile::tempdir().unwrap();
-        let files = ["a.png", "B.JPG", "c.bmp", ".hidden.png", "notes.md"];
+        let files = [
+            "a.png",
+            "B.JPG",
+            "c.bmp",
+            ".hidden.png",
+            "notes.md",
+            "圖10.jpg",
+            "圖2.jpg",
+        ];
         for name in files {
             fs::write(dir.path().join(name), b"x").unwrap();
         }
@@ -193,8 +212,8 @@ mod tests {
         let list = siblings(&source).unwrap();
         assert_eq!(
             list,
-            ["B.JPG", "a.png", "c.bmp"].map(|n| dir.path().join(n))
+            ["a.png", "B.JPG", "c.bmp", "圖2.jpg", "圖10.jpg"].map(|n| dir.path().join(n))
         );
-        assert_eq!(siblings(&dir.path().join(".hidden.png")).unwrap().len(), 4);
+        assert_eq!(siblings(&dir.path().join(".hidden.png")).unwrap().len(), 6);
     }
 }

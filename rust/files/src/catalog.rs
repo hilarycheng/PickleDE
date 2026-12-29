@@ -226,7 +226,7 @@ pub fn displayed(rows: &[Rc<Entry>], view: View, search: &str) -> Vec<Rc<Entry>>
             Sort::Modified => a.modified.cmp(&b.modified),
             Sort::Name => std::cmp::Ordering::Equal,
         }
-        .then_with(|| a.key.cmp(&b.key))
+        .then_with(|| picklede_pic::filename_order(&a.key, &b.key))
         .then_with(|| a.name.cmp(&b.name));
         b.folder
             .cmp(&a.folder)
@@ -323,6 +323,8 @@ mod tests {
             ("a.txt", "longer"),
             (".hidden.txt", "file"),
             ("圖.png", "png"),
+            ("圖10.png", "png"),
+            ("圖2.png", "png"),
         ] {
             fs::write(dir.path().join(name), value).unwrap();
         }
@@ -333,7 +335,14 @@ mod tests {
         let shown = displayed(&rows, view, "");
         assert_eq!(
             shown.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
-            ["Z Folder", "a.txt", "B.txt", "圖.png"]
+            [
+                "Z Folder",
+                "a.txt",
+                "B.txt",
+                "圖.png",
+                "圖2.png",
+                "圖10.png"
+            ]
         );
         assert_eq!(displayed(&rows, view, "TXT").len(), 2);
         assert_eq!(

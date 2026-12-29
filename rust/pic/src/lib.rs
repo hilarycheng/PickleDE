@@ -53,6 +53,40 @@ pub struct Frame {
     pub format: ImageFormat,
 }
 
+/// Compare lowercase filename keys from both the viewer and the file manager.
+/// Digit runs need no integer conversion, even for very long camera sequence numbers.
+pub fn filename_order(left: &str, right: &str) -> std::cmp::Ordering {
+    fn number(bytes: &[u8]) -> (&[u8], &[u8]) {
+        bytes.split_at(bytes.iter().take_while(|v| v.is_ascii_digit()).count())
+    }
+    fn significant(number: &[u8]) -> &[u8] {
+        &number[number.iter().take_while(|&&v| v == b'0').count()..]
+    }
+
+    let (mut a, mut b) = (left.as_bytes(), right.as_bytes());
+    while let (Some(&x), Some(&y)) = (a.first(), b.first()) {
+        if x.is_ascii_digit() && y.is_ascii_digit() {
+            let (n, rest_a) = number(a);
+            let (m, rest_b) = number(b);
+            let (u, v) = (significant(n), significant(m));
+            let order = u
+                .len()
+                .cmp(&v.len())
+                .then_with(|| u.cmp(v))
+                .then(n.len().cmp(&m.len()));
+            if !order.is_eq() {
+                return order;
+            }
+            (a, b) = (rest_a, rest_b);
+        } else if x == y {
+            (a, b) = (&a[1..], &b[1..]);
+        } else {
+            return x.cmp(&y);
+        }
+    }
+    a.len().cmp(&b.len())
+}
+
 pub fn supported(path: &Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
@@ -263,6 +297,19 @@ mod tests {
             let image = image::RgbaImage::from_pixel(96, 64, image::Rgba([19, 89, 135, 255]));
             image.save_with_format(path, format).unwrap();
         }
+    }
+
+    #[test]
+    fn numbered_names_compare_by_value_without_overflow() {
+        let sorted = [
+            "0", "00", "1", "02", "9", "10", "圖1-2", "圖1-10", "圖2", "圖02", "圖10",
+        ];
+        for (i, a) in sorted.iter().enumerate() {
+            for (j, b) in sorted.iter().enumerate() {
+                assert_eq!(filename_order(a, b), i.cmp(&j), "{a} vs {b}");
+            }
+        }
+        assert!(filename_order(&"9".repeat(128), &"1".repeat(129)).is_lt());
     }
 
     #[test]

@@ -3,6 +3,15 @@
 Implement the goals in `DESIGN.md` through small, reviewable changes.
 Keep `AGENTS.md` and `DESIGN.md` unchanged.
 
+## Current delivery order
+
+1. Prioritize Pickle FM and Pickle Pic. Test everyday workflows from the actual file manager,
+   image viewer, keyboard and pointer. Measure response time and memory, fix observed defects,
+   and verify the packaged applications together.
+2. Complete the independent desktop and native Control Center checks.
+3. Finish ordinary per-request ScreenCast and RemoteDesktop approval and control.
+4. Leave persistent personal RDP for the final deferred phase. Do not enable it in these rounds.
+
 ## Working rules
 
 - Follow the sections in dependency order.
@@ -146,17 +155,6 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 - [x] Release page subscriptions, timers and temporary resources on exit. Preserve pending edits across page switches.
 - [ ] Exit optional helpers when their work ends. Add no login processes, background polling or permanent plugin host.
 
-## Ordinary sharing and remote control
-
-Prioritize the [per-request permission boundaries](docs/sharing.md) before further specialist settings.
-
-- [x] Audit the installed ScreenCast, RemoteDesktop, EIS and optional server capabilities separately.
-- [ ] Replace manual pre-authorization with an authenticated per-request PickleDE dialog. Require an explicit source and Allow once. Test cancellation, denial, stale callers, expiry and unsupported sources.
-- [ ] Confine capture to each approved source and session. Verify the public portal and private PipeWire graph with simultaneous clients and no access for unrelated clients.
-- [ ] Show who is sharing, what is shared and elapsed time. Stop one session or all. Revoke on lock, output changes, backend exit, requester disappearance and logout.
-- [ ] Verify separate, least-privilege keyboard and pointer consent through the standard RemoteDesktop protocol. Check refusal before approval, view-only operation, revocation and isolation from local security prompts.
-- [ ] Check EIS support with an authorized provider. Keep unsupported device APIs closed and document client limits.
-
 ## Native Control Center — phased coverage
 
 [Mouse, touchpad and keyboard checks](docs/validation.md) use real GTK controls and the bridge on two disposable
@@ -260,6 +258,9 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Handle missing archive tools gracefully. Leave occasional SMB and SFTP access to GIO and available GVfs backends.
 
 ### 4. Integration and acceptance
+
+- [ ] Review the two daily apps at narrow and full desktop sizes. Exercise real file and image workflows, error recovery and keyboard and pointer navigation.
+- [ ] Repeat the performance checks on the optimized package. Record first usable content, interaction cost, idle and peak memory and exit after repeated use.
 
 - [ ] Connect panel and screenshot actions. Offer reversible default app changes without replacing existing associations automatically.
 - [ ] Keep the existing single Debian package. Launch apps on demand and exit after the last window closes.
@@ -553,6 +554,17 @@ Keep each scenario focused and reuse the same headless fixtures.
 - [x] Switch between recent windows on the current workspace with Alt+Tab and Alt+Shift+Tab.
 
 </details>
+
+## Ordinary sharing and remote control
+
+After the everyday applications, desktop and Control Center, enforce the [per-request permission boundaries](docs/sharing.md).
+
+- [x] Audit the installed ScreenCast, RemoteDesktop, EIS and optional server capabilities separately.
+- [ ] Replace manual pre-authorization with an authenticated per-request PickleDE dialog. Require an explicit source and Allow once. Test cancellation, denial, stale callers, expiry and unsupported sources.
+- [ ] Confine capture to each approved source and session. Verify the public portal and private PipeWire graph with simultaneous clients and no access for unrelated clients.
+- [ ] Show who is sharing, what is shared and elapsed time. Stop one session or all. Revoke on lock, output changes, backend exit, requester disappearance and logout.
+- [ ] Verify separate, least-privilege keyboard and pointer consent through the standard RemoteDesktop protocol. Check refusal before approval, view-only operation, revocation and isolation from local security prompts.
+- [ ] Check EIS support with an authorized provider. Keep unsupported device APIs closed and document client limits.
 
 ## Last phase — personal unattended RDP (deferred)
 

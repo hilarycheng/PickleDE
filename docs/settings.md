@@ -381,6 +381,15 @@ Open **Bluetooth → Paired devices** to connect or disconnect a device through 
 Disconnecting a keyboard or mouse can interrupt input. Use **Refresh** after pairing in an external tool.
 Device controls stay disabled in a preview.
 
+Open **Displays** or run `picklede-tools settings display`. With two to four displays in connector order,
+choose **Preview row** or **Preview column**. The first display stays primary. **Keep** saves this
+arrangement to `picklede/outputs.json` before the next sign-in. This confirmation is separate from **Apply**.
+**Revert**, changing pages, closing Settings or locking the desktop cancels the preview.
+If Settings stops responding, the compositor restores the previous arrangement after 15 seconds.
+A new output configuration supersedes the preview. Stop screen sharing before starting a preview.
+Use **Refresh** after connecting displays. Set the next login resolution in **Layout**.
+Mirroring, rotation and independent scale changes are unavailable.
+
 Open **Mouse & Touchpad** or run `picklede-tools settings mouse` or `picklede-tools settings touchpad`.
 Choose a separate speed and scrolling direction for each device type. The touchpad can follow the mouse
 button layout or use its own. Enable tapping to click without pressing down.

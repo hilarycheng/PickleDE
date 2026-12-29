@@ -199,6 +199,7 @@ fn settings(args: &[&str]) -> Result<()> {
         ["sound"] => &["--sound"],
         ["keyboard" | "shortcuts"] => &["--shortcuts"],
         ["layouts" | "key-repeat"] => &["--keyboard"],
+        ["display" | "displays"] => &["--displays"],
         ["input-method"] => &["--input-method"],
         ["mouse" | "touchpad"] => &["--mouse"],
         ["datetime" | "panel"] => &["--panel"],

@@ -113,6 +113,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | Command | Purpose |
 | --- | --- |
 | `picklede-preferences --welcome` | Replay the first login guide |
+| `picklede-preferences --displays` | Preview a connected display row or column and confirm it within 15 seconds |
 | `picklede-preferences --keyboard` | Select an XKB layout and adjust key repeat |
 | `picklede-preferences --mouse` | Set mouse and touchpad speed, scrolling, handedness and tapping |
 | `picklede-preferences --shortcuts` | Open keyboard shortcuts |
@@ -422,6 +423,8 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 | `launcher` | Open the native application picker |
 | `workspace N` or `move workspace N` | Select a workspace or send a window to it |
 | `outputs N horizontal` or `outputs N vertical` | Arrange outputs. Only virtual backends allow choosing the count. |
+| `outputs preview N AXIS ID` | Try the other axis for the existing 2–4 outputs for 15 seconds. Use a new positive numeric ID. |
+| `outputs keep ID` or `outputs revert ID` | Confirm or cancel that preview. Settings saves confirmed choices to `outputs.json` separately. |
 | `focus output N`, `move output N`, `workspace output N` | Focus an output, send a window, or move the active workspace |
 | `focus window ID` | Switch to a window from `query`, including a hidden tab or scratchpad window |
 | `preferences` | Focus the current workspace's Settings window, restore one elsewhere or open Settings |

@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
-GROUPS = ("unit", "settings", "devices", "sound", "persistence")
+GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays")
 
 
 def prefix(group):
@@ -77,7 +77,7 @@ def isolated(group, compositor, binary):
     config = Path(env["XDG_CONFIG_HOME"]) / "picklede"
     config.mkdir(parents=True)
     profile = config / "config.toml"
-    if group == "settings":
+    if group in ("settings", "displays"):
         env["PICKLEDE_PREVIEW_DIR"] = str(home)
         (config / "desktop.json").write_text('{"theme":"Cinder"}')
         # Retain the packaged key bindings without launching any login services.
@@ -109,6 +109,8 @@ def isolated(group, compositor, binary):
         env["WAYLAND_DISPLAY"] = "picklede-0"
         if group == "settings":
             test(binary, "headless::isolated_settings_and_welcome", env)
+        elif group == "displays":
+            test(binary, "headless::display_confirmation", env)
         elif group == "persistence":
             test(binary, "headless::persist_pointer", env)
             env["PICKLEDE_SCROLL"] = "check-" + env["PICKLEDE_SCROLL"]

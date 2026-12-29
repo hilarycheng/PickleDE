@@ -1,6 +1,7 @@
 mod appearance;
 mod config;
 mod connections;
+mod displays;
 #[cfg(test)]
 mod headless;
 mod keyboard;
@@ -34,6 +35,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--input-method", "ShowInputMethod", "Input Method"),
     ("--mouse", "ShowMouse", "Mouse & Touchpad"),
     ("--keyboard", "ShowKeyboard", "Keyboard"),
+    ("--displays", "ShowDisplays", "Displays"),
     ("--panel", "ShowPanel", "Panel"),
     ("--health", "ShowHealth", "Session health"),
 ];
@@ -81,7 +83,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

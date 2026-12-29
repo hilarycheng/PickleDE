@@ -105,6 +105,11 @@ the GTK window. It reads accepted compositor values through `input-status`, reop
 the changes on the second seat, retaining the input method entry.
 This checks persistence and bridge delivery. Physical scrolling, hotplug and mixed-device support still need hardware.
 
+The `--only displays` Settings group checks two virtual outputs on the private compositor. It exercises
+Keep, Revert, page and window closure, conflicts with another writer and a real unconfirmed timeout.
+A compositor unit test also forces expiry and covers session lock, screen sharing and a new output count.
+Physical modes, scale, hotplug and driver behavior require separate verification.
+
 The locker test terminates its own test child twice and checks that the display stays locked.
 It sends no credentials. The panel benchmark separates identical readings from changing readings.
 

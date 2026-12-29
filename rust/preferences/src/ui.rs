@@ -332,6 +332,7 @@ impl Editor {
         match page.as_str() {
             "Layout" => pages::layout(self, &area),
             "Desktop" => pages::desktop(self, &area),
+            "Displays" => crate::displays::page(self, &area),
             "Themes" => pages::themes(self, &area),
             "Wallpaper" => pages::wallpaper(self, &area),
             "GTK & GNOME" => appearance::page(self, &area),
@@ -417,6 +418,7 @@ impl Editor {
 pub const SECTIONS: &[(&str, &str)] = &[
     ("Layout", "view-grid-symbolic"),
     ("Desktop", "video-display-symbolic"),
+    ("Displays", "computer-symbolic"),
     ("Themes", "applications-graphics-symbolic"),
     ("Wallpaper", "image-x-generic-symbolic"),
     ("GTK & GNOME", "preferences-desktop-font-symbolic"),

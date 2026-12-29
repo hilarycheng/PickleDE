@@ -290,6 +290,102 @@ fn keyboard_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
     assert_eq!(editor.draft.borrow()["keyboard_shortcuts"], shortcuts);
 }
 
+#[test]
+#[ignore = "Requires a dedicated preview with virtual outputs"]
+fn display_confirmation() {
+    let dir = PathBuf::from(env::var_os("PICKLEDE_PREVIEW_DIR").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert_eq!(dir.parent(), Some(std::path::Path::new("/tmp")));
+    assert_eq!(glib::user_config_dir(), dir.join("config"));
+    assert_eq!(glib::user_runtime_dir(), dir);
+    assert_eq!(env::var("GSETTINGS_BACKEND").unwrap(), "memory");
+    assert_eq!(env::var("WAYLAND_DISPLAY").unwrap(), "picklede-0");
+    assert!(env::var_os("DISPLAY").is_none());
+    let state = config::query(&["query"]).unwrap();
+    assert_eq!(state["backend"], "headless");
+    assert_eq!(state["xwayland"], false);
+    gtk::init().unwrap();
+    let app = gtk::Application::builder()
+        .application_id(APP)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let editor = ui::show(
+        &app,
+        state,
+        config::read().unwrap(),
+        "Displays",
+        "picklede-0",
+    );
+    let win = editor.window.upgrade().unwrap();
+    pump();
+    assert!(child(win.upcast_ref(), "display-preview").is_none());
+    let press = |button| find::<gtk::Button>(&win, button).emit_clicked();
+    let vertical = || {
+        config::query(&["query"]).unwrap()["outputs"][1]["y"]
+            .as_i64()
+            .unwrap()
+            > 0
+    };
+    let path = config::root().join("outputs.json");
+    config::ctl(&["outputs", "2", "horizontal"]).unwrap();
+    press("display-refresh");
+    pump();
+    press("display-preview");
+    assert!(vertical() && !path.exists());
+    press("display-revert");
+    assert!(!vertical() && !path.exists());
+    press("display-preview");
+    editor.go("Keyboard");
+    pump();
+    assert!(!vertical() && !path.exists());
+    editor.go("Displays");
+    pump();
+    press("display-preview");
+    std::fs::write(&path, "[2,\"horizontal\"]").unwrap();
+    press("display-keep");
+    assert!(!vertical());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "[2,\"horizontal\"]"
+    );
+    assert!(
+        find::<gtk::Label>(&win, "settings-message")
+            .text()
+            .contains("another editor")
+    );
+    press("display-preview");
+    press("display-keep");
+    assert!(vertical());
+    let saved = std::fs::read(&path).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&saved).unwrap(),
+        json!([2, "vertical"])
+    );
+    press("display-preview");
+    assert!(!vertical());
+    config::ctl(&["outputs", "2", "vertical"]).unwrap();
+    press("display-keep");
+    assert!(vertical());
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    press("display-preview");
+    assert!(!vertical());
+    win.close();
+    pump();
+    assert!(vertical());
+    // A client that never confirms cannot strand an unreadable screen.
+    config::ctl(&["outputs", "preview", "2", "horizontal", "917"]).unwrap();
+    let start = Instant::now();
+    assert!(!vertical());
+    while start.elapsed() < Duration::from_secs(19) && !vertical() {
+        pump();
+    }
+    assert!(start.elapsed() >= Duration::from_secs(14));
+    assert!(vertical());
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+}
+
 fn desktop_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
     let original = editor.draft.borrow().clone();
     editor.go("Desktop");

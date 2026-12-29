@@ -487,6 +487,17 @@ Open **Network** for device status, active profiles, IP addresses, gateways and 
 Choose **Connect** or **Disconnect** under **Saved connections**. Changes take effect immediately.
 PickleDE uses each profile's identifier. It requires no particular network interface name.
 PickleDE requests no connection secrets. It runs no background network checks for this page.
+On a managed Ethernet adapter, expand **New wired profile**. Choose a unique name
+and **Save profile**, or **Cancel** to discard it. This creates a profile for the current
+account, tied to the named interface. IPv4, IPv6 and DNS start in automatic mode.
+Autoconnect is off. Review it under **Saved connections** or edit **IP & DNS**
+before choosing **Connect**. A saved profile does not switch the active link.
+
+Saving requires NetworkManager to confirm the same managed device and hardware address.
+If a request times out or the saved settings cannot be verified, use **Refresh** and check
+the saved profiles before retrying. Authorization is controlled by NetworkManager.
+For enterprise credentials, VLANs and other advanced options, use an external editor.
+
 **Network** and **Wi-Fi** open the corresponding system editors when available.
 **Edit connections** opens `nm-connection-editor` for wired, wireless and VPN profiles.
 Ubuntu supplies this editor in `network-manager-gnome`. Some VPN types need extra NetworkManager plugins.

@@ -24,6 +24,9 @@ fn network_devices(text: &str) -> Vec<Device> {
         }
         let field = match key.split('[').next().unwrap_or_default() {
             "GENERAL.TYPE" => "type",
+            "GENERAL.NM-MANAGED" => "managed",
+            "GENERAL.DBUS-PATH" => "device",
+            "GENERAL.HWADDR" => "address",
             "GENERAL.STATE" => "state",
             "GENERAL.CONNECTION" => "Profile",
             "IP4.ADDRESS" | "IP6.ADDRESS" => "IP",
@@ -43,7 +46,7 @@ fn network_devices(text: &str) -> Vec<Device> {
     devices
 }
 
-fn device_cards(cards: &gtk::Box, snapshot: Vec<Device>) {
+fn device_cards(ui: &Model, cards: &gtk::Box, snapshot: Vec<Device>) {
     if snapshot.is_empty() {
         cards.append(&ui::label("No network devices found.", "muted"));
     }
@@ -71,6 +74,22 @@ fn device_cards(cards: &gtk::Box, snapshot: Vec<Device>) {
                 let field = ui::label(&format!("{label}    {value}"), "muted");
                 field.set_selectable(true);
                 card.append(&field);
+            }
+        }
+        if kind == "Ethernet" && config::in_session() {
+            if dev.get("managed").is_some_and(|s| s == "yes") {
+                crate::wired::form(
+                    ui,
+                    &card,
+                    &dev["name"],
+                    dev.get("device").map_or("", String::as_str),
+                    dev.get("address").map_or("", String::as_str),
+                );
+            } else {
+                card.append(&ui::label(
+                    "NetworkManager must manage this device to add a wired profile.",
+                    "muted",
+                ));
             }
         }
         cards.append(&card);
@@ -124,8 +143,9 @@ pub fn network(ui: &Model, area: &gtk::Box) {
         area.append(&ui::label("Network devices", "heading"));
         let cards = ui::vbox(6);
         area.append(&cards);
+        let editor = ui.clone();
         services::load(area, async move {
-            let fields = "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS";
+            let fields = "GENERAL.DEVICE,GENERAL.TYPE,GENERAL.NM-MANAGED,GENERAL.DBUS-PATH,GENERAL.HWADDR,GENERAL.STATE,GENERAL.CONNECTION,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS";
             let result = connections::nmcli(
                 &[
                     "-t",
@@ -145,7 +165,7 @@ pub fn network(ui: &Model, area: &gtk::Box) {
                 return;
             }
             match result {
-                Ok(text) => device_cards(&cards, network_devices(&text)),
+                Ok(text) => device_cards(&editor, &cards, network_devices(&text)),
                 Err(error) => cards.append(&ui::label(&error.to_string(), "danger")),
             }
         });
@@ -547,9 +567,16 @@ mod tests {
     #[test]
     fn read_networkmanager_without_assuming_device_names() {
         let rows = network_devices(
-            "GENERAL.DEVICE:lo\nGENERAL.TYPE:loopback\nGENERAL.DEVICE:wlp0s1\nGENERAL.TYPE:wifi\nIP6.ADDRESS[1]:fe80::1/64\nIP4.DNS[1]:8.8.8.8\nIP4.DNS[2]:1.1.1.1",
+            "GENERAL.DEVICE:lo\nGENERAL.TYPE:loopback\nGENERAL.DEVICE:wlp0s1\nGENERAL.TYPE:wifi\nIP6.ADDRESS[1]:fe80::1/64\nIP4.DNS[1]:8.8.8.8\nIP4.DNS[2]:1.1.1.1\nGENERAL.DEVICE:enp0s8\nGENERAL.TYPE:ethernet\nGENERAL.NM-MANAGED:yes\nGENERAL.DBUS-PATH:/org/freedesktop/NetworkManager/Devices/4\nGENERAL.HWADDR:02:00:00:00:00:19",
         );
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1]["name"], "enp0s8");
+        assert_eq!(rows[1]["managed"], "yes");
+        assert_eq!(
+            rows[1]["device"],
+            "/org/freedesktop/NetworkManager/Devices/4"
+        );
+        assert_eq!(rows[1]["address"], "02:00:00:00:00:19");
         assert_eq!(rows[0]["IP"], "fe80::1/64");
         assert_eq!(rows[0]["DNS"], "8.8.8.8, 1.1.1.1");
     }

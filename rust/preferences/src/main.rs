@@ -42,6 +42,7 @@ mod tunnels;
 mod ui;
 mod users;
 mod welcome;
+mod wired;
 mod wireless;
 
 use anyhow::{Context, Result, bail, ensure};

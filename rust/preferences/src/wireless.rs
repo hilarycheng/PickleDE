@@ -19,7 +19,7 @@ const WIFI: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const AP: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 
-async fn call(
+pub(super) async fn call(
     bus: &gio::DBusConnection,
     path: &str,
     interface: &str,
@@ -37,7 +37,11 @@ async fn call(
         } else { "NetworkManager is unavailable or the device changed. Refresh and try again." }))
 }
 
-async fn properties(bus: &gio::DBusConnection, path: &str, interface: &str) -> Result<Properties> {
+pub(super) async fn properties(
+    bus: &gio::DBusConnection,
+    path: &str,
+    interface: &str,
+) -> Result<Properties> {
     call(
         bus,
         path,

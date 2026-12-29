@@ -23,7 +23,9 @@ not edit the account's MIME defaults.
 
 ## Annotate a screenshot
 
-Choose **Markup**, then drag to circle a detail. Use the tool menu to draw a rectangle, arrow,
+Select **Markup** in a saved screenshot notification, or use **Ctrl + Shift + Print** to
+save a region and start drawing immediately. The original stays in `~/Pictures/Screenshots`.
+For an existing picture, choose **Markup** in the viewer. Drag to circle a detail. Use the tool menu to draw a rectangle, arrow,
 freehand stroke or highlight. Choose the stroke color and set its width in original-image pixels.
 For text, type in the annotation box and click the picture. **Done** hides the tools without
 losing the drawing. Cropping and rotating also work through the undo list.

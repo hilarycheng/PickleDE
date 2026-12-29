@@ -183,10 +183,11 @@ impl Data {
                 if screenshot
                     && app == "PickleDE"
                     && default
-                    && actions
-                        .iter()
-                        .map(|a| a.key.as_str())
-                        .eq(["copy", "open", "folder"])
+                    && {
+                        let keys = actions.iter().map(|a| a.key.as_str());
+                        keys.clone().eq(["copy", "open", "folder"])
+                            || keys.eq(["copy", "open", "markup", "folder"])
+                    }
                     && crate::screenshot::valid_path(path, &body) =>
             {
                 Some(path.clone())

@@ -6,6 +6,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 type Bindings = BTreeMap<String, String>;
 
+const MARKUP_KEY: &str = "Ctrl+Shift+print";
+const MARKUP_COMMAND: &str = "exec picklede-tools capture region 0 markup";
+
+// A previous profile may already have assigned this chord in Settings. Leave the
+// action available through notifications and avoid invalidating all other remaps.
+pub fn respect_capture_remap(config: &mut Config, saved: &Bindings) {
+    if config
+        .bindings
+        .get(MARKUP_KEY)
+        .is_some_and(|cmd| cmd == MARKUP_COMMAND)
+        && saved.iter().any(|(key, value)| {
+            key != MARKUP_KEY && destination(value).as_deref() == Ok(MARKUP_KEY)
+        })
+    {
+        config.bindings.remove(MARKUP_KEY);
+    }
+}
+
 // Only expose a named session command when the profile still assigns it to this key.
 const SESSION: &[(&str, &str, &str, &str)] = &[
     (
@@ -74,6 +92,18 @@ const SESSION: &[(&str, &str, &str, &str)] = &[
         "Clipboard history",
         "Super+c",
         "exec picklede-tools clipboard",
+    ),
+    (
+        "Tools",
+        "Screenshot picker",
+        "print",
+        "exec picklede-launcher screenshot",
+    ),
+    (
+        "Tools",
+        "Capture and mark up a region",
+        MARKUP_KEY,
+        MARKUP_COMMAND,
     ),
     (
         "Tools",
@@ -396,6 +426,27 @@ mod tests {
 
     fn remap(key: &str, target: &str) -> Bindings {
         [(key.to_owned(), target.to_owned())].into()
+    }
+
+    #[test]
+    fn existing_remap_takes_precedence_over_new_capture_default() {
+        let mut config = Config {
+            bindings: remap(MARKUP_KEY, MARKUP_COMMAND),
+            ..Config::default()
+        };
+        config
+            .bindings
+            .insert("Shift+print".into(), "exec picklede-tools region".into());
+        let saved = remap("Shift+print", "Shift+Ctrl+Print");
+        assert!(inventory(&config, None).contains("Capture and mark up a region"));
+        respect_capture_remap(&mut config, &saved);
+        let keys = prepare(&config, saved).unwrap();
+        assert_eq!(keys.dispatch[MARKUP_KEY], "exec picklede-tools region");
+        config
+            .bindings
+            .insert(MARKUP_KEY.into(), "exec custom".into());
+        respect_capture_remap(&mut config, &remap("Shift+print", MARKUP_KEY));
+        assert_eq!(config.bindings[MARKUP_KEY], "exec custom");
     }
 
     #[test]

@@ -341,7 +341,9 @@ Firefox can supply a site image through Linux desktop notifications. Websites ch
 
 Saved [screenshots](guide.md#screenshots) have a ten-second notification. Hover to pause the countdown.
 Click the preview or **Copy to Clipboard** to copy the original PNG. A **Copied ✓** message confirms success.
-**Open** uses the default PNG viewer. **Folder** opens the screenshot directory.
+**Open** uses the default PNG viewer. **Markup** starts [Pickle Pic](pic.md) in drawing mode.
+**Folder** opens the screenshot directory. The packaged shortcut for direct markup is
+**Ctrl + Shift + Print**. Remap it in **Shortcuts → Tools** if the profile offers it.
 Closing the notification leaves the saved file in place. Clipboard-only captures show a confirmation.
 The service accepts RGB or RGBA pixel data and local PNG or JPEG files. It never downloads remote image URLs.
 The attachment limit is 8 MiB, with 8,192 pixels per side and 8,847,360 pixels overall.

@@ -225,8 +225,13 @@ Active window captures the visible screen rectangle of the focused window when t
 Overlapping windows can appear in that rectangle.
 Save to `~/Pictures/Screenshots` or copy a PNG to the clipboard. Press **Esc** to cancel the picker or selection.
 After saving, click the [notification preview](settings.md#notifications) or **Copy to Clipboard** to copy the original PNG.
-**Open** launches your image viewer. **Folder** opens the screenshot directory.
-**Shift + Print** goes straight to region selection. Custom login profiles keep their own shortcuts.
+**Open** launches your image viewer. **Markup** opens the original in [Pickle Pic](pic.md) with
+the drawing tools visible. **Folder** opens the screenshot directory.
+
+**Shift + Print** selects a region and saves it. **Ctrl + Shift + Print** selects a region,
+saves the PNG and opens Markup directly. You can also run `picklede-tools capture region 0 markup`.
+**Esc** cancels the selection before saving. Custom profiles keep their bindings. A saved remap
+that already uses **Ctrl + Shift + Print** takes precedence. The notification button still works.
 
 Run `picklede --ctl screenshot > screen.png` to capture the desktop.
 Use `picklede --ctl screenshot active > window.png` for the focused window.
@@ -344,6 +349,7 @@ Escape cancels without changing focus. The chooser runs only while open.
 | Super + comma | Open PickleDE Settings |
 | Print | Choose a screenshot mode, delay and destination |
 | Shift + Print | Drag to save a region to `~/Pictures/Screenshots` |
+| Ctrl + Shift + Print | Save a region and start drawing in Pickle Pic |
 | Super + Shift + Escape | Open the session menu |
 | Super + Shift + P | Stop sharing |
 | Volume Up, Down, Mute | Change the default audio output's volume or mute state |

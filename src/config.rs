@@ -756,6 +756,7 @@ impl Config {
                         &mut config,
                         opts.panel.as_ref().map_or(5, |p| p.volume_step),
                     );
+                    crate::shortcuts::respect_capture_remap(&mut config, &opts.keyboard_shortcuts);
                     match crate::shortcuts::prepare(&config, opts.keyboard_shortcuts) {
                         Ok(keys) => config.keymap = keys,
                         Err(e) if reloading => return Err(e),

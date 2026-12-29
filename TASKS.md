@@ -99,7 +99,7 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
 - [ ] Keep Evince for PDF. Verify search, zoom, copy, print preview and printing through CUPS.
 - [ ] Keep gedit as a lightweight editor option. Test CJK input, search, syntax colors and independent editor color schemes.
 - [x] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
-- [ ] Compare imv-wayland with Pickle Pic. Load Paint tools only on first edit and release drawing buffers on exit.
+- [x] Compare imv-wayland with Pickle Pic. Load Paint tools only on first edit and release drawing buffers on exit.
 - [ ] Prioritize native file browsing where Caja requires X11. Keep File Roller available for archive operations on demand.
 - [ ] Audit terminal, browser, media, office, scanning, screenshot, clipboard and Open With workflows. Record remaining X11 exceptions.
 - [ ] Check actions launched from Settings, the panel, file manager and notifications as well as direct launches.
@@ -221,8 +221,8 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Support PNG, JPEG, WebP, BMP and GIF. Add folder navigation, zoom, pan, fit, actual size and rotation.
 - [x] Add Copy Image, Copy Path, Set as Wallpaper and Move to Trash. Keep advanced editing in external apps.
 - [x] Decode at display size when possible. Bound image caching and cancel obsolete work during rapid navigation.
-- [ ] Add Markup beside Open and Folder in saved screenshot notifications. Preserve preview clicks and Copy to Clipboard.
-- [ ] Check shortcut conflicts before offering Ctrl + Shift + Print for direct region capture and markup.
+- [x] Add Markup beside Open and Folder in saved screenshot notifications. Preserve preview clicks and Copy to Clipboard.
+- [x] Check shortcut conflicts before offering Ctrl + Shift + Print for direct region capture and markup.
 - [x] If built in, start with circles, rectangles, arrows, colour and line width. Store undo and redo as drawing operations.
 - [x] Add a simple Paint mode with freehand pen, eraser, text, highlighting and crop. Keep ordinary viewing independent.
 - [x] Evaluate opaque redaction. Flatten edits at export and verify redacted pixels stay hidden.

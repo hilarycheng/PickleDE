@@ -46,6 +46,7 @@ floating_size = [840, 490]
 "Super+Ctrl+Shift+space" = "exec picklede-preferences --theme"
 "Print" = "exec picklede-launcher screenshot"
 "Shift+Print" = "exec picklede-tools region"
+"Ctrl+Shift+Print" = "exec picklede-tools capture region 0 markup"
 "Super+Shift+p" = "share stop"
 "XF86Calculator" = "exec picklede-tools calculator"
 "XF86AudioRaiseVolume" = "exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"

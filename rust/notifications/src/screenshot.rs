@@ -55,6 +55,22 @@ fn perform(path: &Path, action: &str) -> bool {
     if action == "open" {
         return open(path, "image/png");
     }
+    if action == "markup" {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let pic = exe.with_file_name("picklede-pic");
+        return gio::Subprocess::newv(
+            &[
+                pic.as_os_str(),
+                "--markup".as_ref(),
+                "--".as_ref(),
+                path.as_os_str(),
+            ],
+            gio::SubprocessFlags::STDOUT_SILENCE,
+        )
+        .is_ok();
+    }
     if !matches!(action, "copy" | "default") || file.rewind().is_err() {
         return false;
     }

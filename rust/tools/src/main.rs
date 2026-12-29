@@ -105,6 +105,8 @@ fn notify(title: &str, file: &str) {
                 "Copy to Clipboard",
                 "open",
                 "Open",
+                "markup",
+                "Markup",
                 "folder",
                 "Folder",
             ]
@@ -144,19 +146,19 @@ fn notify(title: &str, file: &str) {
     }
 }
 
-fn capture(mode: &str, delay: u64, copy: bool) -> Result<()> {
+fn capture(mode: &str, delay: u64, destination: &str) -> Result<Option<PathBuf>> {
     let mut command = Command::new(program("picklede"));
     command.args(["--ctl", "screenshot"]);
     if mode == "region" {
         let Some(rect) = region::select()? else {
-            return Ok(());
+            return Ok(None);
         };
         command.args(rect.map(|v| v.to_string()));
     } else if mode == "active" {
         command.arg("active");
     }
     std::thread::sleep(std::time::Duration::from_secs(delay));
-    if copy {
+    if destination == "copy" {
         ensure!(
             command
                 .arg("copy")
@@ -166,7 +168,7 @@ fn capture(mode: &str, delay: u64, copy: bool) -> Result<()> {
             "Clipboard capture failed"
         );
         notify("Copied ✓", "");
-        return Ok(());
+        return Ok(None);
     }
     let dir =
         PathBuf::from(env::var_os("HOME").context("Missing HOME")?).join("Pictures/Screenshots");
@@ -195,8 +197,23 @@ fn capture(mode: &str, delay: u64, copy: bool) -> Result<()> {
     ensure!(status.success(), "Screenshot failed");
     let (_, path) = file.keep()?;
     println!("{}", path.display());
+    if destination == "markup" {
+        return Ok(Some(path));
+    }
     notify("Screenshot saved", &path.to_string_lossy());
-    Ok(())
+    Ok(None)
+}
+
+fn mark_up(path: PathBuf) -> Result<()> {
+    let error = Command::new(env::current_exe()?.with_file_name("picklede-pic"))
+        .args(["--markup", "--"])
+        .arg(&path)
+        .exec();
+    notify(
+        "Screenshot saved · Could not start Markup",
+        &path.to_string_lossy(),
+    );
+    Err(error).context("Cannot launch Pickle Pic")
 }
 
 fn system_panel(args: &[&str]) -> Result<()> {
@@ -275,17 +292,21 @@ fn main() -> Result<()> {
         ["tasks"] => tasks(),
         ["calculator"] => calculator()
             .inspect_err(|_| notify("Calculator unavailable · Check Settings → Default Apps", "")),
-        [mode @ ("screen" | "region" | "active")] => capture(mode, 0, false),
+        [mode @ ("screen" | "region" | "active")] => capture(mode, 0, "file").map(drop),
         [
             "capture",
             mode @ ("screen" | "region" | "active"),
             delay @ ("0" | "3" | "5" | "10"),
-            dest @ ("file" | "copy"),
+            dest @ ("file" | "copy" | "markup"),
         ] => {
             // Let the compositor repaint after the picker disconnects.
             std::thread::sleep(std::time::Duration::from_millis(150));
-            capture(mode, delay.parse()?, *dest == "copy")
-                .inspect_err(|_| notify("Screenshot failed", ""))
+            if let Some(path) = capture(mode, delay.parse()?, dest)
+                .inspect_err(|_| notify("Screenshot failed", ""))?
+            {
+                return mark_up(path);
+            }
+            Ok(())
         }
         ["doctor", "session"] => doctor::session(),
         ["doctor", panel @ ..] => doctor::panels(&panel.join(" ")),

@@ -64,6 +64,79 @@ impl Field {
     }
 }
 
+fn row(
+    ui: &Model,
+    area: &gtk::Box,
+    schema: &'static str,
+    key: &'static str,
+    title: &str,
+    detail: &str,
+    edit: impl FnOnce(Field) -> Option<gtk::Widget>,
+) {
+    if let Some(field) = Field::read(ui, schema, key) {
+        let writable = field.writable;
+        if let Some(widget) = edit(field) {
+            widget.set_widget_name(key);
+            widget.set_sensitive(writable);
+            widget.update_property(&[gtk::accessible::Property::Label(title)]);
+            crate::ui::row(
+                area,
+                title,
+                if writable {
+                    detail
+                } else {
+                    "This preference is read-only."
+                },
+                &widget,
+            );
+            return;
+        }
+    }
+    crate::ui::row(
+        area,
+        title,
+        "The required desktop preference is unavailable.",
+        &crate::ui::label("Unavailable", "muted"),
+    );
+}
+
+pub fn toggle(
+    ui: &Model,
+    area: &gtk::Box,
+    schema: &'static str,
+    key: &'static str,
+    title: &str,
+    detail: &str,
+) {
+    row(ui, area, schema, key, title, detail, |field| {
+        let toggle = gtk::Switch::builder()
+            .active(field.value.get::<bool>()?)
+            .build();
+        let editor = ui.clone();
+        toggle.connect_active_notify(move |w| field.change(&editor, w.is_active()));
+        Some(toggle.upcast())
+    })
+}
+
+pub fn number(
+    ui: &Model,
+    area: &gtk::Box,
+    schema: &'static str,
+    key: &'static str,
+    title: &str,
+    detail: &str,
+    range: (u32, u32, u32),
+) {
+    row(ui, area, schema, key, title, detail, |field| {
+        let value = field.value.get::<u32>()?;
+        let spin = gtk::SpinButton::with_range(range.0.into(), range.1.into(), range.2.into());
+        spin.set_value(value.into());
+        let editor = ui.clone();
+        spin.connect_value_changed(move |w| field.change(&editor, w.value() as u32));
+        Some(spin.upcast())
+    })
+}
+
 fn prepare(
     changes: &Changes,
     open: impl Fn(&str) -> Option<gio::Settings>,

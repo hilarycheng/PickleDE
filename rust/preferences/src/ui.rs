@@ -345,6 +345,7 @@ impl Editor {
             "Bluetooth" => system::bluetooth(self, &area),
             "Input Method" => system::input(self, &area),
             "Mouse & Touchpad" => crate::peripherals::pointer(self, &area),
+            "Keyboard" => crate::keyboard::page(self, &area),
             "Shortcuts" => shortcuts::page(self, &area),
             "Session health" => system::health(self, &area),
             _ => {}
@@ -383,7 +384,7 @@ impl Editor {
                 let current = self.stack.upgrade().and_then(|s| s.visible_child_name());
                 if matches!(
                     current.as_deref(),
-                    Some("Shortcuts" | "GTK & GNOME" | "Mouse & Touchpad")
+                    Some("Shortcuts" | "GTK & GNOME" | "Mouse & Touchpad" | "Keyboard")
                 ) {
                     self.refresh();
                 }
@@ -428,6 +429,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("Network", "network-wired-symbolic"),
     ("Bluetooth", "bluetooth-symbolic"),
     ("Mouse & Touchpad", "input-mouse-symbolic"),
+    ("Keyboard", "input-keyboard-symbolic"),
     ("Input Method", "input-keyboard-symbolic"),
     (
         "Shortcuts",

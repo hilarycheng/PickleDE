@@ -113,6 +113,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | Command | Purpose |
 | --- | --- |
 | `picklede-preferences --welcome` | Replay the first login guide |
+| `picklede-preferences --keyboard` | Select an XKB layout and adjust key repeat |
 | `picklede-preferences --mouse` | Set mouse and touchpad speed, scrolling, handedness and tapping |
 | `picklede-preferences --shortcuts` | Open keyboard shortcuts |
 | `picklede-preferences --theme` | Choose a desktop and GTK palette in Settings |

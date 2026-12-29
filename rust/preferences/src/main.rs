@@ -3,6 +3,7 @@ mod config;
 mod connections;
 #[cfg(test)]
 mod headless;
+mod keyboard;
 mod pages;
 mod panel;
 mod peripherals;
@@ -32,6 +33,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--sound", "ShowSound", "Sound"),
     ("--input-method", "ShowInputMethod", "Input Method"),
     ("--mouse", "ShowMouse", "Mouse & Touchpad"),
+    ("--keyboard", "ShowKeyboard", "Keyboard"),
     ("--panel", "ShowPanel", "Panel"),
     ("--health", "ShowHealth", "Session health"),
 ];
@@ -79,7 +81,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

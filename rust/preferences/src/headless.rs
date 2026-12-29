@@ -160,7 +160,12 @@ fn persist_pointer() {
         loop {
             let status = config::query(&["input-status"]).unwrap();
             assert!(status["devices"].is_null());
-            if status["mouse"]["natural_scroll"] == wanted {
+            let keys = if wanted {
+                json!({"layout":"us","variant":"intl","delay":420,"rate":50})
+            } else {
+                json!({"layout":"gb","variant":"","delay":300,"rate":0})
+            };
+            if status["mouse"]["natural_scroll"] == wanted && status["keyboard"] == keys {
                 break;
             }
             assert!(
@@ -192,12 +197,97 @@ fn persist_pointer() {
     assert_eq!(toggle.is_active(), initial);
     if edit {
         toggle.set_active(!initial);
+    }
+    editor.go("Keyboard");
+    let menu = find::<gtk::DropDown>(&window, "keyboard-layout");
+    let items = menu.model().unwrap().downcast::<gtk::StringList>().unwrap();
+    let layout = |on: bool| if on { "·  us+intl" } else { "·  gb" };
+    assert!(
+        items
+            .string(menu.selected())
+            .unwrap()
+            .ends_with(layout(initial))
+    );
+    assert_eq!(find::<gtk::Switch>(&window, "repeat").is_active(), initial);
+    if edit {
+        let target = (0..items.n_items())
+            .find(|&i| items.string(i).unwrap().ends_with(layout(!initial)))
+            .unwrap();
+        menu.set_selected(target);
+        find::<gtk::Switch>(&window, "repeat").set_active(!initial);
+        find::<gtk::SpinButton>(&window, "delay").set_value(if initial { 300. } else { 420. });
+        find::<gtk::SpinButton>(&window, "repeat-interval").set_value(if initial {
+            40.
+        } else {
+            20.
+        });
         wait_for(initial);
         gtk::prelude::WidgetExt::activate_action(&window, "win.apply", None).unwrap();
         assert!(editor.shared.borrow().is_empty());
         wait_for(!initial);
     }
+    let sources = gio::Settings::new("org.gnome.desktop.input-sources");
+    assert_eq!(
+        sources.value("sources").child_value(0),
+        ("ibus", "cangjie").to_variant()
+    );
     window.close();
+}
+
+fn keyboard_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
+    let sources = gio::Settings::new("org.gnome.desktop.input-sources");
+    let keyboard = gio::Settings::new("org.gnome.desktop.peripherals.keyboard");
+    let initial = [("xkb", "gb"), ("ibus", "cangjie"), ("xkb", "us")].to_vec();
+    sources.set_value("sources", &initial.to_variant()).unwrap();
+    sources.set_uint("current", 1).unwrap();
+    sources.set_strv("xkb-options", ["caps:escape"]).unwrap();
+    keyboard.set_boolean("repeat", false).unwrap();
+    keyboard.set_uint("delay", 300).unwrap();
+    keyboard.set_uint("repeat-interval", 40).unwrap();
+    let shortcuts = editor.draft.borrow()["keyboard_shortcuts"].clone();
+    editor.go("Input Method");
+    find::<gtk::Button>(win, "edit-keyboard").emit_clicked();
+    let menu = find::<gtk::DropDown>(win, "keyboard-layout");
+    let items = menu.model().unwrap().downcast::<gtk::StringList>().unwrap();
+    let index = |name: &str| {
+        (0..items.n_items())
+            .find(|&i| items.string(i).unwrap().ends_with(name))
+            .unwrap()
+    };
+    assert_eq!(menu.selected(), index("·  us"));
+    menu.set_selected(index("·  gb"));
+    menu.set_selected(index("·  us"));
+    assert!(editor.shared.borrow().is_empty());
+    let variant = index("·  us+intl");
+    menu.set_selected(variant);
+    find::<gtk::Switch>(win, "repeat").set_active(true);
+    find::<gtk::SpinButton>(win, "delay").set_value(420.);
+    find::<gtk::SpinButton>(win, "repeat-interval").set_value(20.);
+    let weak = menu.downgrade();
+    drop(menu);
+    editor.go("Desktop");
+    pump();
+    assert!(weak.upgrade().is_none());
+    assert_eq!(sources.value("sources"), initial.to_variant());
+    assert!(!keyboard.boolean("repeat"));
+    editor.go("Keyboard");
+    assert_eq!(
+        find::<gtk::DropDown>(win, "keyboard-layout").selected(),
+        variant
+    );
+    editor.go("Input Method");
+    editor.save();
+    assert!(editor.shared.borrow().is_empty());
+    assert_eq!(
+        sources.value("sources"),
+        vec![("xkb", "gb"), ("ibus", "cangjie"), ("xkb", "us+intl")].to_variant()
+    );
+    assert_eq!(sources.uint("current"), 1);
+    assert_eq!(sources.strv("xkb-options")[0], "caps:escape");
+    assert!(keyboard.boolean("repeat"));
+    assert_eq!(keyboard.uint("delay"), 420);
+    assert_eq!(keyboard.uint("repeat-interval"), 20);
+    assert_eq!(editor.draft.borrow()["keyboard_shortcuts"], shortcuts);
 }
 
 fn desktop_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
@@ -342,6 +432,7 @@ fn isolated_settings_and_welcome() {
         );
     }
     pointer_controls(&editor, &win);
+    keyboard_controls(&editor, &win);
     editor.go("Wallpaper");
     for key in [
         "starlight",

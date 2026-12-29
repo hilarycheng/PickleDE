@@ -395,6 +395,14 @@ reports the compositor's accepted values separately from device readback. A null
 direct readback is available. A null field on a listed device means that feature is unsupported.
 Use `picklede-tools system-panel mouse` for the optional external editor.
 
+Open **Keyboard** or run `picklede-tools settings layouts`. Search the installed XKB layout and variant list.
+PickleDE edits the first keyboard layout at or after the current input source, wrapping at the end.
+Selecting a layout already in the list swaps the two keyboard positions. With no XKB source, US is the default.
+Choosing a different layout adds it. The input method entries, XKB options and desktop shortcuts stay intact.
+**Initial delay** and **Repeat interval** use milliseconds. Switch **Repeat keys** off to disable repetition.
+Press **Apply**. Use `picklede-tools system-panel keyboard` for the optional external editor.
+The existing `picklede-tools settings keyboard` shortcut still opens the shortcut list.
+
 Open **Input Method** to review the default Fcitx5 input method and its first trigger key.
 **Automatic** follows an existing Fcitx5 profile or the Fcitx environment at login.
 **Fcitx5** requests the service explicitly. **Off** stops the PickleDE-managed service.

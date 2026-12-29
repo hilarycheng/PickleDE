@@ -225,12 +225,14 @@ pub fn input(ui: &Model, area: &gtk::Box) {
         "Configure",
         &["fcitx5-configtool"],
     );
-    ui.action(
+    let editor = ui.clone();
+    let keyboard = ui::button("Keyboard", move || editor.go("Keyboard"));
+    keyboard.set_widget_name("edit-keyboard");
+    ui::row(
         area,
         "Keyboard layouts",
-        "Manage input sources, layouts and key repeat.",
-        "Keyboard",
-        &["picklede-tools", "system-panel", "keyboard"],
+        "Choose a layout and adjust key repeat.",
+        &keyboard,
     );
     let entry = gtk::Entry::builder()
         .placeholder_text("Test typing here. This text is never saved.")

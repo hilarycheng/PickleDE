@@ -311,6 +311,34 @@ fn monitor_settings_and_sleep_use_private_connections() {
             && s.prefs["touchpad"]["natural_scroll"] == true
             && s.prefs["touchpad"]["tap_to_click"] == true
     });
+    for (source, key, value) in [
+        (
+            "input-sources",
+            "sources",
+            "[('ibus', 'cangjie'), ('xkb', 'us+intl')]",
+        ),
+        ("peripherals.keyboard", "repeat", "true"),
+        ("peripherals.keyboard", "delay", "420"),
+        ("peripherals.keyboard", "repeat-interval", "20"),
+    ] {
+        assert!(
+            Command::new("gsettings")
+                .env_clear()
+                .env("HOME", root)
+                .env("XDG_CONFIG_HOME", root)
+                .env("GSETTINGS_BACKEND", "keyfile")
+                .args(["set", &format!("org.gnome.desktop.{source}"), key, value])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    seat.wait(|s| {
+        s.prefs["layout"] == "us"
+            && s.prefs["variant"] == "intl"
+            && s.prefs["delay"] == 420
+            && s.prefs["rate"] == 50
+    });
     let before = seat.call("GetCurrentState", None).unwrap();
     let serial = before.child_get::<u32>(0);
     let heads = [1, 2]

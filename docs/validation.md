@@ -100,8 +100,9 @@ rm -r -- "$stage"
 The Settings persistence group needs the matching `picklede-settings` binary beside the compositor.
 Run it separately with `--only persistence` after the compositor path. Two fresh private session buses,
 homes and virtual Wayland seats run the settings bridge with XWayland off. Only the temporary GSettings
-keyfile transfers between them. The test changes natural scrolling through the GTK window, checks the
-accepted compositor value through `input-status`, reopens Settings and reverses the change on the second seat.
+keyfile transfers between them. The test changes natural scrolling, keyboard layout, variant and repeat through
+the GTK window. It reads accepted compositor values through `input-status`, reopens Settings and reverses
+the changes on the second seat, retaining the input method entry.
 This checks persistence and bridge delivery. Physical scrolling, hotplug and mixed-device support still need hardware.
 
 The locker test terminates its own test child twice and checks that the display stays locked.

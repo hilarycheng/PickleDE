@@ -86,8 +86,15 @@ def isolated(group, compositor, binary):
     elif group == "persistence":
         profile.write_text('xwayland = false\n[plugins]\nsettings = "picklede-settings"\n')
         if env["PICKLEDE_SCROLL"] == "enable":
-            sp.run(["/usr/bin/gsettings", "set", "org.gnome.desktop.peripherals.mouse",
-                    "natural-scroll", "false"], env=env, check=True, timeout=3)
+            for schema, key, value in [
+                ("peripherals.mouse", "natural-scroll", "false"),
+                ("input-sources", "sources", "[('ibus', 'cangjie'), ('xkb', 'gb')]"),
+                ("peripherals.keyboard", "repeat", "false"),
+                ("peripherals.keyboard", "delay", "300"),
+                ("peripherals.keyboard", "repeat-interval", "40"),
+            ]:
+                sp.run(["/usr/bin/gsettings", "set", f"org.gnome.desktop.{schema}", key, value],
+                       env=env, check=True, timeout=3)
     else:
         profile.write_text("xwayland = false\n")
     # The device test writes its own nmcli here. No system copy is on PATH.

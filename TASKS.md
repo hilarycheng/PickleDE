@@ -140,11 +140,11 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 
 ## Native Control Center — phased coverage
 
-[Mouse & Touchpad checks](docs/validation.md) use real GTK controls and the bridge on two disposable
+[Mouse, touchpad and keyboard checks](docs/validation.md) use real GTK controls and the bridge on two disposable
 Wayland seats. Keep physical pointer behavior, acceleration, mixed devices and hotplug open for separate validation.
 
 - [x] Stage mouse and touchpad speed, natural scrolling, handedness and tap-to-click. Check repeated visits, missing or read-only keys, rejected reloads, stale edits and bridge delivery.
-- [ ] Edit keyboard layouts and repeat timing from Settings without an external system editor. Preserve input methods and custom shortcuts.
+- [x] Edit keyboard layouts and repeat timing from Settings without an external system editor. Preserve input methods and custom shortcuts.
 - [ ] Preview supported monitor changes and restore the last working arrangement when the user cancels or confirmation expires.
 
 - [ ] Phase 1 — Add mouse, touchpad, keyboard layouts, key repeat and live monitor configuration with timed rollback.

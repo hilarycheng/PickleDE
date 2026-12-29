@@ -55,8 +55,11 @@ with `picklede-fm -- FOLDER`. In the first window, select a synthetic
    and compare the **Copy to** cue with the destination. Only B received
    a copy, including an immediate motion and release in one input burst.
    In the sampled crossing the B cue appeared in 58 ms. The destination
-   with spaces, #, % and 圖 resolved exactly. The seat lacked a font for
-   the last character and displayed its missing-glyph box.
+   with spaces, #, % and 圖 resolved exactly. Repeat with 香港甲 in A and
+   圖 香港文件相片圖 in B. Both the highlighted folder and the **Copy to**
+   cue displayed the full names. Using PangoCairo on the same seat with
+   Sans Bold 10, `get_unknown_glyphs_count()` returned zero for 圖 and
+   香港文件相片圖, and one for the unsupported control U+10FFFD.
    Escape before release survived further motion, conflict cancellation
    left all bytes unchanged and the cue cleared. A new drag worked.
 5. Select a photo alongside 700 text files, scroll, press Space, draw in

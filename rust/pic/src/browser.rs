@@ -20,13 +20,21 @@ pub struct Queue {
     pub cursor: Cell<usize>,
     scanning: Cell<bool>,
     steps: Cell<isize>,
+    action: Cell<u64>,
     version: Cell<u64>,
 }
 
 impl Queue {
+    // Keep the folder index, but cancel earlier navigation when the user
+    // acts on the visible picture before the first scan has finished.
+    pub(super) fn keep_current(&self) {
+        self.action.set(self.action.get().wrapping_add(1));
+        self.steps.set(0);
+    }
+
     pub fn reset(&self, path: &Path) {
         self.version.set(self.version.get().wrapping_add(1));
-        self.steps.set(0);
+        self.keep_current();
         self.files.take();
         self.origin.replace(Some(path.to_owned()));
         self.cursor.set(0);
@@ -75,12 +83,16 @@ fn siblings(path: &Path) -> Result<Vec<PathBuf>, String> {
 
 impl Viewer {
     pub(super) fn navigate(self: &Rc<Self>, delta: isize) {
-        if self.copying.get() {
+        if self.copying.get() || self.gesture.get().is_some() {
             return;
         }
+        let action = self.queue.action.get();
         let viewer = self.clone();
         glib::spawn_future_local(async move {
-            if !viewer.confirm_discard().await {
+            if action != viewer.queue.action.get()
+                || !viewer.confirm_discard().await
+                || action != viewer.queue.action.get()
+            {
                 return;
             }
             viewer
@@ -120,6 +132,9 @@ impl Viewer {
             }
             let files = viewer.queue.files.borrow();
             let next = viewer.queue.steps.take();
+            if next == 0 {
+                return;
+            }
             if files.len() < 2 {
                 viewer.message.set_text("No other images in this folder");
                 return;

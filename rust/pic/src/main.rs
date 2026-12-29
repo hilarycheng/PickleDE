@@ -436,6 +436,7 @@ impl Viewer {
         if self.queue.replacing.get() {
             return;
         }
+        self.queue.keep_current();
         self.draft.take();
         self.gesture.set(None);
         if let Some(doc) = self.image.borrow_mut().as_mut() {
@@ -539,6 +540,7 @@ impl Viewer {
                     let image = viewer.image.borrow();
                     let Some(doc) = image.as_ref() else { return };
                     let view = doc.view(&viewer.canvas);
+                    viewer.queue.keep_current();
                     viewer.gesture.set(Some(((x, y), view.pan)));
                     if button == 1 && viewer.markup.get() {
                         let mut mark = Mark::new(

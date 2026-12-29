@@ -68,6 +68,9 @@ impl Viewer {
         if self.copying.get() {
             return;
         }
+        if !self.queue.replacing.get() && !matches!(action, Next | Previous | Fullscreen) {
+            self.queue.keep_current();
+        }
         // Done only hides the tools. It must still work while a sibling loads
         // or after decoding it failed and the previous document was cleared.
         if matches!(action, Markup) && self.markup.get() {
@@ -262,6 +265,7 @@ impl Viewer {
                 if viewer.copying.get() {
                     return glib::Propagation::Stop;
                 }
+                viewer.queue.keep_current();
                 if !viewer.has_edits() {
                     return glib::Propagation::Proceed;
                 }
@@ -308,7 +312,7 @@ impl Viewer {
             .title(if save { "Save a new PNG" } else { "Open Image" })
             .build();
         let filter = gtk::FileFilter::new();
-        if save {
+        let source = if save {
             let image = self.image.borrow();
             let Some(doc) = image.as_ref() else { return };
             if let Some(folder) = doc.path.parent() {
@@ -318,12 +322,14 @@ impl Viewer {
             dialog.set_initial_name(Some(&format!("{stem}-marked.png")));
             filter.set_name(Some("PNG"));
             filter.add_suffix("png");
+            Some((doc.path.clone(), doc.stamp))
         } else {
             filter.set_name(Some("Images"));
             for ext in ["png", "jpg", "jpeg", "bmp", "webp", "gif"] {
                 filter.add_suffix(ext);
             }
-        }
+            None
+        };
         dialog.set_default_filter(Some(&filter));
         let viewer = self.clone();
         glib::spawn_future_local(async move {
@@ -338,7 +344,18 @@ impl Viewer {
                         viewer.message.set_text("Choose a local file");
                         return;
                     };
-                    if save {
+                    if let Some((source, stamp)) = source {
+                        let same = viewer
+                            .image
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|doc| doc.path == source && doc.stamp == stamp);
+                        if !same {
+                            viewer
+                                .message
+                                .set_text("Picture changed. Use Save As again.");
+                            return;
+                        }
                         viewer.export(Some(path))
                     } else if viewer.confirm_discard().await {
                         viewer.open(path)

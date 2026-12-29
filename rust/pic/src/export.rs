@@ -18,7 +18,7 @@ fn problem(err: impl std::fmt::Display) -> String {
 pub fn flatten(path: &Path, expected: Stamp, marks: &[Mark]) -> Result<Vec<u8>, String> {
     let loaded = decode(path, None, &AtomicBool::new(false))?;
     if loaded.stamp != expected {
-        return Err("Source changed. Reopen it before copying.".into());
+        return Err("Source changed. Reopen it before copying or saving.".into());
     }
     let layout = Layout::after(loaded.size, marks);
     let size = layout.output();

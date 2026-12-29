@@ -38,6 +38,20 @@ With it, `xdpyinfo` saw the expected mode, the public portal replied, Settings
 opened and closed and logout stopped the desktop. The empty system bus cannot
 provide authentication. These tests left the installed session untouched.
 
+The [guest-only direct seat](guide.md#virtual-native-seat-acceptance) passed with the
+archive's `picklede-session` and `picklede` binaries in three one-CPU QEMU
+boots. Use the Ubuntu linux-image-6.8.0-155-generic 6.8.0-155.155 package
+(SHA-256 `eab1d540837a2c00ef51d32292eeaebff4513356c8de77de90889c989b1723fd`)
+and matching modules. Run `scripts/headless-vkms --direct` for 1024 × 768 VKMS
+with Pixman, then `--virgl` at 1280 × 800 and with `PICKLEDE_VIRGL_1080P=1`.
+All three passed login and confirmed logout, KMS page flips, four corner colours,
+four individual and two paired updates across both buffers, pointer lock, relative
+motion, four-corner clicks, cursor alignment and keyboard input. Both Virgl guests
+also passed XWayland DRI3 and GLX swaps and a Vulkan XCB composited pixel check.
+Virgl used host llvmpipe and Vulkan used guest software rendering. The minimal
+guest contains no host disks, network or hardware passthrough. This verifies the
+direct path in a VM, separate from the nested full-service run and physical use.
+
 ## Pickle FM and Pickle Pic package on 2026-12-29
 
 The local amd64 0.1.0-18 archive contains 14 executable programs. Its SHA-256 is

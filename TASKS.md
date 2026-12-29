@@ -208,11 +208,11 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 
 ### 1. Measure the existing tools
 
-- [ ] Compare Caja, File Roller, GIMP, Satty and the current image viewer where available. Record versions and missing dependencies.
-- [ ] Use the same 1080p and 4K screenshots, ordinary folders and a folder with 10,000 files.
-- [ ] Measure cold and warm launch to first usable view, idle and peak PSS, idle CPU and memory after closing.
-- [ ] Time the full capture, circle, copy and paste sequence. Count clicks and check output resolution and clipboard fidelity.
-- [ ] Compare Satty with a small Pickle Pic prototype before committing to built-in markup. Record the decision and trade-offs.
+- [x] Compare Caja, File Roller, GIMP, Satty and the current image viewer where available. Record versions and missing dependencies.
+- [x] Use the same 1080p and 4K screenshots, ordinary folders and a folder with 10,000 files.
+- [x] Measure cold and warm launch to first usable view, idle and peak PSS, idle CPU and memory after closing.
+- [x] Time the full capture, circle, copy and paste sequence. Count clicks and check output resolution and clipboard fidelity.
+- [x] Compare Satty with a small Pickle Pic prototype before committing to built-in markup. Record the decision and trade-offs. See [the measurements](docs/performance.md#file-and-image-application-comparison).
 
 ### 2. Pickle Pic and screenshot markup
 

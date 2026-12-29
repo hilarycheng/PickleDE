@@ -229,6 +229,89 @@ Select MATE Calculator for a clean desktop. Existing GNOME Calculator remains us
 desktop. An extra native arithmetic engine and a larger Qalculate installation were unnecessary for the
 tested workflow. This comparison covers keyboard commands and everyday arithmetic only.
 
+## File and image application comparison
+
+This is a small **software Wayland** comparison. Hardware measurements remain separate. Use the same staged release
+directory and `scripts/headless applications` sandbox as the calculator tests. The unprivileged
+Bubblewrap namespace supplies a private PID tree, home, session bus and virtual devices. It has no
+network, host system bus, X server, GNOME desktop, package installer or access to personal files.
+The four desktop processes, including the compositor, came from the optimized `90c6ba3` snapshot. The outer
+test seat used the development driver. All workloads share CPU 2 at nice 19 with idle scheduling,
+GTK Cairo and software Mesa where required. Shader and filesystem caches can change the timings.
+
+```sh
+export PICKLEDE_RELEASE_DIR=/absolute/path/to/staged/bin
+bash scripts/headless applications imv-wayland 2
+PICKLEDE_APP_SIZE=3840x2160 bash scripts/headless applications imv-wayland 2
+bash scripts/headless applications pcmanfm 2
+PICKLEDE_FOLDER_COUNT=10000 bash scripts/headless applications pcmanfm 2
+PICKLEDE_FOLDER_COUNT=10000 bash scripts/headless applications file-roller 2
+PICKLEDE_APP_ROOT=/path/to/satty-prefix bash scripts/headless applications satty 2
+```
+
+For Satty, stage a trusted binary at `usr/bin/satty` under that prefix. The x86-64 release archive
+for Satty 0.23.1 had SHA-256 `a1de4d34489c6ca4b7b64f40e7dde48c8c2fb8d036b4a31f1e27bf8db97aaeae`.
+It required a working GL path, including the EGL vendor files in the sandbox. Satty reported GTK
+theme parser warnings here. imv 4.4.0 also needs GL. Caja 1.26.3 with `--no-desktop` and GIMP
+2.10.36 both stopped with “Cannot open display” on this Wayland-only seat. No X11 fallback was used.
+The GIMP test included BLAS and LAPACK. PCManFM 1.3.2 opened both directories despite GTK and GIO
+warnings on this reduced desktop. File Roller 44.3 used locally generated ZIP archives with the same
+50 or 10,000 small text files. The sandbox included zip, unzip, gzip and tar.
+
+Each pair is one launch in a new home and one relaunch. These are individual samples. Do not treat
+them as medians or p95. Usable means rendered source pixels or the first populated file rows.
+This is separate from finishing a large listing. PSS in MiB covers the named app process, sampled
+about every 40 ms for peaks. CPU is the process tick change over a quiet second after at least
+750 ms. Exit measures close request to process exit. Closed Δ is the four desktop processes' total
+PSS change 350 ms after all additional processes exit. All successful trials recovered the original
+process identities. Shared mappings, reclaimed pages and clipboard history can shift that total
+in either direction. External helpers and GPU allocations are outside the per-app peak.
+
+| Workload | Usable ms | Idle MiB | Peak MiB | CPU % | Exit ms | Closed Δ MiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| PCManFM • 50 | 299 / 268 | 27.5 / 27.4 | 31.4 / 34.7 | 0.0 / 0.0 | 45 / 47 | -1.1 / -1.0 |
+| PCManFM • 10,000 | 980 / 1521 | 39.9 / 39.7 | 44.5 / 46.4 | 0.0 / 0.0 | 85 / 78 | +2.2 / +2.2 |
+| File Roller • 50 | 351 / 336 | 39.9 / 39.9 | 40.4 / 40.3 | 0.99 / 1.99 | 8508 / 8555 | +2.3 / +2.7 |
+| File Roller • 10,000 | 2973 / 1370 | 55.6 / 55.4 | 57.5 / 55.6 | 0.0 / 0.0 | 79 / 78 | +2.5 / +2.6 |
+| imv • 1080p | 451 / 348 | 124.8 / 118.3 | 124.8 / 122.1 | 0.0 / 0.0 | 25 / 27 | +2.5 / +2.5 |
+| imv • 4K | 1911 / 1396 | 284.3 / 277.9 | 299.7 / 293.4 | 0.0 / 0.0 | 85 / 85 | -12.5 / -12.5 |
+| Satty • 1080p | 2971 / 1315 | 208.5 / 176.9 | 258.2 / 231.2 | 0.0 / 0.0 | 92 / 48 | +2.3 / +2.5 |
+| Satty • 4K | 2152 / 1419 | 326.6 / 300.0 | 517.3 / 488.5 | 0.0 / 0.0 | 80 / 139 | +2.3 / +2.6 |
+| Pic prototype • 1080p | 723 / 552 | 27.5 / 27.4 | 49.3 / 49.0 | 0.0 / 0.0 | 47 / 32 | +2.5 / +2.6 |
+| Pic prototype • 4K | 695 / 1403 | 50.9 / 50.7 | 160.3 / 160.6 | 0.0 / 0.0 | 55 / 51 | +2.5 / +2.7 |
+
+File Roller kept working after the first rows appeared in a 10,000-entry ZIP. The quiet samples
+ended 27.9 and 15.8 seconds after first rows. Closing the smaller archive sooner left File Roller
+alive until its application timeout. No process stayed after the tests.
+
+### Capture, circle and paste
+
+An isolated GTK test document fills a 1920 × 1080 or 3840 × 2160 output. The compositor saves an
+actual PNG. The harness opens that same source pattern in ellipse mode, drags once, copies using
+Enter in Satty or Ctrl + C in Pickle Pic, focuses a fresh GTK chat stand-in and presses Ctrl + V.
+There are no tool-selection clicks. The test checks original and pasted dimensions, four reference
+colors, the presence of at least 500 solid orange pixels and the unchanged original file. This
+checks a real cross-client paste on a private seat. It does not send a message to any service.
+
+The timing adds the actual capture, first usable image, drag, copy and paste including receiver
+launch, PNG serialization and fixed 150, 120 and 100 ms input pauses. It excludes source fixture
+setup, interposed idle sampling and post-paste pixel checks. Times below are milliseconds.
+
+| Editor | Capture | Drag through copy | Whole sequence |
+| --- | --- | --- | --- |
+| Satty • 1080p | 66 / 55 | 2262 / 1056 | 6519 / 3273 |
+| Pic prototype • 1080p | 126 / 117 | 1110 / 1082 | 3394 / 3185 |
+| Satty • 4K | 113 / 113 | 2872 / 2530 | 6373 / 6623 |
+| Pic prototype • 4K | 180 / 359 | 3161 / 4209 | 6471 / 8257 |
+
+**Decision.** Include simple markup on demand in Pickle Pic. The prototype kept far less resident
+memory, used the existing GTK stack and retained a full-resolution clipboard image without another
+installed program. Satty had a faster 4K copy in both trials and offers richer tools. Keep it as
+an optional editor. The initial prototype is a single-circle preview built separately from the
+desktop package. It requested a 960 × 640 decode box before layout and reloaded the full image at
+export. These figures cannot stand in for final full-detail viewing, startup or release measurements.
+Neither application met the aspirational 100 ms warm-start target on this virtual seat.
+
 ## Accelerated XWayland in 0.1.0-12
 
 This test compared 0.1.0-11 with 0.1.0-12 on a Radeon RX 6600 and Xeon E3-1230 v3.

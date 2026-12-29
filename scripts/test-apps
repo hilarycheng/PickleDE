@@ -8,8 +8,14 @@ runs=${2:-2}
 : "${PICKLEDE_RELEASE_DIR:?Supply a staged PickleDE release}"
 [[ $TMPDIR == /tmp/picklede-headless.* && $HOME == "$TMPDIR/home" && -O $TMPDIR && ! -L $TMPDIR ]] || exit 2
 fixture=${PICKLEDE_APP_ROOT:-/}
+harness=applications
+size=${PICKLEDE_APP_SIZE:-1920x1080}
+count=${PICKLEDE_FOLDER_COUNT:-50}
+[[ $size == 1920x1080 || $size == 3840x2160 ]] || exit 2
+[[ $count == 50 || $count == 10000 ]] || exit 2
 case $candidate in
     tasks) desktop= ;;
+    picklede-pic|satty|imv-wayland|gimp-2.10|caja|pcmanfm|file-roller) desktop=; harness=workloads ;;
     mate-calc) desktop=mate-calc ;;
     gnome-calculator) desktop=org.gnome.Calculator ;;
     galculator) desktop=galculator ;;
@@ -21,13 +27,29 @@ mounts=()
 bind_file() {
     mounts+=(--ro-bind "$1" "${2:-$1}")
 }
-for path in /usr/lib /usr/lib64 /usr/share/{fonts,fontconfig,icons,glib-2.0,gtk-3.0,gtk-4.0,themes,mime,locale,zoneinfo,X11,gtksourceview-5,libadwaita-1,gnome-calculator} \
+for path in /usr/lib /usr/lib64 /usr/share/{glvnd,fonts,fontconfig,icons,glib-2.0,gtk-3.0,gtk-4.0,themes,mime,locale,zoneinfo,X11,gtksourceview-5,libadwaita-1,gnome-calculator} \
             /etc/{fonts,ld.so.cache,localtime,mime.types,gtk-3.0} /var/cache/fontconfig; do
     if [[ -e $path ]]; then bind_file "$path"; fi
 done
 for cmd in python3 sh dirname install readelf dbus-run-session dbus-daemon setpriv gsettings; do
     bind_file "/usr/bin/$cmd"
 done
+if [[ $harness == workloads && $candidate != picklede-pic ]]; then
+    bind_file "$fixture/usr/bin/$candidate" "/usr/bin/$candidate"
+    case $candidate in
+        caja) bind_file /usr/share/caja ;;
+        gimp-2.10)
+            bind_file /usr/share/gimp
+            for lib in blas lapack; do
+                link="/etc/alternatives/lib$lib.so.3-x86_64-linux-gnu"
+                if [[ -f $link ]]; then bind_file "$link"; fi
+            done ;;
+        pcmanfm) for path in /etc/xdg/{libfm,pcmanfm} /usr/share/{libfm,pcmanfm}; do bind_file "$path"; done ;;
+        file-roller)
+            bind_file /usr/share/file-roller
+            for cmd in zip unzip gzip tar; do bind_file "/usr/bin/$cmd"; done ;;
+    esac
+fi
 if [[ -n $desktop ]]; then
     bind_file "$fixture/usr/bin/$candidate" "/usr/bin/$candidate"
     bind_file "$fixture/usr/share/applications/$desktop.desktop" "/usr/share/applications/$desktop.desktop"
@@ -59,8 +81,9 @@ timeout --kill-after=5s 180s bwrap --die-with-parent --new-session --unshare-use
     --setenv DESTDIR /tmp/seat --setenv XDG_CACHE_HOME /tmp/seat/cache --setenv XDG_DATA_HOME /tmp/seat/data \
     --setenv XDG_CONFIG_HOME /tmp/seat/config --setenv GDK_BACKEND wayland --setenv GSK_RENDERER cairo \
     --setenv GTK_A11Y none --setenv NO_AT_BRIDGE 1 --setenv GSETTINGS_BACKEND memory \
-    --setenv GIO_USE_VFS local --setenv GIO_USE_VOLUME_MONITOR unix --setenv LP_NUM_THREADS 1 \
+    --setenv PICKLEDE_APP_SIZE "$size" --setenv PICKLEDE_FOLDER_COUNT "$count" \
+    --setenv GIO_USE_VFS local --setenv GIO_USE_VOLUME_MONITOR unix --setenv LP_NUM_THREADS 1 --setenv OPENBLAS_NUM_THREADS 1 \
     --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/tmp/seat/no-system --setenv PULSE_SERVER unix:/tmp/seat/no-pulse \
     --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv PICKLEDE_PRIVATE_SEAT_DRIVER /opt/driver \
     --setenv PICKLEDE_RELEASE_DIR /opt/release --setenv PICKLEDE_BIN /opt/release/picklede \
-    dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -B tests/applications.py "$candidate" "$runs"
+    dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -B "tests/$harness.py" "$candidate" "$runs"

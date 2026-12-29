@@ -89,6 +89,8 @@ Keep this workload separate from idle targets. Shared memory savings depend on w
 
 ## Native Wayland application and service audit
 
+See the [application checks](docs/applications.md) for tested providers, procedures and limits.
+
 Use a fresh home, private bus and virtual display without an X display. Check compositor state for a mapped,
 focused native window, then exercise the application through its real entry point. Record versions, optional
 services, skips, launch time to usable content, peak and idle PSS and any workers left after the window closes.
@@ -97,7 +99,7 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
 - [ ] Test each application with XWayland disabled. Confirm a mapped Wayland window and exercise real document workflows.
 - [x] Offer reversible default handlers for PDF, images, text, folders and archives. Check for Wine associations before changing defaults.
 - [ ] Keep Evince for PDF. Verify search, zoom, copy, print preview and printing through CUPS.
-- [ ] Keep gedit as a lightweight editor option. Test CJK input, search, syntax colors and independent editor color schemes.
+- [x] Keep gedit as a lightweight editor option. Test CJK input, search, syntax colors and independent editor color schemes.
 - [x] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
 - [x] Compare imv-wayland with Pickle Pic. Load Paint tools only on first edit and release drawing buffers on exit.
 - [x] Prioritize native file browsing where Caja requires X11. Keep File Roller available for archive operations on demand.

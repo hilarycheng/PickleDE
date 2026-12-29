@@ -18,9 +18,15 @@ export CARGO_TARGET_DIR="$PWD/target"
 bash scripts/headless applications mate-calc 2
 bash scripts/headless applications gnome-calculator 2
 bash scripts/headless applications galculator 2
+bash scripts/headless applications tasks
 ```
 
-The count is the number of launches per session. The harness also accepts a trusted, extracted application
+The Task Manager check drives **Ctrl + Shift + Escape**, the picker and the panel's CPU widget.
+It compares the foreground window and PID on reuse, watches the Performance sample count across
+a full paused interval, checks **F5** advances it once and verifies automatic updates resume.
+Each close must remove the monitor process. No process management actions are performed.
+
+For calculators, the count is the number of launches per session. The harness also accepts a trusted, extracted application
 package under `PICKLEDE_APP_ROOT` containing its `usr/bin` and `usr/share`. For MATE Calculator merge
 `mate-calc-common` into that directory and run `glib-compile-schemas` on its private `usr/share/glib-2.0/schemas`.
 Do not point `PICKLEDE_APP_ROOT` at an unrelated tree.

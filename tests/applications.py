@@ -183,6 +183,53 @@ class Apps(Desktop):
         await_ready(lambda _: self.clipboard(), "No calculator result on the clipboard")
         return self.clipboard()
 
+    def tasks(self):
+        task = "org.picklede.TaskManager"
+        self.key(29, 42, 1)
+        first = self.window(task)
+        self.assertFalse(first["floating"])
+        ident, = processes("picklede-task-manager")
+        self.pick("task manager")
+        self.assertEqual(self.window(task)["id"], first["id"])
+        self.assertEqual(list(processes("picklede-task-manager")), [ident])
+        self.assertEqual(len(self.state()["windows"]), 1)
+
+        # On this 1080p seat the Performance tab shows a numbered sample caption.
+        self.click(217, 75)
+        time.sleep(.3)
+        def sample():
+            return self.capture(9, 1050, 100, 25)
+
+        def pause():
+            return self.capture(1746, 58, 70, 32)
+
+        original = pause()
+        self.click(1780, 75)
+        self.input("move 640 360")
+        await_ready(lambda _: pause() != original, "Pause did not change to Resume")
+        time.sleep(.25)
+        held = sample()
+        time.sleep(2.3)
+        self.assertEqual(sample(), held, "Sampling continued while paused")
+        self.key(63)
+        await_ready(lambda _: sample() != held, "F5 did not refresh while paused")
+        held = sample()
+        time.sleep(2.3)
+        self.assertEqual(sample(), held, "Manual refresh restarted the timer")
+        self.click(1780, 75)
+        self.input("move 640 360")
+        await_ready(lambda _: sample() != held, "Resume did not take a sample")
+        held = sample()
+        await_ready(lambda _: sample() != held, "The regular timer did not restart", timeout=4)
+        self.key(29, 17)
+        self.closed()
+        for open_manager in (lambda: self.click(1436, 15), lambda: self.pick("task manager")):
+            open_manager()
+            self.window(task)
+            self.assertEqual(len(processes("picklede-task-manager")), 1)
+            self.key(29, 17)
+            self.closed()
+
     def calculator(self):
         executable, count = sys.argv[1:]
         self.provider = executable
@@ -291,5 +338,6 @@ class Apps(Desktop):
 
 
 if __name__ == "__main__":
-    if not unittest.TextTestRunner(verbosity=2).run(Apps("calculator")).wasSuccessful():
+    case = "tasks" if sys.argv[1] == "tasks" else "calculator"
+    if not unittest.TextTestRunner(verbosity=2).run(Apps(case)).wasSuccessful():
         sys.exit(1)

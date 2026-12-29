@@ -9,6 +9,7 @@ runs=${2:-2}
 [[ $TMPDIR == /tmp/picklede-headless.* && $HOME == "$TMPDIR/home" && -O $TMPDIR && ! -L $TMPDIR ]] || exit 2
 fixture=${PICKLEDE_APP_ROOT:-/}
 case $candidate in
+    tasks) desktop= ;;
     mate-calc) desktop=mate-calc ;;
     gnome-calculator) desktop=org.gnome.Calculator ;;
     galculator) desktop=galculator ;;
@@ -27,8 +28,10 @@ done
 for cmd in python3 sh dirname install readelf dbus-run-session dbus-daemon setpriv gsettings; do
     bind_file "/usr/bin/$cmd"
 done
-bind_file "$fixture/usr/bin/$candidate" "/usr/bin/$candidate"
-bind_file "$fixture/usr/share/applications/$desktop.desktop" "/usr/share/applications/$desktop.desktop"
+if [[ -n $desktop ]]; then
+    bind_file "$fixture/usr/bin/$candidate" "/usr/bin/$candidate"
+    bind_file "$fixture/usr/share/applications/$desktop.desktop" "/usr/share/applications/$desktop.desktop"
+fi
 case $candidate in
     galculator) bind_file "$fixture/usr/share/galculator" /usr/share/galculator ;;
     mate-calc)

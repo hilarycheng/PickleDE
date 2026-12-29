@@ -204,7 +204,7 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 
 ### Task Manager
 
-- [ ] Retain the existing Task Manager. Check Ctrl + Shift + Escape, panel and launcher access, focus reuse, pause, refresh and exit without a resident monitor.
+- [x] Retain the existing Task Manager. Check Ctrl + Shift + Escape, panel and launcher access, focus reuse, pause, refresh and exit without a resident monitor.
 
 ### 1. Measure the existing tools
 

@@ -11,6 +11,8 @@ import subprocess as sp
 import sys
 import time
 
+from desktop_metrics import CORE, settled, totals
+
 import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf
@@ -110,7 +112,8 @@ def sample(pid, seen):
         anon = next((int(l.split()[1]) for l in memory.splitlines() if l.startswith("Pss_Anon:")), None)
         stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
         seen[pid] = dict(name=name, pss_kib=pss, shmem_kib=shmem, anon_kib=anon,
-                         ticks=int(stat[11]) + int(stat[12]))
+                         ticks=int(stat[11]) + int(stat[12]), start_ticks=int(stat[19]),
+                         threads=int(stat[17]), fds=len(list((proc / "fd").iterdir())))
         for task in (proc / "task").iterdir():
             for child in (task / "children").read_text().split():
                 sample(int(child), seen)
@@ -121,8 +124,7 @@ def sample(pid, seen):
 def report(stage, server, start=None):
     processes = {}
     sample(server.pid, processes)
-    record = dict(stage=stage, pss_kib=sum(p["pss_kib"] for p in processes.values()),
-                  processes=list(processes.values()))
+    record = dict(stage=stage, **totals(processes), processes=list(processes.values()))
     if start is not None:
         record.update(start)
     print(json.dumps(record), flush=True)
@@ -208,14 +210,18 @@ with ExitStack() as instances:
     before = report("desktop", server, dict(socket_ms=round(1000 * (ready - started)),
                                              visible_ms=round(1000 * (painted - started)),
                                              backend=desktop["backend"], renderer=desktop["renderer"],
-                                             x11=compatibility))
-    required = {"picklede", "picklede-panel", "picklede-notifications", "picklede-settings"}
-    if not required <= {entry["name"] for entry in before.values()}:
-        raise RuntimeError("Missing native helper")
+                                             x11=compatibility, mode=mode, wallpaper=desktop["wallpaper"],
+                                             output=[output["width"], output["height"]],
+                                             graphics_driver=desktop.get("graphics_driver")))
+    names = [entry["name"] for entry in before.values()]
+    if any(names.count(name) != 1 for name in CORE):
+        raise RuntimeError(f"Missing or duplicate native helper: {names}")
+    if sorted(name for name in names if name not in CORE) != (["Xwayland"] if compatibility else []):
+        raise RuntimeError(f"Unexpected resident processes: {names}")
     start = time.monotonic()
     time.sleep(3.0)
     after = report("idle", server)
-    if before.keys() != after.keys():
+    if not settled(before, after):
         raise RuntimeError("Processes changed during the idle sample")
     ticks = sum(after[pid]["ticks"] - p["ticks"] for pid, p in before.items())
     print(json.dumps(dict(stage="idle_cpu", ticks=ticks, hz=os.sysconf("SC_CLK_TCK"),
@@ -223,18 +229,24 @@ with ExitStack() as instances:
     if nested:
         report("idle_parent", host)
 
+    def check_closed(tool, run):
+        def returned_to_idle():
+            if state()["windows"]:
+                return False
+            remaining = {}
+            sample(server.pid, remaining)
+            return settled(after, remaining)
+
+        wait(returned_to_idle, f"{tool} window and helper exit")
+        closed = report("tool_closed", server, dict(tool=tool, run=run))
+        if not settled(after, closed):
+            raise RuntimeError(f"Resident processes changed after closing {tool}")
+
     if mode == "desktop-launcher":
         def launcher_ready():
             windows = state()["windows"]
             return (len(windows) == 1 and windows[0]["app_id"] == "org.picklede.Launcher"
                     and windows[0]["rect"] and windows[0]["floating"])
-
-        def launcher_gone():
-            remaining = {}
-            sample(server.pid, remaining)
-            return (not state()["windows"]
-                    and not any(p["name"] in ("picklede-launcher", "picklede-tools")
-                                for p in remaining.values()))
 
         for n, method in enumerate(("tools", "direct", "direct", "tools", "tools", "direct")):
             start = time.monotonic()
@@ -249,7 +261,7 @@ with ExitStack() as instances:
             if names.count("picklede-launcher") != 1 or "picklede-tools" in names:
                 raise RuntimeError("Unexpected launcher helper count")
             ctl("close")
-            wait(launcher_gone, "launcher dismissal")
+            check_closed("launcher", n + 1)
         report("closed", server)
         sys.exit(0)
 
@@ -321,7 +333,7 @@ with ExitStack() as instances:
             (config / "desktop.json").write_text(json.dumps(settings))
             ctl("reload")
         ctl("close")
-        wait(lambda: not state()["windows"], "Settings close")
+        check_closed("settings", n + 1)
     time.sleep(0.5)
     report("closed", server)
     if mode == "desktop-capture":

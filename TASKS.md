@@ -41,11 +41,13 @@ Preserve existing shortcuts, saved layouts and compatibility with X11 applicatio
 
 ### Memory and startup acceptance
 
-- [ ] Measure the four native core processes and other descendants separately at 1080p idle and after each Settings and launcher close. Require the tool processes to exit.
+See the [independent desktop baseline](docs/performance.md#independent-desktop-baseline-2026-12-29) for the isolated workload and exclusions.
+
+- [x] Measure the four native core processes and other descendants separately at 1080p idle and after each Settings and launcher close. Require the tool processes to exit.
 
 - [ ] Benchmark an empty 1920 × 1080 session after login and again after opening and closing each optional tool.
 - [ ] Explore 10–19 MiB idle PSS for the combined PickleDE processes as a stretch goal. Establish feasibility before promising it.
-- [ ] Report the compositor, panel, notifications, settings bridge and any resident helpers separately and together.
+- [x] Report the compositor, panel, notifications, settings bridge and any resident helpers separately and together.
 - [ ] Also report whole-session costs including XWayland, input methods and portals. Track graphics buffers separately where measurable.
 - [ ] Compare like-for-like hardware, renderer, wallpaper, resolution, services and workload. Keep direct and headless results separate.
 - [ ] Record median and p95 startup, first-use latency, idle CPU and frame times before and after each change.

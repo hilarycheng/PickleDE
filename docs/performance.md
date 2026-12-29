@@ -102,6 +102,66 @@ Zero ticks means the sample detected no change at that resolution. Use longer ob
 The private bus, measurement driver and parent stay outside the desktop total. Nested runs report the parent separately.
 Window mapping times include IPC and polling. They cannot establish physical input latency.
 
+## Independent desktop baseline, 2026-12-29
+
+The native core is the compositor, panel, notification service and settings bridge.
+The `core_pss_kib` and `other_pss_kib` fields add up to the original process-tree `pss_kib`.
+The latter group includes the UI while open and any private XWayland server.
+Each `tool_closed` record follows window dismissal and the return of the same resident PIDs,
+executable names and process start times. Changes in thread and descriptor counts remain visible.
+The final `closed` record preserves the original reporting point.
+
+Run one mode at a time. Use only complete logs from matching builds and environments.
+
+```bash
+bash scripts/low-priority /usr/bin/python3 -B tests/test_desktop_metrics.py
+samples=$(mktemp -d)
+for number in $(seq 1 20)
+do
+    bash scripts/headless desktop "$PICKLEDE_RELEASE_DIR/picklede" > "$samples/$number.jsonl" || break
+done
+bash scripts/low-priority /usr/bin/python3 -B tests/desktop_metrics.py "$samples"/*.jsonl
+```
+
+Twenty fresh private sessions used the staged amd64 0.1.0-17 binaries from archive
+`911da0aafaf8fd163b574ad3af7350428c00881a7270e0c4d8438c28b4902633`.
+The workload used one 1920×1080 headless Pixman output, Nightfall, GTK 4.14.5 with automatic
+renderer selection and software Mesa, CPU 2 and nice 19. Each run started with a fresh home and cache.
+System disk caches were left intact. The first use and relaunch both started a new Settings process.
+The table uses independent medians and nearest-rank p95 values.
+
+| Measurement | Median | p95 |
+| --- | ---: | ---: |
+| Control socket ready | 32 ms | 33 ms |
+| Panel and wallpaper visible | 114.5 ms | 119 ms |
+| Idle CPU, one logical processor | 0% | 0.333% |
+| Compositor idle PSS | 23,555 KiB | 23,600 KiB |
+| Panel idle PSS | 9,319.5 KiB | 9,396 KiB |
+| Notifications idle PSS | 2,251.5 KiB | 2,270 KiB |
+| Settings bridge idle PSS | 2,187 KiB | 2,192 KiB |
+| Four-process idle PSS | 37,315.5 KiB | 37,402 KiB |
+| Settings first map | 1,568 ms | 1,623 ms |
+| Settings relaunch | 604.5 ms | 620 ms |
+| Settings UI alone, 400 ms after first map | 245,166.5 KiB | 245,506 KiB |
+| Settings UI alone, 400 ms after relaunch | 174,469.5 KiB | 174,884 KiB |
+| Core 500 ms after the second close | 37,389 KiB | 37,465 KiB |
+| Paired change from idle at that point | +68 KiB | +284 KiB |
+
+All 40 closes returned to the original four processes. The paired changes ranged from −1,032 to +1,348 KiB.
+Shared pages can change attribution during teardown. The immediate per-close readings can be lower than idle.
+These short samples do not exclude slower growth. On the third wallpaper cycle, Nightfall measured
+38,360 KiB and solid color 32,284 KiB at the median. The 10–19 MiB stretch target remains unproven.
+
+Single diagnostic runs used the same binaries. Six launcher opens through both entry points left no helpers,
+with 37,362 KiB at idle and 37,426 KiB after the last close. The Settings reuse and resize check passed.
+The two nested modes each matched three presented frames. With private shared-memory XWayland and GLX
+disabled, the nested core used 42,494 KiB and XWayland used 5,863 KiB at idle. Three PNG captures completed
+in 77, 80 and 83 ms. These separate workloads do not enter the table.
+
+The four-process profile excludes the authentication agent, input methods, private bus, portals, XWayland,
+test driver and physical GPU memory. The parent is also excluded in nested mode. Mapping includes IPC and
+polling. Actual login latency, hardware frame times and whole-session PSS require separate measurements.
+
 ## Accelerated XWayland in 0.1.0-12
 
 This test compared 0.1.0-11 with 0.1.0-12 on a Radeon RX 6600 and Xeon E3-1230 v3.

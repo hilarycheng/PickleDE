@@ -30,6 +30,15 @@ impl Viewer {
         if self.queue.replacing.get() && !matches!(action, Next | Previous | Fullscreen | Close) {
             return;
         }
+        if self.image.borrow().is_none()
+            && !matches!(action, Open | Next | Previous | Fullscreen | Close)
+        {
+            return;
+        }
+        if matches!(action, Open | Save | Trash | Wallpaper) && self.window.is_fullscreen() {
+            // Keep child prompts visible even when the compositor covers floating windows.
+            self.window.unfullscreen();
+        }
         match action {
             Open => self.choose_file(false),
             Previous => self.navigate(-1),
@@ -218,6 +227,9 @@ impl Viewer {
     pub(super) async fn confirm_discard(&self) -> bool {
         if !self.has_edits() {
             return true;
+        }
+        if self.window.is_fullscreen() {
+            self.window.unfullscreen();
         }
         let dialog = gtk::AlertDialog::builder()
             .message("Discard these edits?")

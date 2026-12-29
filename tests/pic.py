@@ -123,6 +123,28 @@ assert pic.launch([Gio.File.new_for_path(sys.argv[1])], None)
         self.assertEqual(path.read_bytes(), data)
         self.ctl("close")
         self.closed()
+        # A failed sibling must not expose the previous frame to Copy or Delete.
+        album = self.root / "album"
+        album.mkdir()
+        good, bad = album / "1.png", album / "2.png"
+        good.write_bytes(data)
+        bad.write_bytes(b"not a PNG")
+        self.launch(good)
+        self.key(87)
+        await_ready(lambda _: self.state()["windows"][0]["fullscreen"])
+        self.key(106)
+        await_ready(lambda _: self.state()["windows"][0]["title"] == "2.png — Pickle Pic")
+        await_ready(lambda _: body_is("1c1a19ff"), "Previous image still visible")
+        self.ctl("clipboard", "clear")
+        self.key(29, 42, 46)
+        self.key(111)
+        self.key(105)
+        await_ready(lambda _: self.rendered(), "Could not return from damaged image")
+        self.assertEqual(len(self.state()["windows"]), 1)
+        self.assertEqual(self.clipboard(), "")
+        self.assertEqual(good.read_bytes(), data)
+        self.ctl("close")
+        self.closed()
         print(f"Pic idle {before[0]} KiB, markup {after[0]} KiB, delta {after[0]-before[0]} KiB, "
               f"100 edits {grid[0]} KiB, delta {grid[0]-after[0]} KiB", flush=True)
 

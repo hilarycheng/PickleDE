@@ -16,6 +16,7 @@ pub struct Queue {
     pub resize: RefCell<Option<glib::SourceId>>,
     reclaim: RefCell<Option<glib::SourceId>>,
     pub files: RefCell<Vec<PathBuf>>,
+    pub failed: RefCell<Option<PathBuf>>,
     pub cursor: Cell<usize>,
     scanning: Cell<bool>,
     steps: Cell<isize>,
@@ -27,6 +28,7 @@ impl Queue {
         self.version.set(self.version.get().wrapping_add(1));
         self.steps.set(0);
         self.files.take();
+        self.failed.take();
         self.cursor.set(0);
         self.scanning.set(false);
     }
@@ -75,7 +77,13 @@ impl Viewer {
                 .steps
                 .set(viewer.queue.steps.get().saturating_add(delta));
             if viewer.queue.files.borrow().is_empty() {
-                let Some(path) = viewer.image.borrow().as_ref().map(|d| d.path.clone()) else {
+                let Some(path) = viewer
+                    .image
+                    .borrow()
+                    .as_ref()
+                    .map(|d| d.path.clone())
+                    .or_else(|| viewer.queue.failed.borrow().clone())
+                else {
                     return;
                 };
                 if viewer.queue.scanning.replace(true) {

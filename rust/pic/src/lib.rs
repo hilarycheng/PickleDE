@@ -213,7 +213,10 @@ pub fn decode(path: &Path, limit: Option<Size>, cancel: &AtomicBool) -> Result<F
     }
     let stamp = Stamp::from(meta);
     let mut magic = [0u8; 16];
-    file.read_exact(&mut magic).map_err(problem)?;
+    file.read_exact(&mut magic).map_err(|e| match e.kind() {
+        std::io::ErrorKind::UnexpectedEof => "This file is empty or incomplete.".to_owned(),
+        _ => problem(e),
+    })?;
     file.rewind().map_err(problem)?;
     let format = image::guess_format(&magic).map_err(problem)?;
     let (mut buf, size) = match format {

@@ -71,6 +71,7 @@ struct Viewer {
     window: gtk::ApplicationWindow,
     canvas: gtk::DrawingArea,
     message: gtk::Label,
+    notice: gtk::Label,
     header: gtk::Box,
     title: gtk::Label,
     exported: Cell<bool>,
@@ -121,13 +122,28 @@ impl Viewer {
             .build();
         edit_bar.set_visible(markup);
         column.append(&edit_bar);
-        column.append(&canvas);
+        let area = gtk::Overlay::new();
+        area.set_child(Some(&canvas));
+        let notice = gtk::Label::builder()
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .justify(gtk::Justification::Center)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .max_width_chars(58)
+            .margin_start(24)
+            .margin_end(24)
+            .visible(false)
+            .build();
+        area.add_overlay(&notice);
+        column.append(&area);
         column.append(&message);
         window.set_child(Some(&column));
         let viewer = Rc::new(Self {
             window,
             canvas,
             message,
+            notice,
             header,
             title: gtk::Label::builder()
                 .hexpand(true)
@@ -173,6 +189,7 @@ impl Viewer {
             self.gesture.set(None);
             self.queue.replacing.set(true);
             self.canvas.set_sensitive(false);
+            self.notice.set_visible(false);
             self.message.set_text("Opening image…");
         }
         let bounds = refine.unwrap_or_else(|| {
@@ -223,6 +240,16 @@ impl Viewer {
             viewer.release_pixels();
             if !refine {
                 viewer.queue.replacing.set(false);
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .replace(char::is_control, "�");
+                viewer.title.set_text(&name);
+                viewer
+                    .window
+                    .set_title(Some(&format!("{name} — Pickle Pic")));
+                viewer.queue.failed.take();
                 viewer.canvas.set_sensitive(true);
                 viewer.canvas.grab_focus();
             }
@@ -242,14 +269,7 @@ impl Viewer {
                     }
                 }
                 Ok(frame) => {
-                    viewer
-                        .title
-                        .set_text(&path.file_name().unwrap_or_default().to_string_lossy());
                     viewer.exported.set(false);
-                    viewer.window.set_title(Some(&format!(
-                        "{} — Pickle Pic",
-                        path.file_name().unwrap_or_default().to_string_lossy()
-                    )));
                     viewer.image.replace(Some(Document {
                         path,
                         stamp: frame.stamp,
@@ -263,6 +283,18 @@ impl Viewer {
                     }));
                     viewer.caption();
                     viewer.sharpen();
+                }
+                Err(error) if !refine => {
+                    // A failed sibling must never leave Copy or Trash targeting the last frame.
+                    viewer.image.take();
+                    viewer.queue.failed.replace(Some(path));
+                    viewer.canvas.queue_draw();
+                    viewer.notice.set_text(&format!(
+                        "Could not open {}\n\n{error}\n\n←  Previous image     Next image  →\nCtrl+O  Open another file",
+                        viewer.title.text()
+                    ));
+                    viewer.notice.set_visible(true);
+                    viewer.message.set_text("Image unavailable");
                 }
                 Err(error) => viewer.message.set_text(&error),
             }

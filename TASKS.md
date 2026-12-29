@@ -23,54 +23,25 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 - Treat physical GPU, device, and suspend behavior as separate hardware validation.
 - Record hardware limitations explicitly. Headless results alone cannot establish hardware compatibility.
 
-## Native login and release acceptance
+## Independent desktop requirements
 
-The current package uses a direct Rust compositor and native desktop helpers.
-Use the [Settings guide](docs/settings.md) for current controls and the [validation guide](docs/validation.md) for release checks.
-The release report in `dist/Verification.md` records the tested archive and any skipped cases.
+PickleDE owns login, window management, the panel, the tray, notifications, shortcuts, locking and Settings.
+Keep the Rust compositor, current configuration, IPC, placement and recovery paths.
+Support GTK 3, GTK 4, GIO and GSettings. Shared schemas can be used without running a GNOME desktop.
+Retain optional GNOME Control Center integration for installed panels. Keep its desktop identity local to the editor.
+Display managers, keyrings and account providers remain replaceable or optional.
 
-### Isolated component checks
+- [ ] Start a disposable PickleDE session without GNOME Shell, Mutter, GNOME Session, GNOME Settings Daemon or GNOME Control Center. Check login, essential services, application launch and shutdown.
+- [ ] Confirm the same controls work with optional GNOME integration installed. Preserve existing shortcuts, profiles, handlers and session identity.
 
-- [x] Exercise the Settings pages, keyboard editor, panel placement and first login guide on a private display.
-- [x] Check the 48 supplied palettes and opt-in GTK theme changes in a temporary account profile.
-- [x] Check application search, placement, window selection, workspace selection, clipboard and session menus.
-- [x] Check the authentication library interface and isolated prompt behavior with a mock conversation.
-- [x] Test native sound controls on two silent outputs and check saved network connections and paired Bluetooth devices with service doubles.
-- [x] Confirm power actions, permission failures and cancellation against a private login service.
-- [x] Exercise nested menus, narrow tiles, floating windows, output boundaries and workspace changes.
-- [x] Check four window border styles, spacing, focus changes and fullscreen across Wayland and XWayland.
-- [x] Check the clock calendar, month navigation, keyboard focus and dismissal with a private Wayland seat.
-- [x] Check the opt-in 1823 calendar, daily retry limit, offline dates and selection of marked holidays.
-- [x] Verify left-aligned notification images with a private Firefox profile and wide previews for PickleDE captures.
-- [x] Check stale login hints, abandoned sockets and settings bridge shutdown after an abrupt compositor exit.
-- [x] Check final GPU and Pixman output, partial updates and cursor alignment at all four display corners.
-- [x] Check text, links and mixed clipboard formats across XWayland and Wayland with synthetic data.
-- [x] Check XWayland recovery while keeping native applications open and preserving a completed selection.
-- [x] Load the previous packaged profile and verify custom placement rules survive migration.
-
-### Release checks for each build
-
-- Inspect the package contents. Verify the runtime directory and the two system discovery files.
-- Run the default and standalone compositor suites, then exercise the extracted archive in isolation.
-- Compare nested GLES and Pixman output. Check missing-driver recovery with software rendering.
-- Validate direct seat startup, output and input in a disposable virtual machine.
-- Record resource measurements with the tested workload, driver and display mode.
-- Report unsupported checks separately. Retain the package checksum with each report.
-
-### Physical checks still required
-
-- [ ] Verify the real display manager, session selection and recovery from a failed login.
-- [ ] Confirm hardware acceleration, physical display modes, hotplug and mixed-output pointer alignment.
-- [ ] Check fullscreen game coordinates and remote video playback with representative applications.
-- [ ] Confirm authentication, locking, suspend and resume on a dedicated machine.
-- [ ] Test device reconnection, audio routing, input methods and portal consent in a separate test account.
-
-## Proposed lightweight Wayland desktop
+## Startup, memory and responsiveness baseline
 
 Load optional features only when the user invokes them.
 Preserve existing shortcuts, saved layouts and compatibility with X11 applications.
 
 ### Memory and startup acceptance
+
+- [ ] Measure the four native core processes and other descendants separately at 1080p idle and after each Settings and launcher close. Require the tool processes to exit.
 
 - [ ] Benchmark an empty 1920 × 1080 session after login and again after opening and closing each optional tool.
 - [ ] Explore 10–19 MiB idle PSS for the combined PickleDE processes as a stretch goal. Establish feasibility before promising it.
@@ -114,7 +85,12 @@ Keep this workload separate from idle targets. Shared memory savings depend on w
 - [ ] Verify deferred startup preserves the first connection, simultaneous launches and tray clients without polling.
 - [ ] Track launch latency separately. Deferral only saves the initial allocation until an X11 client connects.
 
-### Native Wayland application coverage
+## Native Wayland application and service audit
+
+Use a fresh home, private bus and virtual display without an X display. Check compositor state for a mapped,
+focused native window, then exercise the application through its real entry point. Record versions, optional
+services, skips, launch time to usable content, peak and idle PSS and any workers left after the window closes.
+Keep XWayland compatibility, nested presentation and physical login results separate.
 
 - [ ] Test each application with XWayland disabled. Confirm a mapped Wayland window and exercise real document workflows.
 - [ ] Offer reversible default handlers for PDF, images, text, folders and archives. Check for Wine associations before changing defaults.
@@ -126,11 +102,26 @@ Keep this workload separate from idle targets. Shared memory savings depend on w
 - [ ] Audit terminal, browser, media, office, scanning, screenshot, clipboard and Open With workflows. Record remaining X11 exceptions.
 - [ ] Check actions launched from Settings, the panel, file manager and notifications as well as direct launches.
 
-## Proposed Settings panels and on-demand plugins
+## Native Control Center — inventory and loading
 
 Cover every relevant system setting while keeping desktop login and idle memory costs low.
 The historical GNOME checklist covers service integration. It does not guarantee a native page for each setting.
 Keep GNOME Control Center integration available where installed.
+
+PickleDE Settings is the primary control center. Provide native controls for everyday tasks.
+Keep explicit external editor actions available for compatibility and specialist features.
+Use one GTK4 window with the existing navigation, shortcuts, draft and Apply workflow.
+Distinguish immediate service actions from staged changes. Offer cancellation, report failures and preserve working preferences.
+
+| Priority | Panel inventory entries | Native scope and dependencies |
+| --- | --- | --- |
+| 1 | mouse, keyboard, display | GSettings, libinput, XKB and compositor output controls. Test rollback. Expose only supported modes, scales and arrangements. |
+| 1 | background, notifications, multitasking | Reuse wallpaper, theme, notification, layout, workspace and shortcut pages. |
+| 1 | power, system, system about, system datetime, applications | UPower, logind, power profiles, hostname, timedated, GIO handlers and portals. |
+| 2 | network, wifi, wwan, bluetooth, sound | NetworkManager, ModemManager, BlueZ, PipeWire, PulseAudio compatibility and WirePlumber. |
+| 2 | printers, system users, system region | CUPS, AccountsService, polkit, locale and input sources. Test device absence and denied operations. |
+| 3 | privacy, universal-access, search, sharing, online-accounts | Portals, AT-SPI, search providers and optional sharing and account services. Keep unsupported providers isolated. |
+| 3 | color, wacom, ubuntu | Check colord and tablet support before offering changes. Ubuntu Dock and Shell extensions require a different shell. |
 
 ### Loading and packaging
 
@@ -145,7 +136,11 @@ Keep GNOME Control Center integration available where installed.
 - [ ] Release page subscriptions, timers and temporary resources on exit. Preserve pending edits across page switches.
 - [ ] Exit optional helpers when their work ends. Add no login processes, background polling or permanent plugin host.
 
-### Coverage by phase
+## Native Control Center — phased coverage
+
+- [ ] Stage mouse and touchpad speed, natural scrolling, handedness and tap-to-click. Check repeated visits, missing or read-only keys, rejected reloads, stale edits and bridge delivery.
+- [ ] Edit keyboard layouts and repeat timing from Settings without an external system editor. Preserve input methods and custom shortcuts.
+- [ ] Preview supported monitor changes and restore the last working arrangement when the user cancels or confirmation expires.
 
 - [ ] Phase 1 — Add mouse, touchpad, keyboard layouts, key repeat and live monitor configuration with timed rollback.
 - [ ] Add power profiles, battery, idle timeout, screen lock, date, time zone, default applications and system information.
@@ -164,10 +159,24 @@ Keep GNOME Control Center integration available where installed.
 - [ ] Compare login time, idle PSS, Settings startup, first page open and memory after closing each panel.
 - [ ] Verify unopened plugins start no processes. Check that repeated visits leave no extra listeners or helpers.
 
-## Proposed desktop apps
+## Everyday applications — Calculator, Pickle Pic, Pickle FM and Task Manager
 
 The first workflow to test is simple. Capture a region, circle a detail and paste the marked image into chat.
 Keep the original PNG intact. Choose the annotation tool after measuring the alternatives.
+
+### Calculator
+
+Calculator is a required everyday tool. Use the same desktop, renderer and workload for all candidates.
+Keep GNOME Calculator as the reference and compare galculator first, then mate-calc or Qalculate! GTK as needed.
+Choose an existing independent GTK application if it meets the checks. Build a small native alternative only for a demonstrated gap.
+
+- [ ] Launch Calculator from the application picker with XWayland disabled. Test keyboard and keypad input, precedence, parentheses, percentages, scientific functions, history, error recovery and clipboard round trips.
+- [ ] Check light and dark appearance, optional GTK palette integration and independence from GNOME desktop processes.
+- [ ] Compare dependencies, cold and warm first usable view, idle and peak PSS and repeated exit. Document the selected provider and any trade-offs.
+
+### Task Manager
+
+- [ ] Retain the existing Task Manager. Check Ctrl + Shift + Escape, panel and launcher access, focus reuse, pause, refresh and exit without a resident monitor.
 
 ### 1. Measure the existing tools
 
@@ -212,6 +221,66 @@ Initial targets are estimates. Aim for warm launches under 100 ms and no extra r
 Target 15–25 MiB PSS for ordinary folders and 25–40 MiB for large folders.
 Target 18–30 MiB for 1080p viewing and 35–55 MiB for 4K.
 Aim for under 5 MiB extra when opening markup and under 1 MiB for 100 simple shape edits.
+
+## Existing application integration and optional utilities
+
+Keep usable GTK applications independent of the desktop session. Preserve user choices and offer missing
+providers on demand. A package name is a candidate until tested with a real document or service.
+
+| Workflow | Initial choice and verification |
+| --- | --- |
+| PDF, text, archives | Evince, gedit and File Roller. Check printing, CJK input, ZIP and TAR.GZ handoff. Keep compatible alternatives available. |
+| Terminal, browser and office | Keep the existing Ptyra or Alacritty launcher and user-selected browsers and office tools. Verify file and portal launches. |
+| Storage and logs | Offer folder usage from Files or a separate analyzer. Keep disk administration and journal viewing in dedicated tools. |
+| Fonts and characters | Evaluate an on-demand font viewer and character picker such as Font Manager and Gucharmap. |
+| Clock and calendar | Retain panel time, month navigation and opt-in holidays. Alarms, timers and synchronized calendars are optional. |
+| Scanner, camera, audio and video | Prefer on-demand SANE and camera clients, mpv or a compatible media player. Record hardware and codec limits. |
+| Remote access | Evaluate Remmina and FreeRDP independently of optional remote desktop hosting. |
+| Contacts, maps, weather and software management | Keep optional providers outside the login path. |
+
+- [ ] Record tested providers, missing handlers and X11-only exceptions. Check optional tools add no startup processes or silent file association changes.
+
+## Native login and release acceptance
+
+The current package uses a direct Rust compositor and native desktop helpers.
+Use the [Settings guide](docs/settings.md) for current controls and the [validation guide](docs/validation.md) for release checks.
+The release report in `dist/Verification.md` records the tested archive and any skipped cases.
+
+### Isolated component checks
+
+- [x] Exercise the Settings pages, keyboard editor, panel placement and first login guide on a private display.
+- [x] Check the 48 supplied palettes and opt-in GTK theme changes in a temporary account profile.
+- [x] Check application search, placement, window selection, workspace selection, clipboard and session menus.
+- [x] Check the authentication library interface and isolated prompt behavior with a mock conversation.
+- [x] Test native sound controls on two silent outputs and check saved network connections and paired Bluetooth devices with service doubles.
+- [x] Confirm power actions, permission failures and cancellation against a private login service.
+- [x] Exercise nested menus, narrow tiles, floating windows, output boundaries and workspace changes.
+- [x] Check four window border styles, spacing, focus changes and fullscreen across Wayland and XWayland.
+- [x] Check the clock calendar, month navigation, keyboard focus and dismissal with a private Wayland seat.
+- [x] Check the opt-in 1823 calendar, daily retry limit, offline dates and selection of marked holidays.
+- [x] Verify left-aligned notification images with a private Firefox profile and wide previews for PickleDE captures.
+- [x] Check stale login hints, abandoned sockets and settings bridge shutdown after an abrupt compositor exit.
+- [x] Check final GPU and Pixman output, partial updates and cursor alignment at all four display corners.
+- [x] Check text, links and mixed clipboard formats across XWayland and Wayland with synthetic data.
+- [x] Check XWayland recovery while keeping native applications open and preserving a completed selection.
+- [x] Load the previous packaged profile and verify custom placement rules survive migration.
+
+### Release checks for each build
+
+- Inspect the package contents. Verify the runtime directory and the two system discovery files.
+- Run the default and standalone compositor suites, then exercise the extracted archive in isolation.
+- Compare nested GLES and Pixman output. Check missing-driver recovery with software rendering.
+- Validate direct seat startup, output and input in a disposable virtual machine.
+- Record resource measurements with the tested workload, driver and display mode.
+- Report unsupported checks separately. Retain the package checksum with each report.
+
+### Physical checks still required
+
+- [ ] Verify the real display manager, session selection and recovery from a failed login.
+- [ ] Confirm hardware acceleration, physical display modes, hotplug and mixed-output pointer alignment.
+- [ ] Check fullscreen game coordinates and remote video playback with representative applications.
+- [ ] Confirm authentication, locking, suspend and resume on a dedicated machine.
+- [ ] Test device reconnection, audio routing, input methods and portal consent in a separate test account.
 
 ## Historical implementation checklist
 

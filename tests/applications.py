@@ -254,6 +254,29 @@ class Apps(Desktop):
                                              if p[1].startswith("picklede"))
             print(json.dumps(report), flush=True)
         if executable == "mate-calc":
+            # The distribution desktop entry stays available alongside the saved PickleDE shortcut.
+            self.key(140)
+            calc = self.window(app_id)
+            self.assertTrue(calc["floating"])
+            x, y, w, h = calc["rect"]
+            self.assertGreaterEqual(w, 805)
+            self.assertGreaterEqual(h, 370)
+            self.assertEqual(self.calculate("6*7"), "42")
+            # MATE 1.26 resizes its fixed window when switching to Advanced mode.
+            def submenu():
+                return self.capture(x + 90, y + 100, 95, 18)
+            before = submenu()
+            self.click(x + 113, y + 52)
+            await_ready(lambda _: submenu() != before and len(set(submenu()[::4])) > 6,
+                        "Advanced mode menu did not open")
+            # Allow GTK's menu opening guard to finish before the second press.
+            time.sleep(.5)
+            self.click(x + 140, y + 110)
+            await_ready(lambda _: len(set(self.capture(x + 732, y + 325, 60, 35)[::4])) > 4,
+                        "The lower right scientific buttons were clipped")
+            self.assertEqual(self.calculate("sin(30)"), "0.5")
+            self.ctl("close")
+            self.closed()
             self.palette()
             self.pick(search)
             x, y, w, h = self.window(app_id)["rect"]

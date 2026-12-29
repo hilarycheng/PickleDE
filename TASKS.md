@@ -200,6 +200,7 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Launch Calculator from the application picker with XWayland disabled. Test keyboard and keypad input, precedence, parentheses, percentages, scientific functions, history, error recovery and clipboard round trips.
 - [x] Check light and dark appearance, optional GTK palette integration and independence from GNOME desktop processes.
 - [x] Compare dependencies, cold and warm first usable view, idle and peak PSS and repeated exit. See the [selection and trade-offs](docs/performance.md#calculator-comparison). Cold means a fresh home, without flushing the host file cache.
+- [x] Check the dedicated Calculator key on a disposable seat. Save and restore the provider through Default Apps and honor existing placement rules.
 
 ### Task Manager
 

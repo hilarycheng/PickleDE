@@ -1557,7 +1557,7 @@ mod tests {
 
     #[test]
     fn copied_v5_login_gets_native_window_rules() {
-        // These sections were identical in the two packages.
+        // Exercise a copied login with the legacy rules and the current shortcuts.
         let current = include_str!("../session/config.toml");
         let header = current.split_once("[[rules]]").unwrap().0;
         let bindings = current
@@ -1569,7 +1569,14 @@ mod tests {
             .0;
         let copied = format!("{header}{LOGIN_V5}\n[bindings]{bindings}");
         let profile = Config::parse(&copied).unwrap();
-        assert_eq!(profile.rules.len(), 3);
+        assert_eq!(profile.rules.len(), 4);
+        let calc = profile
+            .rules
+            .iter()
+            .find(|r| r.matches("mate-calc"))
+            .unwrap();
+        assert!(calc.floating);
+        assert_eq!(calc.floating_size, Some([840, 490]));
         for (app, size) in [
             ("Welcome", [800, 560]),
             ("Launcher", [660, 470]),
@@ -1605,12 +1612,24 @@ mod tests {
             floating=false"
         ))
         .unwrap();
-        assert_eq!(profile.rules.len(), 5);
+        assert_eq!(profile.rules.len(), 6);
         assert_eq!(profile.rules[0].floating_size, Some([930, 560]));
         assert_eq!(profile.rules[2].workspace, Some(3));
         assert!(!profile.rules[2].floating);
         assert!(!profile.rules[3].floating);
         assert_eq!(profile.rules[4].app_id, "org.picklede.Authentication");
+        assert_eq!(profile.rules[5].app_id, "mate-calc");
+        let tiled = Config::parse(&format!(
+            "{custom}\n[[rules]]\napp_id='mate-calc'\nfloating=false"
+        ))
+        .unwrap();
+        let calculators: Vec<_> = tiled
+            .rules
+            .iter()
+            .filter(|r| r.matches("mate-calc"))
+            .collect();
+        assert_eq!(calculators.len(), 1);
+        assert!(!calculators[0].floating);
         let customized = LOGIN_V5.replace("/usr/libexec/gsd-rfkill", "custom-radio");
         let profile = Config::parse(&customized).unwrap();
         assert_eq!(profile.plugins["rfkill"], "custom-radio");
@@ -1670,6 +1689,10 @@ mod tests {
         assert!(config.xwayland);
         assert_eq!(config.default_layout, crate::tree::Mode::Tabbed);
         assert_eq!(config.tab_height, Some(20));
+        assert_eq!(
+            config.bindings["xf86calculator"],
+            "exec picklede-tools calculator"
+        );
         assert_eq!(config.regions["left"], [0, 0, 640, 720]);
         assert_eq!(config.regions["right"], [640, 0, 640, 720]);
         assert!(super::Config::parse("tab_height=49").is_err());

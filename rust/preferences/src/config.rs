@@ -177,6 +177,15 @@ pub fn validate(options: &Value) -> Result<()> {
             "Invalid locale preference for {key}"
         );
     }
+    if let Some(value) = options.get("calculator") {
+        ensure!(
+            value
+                .as_str()
+                .and_then(|tool| crate::calculator::choose(Some(tool), |_| true))
+                .is_some(),
+            "Unknown calculator"
+        );
+    }
     for key in ["search_descriptions", "search_keywords"] {
         ensure!(
             options.get(key).is_none_or(Value::is_boolean),

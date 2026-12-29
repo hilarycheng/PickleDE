@@ -147,6 +147,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | `picklede-preferences --panel` | Adjust the clock, panel and widgets |
 | `picklede-preferences --health` | Check session components |
 | `picklede-tools power` | Open the session menu |
+| `picklede-tools calculator` | Open the saved calculator or the first compatible installed provider |
 | `picklede-tools tasks` | Open or focus Task Manager |
 | `picklede-tools doctor session` | Inspect the running session |
 | `picklede --ctl reload` | Reread the selected profile and preferences |
@@ -336,6 +337,7 @@ Escape cancels without changing focus. The chooser runs only while open.
 | Super + Return | Start the preferred terminal |
 | Super + Ctrl + Space or Super + Alt + Space | Show Settings |
 | Super + Ctrl + Shift + Space | Open Themes in Settings |
+| Calculator key | Open Calculator in the packaged profile |
 | Ctrl + Shift + Escape | Open or focus Task Manager |
 | Super + Shift + D | Choose a workspace, output, placement and group lock before launching |
 | Super + C | Search clipboard history or restore an entry |

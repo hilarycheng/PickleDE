@@ -25,6 +25,11 @@ app_id = "org.picklede.Authentication"
 floating = true
 floating_size = [480, 360]
 
+[[rules]]
+app_id = "mate-calc"
+floating = true
+floating_size = [840, 490]
+
 [bindings]
 "Super+Return" = "exec picklede-terminal"
 "Super+d" = "launcher"
@@ -42,6 +47,7 @@ floating_size = [480, 360]
 "Print" = "exec picklede-launcher screenshot"
 "Shift+Print" = "exec picklede-tools region"
 "Super+Shift+p" = "share stop"
+"XF86Calculator" = "exec picklede-tools calculator"
 "XF86AudioRaiseVolume" = "exec wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+"
 "XF86AudioLowerVolume" = "exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
 "XF86AudioMute" = "exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"

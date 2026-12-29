@@ -1,6 +1,8 @@
 mod accessibility;
 mod addresses;
 mod appearance;
+#[path = "../../calculator.rs"]
+mod calculator;
 mod cards;
 mod clock;
 mod config;

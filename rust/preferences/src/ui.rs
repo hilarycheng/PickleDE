@@ -515,7 +515,7 @@ fn matches_section(name: &str, text: &str) -> bool {
         "IP & DNS" => "ethernet address ipv4 ipv6",
         "VPN & Mobile" => "modem wwan broadband",
         "Bluetooth Devices" => "pairing",
-        "Default Apps" => "applications file associations mime",
+        "Default Apps" => "applications file associations mime calculator",
         "App Permissions" => "applications portals",
         "Microphones" => "recording audio input",
         "Sound" => "speaker volume output",

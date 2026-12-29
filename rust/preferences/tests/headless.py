@@ -125,6 +125,8 @@ def isolated(group, compositor, binary):
                 (home / "data" / directory).symlink_to(Path("/usr/share") / directory, target_is_directory=True)
             apps = home / "data/applications"
             apps.mkdir()
+            for name in ("mate-calc", "gnome-calculator"):
+                (home / "bin" / name).symlink_to("/usr/bin/true")
             types = ["application/pdf", "text/plain", "inode/directory", "image/png", "image/jpeg",
                      "image/gif", "image/bmp", "image/webp", "application/zip", "application/x-tar",
                      "application/x-compressed-tar"]

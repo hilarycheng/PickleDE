@@ -1,4 +1,6 @@
 //! On-demand session actions. Exit or replace the process after each operation.
+#[path = "../../calculator.rs"]
+mod calculator;
 mod doctor;
 mod region;
 
@@ -31,6 +33,37 @@ fn ctl(args: &[&str]) -> Result<Value> {
 fn run(name: &str, args: &[&str]) -> Result<()> {
     Err(Command::new(program(name)).args(args).exec())
         .with_context(|| format!("Cannot start {name}"))
+}
+
+fn calculator() -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = glib::user_config_dir().join("picklede/desktop.json");
+    let data = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)
+    {
+        Ok(file) => {
+            ensure!(
+                file.metadata()?.is_file(),
+                "Invalid desktop preferences file"
+            );
+            let mut bytes = Vec::new();
+            file.take(65537).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() <= 65536, "Desktop preferences exceed 64 KiB");
+            serde_json::from_slice::<Value>(&bytes)?
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => json!({}),
+        Err(error) => return Err(error.into()),
+    };
+    let preferred = data
+        .get("calculator")
+        .map(|v| v.as_str().context("Invalid calculator preference"))
+        .transpose()?;
+    let name = calculator::choose(preferred, available).context(
+        "Install MATE Calculator or choose an installed calculator in Settings → Default Apps.",
+    )?;
+    run(name, &[])
 }
 
 fn tasks() -> Result<()> {
@@ -222,7 +255,7 @@ fn settings(args: &[&str]) -> Result<()> {
         ["proxy"] => &["--proxy"],
         ["ip" | "dns" | "ethernet"] => &["--addresses"],
         ["wireless"] => &["--wifi"],
-        ["applications" | "defaults"] => &["--defaults"],
+        ["applications" | "defaults" | "calculator"] => &["--defaults"],
         ["system" | "about"] | ["system", "about"] => &["--system"],
         ["date-time" | "timezone"] | ["system", "datetime"] => &["--datetime"],
         ["power"] => return run("picklede-launcher", &["power"]),
@@ -240,6 +273,8 @@ fn main() -> Result<()> {
             run("picklede-launcher", &args)
         }
         ["tasks"] => tasks(),
+        ["calculator"] => calculator()
+            .inspect_err(|_| notify("Calculator unavailable · Check Settings → Default Apps", "")),
         [mode @ ("screen" | "region" | "active")] => capture(mode, 0, false),
         [
             "capture",
@@ -265,7 +300,7 @@ fn main() -> Result<()> {
         }
         ["status"] => run("picklede", &["--ctl", "status"]),
         _ => bail!(
-            "Expected launch, place, windows, workspace, power, clipboard, tasks, screen, region, doctor, settings, system-panel, files or status"
+            "Expected launch, place, windows, workspace, power, clipboard, tasks, calculator, screen, region, doctor, settings, system-panel, files or status"
         ),
     }
 }

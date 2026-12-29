@@ -198,7 +198,7 @@ The preview uses a temporary settings backend.
 - Apply checks the active GTK theme and repairs missing generated files when Follow PickleDE is enabled.
 - Some apps use their own styles or require reopening. Libadwaita support depends on the application and library version.
 
-Libadwaita apps such as Calculator can follow light and dark mode while retaining their own palette.
+Libadwaita apps such as GNOME Calculator can follow light and dark mode while retaining their own palette.
 On login, PickleDE checks an existing portal once after publishing the session environment.
 If the Settings interface is missing and the previous Wayland socket is gone, it requests a user portal restart.
 This check never starts an idle portal. It skips previews and leaves live displays alone.
@@ -584,6 +584,21 @@ PickleDE uses the desktop-specific `picklede-mimeapps.list` under the configurat
 The `X-PickleDE Restore` section preserves prior choices across restarts. The global `mimeapps.list`
 is left untouched. PDF, text, folders, PNG, JPEG, WebP, GIF, BMP, ZIP, TAR and TAR.GZ have separate entries.
 Already running programs may need to refresh their application list.
+
+### Calculator
+
+Press **Super + D** and type the installed program's name, for example **MATE Calculator**.
+The packaged profile also binds the Calculator media key to `picklede-tools calculator`.
+In **Default Apps → Calculator**, choose a provider and press **Apply**. This setting controls the
+key and command. It leaves provider-specific desktop entries and file associations alone.
+If a chosen program is removed, select **Automatic** or another installed provider. Automatic checks
+MATE Calculator, GNOME Calculator, Qalculate! GTK and Galculator in that order.
+
+MATE Calculator [met the everyday checks](performance.md#calculator-comparison) with the smallest
+measured idle PSS. It uses the standard GTK palette, including the optional **Follow PickleDE** theme.
+Type an expression and press **Enter**. Use **Alt + Up** and **Alt + Down** to browse history.
+Press **Ctrl + A**, then **Ctrl + C** to copy the result. Choose **Mode → Advanced** for additional buttons.
+Closing the app ends its process. GNOME Calculator remains a compatible option without GNOME Shell.
 
 ## System, date and time
 

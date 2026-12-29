@@ -282,6 +282,36 @@ fn handlers(ui: &Model, area: &gtk::Box, mime: &'static str) -> Result<()> {
     Ok(())
 }
 
+fn calculator_choice(ui: &Model, area: &gtk::Box) {
+    use crate::calculator::{PROVIDERS, choose};
+    let installed = |tool: &str| glib::find_program_in_path(tool).is_some();
+    let automatic = choose(None, installed);
+    let selected = ui.get("/calculator", serde_json::Value::Null);
+    let automatic_label = PROVIDERS
+        .iter()
+        .find(|(name, _)| Some(*name) == automatic)
+        .map(|(_, title)| format!("Automatic · {title}"))
+        .unwrap_or_else(|| "Automatic".to_string());
+    let mut choices = vec![(serde_json::Value::Null, automatic_label)];
+    for &(tool, title) in PROVIDERS {
+        if installed(tool) {
+            choices.push((tool.into(), title.into()));
+        } else if selected == tool {
+            choices.push((tool.into(), format!("{title} (missing)")));
+        }
+    }
+    let menu = ui.choose(area, "/calculator", "Calculator",
+        "Choose the application for the Calculator key and picklede-tools calculator. Press Apply to save.",
+        serde_json::Value::Null, choices);
+    menu.set_sensitive(automatic.is_some() || !selected.is_null());
+    if automatic.is_none() {
+        area.append(&ui::label(
+            "Install MATE Calculator or GNOME Calculator and refresh this page.",
+            "muted",
+        ));
+    }
+}
+
 pub fn page(ui: &Model, area: &gtk::Box) {
     ui::heading(
         area,
@@ -295,6 +325,7 @@ pub fn page(ui: &Model, area: &gtk::Box) {
         ));
         return;
     }
+    calculator_choice(ui, area);
     let current = ui.default_type.get();
     let picker = ui::dropdown(&TYPES.iter().map(|p| p.0).collect::<Vec<_>>(), current);
     picker.set_widget_name("default-type");

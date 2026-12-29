@@ -113,6 +113,9 @@ pub fn session() -> Result<()> {
             missing[cmd.rsplit('/').next().unwrap()] = json!(description);
         }
     }
+    if calculator::choose(None, available).is_none() {
+        optional["mate-calc"] = json!("Calculator");
+    }
     if !available("alacritty")
         && !available("ptyra")
         && !glib::home_dir().join(".local/bin/ptyra").is_file()

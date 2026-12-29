@@ -49,6 +49,9 @@ numeric sequences such as 1, 2 and 10. The file manager's active filter and cust
 only to its own view. Reopen a picture to refresh the list. The viewer indexes up to
 100,000 entries with an 8 MiB path budget. Rapid navigation keeps one active decode and the
 latest request. JPEG and PNG decoders receive the display size. Zooming in requests more detail.
+For a rotated JPEG the first 32 KiB can provide an EXIF orientation hint for the decoder's
+requested dimensions. The JPEG loader still applies the actual rotation. Very late metadata
+can leave a scaled preview softer. Full-resolution export uses the original.
 Other supported formats may need a full frame before scaling.
 
 **Set as Wallpaper** uses the original local JPEG, PNG or WebP for both light and dark themes with

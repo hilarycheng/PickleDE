@@ -132,6 +132,32 @@ fn active(cancel: &AtomicBool) -> Result<(), String> {
     }
 }
 
+// GdkPixbuf publishes EXIF orientation at area-prepared, after size-prepared.
+// Use only the first input block as a sizing hint. The decoder still owns orientation.
+fn jpeg_swaps_axes(bytes: &[u8]) -> bool {
+    let Some(mut segments) = bytes.strip_prefix(&[0xff, 0xd8]) else {
+        return false;
+    };
+    while let [0xff, marker, hi, lo, body @ ..] = segments {
+        if matches!(*marker, 0xda | 0xd9) {
+            break;
+        }
+        let Some(length) = u16::from_be_bytes([*hi, *lo]).checked_sub(2) else {
+            break;
+        };
+        let n = usize::from(length);
+        if *marker == 0xe1
+            && let Some(exif) = body[..n.min(body.len())].strip_prefix(b"Exif\0\0")
+        {
+            return image::metadata::Orientation::from_exif_chunk(exif)
+                .is_some_and(|orientation| orientation.to_exif() >= 5);
+        }
+        let Some(next) = body.get(n..) else { break };
+        segments = next;
+    }
+    false
+}
+
 fn scaled(
     mut file: File,
     kind: &str,
@@ -142,10 +168,12 @@ fn scaled(
     let loader = PixbufLoader::with_type(kind).map_err(problem)?;
     let dimensions = Rc::new(Cell::new((0, 0)));
     let output = dimensions.clone();
+    let requested = Rc::new(Cell::new(limit));
+    let bounds = requested.clone();
     loader.connect_size_prepared(move |loader, w, h| {
         output.set((w, h));
         let (dw, dh) = if check((w, h)).is_ok() {
-            fit((w, h), limit)
+            fit((w, h), bounds.get())
         } else {
             (1, 1)
         };
@@ -159,6 +187,13 @@ fn scaled(
             let n = file.read(&mut bytes).map_err(problem)?;
             if n == 0 {
                 break;
+            }
+            if remaining == MAX_BYTES
+                && kind == "jpeg"
+                && limit.is_some()
+                && jpeg_swaps_axes(&bytes[..n])
+            {
+                requested.set(limit.map(|(w, h)| (h, w)));
             }
             remaining = remaining
                 .checked_sub(n as u64)
@@ -310,6 +345,21 @@ mod tests {
             }
         }
         assert!(filename_order(&"9".repeat(128), &"1".repeat(129)).is_lt());
+    }
+
+    #[test]
+    fn jpeg_orientation_hint_uses_only_the_exif_directory() {
+        let mut jpeg = b"\xff\xd8\xff\xe0\x00\x04ab\xff\xe1\x00\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec();
+        for orientation in 1..=8 {
+            jpeg[36] = orientation;
+            assert_eq!(jpeg_swaps_axes(&jpeg), orientation >= 5);
+        }
+        for end in 0..36 {
+            assert!(!jpeg_swaps_axes(&jpeg[..end]));
+        }
+        jpeg[9] = 0xda; // Start of scan. Never search the compressed data.
+        assert!(!jpeg_swaps_axes(&jpeg));
+        assert!(!jpeg_swaps_axes(b"\xff\xd8\xff\xe1\x00\x01"));
     }
 
     #[test]

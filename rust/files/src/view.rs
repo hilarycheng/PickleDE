@@ -235,6 +235,7 @@ impl Pane {
                 chosen.insert(entry.file.uri());
             }
         }
+        self.filter_changed.set(false);
         let rows = catalog::displayed(&self.rows.borrow(), self.view.get(), &self.search.text());
         let mut positions = Vec::new();
         if !chosen.is_empty() {

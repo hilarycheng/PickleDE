@@ -24,6 +24,7 @@ pub struct Pane {
     crumbs: gtk::Box,
     pub address: gtk::Entry,
     pub search: gtk::SearchEntry,
+    pub filter_changed: Cell<bool>,
     pub columns: gtk::Box,
     pub scroll: gtk::ScrolledWindow,
     pub model: gtk::StringList,
@@ -126,6 +127,7 @@ impl Pane {
             crumbs,
             address,
             search,
+            filter_changed: Cell::new(false),
             columns,
             scroll,
             model,
@@ -164,11 +166,18 @@ impl Pane {
             }
         });
         let weak = Rc::downgrade(&pane);
-        pane.search.connect_search_changed(move |_| {
+        pane.search.connect_changed(move |_| {
             if let Some(pane) = weak.upgrade() {
-                if pane.ready() {
-                    pane.populate(None);
-                }
+                pane.filter_changed.set(true);
+            }
+        });
+        let weak = Rc::downgrade(&pane);
+        pane.search.connect_search_changed(move |_| {
+            if let Some(pane) = weak.upgrade()
+                && pane.ready()
+                && pane.filter_changed.get()
+            {
+                pane.populate(None);
             }
         });
         let weak = Rc::downgrade(&pane);
@@ -180,6 +189,18 @@ impl Pane {
         let weak = Rc::downgrade(&pane);
         pane.search.connect_activate(move |_| {
             if let Some(pane) = weak.upgrade() {
+                if !pane.ready() {
+                    pane.message("Loading… Press Enter when the folder is ready.");
+                    return;
+                }
+                // Enter can arrive before SearchEntry's delayed search-changed signal.
+                if pane.filter_changed.get() {
+                    pane.populate(None);
+                }
+                if pane.model.n_items() == 0 {
+                    pane.message("No matching files in this folder");
+                    return;
+                }
                 pane.focus();
                 pane.select(0);
             }
@@ -239,6 +260,7 @@ impl Pane {
         pane.thumbnail_events();
         pane.rebuild();
         pane.breadcrumbs();
+        pane.watch(&folder);
         pane.load(folder, Travel::Reload);
         pane
     }
@@ -323,6 +345,7 @@ impl Pane {
     }
     pub fn visit(self: &Rc<Self>, folder: gio::File) {
         let action = if self.folder.borrow().equal(&folder) {
+            self.path.set_visible_child_name("crumbs");
             Travel::Reload
         } else {
             Travel::Visit
@@ -404,17 +427,25 @@ impl Pane {
                         }
                     }
                 }
-                pane.path.set_visible_child_name("crumbs");
-                pane.breadcrumbs();
+                // A monitor update must not dismiss an address or redirect its Enter key.
+                let editing = mode == Travel::Reload
+                    && pane.path.visible_child_name().as_deref() == Some("edit");
+                if !editing {
+                    pane.path.set_visible_child_name("crumbs");
+                    pane.breadcrumbs();
+                }
                 pane.rows.replace(data);
                 let up = old.parent().is_some_and(|p| p.equal(&dir));
                 let preferred = pane.preferred.take();
                 pane.populate(preferred.as_ref().or_else(|| up.then_some(&old)));
-                pane.watch(&dir);
+                if mode != Travel::Reload || pane.watch.borrow().is_none() {
+                    pane.watch(&dir);
+                }
                 if let Some(owner) = pane.owner.upgrade() {
                     owner.update();
                     if let Some(active) = owner.pane()
                         && Rc::ptr_eq(&active, &pane)
+                        && !editing
                         && !pane.search.is_visible()
                     {
                         pane.focus();
@@ -436,17 +467,26 @@ impl Pane {
             let weak = Rc::downgrade(self);
             monitor.connect_changed(move |_, _, _, _| {
                 let Some(pane) = weak.upgrade() else { return };
-                if !pane.ready() || pane.changes.borrow().is_some() {
+                if pane.changes.borrow().is_some() {
                     return;
                 }
                 let weak = Rc::downgrade(&pane);
-                pane.changes.replace(Some(glib::timeout_add_local_once(
+                let watched = pane.folder.borrow().clone();
+                pane.changes.replace(Some(glib::timeout_add_local(
                     Duration::from_millis(220),
                     move || {
-                        if let Some(p) = weak.upgrade() {
-                            p.changes.take();
+                        let Some(p) = weak.upgrade() else {
+                            return glib::ControlFlow::Break;
+                        };
+                        // Keep a single trailing refresh when the directory changes mid-read.
+                        if !p.ready() {
+                            return glib::ControlFlow::Continue;
+                        }
+                        p.changes.take();
+                        if p.folder.borrow().equal(&watched) {
                             p.reload();
                         }
+                        glib::ControlFlow::Break
                     },
                 )));
             });

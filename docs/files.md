@@ -11,7 +11,8 @@ Quick Access includes Home, available personal folders and Trash. Drives shows t
 filesystem and mounted volumes. Click a path segment to return to that folder. Use the
 pencil or **Ctrl + L** for a local path. **Ctrl + F** filters the current folder by name.
 Press Enter to select the first result, then Enter to open it. **Esc** cancels a search or
-address edit. A folder read in progress can be replaced by opening another location.
+address edit. Enter uses the text you just typed, even before the search preview updates.
+A local folder refresh keeps an address or search edit in progress. A folder read in progress can be replaced by opening another location.
 
 | Action | Keys |
 | --- | --- |

@@ -473,6 +473,31 @@ and +0 KiB for those steps. These small changes include allocator reuse and samp
 undoes all 100 shapes, checks redo and discard cancellation, cancels Save As, saves a separate file
 and compares all pixels against a real GTK paste. The original bytes and idle process set must survive.
 
+### Viewing and then opening Markup
+
+The previous comparison started with tools already visible. To isolate their cost, launch
+the optimized viewer in normal mode with a synthetic desktop PNG on an isolated Pixman
+seat. Wait 1.55 s after the first painted pixels, then press M, draw a circle and undo.
+Sample the viewer's proportional memory after 700–750 ms at each step. Both runs use
+one idle-priority CPU, GTK's Cairo renderer and the same headless compositor.
+
+| Output | Before, view → tools (KiB) | After, view → tools (KiB) | After one stroke / Undo (KiB) |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 | 39,033 → 46,277 | 39,807 → 40,111 | 40,115 / 40,115 |
+| 3840 × 2160 | 86,231 → 116,447 | 86,113 → 86,513 | 86,513 / 86,513 |
+
+On glibc the viewer now returns temporary render allocations after a 300 ms pause in
+resizing, drawing or navigation. It retains the current decoded image and drawing operations.
+The 4K fitted image still exceeded the initial 55 MiB goal. Its two Wayland mappings
+accounted for 31,656 KiB of PSS and a decoded frame for about 28,816 KiB before accounting
+for GTK and other libraries. Actual Size and a return to Fit retained 114,461 KiB on that
+seat. These are single diagnostic samples and are sensitive to renderer and allocator state.
+
+In the separate `bash scripts/headless applications pic 1` sequence, after zoom,
+fullscreen and theme changes, the viewer measured 49,529 KiB before Markup, 49,949 KiB
+with tools visible and 50,111 KiB after 100 shapes. All 100 undos worked. The saved PNG
+matched the one pasted into a second GTK application pixel for pixel.
+
 ## Accelerated XWayland in 0.1.0-12
 
 This test compared 0.1.0-11 with 0.1.0-12 on a Radeon RX 6600 and Xeon E3-1230 v3.

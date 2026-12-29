@@ -435,8 +435,10 @@ impl Viewer {
         self.sharpen();
     }
 
-    fn caption(&self) {
+    fn caption(self: &Rc<Self>) {
         self.canvas.queue_draw();
+        // Wait for a pause in editing, undo or zoom before releasing render scratch space.
+        self.release_pixels();
         if let Some(doc) = self.image.borrow().as_ref() {
             let (w, h) = doc.layout().output();
             self.message.set_text(&format!(
@@ -545,6 +547,8 @@ impl Viewer {
                     viewer.gesture.set(None);
                     if let Some(mark) = viewer.draft.take() {
                         viewer.edit(mark);
+                    } else {
+                        viewer.release_pixels();
                     }
                 }
             ));
@@ -556,7 +560,11 @@ impl Viewer {
         self.canvas.connect_resize(glib::clone!(
             #[weak(rename_to=viewer)]
             self,
-            move |_, _, _| viewer.sharpen()
+            move |_, _, _| {
+                viewer.sharpen();
+                // A canvas resize can leave a full-size temporary in the Cairo allocator.
+                viewer.release_pixels();
+            }
         ));
         self.canvas.set_draw_func(glib::clone!(
             #[weak(rename_to = viewer)]

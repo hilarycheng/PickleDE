@@ -145,7 +145,10 @@ impl Viewer {
             let id = glib::timeout_add_local_once(Duration::from_millis(300), move || {
                 let Some(viewer) = weak.upgrade() else { return };
                 viewer.queue.reclaim.take();
-                if !viewer.queue.busy.get() && !viewer.copying.get() {
+                if !viewer.queue.busy.get()
+                    && !viewer.copying.get()
+                    && viewer.gesture.get().is_none()
+                {
                     // Full-size GdkPixbuf and Cairo conversion buffers can remain in worker arenas.
                     // SAFETY: glibc accepts a padding size and handles concurrent allocations.
                     unsafe {

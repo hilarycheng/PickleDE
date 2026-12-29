@@ -259,7 +259,7 @@ pub struct Watch {
 }
 
 impl Watch {
-    fn read(
+    pub(crate) fn read(
         mut pipe: impl Read + AsRawFd + 'static,
         child: Option<Child>,
         mut deliver: impl FnMut(Value) + 'static,

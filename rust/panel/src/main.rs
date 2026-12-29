@@ -201,6 +201,8 @@ impl App {
     fn configure(&mut self) {
         if !self.model.cfg.has(Radio) {
             self.radio.stop();
+        } else if config::live() {
+            self.reconnect_radio();
         }
         if !config::live() {
             self.model.samples();

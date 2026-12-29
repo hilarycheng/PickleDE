@@ -1,4 +1,5 @@
 //! Native panel preferences. Saved widget IDs stay compatible with existing desktop.json profiles.
+mod radio;
 use crate::{
     config,
     pages::{paint, rect},
@@ -1019,6 +1020,7 @@ pub fn page(ui: &Model, area: &gtk::Box) {
                 move |_| preview.queue_draw()
             ));
     }
+    radio::section(ui, area);
     area.append(&ui::label("Dimensions", "heading"));
     for (key, name, range) in [
         ("/panel/height", "Height", (30, 20, 80)),

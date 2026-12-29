@@ -1,4 +1,5 @@
-//! On-demand Hong Kong station menu and a single panel-owned audio player.
+//! On-demand Hong Kong radio controls. The user manager owns background playback.
+mod background;
 mod guide;
 mod stations;
 
@@ -22,6 +23,8 @@ use std::{
 #[derive(Default)]
 pub struct State {
     player: Option<(usize, Subprocess, UnixStream)>,
+    background: Option<background::Player>,
+    starting: Option<background::Start>,
     volume: Option<i32>,
     pub offset: u32,
     animation: Option<glib::SourceId>,
@@ -33,12 +36,23 @@ pub struct State {
 
 impl Drop for State {
     fn drop(&mut self) {
-        self.stop();
+        // Dropping the panel disconnects its remote control without stopping the service.
+        self.stop_local();
     }
 }
 
 impl State {
     pub fn stop(&mut self) {
+        self.stop_local();
+        if let Some(start) = self.starting.take() {
+            start.cancel();
+        }
+        if let Some(player) = self.background.take() {
+            player.stop();
+        }
+    }
+
+    fn stop_local(&mut self) {
         self.failed = None;
         self.cancel_scroll();
         if let Some((_, child, _)) = self.player.take() {
@@ -54,7 +68,11 @@ impl State {
     }
 
     pub fn active(&self) -> Option<usize> {
-        self.player.as_ref().map(|p| p.0)
+        self.player
+            .as_ref()
+            .map(|p| p.0)
+            .or_else(|| self.starting.as_ref().map(|s| s.wanted))
+            .or_else(|| self.background.as_ref().and_then(|p| p.station))
     }
 
     pub fn volume(&self) -> i32 {
@@ -75,6 +93,9 @@ impl State {
         let volume = (self.volume() + 5 * direction.signum()).clamp(0, 130);
         if let Some((_, _, socket)) = &mut self.player {
             socket.write_all(format!("set volume {volume}\n").as_bytes())?;
+        }
+        if let Some(player) = &mut self.background {
+            player.volume(volume)?;
         }
         self.volume = Some(volume);
         Ok(())
@@ -121,6 +142,25 @@ fn website(url: &str) {
     }
 }
 
+// Identical decoder limits for the user service and the session-only fallback.
+const AUDIO: &[&str] = &[
+    "--no-config",
+    "--no-video",
+    "--vo=null",
+    "--hwdec=no",
+    "--audio-display=no",
+    "--no-terminal",
+    "--no-ytdl",
+    "--load-scripts=no",
+    "--volume-max=130",
+    "--af=lavfi=[volume=4dB,alimiter=limit=0.95:level=0]",
+    "--network-timeout=8",
+    "--tls-verify=yes",
+    "--cache-secs=5",
+    "--demuxer-max-bytes=1MiB",
+    "--demuxer-max-back-bytes=0",
+];
+
 fn play(stream: &str, volume: i32) -> Result<(Subprocess, UnixStream), crate::Error> {
     // Private, per-player control socket. No listener or global mixer changes.
     let (control, input) = UnixStream::pair()?;
@@ -138,29 +178,11 @@ fn play(stream: &str, volume: i32) -> Result<(Subprocess, UnixStream), crate::Er
             libc::_exit(1);
         }
     });
-    let child = launcher.spawn(
-        &[
-            "mpv",
-            "--no-config",
-            "--no-video",
-            "--audio-display=no",
-            "--no-terminal",
-            "--no-ytdl",
-            "--input-ipc-client=fd://0",
-            "--volume-max=130",
-            &format!("--volume={volume}"),
-            // Raise quiet broadcasts locally and limit peaks before audio output.
-            "--af=lavfi=[volume=4dB,alimiter=limit=0.95:level=0]",
-            "--network-timeout=8",
-            "--tls-verify=yes",
-            "--cache-secs=5",
-            "--demuxer-max-bytes=1MiB",
-            "--demuxer-max-back-bytes=0",
-            "--",
-            stream,
-        ]
-        .map(OsStr::new),
-    )?;
+    let level = format!("--volume={volume}");
+    let mut args = vec!["mpv", "--input-ipc-client=fd://0", &level];
+    args.extend_from_slice(AUDIO);
+    args.extend(["--", stream]);
+    let child = launcher.spawn(&args.into_iter().map(OsStr::new).collect::<Vec<_>>())?;
     // Drain unsolicited mpv events without polling or retaining metadata.
     glib::source::unix_fd_add_local(
         events.as_raw_fd(),
@@ -177,7 +199,7 @@ fn play(stream: &str, volume: i32) -> Result<(Subprocess, UnixStream), crate::Er
 
 impl App {
     pub fn sync_radio_scroll(&mut self, visible: bool) {
-        if !visible || self.radio.player.is_none() {
+        if !visible || self.radio.active().is_none() {
             self.radio.cancel_scroll();
         } else if self.radio.animation.is_none() {
             let weak = self.weak.clone();
@@ -212,6 +234,9 @@ impl App {
     }
 
     pub fn open_radio(&mut self, p: Point, serial: u32) {
+        if config::live() {
+            self.reconnect_radio();
+        }
         let now = glib::real_time() / 1_000_000;
         let mut items = vec![self.radio.volume_chip()];
         if let Some(i) = self.radio.active() {
@@ -247,12 +272,16 @@ impl App {
             return;
         }
         let station = &STATIONS[i];
-        let same = self.radio.active() == Some(i);
-        self.stop_radio();
         let Some(url) = station.stream.filter(|_| !browser) else {
+            self.stop_radio();
             return website(station.web);
         };
-        if same {
+        if self.radio.active() == Some(i) {
+            return self.stop_radio();
+        }
+        self.radio.stop_local();
+        if self.play_background(i) {
+            self.update_radio();
             return;
         }
         let Ok((child, control)) = play(url, self.radio.volume()) else {
@@ -276,6 +305,13 @@ impl App {
 
     fn update_radio(&mut self) {
         if let Some(i) = self.radio.active() {
+            let status = if self.radio.player.is_some() {
+                "Session only · User service unavailable"
+            } else if self.radio.starting.is_some() {
+                "Starting background radio…"
+            } else {
+                "Background radio · Logout options in Settings → Panel"
+            };
             let text = self.radio.label(i);
             if self
                 .model
@@ -290,7 +326,7 @@ impl App {
                 Reading::new(
                     &text,
                     format!(
-                        "{text}\nRadio volume {}% · Scroll to adjust · Right-click to stop",
+                        "{text}\n{status}\nRadio volume {}% · Scroll to adjust · Right-click to stop",
                         self.radio.volume()
                     ),
                     Glyph::Radio,
@@ -320,6 +356,10 @@ impl App {
     }
 
     pub fn radio_tick(&mut self, now: i64) {
+        if self.radio.background.as_ref().is_some_and(|p| !p.running()) {
+            self.radio.background = None;
+            self.update_radio();
+        }
         let menu = self.screen.radio_open();
         let active = self.radio.active();
         if (!menu && active.is_none()) || !config::live() {

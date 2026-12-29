@@ -252,12 +252,11 @@ impl Pane {
                     if let Some(win) = weak.upgrade() {
                         win.close();
                     }
-                    // D-Bus activation errors arrive after a synchronous launch returns.
-                    let request =
-                        app.launch_uris_future(&[&source.uri()], gio::AppLaunchContext::NONE);
+                    let source = source.clone();
+                    let app = app.clone();
                     let parent = parent.clone();
                     glib::spawn_future_local(async move {
-                        if let Err(e) = request.await
+                        if let Err(e) = open_document(&source, Some(&app)).await
                             && let Some(owner) = parent.upgrade()
                         {
                             problem(&owner, "Could not start the application", e.message());

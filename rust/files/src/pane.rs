@@ -632,11 +632,7 @@ impl Pane {
                         }
                     }
                 }
-                if let Err(e) = gio::AppInfo::launch_default_for_uri_future(
-                    &entry.file.uri(),
-                    gio::AppLaunchContext::NONE,
-                )
-                .await
+                if let Err(e) = open_document(&entry.file, None).await
                     && let Some(pane) = weak.upgrade()
                 {
                     pane.message(&format!("Choose an installed handler in Default Apps. {e}"));

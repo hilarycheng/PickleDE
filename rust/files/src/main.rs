@@ -38,6 +38,49 @@ fn launch(tool: &str, args: &[&OsStr]) -> Result<(), String> {
         .map_err(|e| e.message().into())
 }
 
+async fn open_document(file: &gio::File, chosen: Option<&gio::AppInfo>) -> Result<(), glib::Error> {
+    let uri = file.uri();
+    if file.is_native()
+        && std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+        && !["GTK_USE_PORTAL", "GIO_USE_PORTALS"]
+            .iter()
+            .any(|key| std::env::var(key).as_deref() == Ok("1"))
+    {
+        let handler = match chosen {
+            Some(app) => Some(app.clone()),
+            None => file.query_default_handler_future(catalog::LOW).await.ok(),
+        };
+        if let Some(desktop) = handler
+            .as_ref()
+            .and_then(|app| app.downcast_ref::<gio::DesktopAppInfo>())
+            && desktop.has_key("Exec")
+            && !desktop.boolean("DBusActivatable")
+        {
+            // Keep a real parent for workspace placement. GIO still expands
+            // desktop entry arguments, and GLib reaps each child on exit.
+            return desktop.launch_uris_as_manager(
+                &[uri.as_str()],
+                gio::AppLaunchContext::NONE,
+                glib::SpawnFlags::SEARCH_PATH | glib::SpawnFlags::DO_NOT_REAP_CHILD,
+                None,
+                Some(&mut |_, pid| {
+                    glib::source::child_watch_add_local(pid, |_, _| {});
+                }),
+            );
+        }
+    }
+    // Preserve asynchronous activation and errors for service-backed handlers.
+    match chosen {
+        Some(app) => {
+            app.launch_uris_future(&[uri.as_str()], gio::AppLaunchContext::NONE)
+                .await
+        }
+        None => {
+            gio::AppInfo::launch_default_for_uri_future(&uri, gio::AppLaunchContext::NONE).await
+        }
+    }
+}
+
 struct Tab {
     frame: gtk::Paned,
     title: gtk::Label,

@@ -23,6 +23,9 @@ See [desktop and app benchmarks](performance.md) for the baseline and
 | --- | ---: | ---: | ---: | ---: | ---: |
 | gedit 46.2, Python keywords painted | 652 / 647 | 974 / 929 | 50,373 / 54,514 | 58,508 / 62,786 | 122 / 120 |
 | Evince 46.3.1, first PDF page painted | 1,034 / 635 | 1,423 / 1,658 | 55,843 / 55,644 | 68,178 / 68,252 | 67 / 224 |
+| LibreOffice Writer 25.2.2.2, copied saved paragraph | 2,989 / 2,013 | 4,995 / 4,026 | 372,552 / 364,992 | 396,024 / 388,791 | 442 / 298 |
+| LibreOffice Calc 25.2.2.2, copied first cell as PNG | 847 / 1,843 | 4,193 / 5,398 | 321,389 / 319,193 | 340,645 / 342,253 | 345 / 305 |
+| mpv 0.37.0, red first frame painted | 592 / 591 | 650 / 620 | 129,372 / 117,223 | 151,230 / 138,277 | 86 / 89 |
 
 ## Text editing and input
 
@@ -86,3 +89,113 @@ activation. The activation test exposed just the packaged `org.gnome.gedit.servi
 to the private bus. PickleDE's settings bridge published the Wayland display there.
 Removing that service entry while retaining the desktop file produced a visible
 “Could not start the application” message. No second launch was attempted.
+
+## Office documents
+
+Retain the user's preferred office suite. The versioned `libreoffice25.2` launcher found
+its GTK front end with the private Wayland environment. Start with a separate
+`-env:UserInstallation=file:///…` under the temporary home, no restore, splash screen,
+first-start wizard or tip of the day. Alternate Writer, Calc, Writer, Calc. Only the
+first Writer launch creates the suite profile. The readiness probes allow 1.9 s for
+painting after mapping. They include keyboard delays and clipboard transfer. The memory
+columns cover `soffice.bin` after the edit. Its launcher used roughly another 0.8 MiB.
+The suite logged a Python prefix warning. Macros and scripting were outside the check.
+
+* In an ODT containing “PickleDE office test”, select all and copy. Move to the end,
+  append “ edited” and save. Close with Ctrl + Q, open again and copy the first edit.
+  Repeat the edit. The saved paragraph retained the original text with two additions.
+* In an ODS with 25 in A1 and 17 in B1, move to C1 and type `=A1+B1`. Reopen and
+  change C1 to `=A1+B1+1`. After each Ctrl + S, inspect `content.xml` in the new ZIP.
+  The formulas referenced both cells and the cached results were 42 and 43. Both
+  programs mapped native windows and left the original four desktop processes on exit.
+
+**Spreadsheet clipboard.** With Keep images enabled, copying A1 put a 465-byte PNG
+in history. While Calc still owned the selection, Ctrl + V in a second, native GTK 3
+text entry pasted `25`. Turning off Keep images in the temporary desktop settings and
+reloading removed the stored image. Copy B1 and close Calc. The history retained `17`.
+Do not infer a lost text transfer solely from the history's image preview.
+
+## Web browser
+
+Firefox 162.0.2 mapped a native `firefox` window without an X display. Use a fresh
+profile, `--offline --no-remote --profile`, `MOZ_ENABLE_WAYLAND=1` and a local HTML
+file titled “PickleDE Local” with a solid blue background. Disable the default-browser
+prompt and first-run welcome tabs in the disposable profile. The title appeared after
+4,779 ms. Nine Firefox processes used 447,500 KiB four seconds later. The first-run
+terms dialog covered the page. No terms were accepted. Escape and Alt + F4 did not
+exit that prompt in an earlier trial. PickleDE's `close` command exited Firefox with
+status 0 in 703 ms and left no browser process. Check page rendering, links, copy and
+Back in a permitted test profile before treating this as a full browser pass.
+
+For an independent engine check, run the packaged WebKitGTK 6.0 MiniBrowser 2.52.6
+with its nested sandbox, xdg-dbus-proxy and empty private sysfs directories. Open
+a blue local HTML document with an autofocus link to a red second page. Both launches
+painted the first page, copied “Paper Birch” with Ctrl + A then Ctrl + C and activated
+the link with Enter. Alt + Left did not return to the first page. Clicking Back did.
+The two windows mapped in 2,278 / 515 ms and painted in 4,218 / 1,145 ms. Combined
+PSS across MiniBrowser, WebKit workers, proxy and sandbox processes was 351,767 / 338,684 KiB
+0.8 s after painting. Exit took 107 / 111 ms and left no workers. The accessibility
+bus was absent. This is an engine check. It does not set a default browser.
+
+## Portal file opening
+
+Expose the packaged D-Bus service entries for xdg-desktop-portal 1.18.4, its permission
+store and the GTK backend 1.15.1 to the private session bus. Include the PickleDE
+portal configuration and only `gtk.portal`. Use the installed private prefix in the
+bus's PATH and XDG_DATA_DIRS. None of these three names had an owner after login.
+Reading `org.freedesktop.appearance/color-scheme` via the Settings portal activated
+all three and returned 0 in 176 ms.
+
+Set `image/png=org.picklede.Pic.desktop;` in the temporary PickleDE MIME list. Pass an
+open, read-only file descriptor for a 420 × 240 PNG named `test picture.png` to
+`org.freedesktop.portal.OpenURI.OpenFile` with `ask=false`. Both Response codes were 0.
+Pickle Pic painted the expected center color in 261 / 253 ms. Ctrl + Shift + C returned
+the exact path. The picture and the MIME list stayed byte-identical after both exits.
+After the viewer closed, the shared desktop portal, store and GTK backend used 4,365,
+657 and 10,153 KiB. The viewer left no process. A separate check with three manually
+started private services also opened a full 1080p screenshot twice.
+
+The private desktop had no system bus, RealtimeKit or PipeWire server. GTK logged a
+Wayland disconnect when the seat ended. This checks local file opening. Document
+exports for confined apps and the screencast protocol need separate tests.
+
+## Media
+
+mpv 0.37.0 selected its native `wlshm` output after software OpenGL and DRM probes
+found no usable GPU. Encode a silent 320 × 180 H.264 MP4 at 10 fps, four seconds of
+red followed by four seconds of blue, YUV420p and a keyframe every second. Open with
+`mpv --no-config --no-audio --pause --keep-open -- "test video.mp4"`. Right sought to
+5 s and changed the center pixel from `#fe0000` to `#0100ff`. F filled 1920 × 1080.
+Left returned to red, Space played through the color change, and Space, F and Q paused,
+restored and exited. Both trials returned to the original desktop processes.
+An initial stream with no second keyframe sought to the end. Use the stated GOP for
+reproduction. The memory measurement is for paused video. Hardware acceleration,
+audio routing, remote streams and sustained playback at larger sizes need separate checks.
+
+## Scanner
+
+Use only SANE 1.2.1's virtual scanner in a private `SANE_CONFIG_DIR`, with `test`
+as the sole entry in `dll.conf` and `number_of_devices 1` in `test.conf`. `scanimage -L`
+listed only `test:0`. Scan a 25 mm square at 75 dpi using Color and the “Color pattern”
+test picture. PNG output took 7 ms, decoded to 73 × 73 pixels, opened in Pickle Pic and
+remained byte-identical. An empty backend list gave “no SANE devices found”, exit 1
+and no image data. The GUI scanner front end and physical devices remain unverified.
+
+## Remote desktop clients
+
+Remmina 1.4.43 with RDP and VNC plugins opened from the application picker via
+`remmina-file-wrapper`. Run `remmina --new`, inspect the empty editor, cancel and
+verify no connection file was created. With the default tray icon, closing the window
+left Remmina and its shell wrapper running in both trials. The desktop entry’s Quit
+action (`remmina --quit`) returned 1 even though both processes exited. The private
+session had no secret service. GTK and libsecret logged warnings.
+
+In a fresh home, set `disable_tray_icon=true` in the `[remmina_pref]` group under
+`$XDG_CONFIG_HOME/remmina/remmina.pref`. Repeat twice. Native windows mapped in
+420 / 461 ms, Remmina used 43,990 / 43,805 KiB idle, and both closures returned to
+the same four desktop processes in 277 / 294 ms including a 200 ms wait. Leave this
+choice with the user. Do not autostart the client or change existing profiles.
+
+The installed `wlfreerdp3 /version` reported 3.33.1 and warned that this client is
+deprecated. It is an optional candidate. No credentials, host, connection, remote
+display window or remote-desktop server were used.

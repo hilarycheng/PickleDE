@@ -103,7 +103,9 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
 - [x] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
 - [x] Compare imv-wayland with Pickle Pic. Load Paint tools only on first edit and release drawing buffers on exit.
 - [x] Prioritize native file browsing where Caja requires X11. Keep File Roller available for archive operations on demand.
-- [ ] Audit terminal, browser, media, office, scanning, screenshot, clipboard and Open With workflows. Record remaining X11 exceptions.
+- [x] Audit terminal, browser, media, office, scanning, screenshot, clipboard and Open With workflows. Record remaining X11 exceptions.
+  - [x] Test Writer and Calc edits and reopen, mixed clipboard formats, portal image handoff, WebKitGTK local pages, mpv seek and fullscreen, virtual SANE scans and Remmina profile cancellation. See [application results](docs/applications.md#office-documents).
+  - [ ] Check Firefox page interactions in an already authorized test profile. Verify scanner hardware, media devices and remote connections in a separate lab.
 - [ ] Check actions launched from Settings, the panel, file manager and notifications as well as direct launches.
 
 ## Native Control Center — inventory and loading
@@ -261,12 +263,12 @@ providers on demand. A package name is a candidate until tested with a real docu
 | Workflow | Initial choice and verification |
 | --- | --- |
 | PDF, text, archives | Evince, gedit and File Roller. Check printing, CJK input, ZIP and TAR.GZ handoff. Keep compatible alternatives available. |
-| Terminal, browser and office | Keep the existing Ptyra or Alacritty launcher and user-selected browsers and office tools. Verify file and portal launches. |
+| Terminal, browser and office | Keep the existing Ptyra or Alacritty launcher and user-selected browsers and office tools. Alacritty, LibreOffice and the [portal](docs/applications.md#portal-file-opening) passed private checks. Firefox first-run terms blocked page interaction. |
 | Storage and logs | Offer folder usage from Files or a separate analyzer. Keep disk administration and journal viewing in dedicated tools. |
 | Fonts and characters | Evaluate an on-demand font viewer and character picker such as Font Manager and Gucharmap. |
 | Clock and calendar | Retain panel time, month navigation and opt-in holidays. Alarms, timers and synchronized calendars are optional. |
 | Scanner, camera, audio and video | Prefer on-demand SANE and camera clients, mpv or a compatible media player. Record hardware and codec limits. |
-| Remote access | Evaluate Remmina and FreeRDP independently of optional remote desktop hosting. |
+| Remote access | Remmina is optional. It remains in the tray unless disabled. The installed FreeRDP Wayland client reports deprecation. Keep remote desktop hosting separate. |
 | Contacts, maps, weather and software management | Keep optional providers outside the login path. |
 
 - [ ] Record tested providers, missing handlers and X11-only exceptions. Check optional tools add no startup processes or silent file association changes.

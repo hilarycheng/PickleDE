@@ -37,7 +37,7 @@ To build the executables alone, use `bash scripts/build-session`.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-19_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-20_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -63,6 +63,10 @@ The compositor reads copied 0.1.0-5 login profiles without rewriting them.
 It translates the previous bundled service commands and recognizes the old stock placement rules.
 Settings and Task Manager open in the current layout by default.
 Custom placements take priority. See [renderer and updates](settings.md#renderer-and-updates) before switching sessions.
+
+Version 0.1.0-20 adds [opt-in AMDGPU incident reports](gpu-capture.md) and keeps
+keyboard range selection aligned in Pickle FM. Pickle Pic decodes for the allocated
+canvas and keeps detail for full-width screenshots. Both apps follow live theme changes.
 
 Version 0.1.0-19 reduces retained memory after closing large Pickle FM folders
 and adds [personal wired profiles](settings.md#network-bluetooth-and-input-method) in Network.

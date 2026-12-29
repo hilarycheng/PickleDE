@@ -280,6 +280,37 @@ fn monitor_settings_and_sleep_use_private_connections() {
             .success()
     );
     seat.wait(|s| s.prefs["mouse"]["speed"] == 0.35);
+    for (device, key, value) in [
+        ("mouse", "left-handed", "true"),
+        ("touchpad", "left-handed", "'right'"),
+        ("touchpad", "natural-scroll", "true"),
+        ("touchpad", "speed", "-0.45"),
+        ("touchpad", "tap-to-click", "true"),
+    ] {
+        assert!(
+            Command::new("gsettings")
+                .env_clear()
+                .env("HOME", root)
+                .env("XDG_CONFIG_HOME", root)
+                .env("GSETTINGS_BACKEND", "keyfile")
+                .args([
+                    "set",
+                    &format!("org.gnome.desktop.peripherals.{device}"),
+                    key,
+                    value
+                ])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    seat.wait(|s| {
+        s.prefs["mouse"]["left_handed"] == true
+            && s.prefs["touchpad"]["left_handed"] == false
+            && s.prefs["touchpad"]["speed"] == -0.45
+            && s.prefs["touchpad"]["natural_scroll"] == true
+            && s.prefs["touchpad"]["tap_to_click"] == true
+    });
     let before = seat.call("GetCurrentState", None).unwrap();
     let serial = before.child_get::<u32>(0);
     let heads = [1, 2]

@@ -34,6 +34,172 @@ fn find<T: IsA<gtk::Widget>>(win: &gtk::ApplicationWindow, name: &str) -> T {
         .unwrap()
 }
 
+fn pointer_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
+    assert!(shared::Field::read(editor, "org.picklede.TestMissingSchema", "speed").is_none());
+    assert!(
+        shared::Field::read(
+            editor,
+            "org.gnome.desktop.peripherals.mouse",
+            "test-missing-key"
+        )
+        .is_none()
+    );
+    let mouse = gio::Settings::new("org.gnome.desktop.peripherals.mouse");
+    let pad = gio::Settings::new("org.gnome.desktop.peripherals.touchpad");
+    mouse.set_double("speed", 0.).unwrap();
+    pad.set_double("speed", 0.).unwrap();
+    mouse.set_boolean("natural-scroll", false).unwrap();
+    pad.set_boolean("natural-scroll", true).unwrap();
+    mouse.set_boolean("left-handed", false).unwrap();
+    pad.set_boolean("tap-to-click", false).unwrap();
+    pad.set_string("left-handed", "mouse").unwrap();
+    let file = config::root().join("desktop.json");
+    let original = std::fs::read(&file).unwrap();
+    editor.go("Mouse & Touchpad");
+    let speed = find::<gtk::SpinButton>(win, "mouse-speed");
+    speed.set_value(0.4);
+    find::<gtk::SpinButton>(win, "touchpad-speed").set_value(-0.25);
+    find::<gtk::Switch>(win, "mouse-natural-scroll").set_active(true);
+    find::<gtk::Switch>(win, "touchpad-natural-scroll").set_active(false);
+    find::<gtk::Switch>(win, "mouse-left-handed").set_active(true);
+    find::<gtk::Switch>(win, "touchpad-tap-to-click").set_active(true);
+    find::<gtk::DropDown>(win, "touchpad-left-handed").set_selected(2);
+    let weak = speed.downgrade();
+    drop(speed);
+    editor.go("Desktop");
+    pump();
+    assert!(weak.upgrade().is_none());
+    assert!(child(win.upcast_ref(), "touchpad-tap-to-click").is_none());
+    assert_eq!(mouse.double("speed"), 0.);
+    assert!(!pad.boolean("tap-to-click"));
+    assert_eq!(pad.string("left-handed"), "mouse");
+    editor.go("Mouse & Touchpad");
+    assert_eq!(find::<gtk::SpinButton>(win, "mouse-speed").value(), 0.4);
+    assert!(find::<gtk::Switch>(win, "touchpad-tap-to-click").is_active());
+    assert_eq!(
+        find::<gtk::DropDown>(win, "touchpad-left-handed").selected(),
+        2
+    );
+
+    // A change from another editor must not partially apply a different schema.
+    pad.set_string("left-handed", "left").unwrap();
+    editor.save();
+    assert!(
+        find::<gtk::Label>(win, "settings-message")
+            .text()
+            .contains("changed elsewhere")
+    );
+    assert_eq!(mouse.double("speed"), 0.);
+    assert_eq!(pad.string("left-handed"), "left");
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    pad.set_string("left-handed", "mouse").unwrap();
+
+    // Rejected desktop changes also leave pending shared settings untouched.
+    let profile = config::root().join("config.toml");
+    let valid = std::fs::read(&profile).unwrap();
+    std::fs::write(&profile, "[bad config").unwrap();
+    editor.save();
+    std::fs::write(&profile, valid).unwrap();
+    assert_eq!(mouse.double("speed"), 0.);
+    assert!(!pad.boolean("tap-to-click"));
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(editor.shared.borrow().len(), 7);
+    assert_eq!(pad.double("speed"), 0.);
+    assert!(!mouse.boolean("natural-scroll"));
+    assert!(pad.boolean("natural-scroll"));
+    gtk::prelude::WidgetExt::activate_action(win, "win.apply", None).unwrap();
+    assert_eq!(mouse.double("speed"), 0.4);
+    assert!(mouse.boolean("left-handed"));
+    assert_eq!(pad.double("speed"), -0.25);
+    assert!(mouse.boolean("natural-scroll"));
+    assert!(!pad.boolean("natural-scroll"));
+    assert!(pad.boolean("tap-to-click"));
+    assert_eq!(pad.string("left-handed"), "right");
+    assert!(editor.shared.borrow().is_empty());
+    assert_eq!(config::read().unwrap(), *editor.saved.borrow());
+    let speed = find::<gtk::SpinButton>(win, "mouse-speed");
+    speed.set_value(-0.1);
+    speed.set_value(0.4);
+    assert!(editor.shared.borrow().is_empty());
+}
+
+#[test]
+#[ignore = "Requires two isolated keyfile sessions and the real settings bridge"]
+fn persist_pointer() {
+    let home = PathBuf::from(env::var_os("PICKLEDE_PREVIEW_DIR").unwrap())
+        .canonicalize()
+        .unwrap();
+    assert_eq!(home.parent(), Some(std::path::Path::new("/tmp")));
+    assert!(
+        home.file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("picklede-devices.")
+    );
+    assert_eq!(env::var("GSETTINGS_BACKEND").unwrap(), "keyfile");
+    assert_eq!(glib::user_config_dir(), home.join("home/config"));
+    assert_eq!(glib::user_runtime_dir(), home);
+    assert_eq!(env::var("WAYLAND_DISPLAY").unwrap(), "picklede-0");
+    assert!(env::var_os("DISPLAY").is_none());
+    assert!(
+        env::var("DBUS_SESSION_BUS_ADDRESS")
+            .unwrap()
+            .starts_with(&format!("unix:path={}/bus,guid=", home.display()))
+    );
+    let step = env::var("PICKLEDE_SCROLL").unwrap();
+    let (initial, edit) = match step.as_str() {
+        "enable" => (false, true),
+        "check-enable" => (true, false),
+        "disable" => (true, true),
+        "check-disable" => (false, false),
+        _ => panic!("Unexpected scroll test"),
+    };
+    let wait_for = |wanted: bool| {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = config::query(&["input-status"]).unwrap();
+            assert!(status["devices"].is_null());
+            if status["mouse"]["natural_scroll"] == wanted {
+                break;
+            }
+            assert!(
+                Instant::now() < end,
+                "{step} expected {wanted}, got {status}"
+            );
+            pump();
+        }
+    };
+    gtk::init().unwrap();
+    wait_for(initial);
+    let state = config::query(&["query"]).unwrap();
+    assert_eq!(state["xwayland"], false);
+    assert_eq!(state["plugins"], json!(["settings"]));
+    let app = gtk::Application::builder()
+        .application_id(APP)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let editor = ui::show(
+        &app,
+        state,
+        config::read().unwrap(),
+        "Mouse & Touchpad",
+        "picklede-0",
+    );
+    let window = editor.window.upgrade().unwrap();
+    let toggle = find::<gtk::Switch>(&window, "mouse-natural-scroll");
+    assert_eq!(toggle.is_active(), initial);
+    if edit {
+        toggle.set_active(!initial);
+        wait_for(initial);
+        gtk::prelude::WidgetExt::activate_action(&window, "win.apply", None).unwrap();
+        assert!(editor.shared.borrow().is_empty());
+        wait_for(!initial);
+    }
+    window.close();
+}
+
 fn desktop_controls(editor: &ui::Model, win: &gtk::ApplicationWindow) {
     let original = editor.draft.borrow().clone();
     editor.go("Desktop");
@@ -175,6 +341,7 @@ fn isolated_settings_and_welcome() {
             "Opening {name} must not edit the user's preferences"
         );
     }
+    pointer_controls(&editor, &win);
     editor.go("Wallpaper");
     for key in [
         "starlight",

@@ -308,7 +308,7 @@ pub fn show(app: &gtk::Application, opts: &Value, automatic: bool) {
                     let mut after = before.clone();
                     appearance::set_follow(&mut after, follow.is_active());
                     appearance::remember(&before, &mut after);
-                    config::apply(&before, &after, &Default::default())?;
+                    config::apply(&before, &after, &Default::default(), &Default::default())?;
                 }
                 if keys {
                     config::launch(&["picklede-preferences", "--shortcuts"])?;

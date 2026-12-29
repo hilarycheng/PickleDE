@@ -346,15 +346,19 @@ pub fn apply(
     before: &Value,
     after: &Value,
     gtk_changes: &crate::appearance::Changes,
+    shared_changes: &crate::shared::Changes,
 ) -> Result<()> {
-    let mut pending = None;
+    let mut pending = Vec::new();
     transact(&root(), before, after, || {
-        pending = crate::appearance::stage(before, after, gtk_changes)?;
+        pending = crate::shared::stage(shared_changes)?;
+        pending.extend(crate::appearance::stage(before, after, gtk_changes)?);
         ctl(&["reload"])?;
         Ok(())
     })?;
-    if let Some(settings) = pending {
-        settings.apply();
+    if !pending.is_empty() {
+        for settings in pending {
+            settings.apply();
+        }
         gio::Settings::sync();
     }
     Ok(())

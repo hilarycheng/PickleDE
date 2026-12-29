@@ -11,6 +11,7 @@ pub struct Editor {
     pub saved: RefCell<Value>,
     pub state: RefCell<Value>,
     pub changes: RefCell<appearance::Changes>,
+    pub shared: RefCell<crate::shared::Changes>,
     pub window: glib::WeakRef<gtk::ApplicationWindow>,
     stack: glib::WeakRef<gtk::Stack>,
     message: gtk::Label,
@@ -343,6 +344,7 @@ impl Editor {
             "Network" => system::network(self, &area),
             "Bluetooth" => system::bluetooth(self, &area),
             "Input Method" => system::input(self, &area),
+            "Mouse & Touchpad" => crate::peripherals::pointer(self, &area),
             "Shortcuts" => shortcuts::page(self, &area),
             "Session health" => system::health(self, &area),
             _ => {}
@@ -356,22 +358,39 @@ impl Editor {
         let before = self.saved.borrow().clone();
         let mut after = self.draft.borrow().clone();
         appearance::remember(&before, &mut after);
-        let result = config::apply(&before, &after, &self.changes.borrow());
+        let pointer_changed = self.shared.borrow().keys().any(|(schema, _)| {
+            matches!(
+                *schema,
+                "org.gnome.desktop.peripherals.mouse" | "org.gnome.desktop.peripherals.touchpad"
+            )
+        });
+        let result = config::apply(
+            &before,
+            &after,
+            &self.changes.borrow(),
+            &self.shared.borrow(),
+        );
         match result {
             Ok(()) => {
                 self.draft.replace(after.clone());
                 self.saved.replace(after);
                 self.changes.borrow_mut().clear();
+                self.shared.borrow_mut().clear();
                 if let Ok(state) = config::query(&["query"]) {
                     self.state.replace(state);
                 }
                 self.restyle();
                 let current = self.stack.upgrade().and_then(|s| s.visible_child_name());
-                if matches!(current.as_deref(), Some("Shortcuts" | "GTK & GNOME")) {
+                if matches!(
+                    current.as_deref(),
+                    Some("Shortcuts" | "GTK & GNOME" | "Mouse & Touchpad")
+                ) {
                     self.refresh();
                 }
                 let text = if config::preview() {
                     "Applied to this preview."
+                } else if pointer_changed {
+                    "Preferences saved. Use Check devices in Mouse & Touchpad to verify hardware support."
                 } else if [
                     "login_size",
                     "applications",
@@ -408,6 +427,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("Sound", "audio-volume-high-symbolic"),
     ("Network", "network-wired-symbolic"),
     ("Bluetooth", "bluetooth-symbolic"),
+    ("Mouse & Touchpad", "input-mouse-symbolic"),
     ("Input Method", "input-keyboard-symbolic"),
     (
         "Shortcuts",
@@ -513,6 +533,7 @@ pub fn show(
         saved: RefCell::new(opts),
         state: RefCell::new(state),
         changes: RefCell::new(appearance::Changes::default()),
+        shared: RefCell::default(),
         style,
         message,
         stack: stack.downgrade(),

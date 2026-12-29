@@ -113,6 +113,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | Command | Purpose |
 | --- | --- |
 | `picklede-preferences --welcome` | Replay the first login guide |
+| `picklede-preferences --mouse` | Set mouse and touchpad speed, scrolling, handedness and tapping |
 | `picklede-preferences --shortcuts` | Open keyboard shortcuts |
 | `picklede-preferences --theme` | Choose a desktop and GTK palette in Settings |
 | `picklede-preferences --startup-apps` | Edit the login app list |
@@ -411,6 +412,7 @@ Executable arguments support quotes. The compositor does not evaluate shell expr
 | `query` or `watch` | Print one JSON snapshot or stream changes, one per line |
 | `watch desktop` | Stream workspace, output, sharing and wallpaper changes for desktop services |
 | `health` | Report configured service states and recovery options while unlocked |
+| `input-status` | Report accepted keyboard and pointer preferences and direct libinput readback while unlocked |
 | `retry NAME` | Start a stopped, configured service or recover XWayland without reloading the desktop |
 | `restart NAME` | Restart a supported running component without replacing the compositor |
 | `status` | Stream compact workspace and sharing labels in JSON |

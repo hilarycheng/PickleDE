@@ -381,6 +381,20 @@ Open **Bluetooth → Paired devices** to connect or disconnect a device through 
 Disconnecting a keyboard or mouse can interrupt input. Use **Refresh** after pairing in an external tool.
 Device controls stay disabled in a preview.
 
+Open **Mouse & Touchpad** or run `picklede-tools settings mouse` or `picklede-tools settings touchpad`.
+Choose a separate speed and scrolling direction for each device type. The touchpad can follow the mouse
+button layout or use its own. Enable tapping to click without pressing down.
+Changes stay pending across pages until **Apply**. A rejected reload leaves the shared preferences alone.
+If another editor changes a pending key, reopen Settings to see the new value before editing it again.
+Missing or locked preferences are unavailable. A preview only changes its private preferences.
+In a direct session the settings bridge applies the account's shared preferences to supported libinput devices.
+After Apply or hotplug, select **Check devices** to read what connected devices support. Unsupported controls
+are disabled when no connected device of that type supports them. With no matching device you can still
+save preferences for later. A preview cannot report physical device status. `picklede --ctl input-status`
+reports the compositor's accepted values separately from device readback. A null device list means no
+direct readback is available. A null field on a listed device means that feature is unsupported.
+Use `picklede-tools system-panel mouse` for the optional external editor.
+
 Open **Input Method** to review the default Fcitx5 input method and its first trigger key.
 **Automatic** follows an existing Fcitx5 profile or the Fcitx environment at login.
 **Fcitx5** requests the service explicitly. **Off** stops the PickleDE-managed service.

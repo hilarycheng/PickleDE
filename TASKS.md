@@ -131,7 +131,7 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 - [ ] Document hardware requirements and any GNOME Shell features without a PickleDE equivalent.
 - [ ] Keep one PickleDE DEB. Reuse the existing GTK4 Settings window, navigation and Apply workflow.
 - [ ] Build common pages as Rust modules. Keep creating widgets only when the user opens a page.
-- [ ] Pilot Mouse & Touchpad using the existing GSettings bridge before adding a separate plugin interface.
+- [x] Pilot Mouse & Touchpad using the existing GSettings bridge before adding a separate plugin interface.
 - [ ] Launch a bundled helper only when a specialist feature needs extra libraries or process isolation.
 - [ ] List optional tools from static metadata. Check their services and hardware when the user opens the relevant page.
 - [ ] Explain missing dependencies and offer compatible external tools. Keep other pages usable when a provider fails.
@@ -140,7 +140,10 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 
 ## Native Control Center — phased coverage
 
-- [ ] Stage mouse and touchpad speed, natural scrolling, handedness and tap-to-click. Check repeated visits, missing or read-only keys, rejected reloads, stale edits and bridge delivery.
+[Mouse & Touchpad checks](docs/validation.md) use real GTK controls and the bridge on two disposable
+Wayland seats. Keep physical pointer behavior, acceleration, mixed devices and hotplug open for separate validation.
+
+- [x] Stage mouse and touchpad speed, natural scrolling, handedness and tap-to-click. Check repeated visits, missing or read-only keys, rejected reloads, stale edits and bridge delivery.
 - [ ] Edit keyboard layouts and repeat timing from Settings without an external system editor. Preserve input methods and custom shortcuts.
 - [ ] Preview supported monitor changes and restore the last working arrangement when the user cancels or confirmation expires.
 

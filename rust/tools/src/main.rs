@@ -199,6 +199,7 @@ fn settings(args: &[&str]) -> Result<()> {
         ["sound"] => &["--sound"],
         ["keyboard" | "shortcuts"] => &["--shortcuts"],
         ["input-method"] => &["--input-method"],
+        ["mouse" | "touchpad"] => &["--mouse"],
         ["datetime" | "panel"] => &["--panel"],
         ["health"] => &["--health"],
         ["power"] => return run("picklede-launcher", &["power"]),

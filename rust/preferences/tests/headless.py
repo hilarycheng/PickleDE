@@ -17,7 +17,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
-GROUPS = ("unit", "settings", "devices", "sound")
+GROUPS = ("unit", "settings", "devices", "sound", "persistence")
 
 
 def prefix(group):
@@ -71,7 +71,10 @@ def isolated(group, compositor, binary):
         sp.run([binary, "--test-threads=1"], env=env, check=True, timeout=45)
         return
 
-    config = home / "config/picklede"
+    if group == "persistence":
+        env.update(PICKLEDE_PREVIEW_DIR=str(home), GSETTINGS_BACKEND="keyfile",
+                   XDG_CONFIG_HOME=str(home / "home/config"))
+    config = Path(env["XDG_CONFIG_HOME"]) / "picklede"
     config.mkdir(parents=True)
     profile = config / "config.toml"
     if group == "settings":
@@ -80,17 +83,29 @@ def isolated(group, compositor, binary):
         # Retain the packaged key bindings without launching any login services.
         text = (ROOT / "session/config.toml").read_text().split("[plugins]", 1)[0]
         profile.write_text(text.replace("xwayland = true", "xwayland = false"))
+    elif group == "persistence":
+        profile.write_text('xwayland = false\n[plugins]\nsettings = "picklede-settings"\n')
+        if env["PICKLEDE_SCROLL"] == "enable":
+            sp.run(["/usr/bin/gsettings", "set", "org.gnome.desktop.peripherals.mouse",
+                    "natural-scroll", "false"], env=env, check=True, timeout=3)
     else:
         profile.write_text("xwayland = false\n")
     # The device test writes its own nmcli here. No system copy is on PATH.
     (home / "bin").mkdir()
     (home / "bin/picklede").symlink_to(compositor)
+    if group == "persistence":
+        bridge = Path(compositor).with_name("picklede-settings").resolve(strict=True)
+        (home / "bin/picklede-settings").symlink_to(bridge)
     env["PATH"] = str(home / "bin")
     with launch([compositor, "--serve", "--config", profile], env) as seat:
         wait_for_socket(seat, home / "picklede-0.ctl")
         env["WAYLAND_DISPLAY"] = "picklede-0"
         if group == "settings":
             test(binary, "headless::isolated_settings_and_welcome", env)
+        elif group == "persistence":
+            test(binary, "headless::persist_pointer", env)
+            env["PICKLEDE_SCROLL"] = "check-" + env["PICKLEDE_SCROLL"]
+            test(binary, "headless::persist_pointer", env)
         elif group == "devices":
             # The Rust test registers the simulated BlueZ service on this private bus.
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address
@@ -125,7 +140,8 @@ def main():
         binary.parent.mkdir()
         shutil.copy2(built, binary)
         (Path(work) / "wallpapers").symlink_to(ROOT / "session", target_is_directory=True)
-        for group in groups:
+        keyfile = None
+        for group in list(groups) + (["persistence"] if "persistence" in groups else []):
             with tempfile.TemporaryDirectory(prefix=prefix(group), dir="/tmp") as tmp:
                 home = Path(tmp)
                 for name in ("config", "data", "cache"):
@@ -142,7 +158,16 @@ def main():
                            GIO_USE_VOLUME_MONITOR="unix", GTK_A11Y="none", NO_AT_BRIDGE="1")
                 cmd = ["dbus-run-session", f"--config-file={bus}", "--", sys.executable, "-I", "-B",
                        Path(__file__).resolve(), "--private", group, compositor, binary]
+                if group == "persistence":
+                    # Transfer only saved preferences, never a runtime directory, bus or process.
+                    saved = home / "home/config/glib-2.0/settings/keyfile"
+                    env["PICKLEDE_SCROLL"] = "enable" if keyfile is None else "disable"
+                    if keyfile is not None:
+                        saved.parent.mkdir(parents=True)
+                        saved.write_bytes(keyfile)
                 sp.run(cmd, cwd=ROOT, env=env, check=True, timeout=65)
+                if group == "persistence":
+                    keyfile = saved.read_bytes()
     print("Passed Settings groups " + ", ".join(groups) + ".", flush=True)
 
 

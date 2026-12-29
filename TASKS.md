@@ -310,6 +310,13 @@ Target 15–25 MiB PSS for ordinary folders and 25–40 MiB for large folders.
 Target 18–30 MiB for 1080p viewing and 35–55 MiB for 4K.
 Aim for under 5 MiB extra when opening markup and under 1 MiB for 100 simple shape edits.
 
+## Upcoming design review
+
+- [ ] Review the [Pickle Text Viewer proposal](docs/text-viewer-design.md) with the
+  owner before implementation. Confirm the Windows and Linux UI, shared Rust
+  file core, read-only Log, Text, Hex and Compare workflows, explicit merge
+  safeguards and large-file acceptance checks.
+
 ## Existing application integration and optional utilities
 
 Keep usable GTK applications independent of the desktop session. Preserve user choices and offer missing

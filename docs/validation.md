@@ -4,12 +4,63 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-20 on 2026-12-29
+
+Source `33c8c7d` produced `picklede_0.1.0-20_amd64.deb`, 11,688,136 bytes.
+SHA-256 `db5a195cf13bdbafdc5dc462a6aa8a395feaaf4e3c99d79f93e38f20354d6ad8`.
+Build with `scripts/package-session` on Ubuntu 24.04 amd64. This run reused the
+one-CPU release cache and checked the source paths in the FM, Pic and tools
+dependency files. Compare the files extracted by `dpkg-deb -x` with 0.1.0-19.
+Only those three executables changed. Dependencies, recommendations and
+suggestions matched. No session, system configuration or installed package changed.
+
+Run `bash scripts/headless package "$archive"` on the exact file. All 17 session and
+nine interactive cases passed. The separately driven X11 popup client ran within
+the popup test. Library resolution, 14 ELF executables, six MIME entries, the login
+entry and the portal drop-in passed. Point `PICKLEDE_RELEASE_DIR` at the extracted
+`opt/PickleDE/bin` for `bash scripts/headless applications pic 1`. Verify live themes,
+100 edits, 100 undos, clipboard, saved pixels, cancellation and preservation of the
+original. In a second disposable 1920 × 1080 session with `PICKLEDE_TEST_PACKAGE`,
+open FM from the picker, change views, refresh, create a folder, filter for a PNG,
+press Space for Pic, close it, split, copy, rename and cancel Delete. Both 50 and
+10,000 entries passed, with the original and copy byte-identical. The full compositor
+suites and virtual direct boots below belong to -19. This round used the unchanged
+compositor and targeted the changed programs.
+
+### AMDGPU capture checks
+
+For `a890090` and the packaged `picklede-tools gpu-capture`, use a private mount,
+PID and network namespace. Provide a temporary XDG state directory, a fake
+`/usr/bin/journalctl` and a mock `/sys/class/devcoredump/devcd2` with a driver
+link ending in `amdgpu`. Return one kernel entry for the probe and stream journal
+JSON with `__MONOTONIC_TIMESTAMP`, `_TRANSPORT`, `_COMM`, `_PID` and `MESSAGE`.
+Send an expired reset, old context, a page fault, process and permission records,
+TCP, a page flip timeout, a thread trap, a gfx ring timeout, reset, recovery and a
+busy scanout. Add a fault status one second later, then leave the pipe open.
+
+- An unreadable or empty kernel probe exited with no state. A historical reset did
+  not trigger a report. A second instance was rejected. The systemd 255 reader also
+  accepted the follow arguments against an empty private journal.
+- The timed report preserved eight context and five trigger or recovery records.
+  The last reset set the deadline exactly 10,000,000 µs later. Expired context,
+  unselected fields, raw messages and the dummy dump payload were absent.
+  The packaged recorder sampled 1,450 and 1,466 KiB PSS with zero extra CPU ticks
+  across the observation interval. These samples exclude the fake journal reader.
+- Inject 1,000 process events on either side. The recorder kept 384 prior and 128
+  subsequent records, reported 876 dropped later records and saved 36,995 bytes.
+  SIGINT, SIGTERM and SIGHUP reaped the reader. Early stop and EOF identified partial
+  reports. Ten reports rotated to eight, each below 128 KiB. The unrelated file
+  survived. Directory and report modes were 0700 and 0600.
+- This checks [incident recording](gpu-capture.md) with synthetic events only.
+  A physical AMD reset, the original fault's cause and driver recovery remain
+  unverified. No real journal, device dump or renderer trace was collected.
+
 ## Local amd64 package 0.1.0-19 on 2026-12-29
 
 The archive is 11,648,502 bytes. Its SHA-256 is
 `9bd0a26f180544a5db2206e6b394e56146d49ebd140ab541d9248ff21f001433`.
 The package includes the large-folder recovery in `6e90c96` and personal wired
-profiles in `f3d338e`. The [installation guide](guide.md) uses this version.
+profiles in `f3d338e`. See the [installation guide](guide.md) for the newest version.
 
 Run `bash scripts/headless default`, `standalone`, `gpu "$binary"` and
 `package "$archive"` through `scripts/low-priority`. The default and standalone

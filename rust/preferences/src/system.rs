@@ -92,6 +92,15 @@ pub fn network(ui: &Model, area: &gtk::Box) {
         "Find a network and connect temporarily.",
         &wireless,
     );
+    let editor = ui.clone();
+    let addresses = ui::button("IP & DNS", move || editor.go("IP & DNS"));
+    addresses.set_widget_name("open-ip");
+    ui::row(
+        area,
+        "Address settings",
+        "Edit a saved connection without reconnecting.",
+        &addresses,
+    );
     connections::controls(ui, area, connections::Service::Network);
     if !config::preview() {
         area.append(&ui::label("Network devices", "heading"));

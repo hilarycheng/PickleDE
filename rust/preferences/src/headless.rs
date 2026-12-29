@@ -1,5 +1,6 @@
 //! Integration checks require a dedicated software compositor and disposable XDG directories.
 use super::*;
+mod address_service;
 mod associations;
 mod system_clock;
 mod wireless_service;
@@ -1075,6 +1076,7 @@ esac
     power_services(&bus, &ui, &win);
     system_clock::check(&bus, &ui, &win);
     wireless_service::check(&bus, &ui, &win);
+    address_service::check(&ui, &win);
     assert_eq!(*ui.draft.borrow(), json!({}));
     win.close();
     pump();

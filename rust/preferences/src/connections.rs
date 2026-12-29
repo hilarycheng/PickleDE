@@ -116,7 +116,7 @@ pub(super) async fn nmcli(args: &[&str], seconds: u32) -> Result<String> {
 }
 
 // nmcli's escaped table format quotes colons and backslashes with a backslash.
-fn fields(line: &str) -> Vec<String> {
+pub(super) fn fields(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut part = String::new();
     let mut chars = line.chars();
@@ -199,7 +199,7 @@ fn profiles(text: &str, permissions: &str) -> Result<Snapshot> {
     })
 }
 
-async fn profile_list() -> Result<String> {
+pub(super) async fn profile_list() -> Result<String> {
     nmcli(
         &[
             "-t",

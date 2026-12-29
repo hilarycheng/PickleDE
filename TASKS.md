@@ -154,6 +154,7 @@ pointer behavior, acceleration, mixed devices, display modes and hotplug open fo
   - [x] Show system information and check network time, manual time, zone changes, invalid dates and denied requests against private services.
 - [ ] Phase 2 — Complete Wi-Fi discovery and authentication, Ethernet, IP, DNS, proxy, VPN and mobile broadband.
   - [x] Exercise native Wi-Fi discovery, explicit scanning, temporary personal profiles, stale access points and authorization denial on a simulated NetworkManager.
+  - [x] Edit IPv4, IPv6 and DNS for saved Ethernet profiles. Verify manual and automatic modes, drafts, invalid fields, write conflicts and denied changes with a private nmcli fixture.
 - [ ] Add Bluetooth pairing and removal, microphone controls, audio profiles, region, language and user accounts.
 - [ ] Prioritize an on-demand Printers page. Query CUPS only when opened and show queues, status and the default printer.
 - [ ] Support add, remove, default selection and job cancellation. Test offline devices, authorization and physical print output.

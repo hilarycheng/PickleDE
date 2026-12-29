@@ -385,6 +385,17 @@ They are never included in command arguments or saved by PickleDE. Use **Network
 Enterprise authentication, hidden networks and special security types still need a system editor.
 The preview does not contact wireless devices.
 
+Use **IP & DNS** or `picklede-tools settings ip` to edit an existing NetworkManager profile.
+Choose the profile and IP version. For manual addresses include the prefix, for example `192.0.2.9/24`
+or `2001:db8::9/64`. Separate multiple addresses and DNS servers with commas. Automatic addressing
+allows additional static addresses. **Ignore automatically supplied DNS servers** replaces the automatic
+list with your entries. Keep it off to supplement that list.
+
+**Save profile** checks for changes made elsewhere, writes only the edited fields and verifies them
+with NetworkManager. It leaves the current link alone. Use **Network** to reconnect when ready.
+Unsubmitted edits stay in this window until you discard them, refresh the IP list or close Settings.
+For specialized methods, routes and DNS options, use **Edit connections**.
+
 Open **Bluetooth → Paired devices** to connect or disconnect a device through BlueZ.
 Disconnecting a keyboard or mouse can interrupt input. Use **Refresh** after pairing in an external tool.
 Device controls stay disabled in a preview.

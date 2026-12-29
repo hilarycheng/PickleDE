@@ -113,6 +113,7 @@ The [animation comparison](screenshots/opening-animations.mp4) shows Slide up an
 | Command | Purpose |
 | --- | --- |
 | `picklede-preferences --welcome` | Replay the first login guide |
+| `picklede-preferences --addresses` | Edit a saved connection's IPv4, IPv6 and DNS settings |
 | `picklede-preferences --wifi` | Find a wireless network or request a temporary connection |
 | `picklede-preferences --defaults` | Choose or restore per-format default applications for PickleDE |
 | `picklede-preferences --system` | Show desktop, OS and system information |

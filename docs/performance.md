@@ -186,6 +186,15 @@ All 80 closes left the original four processes. Idle PSS increased in ten pairs 
 in ten. The first Settings map took longer in 14 of 20 pairs. The wide timing tails warrant
 repeating these measurements on the full build and on hardware before attributing a slowdown.
 
+### Optional Trash service
+
+The private local Files session returned to the same four desktop processes after Trash
+and Restore. In a second seat with an explicitly started GVfs 1.54.4 service, opening Trash
+also started the shared `gvfsd-trash` backend. Immediately after Files closed, the optional
+`gvfsd` and `gvfsd-trash` processes measured 1,181 and 1,664 KiB PSS respectively. Include
+them in the session cost on systems using this service. Files does not stop a shared
+service that other applications may still need.
+
 ## Calculator comparison
 
 The reference was GNOME Calculator 46.3. Alternatives were MATE Calculator 1.26 and Galculator 2.1.4

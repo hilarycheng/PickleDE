@@ -36,6 +36,7 @@ pub enum Action {
     Create,
     Rename,
     Trash,
+    Restore,
     Delete,
 }
 
@@ -54,6 +55,7 @@ impl Pane {
                 Create
                     | Rename
                     | Trash
+                    | Restore
                     | Delete
                     | CopyFiles
                     | CutFiles
@@ -79,6 +81,7 @@ impl Pane {
             Create => self.choose_name(true),
             Rename => self.choose_name(false),
             Trash => self.remove_selected(false),
+            Restore => self.restore(),
             Delete => self.remove_selected(true),
             Back => self.travel(Travel::Back),
             Forward => self.travel(Travel::Forward),
@@ -170,6 +173,7 @@ impl Pane {
             _ if editing => return false,
             (false, true, false, K::Return | K::KP_Enter) => Properties,
             (true, false, true, K::c) => CopyPath,
+            (true, false, true, K::r) => Restore,
             (true, false, true, K::t) => Terminal,
             (true, false, false, K::o) => OpenWith,
             (false, false, true, K::F10) | (false, false, false, K::Menu) => Menu,

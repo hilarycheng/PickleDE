@@ -34,6 +34,7 @@ address edit. A folder read in progress can be replaced by opening another locat
 | Properties | **Alt + Enter** |
 | New folder or rename | **Ctrl + Shift + N**, **F2** |
 | Move to Trash | **Delete**, then confirm |
+| Restore a selected Trash item | **Ctrl + Shift + R**, then confirm |
 | Delete permanently | **Shift + Delete**, then confirm |
 | Preview a local image in [Pickle Pic](pic.md) | **Space** |
 
@@ -72,6 +73,11 @@ the name before the extension. A name conflict leaves both files unchanged. Use 
 a file or a folder's contents changed since the last listing.
 
 **Delete** asks GIO to move the selection to Trash. An unavailable Trash stops the operation.
+In Trash, select one item and choose **Restore from Trash**. Check its original location
+and confirm. The original parent must still exist. A missing or invalid record, a changed
+source or an occupied destination stops restoration. You can also copy the file to a
+different local folder from the home Trash.
+
 **Shift + Delete** asks separately before permanent removal including nested contents. Both
 dialogs default to Cancel. The permanent operation checks file identity, removes symbolic
 links themselves and refuses to descend across mounts. Recursive removal needs Linux

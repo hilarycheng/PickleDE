@@ -9,6 +9,7 @@ mod keys;
 mod local;
 mod menu;
 mod pane;
+mod restore;
 mod thumbs;
 mod transfer;
 mod view;

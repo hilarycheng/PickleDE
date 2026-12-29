@@ -30,6 +30,7 @@ impl Browser {
             &[
                 ("terminal", "Open Terminal Here", Terminal),
                 ("info", "Properties", Properties),
+                ("restore", "Restore from Trash…", Restore),
             ],
         ];
         for entries in sections {

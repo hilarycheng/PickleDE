@@ -296,7 +296,7 @@ impl Pane {
             return;
         };
         if self.folder.borrow().equal(&catalog::trash()) {
-            self.message("Use the system Trash service to manage discarded files.");
+            self.message("Use Restore from Trash to put the item back.");
             return;
         }
         let items = match self

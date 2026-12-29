@@ -66,6 +66,7 @@ See the [independent desktop baseline](docs/performance.md#independent-desktop-b
 - [x] Evaluate [starting XWayland on the first X11 connection](docs/performance.md#starting-xwayland-at-first-use). Keep current startup after reproducing a first-launch failure and a timeout. Preserve existing Steam, game, clipboard and tray handling.
 - [ ] Keep notification delivery, shortcuts, authentication and input available. Measure the cost of any first-use delay.
 - [x] Require zero extra idle processes for daily apps. Check retained buffers and workers through 30 closes. Record the one-time desktop allocations.
+- [ ] Extend the same before-and-after idle accounting to the remaining optional helpers. Include screenshot selection, clipboard history, lock, authentication and terminal handoff.
 
 ### Wayland and XWayland memory baseline
 

@@ -198,34 +198,25 @@ impl Viewer {
             self.notice.set_visible(false);
             self.message.set_text("Opening image…");
         }
-        let bounds = refine.unwrap_or_else(|| {
-            if self.canvas.width() > 1 && self.canvas.height() > 1 {
-                (self.canvas.width(), self.canvas.height())
-            } else {
-                (960, 640)
-            }
-        });
-        self.queue.pending.replace(Some(browser::Request {
-            path,
-            bounds,
-            refine: refine.is_some(),
-        }));
+        self.queue
+            .pending
+            .replace(Some(browser::Request { path, refine }));
         self.cancel.borrow().store(true, Ordering::Relaxed);
         self.start_load();
     }
 
     fn start_load(self: &Rc<Self>) {
-        if self.queue.busy.get() {
+        let size = (self.canvas.width(), self.canvas.height());
+        // The first Wayland configure can tile the window far beyond its default size.
+        // Leave the latest request queued until the canvas has an allocation.
+        if self.queue.busy.get() || size.0 <= 0 || size.1 <= 0 {
             return;
         }
-        let Some(browser::Request {
-            path,
-            bounds: bound,
-            refine,
-        }) = self.queue.pending.take()
-        else {
+        let Some(browser::Request { path, refine }) = self.queue.pending.take() else {
             return;
         };
+        let bound = refine.unwrap_or(size);
+        let refine = refine.is_some();
         self.queue.busy.set(true);
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel
@@ -575,6 +566,7 @@ impl Viewer {
             #[weak(rename_to=viewer)]
             self,
             move |_, _, _| {
+                viewer.start_load();
                 viewer.sharpen();
                 // Fit follows the available height. Preserve any tips, errors or export status.
                 if !viewer.queue.replacing.get()

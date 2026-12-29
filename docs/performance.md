@@ -764,6 +764,36 @@ fullscreen and theme changes, the viewer measured 49,529 KiB before Markup, 49,9
 with tools visible and 50,111 KiB after 100 shapes. All 100 undos worked. The saved PNG
 matched the one pasted into a second GTK application pixel for pixel.
 
+### Fit the first decode to the allocated canvas
+
+0.1.0-19 starts a 960 × 640 decode when GTK has not yet assigned the canvas
+a size. In a large tile this reads the source twice. The follow-up keeps the
+latest path pending until allocation. Subsequent changes of zoom, view size or
+orientation still request additional detail when needed.
+
+Run four alternating pairs of the archive and the follow-up in the same private
+Wayland seat per size and format. Fill an output-sized image with vertical
+two-pixel stripes of RGB 26 and 233. Use a lossless PNG and a quality 94 JPEG.
+Watch only that file with inotify for opens and closes. After mapping, sample
+a 250 × 14 patch around the middle until its mean is in the 96–164 range.
+Then take samples at intervals of at least 35 ms for 730 ms or 1,150 ms at 4K.
+After another 240 ms compare with the final patch. Report the first sample
+showing the pattern area and the first matching the final checksum separately.
+At 4K the old first preview averaged these stripes to flat grey.
+
+| Image | First sample ms | Final detail ms | App CPU ticks | Settled KiB PSS |
+| --- | ---: | ---: | ---: | ---: |
+| 1080p PNG | 287 → 312.5 | 446 → 312.5 | 22.5 → 17.5 | 34268.5 → 34205.5 |
+| 1080p JPEG | 202.5 → 301 | 356 → 301 | 18 → 17.5 | 34397 → 34400.5 |
+| 4K PNG | 548 → 751.5 | 956.5 → 751.5 | 58.5 → 44 | 80634.5 → 80720.5 |
+| 4K JPEG | 356.5 → 615 | 687.5 → 615 | 45 → 39 | 80826.5 → 80735 |
+
+Each figure is a median. All 16 pairs matched final pixels. The earlier coarse
+preview appeared sooner. The new first sample already showed final detail and
+each large image opened once instead of twice. A 600 × 340 PNG opened once
+in both versions. Timings include the IPC sampler and software rendering.
+The 100-edit run added 412 KiB opening Markup and a further 168 KiB for edits.
+
 ### First zoom on a 4K picture
 
 Run the preceding viewer and the candidate in order A, B, B, A on the same private 4K

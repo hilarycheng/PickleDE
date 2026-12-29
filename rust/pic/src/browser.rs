@@ -4,8 +4,7 @@ use std::{fs, path::Path, time::Duration};
 
 pub struct Request {
     pub path: PathBuf,
-    pub bounds: Size,
-    pub refine: bool,
+    pub refine: Option<Size>,
 }
 
 #[derive(Default)]

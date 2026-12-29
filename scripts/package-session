@@ -9,7 +9,7 @@ import tomllib
 
 repo = Path(__file__).resolve().parent.parent
 os.umask(0o022)
-version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"] + "-33"
+version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"] + "-34"
 arch = sp.check_output(["dpkg", "--print-architecture"], text=True).strip()
 dest = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else repo / "dist" / f"picklede_{version}_{arch}.deb"
 dest.parent.mkdir(parents=True, exist_ok=True)

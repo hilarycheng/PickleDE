@@ -235,7 +235,7 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 - [x] Support familiar navigation and editing shortcuts, mouse history buttons and Ctrl + wheel icon sizing.
 - [x] Cover copy, move, paste, rename, new folders, drag and drop, Trash and confirmation before permanent deletion.
 - [x] Show progress, cancellation and conflict handling. Add hidden files, Properties, Open With and Open Terminal Here.
-- [ ] Load thumbnails for visible entries first. Bound the cache and cancel requests when the folder changes.
+- [x] Load thumbnails for visible entries first. Bound the cache and cancel requests when the folder changes.
 - [ ] Delegate ZIP and TAR.GZ creation and extraction to File Roller or a compatible external archiver.
 - [ ] Handle missing archive tools gracefully. Leave occasional SMB and SFTP access to GIO and available GVfs backends.
 

@@ -31,6 +31,7 @@ pub struct Pane {
     pub rows: RefCell<Vec<Rc<Entry>>>,
     pub items: RefCell<Vec<Rc<Entry>>>,
     pub view: Cell<View>,
+    pub thumbs: thumbs::Page,
     status: gtk::Label,
     reading: RefCell<Option<glib::JoinHandle<()>>>,
     watch: RefCell<Option<gio::FileMonitor>>,
@@ -133,6 +134,7 @@ impl Pane {
             items: Default::default(),
             view: Cell::new(owner.prefs.borrow().get(&folder)),
             status,
+            thumbs: Default::default(),
             reading: Default::default(),
             watch: Default::default(),
             changes: Default::default(),
@@ -234,6 +236,7 @@ impl Pane {
         });
         pane.scroll.add_controller(wheel);
         pane.context();
+        pane.thumbnail_events();
         pane.rebuild();
         pane.breadcrumbs();
         pane.load(folder, Travel::Reload);
@@ -347,6 +350,7 @@ impl Pane {
         if let Some(id) = self.changes.take() {
             id.remove();
         }
+        self.thumbs.stop();
         self.scroll.set_sensitive(false);
         self.message("Loading…");
         let weak = Rc::downgrade(self);
@@ -367,6 +371,7 @@ impl Pane {
                         vec![]
                     }
                     Err(e) => {
+                        pane.request_images();
                         pane.message(&format!("Cannot open folder. {e}"));
                         return;
                     }

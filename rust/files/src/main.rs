@@ -8,6 +8,7 @@ mod keys;
 mod local;
 mod menu;
 mod pane;
+mod thumbs;
 mod transfer;
 mod view;
 use application::button;
@@ -55,6 +56,7 @@ struct Browser {
     window: gtk::ApplicationWindow,
     menu_model: gio::Menu,
     actions: gtk::MenuButton,
+    images: thumbs::Cache,
     work: RefCell<Option<gio::Cancellable>>,
     offer: RefCell<Option<clipboard::Offer>>,
     drag: RefCell<Option<clipboard::Offer>>,
@@ -110,6 +112,7 @@ impl Browser {
                 .icon_name("open-menu-symbolic")
                 .tooltip_text("File actions   Shift + F10")
                 .build(),
+            images: Default::default(),
             work: Default::default(),
             offer: Default::default(),
             drag: Default::default(),

@@ -47,6 +47,12 @@ runs in batches and stops with a message at 100,000 entries or a 32 MiB budget f
 structures, names, search keys and URIs. GTK and filesystem allocations are additional.
 There is no background indexer. Closing the last tab exits the application.
 
+For local PNG, JPEG, GIF, WebP and BMP files, visible rows request thumbnails after
+layout. A single worker uses Pickle Pic's image limits. Changing folders cancels
+outstanding requests. Both panes share a 96-entry cache of images up to 144 × 144
+pixels (under 8 MiB of cached pixel data). Active widgets and the decoder use additional
+memory. Closing Files discards the cache. No thumbnails are written to disk.
+
 ## File actions
 
 **Open With** lists installed applications for the selected document's MIME type. Choosing

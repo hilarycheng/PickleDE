@@ -70,6 +70,7 @@ impl Pane {
             icon.set_icon_name(Some(entry.icon()));
             let size = if icons { pane.view.get().size } else { 22 };
             icon.set_pixel_size(size);
+            pane.thumbnail(&icon, &entry, size);
             label.set_text(&entry.name);
             row.set_tooltip_text(
                 (entry.name.len() > if icons { 24 } else { 60 }).then_some(entry.name.as_str()),
@@ -83,6 +84,19 @@ impl Pane {
                     column.set_text(&text);
                 }
             }
+        });
+        let weak = Rc::downgrade(self);
+        factory.connect_unbind(move |_, object| {
+            let Some(pane) = weak.upgrade() else { return };
+            let item = object.downcast_ref::<gtk::ListItem>().unwrap();
+            let icon = item
+                .child()
+                .unwrap()
+                .first_child()
+                .and_downcast::<gtk::Image>()
+                .unwrap();
+            pane.thumbs.unbind(&icon);
+            icon.clear();
         });
         factory
     }

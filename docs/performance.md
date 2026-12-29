@@ -794,6 +794,35 @@ each large image opened once instead of twice. A 600 × 340 PNG opened once
 in both versions. Timings include the IPC sampler and software rendering.
 The 100-edit run added 412 KiB opening Markup and a further 168 KiB for edits.
 
+### Full-width screenshots at Fit and Actual Size
+
+When the picture area spans the display and only a small strip is missing,
+allow the decoder to target the whole display. The allowance is at most 180
+logical rows, one fifth of canvas height and 655,360 more pixels in the target
+rectangle. This avoids scaling the image twice. Other windows retain the
+canvas target. Existing file and image limits still apply.
+
+Compare `0784acb` with the full-height target in three alternating pairs per
+case. Use a private Wayland seat, one CPU and a screen-sized image of alternating
+two-pixel dark and light stripes (26 and 233 per channel, PNG or JPEG quality 94).
+Sample 250 × 14 pixels near the center, count source opens with inotify, then
+press **1** and wait 1.2 s. Medians include sampling and software drawing.
+
+| Image | First visible ms | Fitted PSS KiB | PSS at 1:1 KiB | Viewer CPU ticks through 1:1 |
+| --- | ---: | ---: | ---: | ---: |
+| 1080p PNG | 656 → 452 | 33,453 → 35,247 | 35,300 → 35,248 | 30 → 20 |
+| 1080p JPEG | 433 → 316 | 34,444 → 36,008 | 36,304 → 36,187 | 24 → 15 |
+| 4K PNG | 1,246 → 806 | 80,591 → 84,025 | 84,205 → 84,072 | 71 → 37 |
+| 4K JPEG | 1,197 → 796 | 80,685 → 84,147 | 84,350 → 84,224 | 65 → 35 |
+
+The fitted stripe sample's channel standard deviation rose from 51.8 to
+84.6 at 1080p and from 56.0 to 84.3 at 4K. Actual Size produced 103.5 in
+both builds. Zoom required one additional file open before and zero after.
+Fitted memory rose by 1.5–3.4 MiB here, with similar usage at 1:1. These
+measurements describe this pattern and layout. A clean rebuild with the
+additional one-fifth height guard matched all four improved sample hashes
+and open counts. A separate 480 × 650 run checked small-window behavior.
+
 ### First zoom on a 4K picture
 
 Run the preceding viewer and the candidate in order A, B, B, A on the same private 4K

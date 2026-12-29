@@ -215,7 +215,26 @@ impl Viewer {
         let Some(browser::Request { path, refine }) = self.queue.pending.take() else {
             return;
         };
-        let bound = refine.unwrap_or(size);
+        let bound = refine.unwrap_or_else(|| {
+            // When tiled across the display only the bars separate a screenshot
+            // from actual size. Bound the extra area and let Cairo scale just once.
+            let screen = self
+                .window
+                .surface()
+                .and_then(|s| s.display().monitor_at_surface(&s))
+                .map(|m| m.geometry());
+            if let Some(rect) = screen {
+                let extra = rect.height() - size.1;
+                if rect.width() == size.0
+                    && (1..=180).contains(&extra)
+                    && extra <= size.1 / 5
+                    && i64::from(extra) * i64::from(size.0) <= 640 * 1024
+                {
+                    return (size.0, rect.height());
+                }
+            }
+            size
+        });
         let refine = refine.is_some();
         self.queue.busy.set(true);
         let cancel = Arc::new(AtomicBool::new(false));

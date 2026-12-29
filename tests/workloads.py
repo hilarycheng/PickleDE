@@ -180,7 +180,7 @@ class Workload(Apps):
             self.assertFalse(win.get("x11"))
             def visible():
                 # The name column starts at the left edge in File Roller.
-                x = 35 if name == "file-roller" else 370
+                x = {"file-roller": 35, "picklede-fm": 232}.get(name, 370)
                 region = self.capture(x, 310, 260, 190)
                 return len(set(region[::4])) > 45
             await_ready(lambda _: visible(), "No populated file rows", timeout=12)
@@ -190,6 +190,6 @@ class Workload(Apps):
 
 
 if __name__ == "__main__":
-    case = "folders" if Workload.provider in ("caja", "pcmanfm", "file-roller") else "images"
+    case = "folders" if Workload.provider in ("caja", "pcmanfm", "file-roller", "picklede-fm") else "images"
     if not unittest.TextTestRunner(verbosity=2).run(Workload(case)).wasSuccessful():
         sys.exit(1)

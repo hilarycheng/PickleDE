@@ -243,6 +243,8 @@ GTK Cairo and software Mesa where required. Shader and filesystem caches can cha
 export PICKLEDE_RELEASE_DIR=/absolute/path/to/staged/bin
 bash scripts/headless applications imv-wayland 2
 PICKLEDE_APP_SIZE=3840x2160 bash scripts/headless applications imv-wayland 2
+bash scripts/headless applications picklede-fm 2
+PICKLEDE_FOLDER_COUNT=10000 bash scripts/headless applications picklede-fm 2
 bash scripts/headless applications pcmanfm 2
 PICKLEDE_FOLDER_COUNT=10000 bash scripts/headless applications pcmanfm 2
 PICKLEDE_FOLDER_COUNT=10000 bash scripts/headless applications file-roller 2
@@ -271,6 +273,8 @@ in either direction. External helpers and GPU allocations are outside the per-ap
 | --- | --- | --- | --- | --- | --- | --- |
 | PCManFM • 50 | 299 / 268 | 27.5 / 27.4 | 31.4 / 34.7 | 0.0 / 0.0 | 45 / 47 | -1.1 / -1.0 |
 | PCManFM • 10,000 | 980 / 1521 | 39.9 / 39.7 | 44.5 / 46.4 | 0.0 / 0.0 | 85 / 78 | +2.2 / +2.2 |
+| Pickle FM browser • 50 | 314 / 323 | 34.2 / 34.2 | 35.0 / 35.0 | 1.0 / 1.0 | 46 / 29 | -1.2 / -0.8 |
+| Pickle FM browser • 10,000 | 468 / 561 | 40.5 / 40.8 | 42.1 / 41.6 | 1.0 / 1.99 | 80 / 78 | +0.5 / +0.9 |
 | File Roller • 50 | 351 / 336 | 39.9 / 39.9 | 40.4 / 40.3 | 0.99 / 1.99 | 8508 / 8555 | +2.3 / +2.7 |
 | File Roller • 10,000 | 2973 / 1370 | 55.6 / 55.4 | 57.5 / 55.6 | 0.0 / 0.0 | 79 / 78 | +2.5 / +2.6 |
 | imv • 1080p | 451 / 348 | 124.8 / 118.3 | 124.8 / 122.1 | 0.0 / 0.0 | 25 / 27 | +2.5 / +2.5 |
@@ -281,6 +285,11 @@ in either direction. External helpers and GPU allocations are outside the per-ap
 | Pic prototype • 4K | 695 / 1403 | 50.9 / 50.7 | 160.3 / 160.6 | 0.0 / 0.0 | 55 / 51 | +2.5 / +2.7 |
 | Pic with Paint • 1080p | 392 / 305 | 43.4 / 43.5 | 56.4 / 56.5 | 0.0 / 0.0 | 106 / 27 | +2.4 / +2.5 |
 | Pic with Paint • 4K | 484 / 435 | 83.5 / 83.5 | 159.8 / 168.1 | 0.0 / 0.0 | 48 / 51 | +2.8 / +2.8 |
+
+The [Pickle FM](files.md) browser rows are for the first optimized navigation build. The 50-file
+case missed the 15–25 MiB goal. Both 10,000-file trials were just above 40 MiB and faster to first
+rows than PCManFM here. Neither browser met the 100 ms target. The one-second CPU sample
+can include GTK animations and is too short to establish a steady background cost.
 
 File Roller kept working after the first rows appeared in a 10,000-entry ZIP. The quiet samples
 ended 27.9 and 15.8 seconds after first rows. Closing the smaller archive sooner left File Roller

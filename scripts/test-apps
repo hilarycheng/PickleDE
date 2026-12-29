@@ -16,7 +16,7 @@ count=${PICKLEDE_FOLDER_COUNT:-50}
 case $candidate in
     tasks|fans) desktop= ;;
     pic) desktop=; harness=pic ;;
-    picklede-pic|satty|imv-wayland|gimp-2.10|caja|pcmanfm|file-roller) desktop=; harness=workloads ;;
+    picklede-pic|picklede-fm|satty|imv-wayland|gimp-2.10|caja|pcmanfm|file-roller) desktop=; harness=workloads ;;
     mate-calc) desktop=mate-calc ;;
     gnome-calculator) desktop=org.gnome.Calculator ;;
     galculator) desktop=galculator ;;
@@ -38,7 +38,7 @@ done
 for cmd in python3 sh dirname install readelf dbus-run-session dbus-daemon setpriv gsettings; do
     bind_file "/usr/bin/$cmd"
 done
-if [[ $harness == workloads && $candidate != picklede-pic ]]; then
+if [[ $harness == workloads && $candidate != picklede-pic && $candidate != picklede-fm ]]; then
     bind_file "$fixture/usr/bin/$candidate" "/usr/bin/$candidate"
     case $candidate in
         caja) bind_file /usr/share/caja ;;

@@ -1,0 +1,258 @@
+//! Recycled file rows and tiles share the same multi-selection.
+use super::*;
+use gtk::pango::EllipsizeMode;
+
+fn column(text: &str, width: i32, align: f32) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.set_ellipsize(EllipsizeMode::End);
+    label.set_xalign(align);
+    if width == 0 {
+        label.set_hexpand(true);
+    } else {
+        label.set_size_request(width, -1);
+    }
+    label
+}
+
+fn make_item(_: &gtk::SignalListItemFactory, object: &glib::Object, icons: bool) {
+    let item = object.downcast_ref::<gtk::ListItem>().unwrap();
+    let row = gtk::Box::new(
+        if icons {
+            gtk::Orientation::Vertical
+        } else {
+            gtk::Orientation::Horizontal
+        },
+        if icons { 5 } else { 10 },
+    );
+    row.add_css_class(if icons { "tile" } else { "file" });
+    let image = gtk::Image::new();
+    row.append(&image);
+    let name = column("", 0, if icons { 0.5 } else { 0. });
+    if icons {
+        name.set_max_width_chars(20);
+        name.set_wrap(true);
+        name.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        name.set_lines(2);
+        name.set_justify(gtk::Justification::Center);
+    }
+    row.append(&name);
+    if !icons {
+        for (width, align) in [(96, 1.), (100, 0.), (166, 0.)] {
+            let label = column("", width, align);
+            label.add_css_class("minor");
+            row.append(&label);
+        }
+    }
+    item.set_child(Some(&row));
+}
+
+impl Pane {
+    fn factory(self: &Rc<Self>, icons: bool) -> gtk::SignalListItemFactory {
+        let factory = gtk::SignalListItemFactory::new();
+        factory.connect_setup(move |f, o| make_item(f, o, icons));
+        let weak = Rc::downgrade(self);
+        factory.connect_bind(move |_, object| {
+            let Some(pane) = weak.upgrade() else { return };
+            let item = object.downcast_ref::<gtk::ListItem>().unwrap();
+            let Some(entry) = pane.entry(item.position()) else {
+                return;
+            };
+            let row = item.child().unwrap();
+            let icon = row.first_child().and_downcast::<gtk::Image>().unwrap();
+            let label = icon.next_sibling().and_downcast::<gtk::Label>().unwrap();
+            icon.set_icon_name(Some(entry.icon()));
+            let size = if icons { pane.view.get().size } else { 22 };
+            icon.set_pixel_size(size);
+            label.set_text(&entry.name);
+            row.set_tooltip_text(
+                (entry.name.len() > if icons { 24 } else { 60 }).then_some(entry.name.as_str()),
+            );
+            if icons {
+                row.set_size_request(size.max(124), -1);
+            } else {
+                let mut column = label;
+                for text in [entry.size(), entry.kind().to_owned(), entry.date()] {
+                    column = column.next_sibling().and_downcast::<gtk::Label>().unwrap();
+                    column.set_text(&text);
+                }
+            }
+        });
+        factory
+    }
+
+    pub fn rebuild(self: &Rc<Self>) {
+        let view = self.view.get();
+        let factory = self.factory(view.icons);
+        let weak = Rc::downgrade(self);
+        let widget: gtk::Widget = if view.icons {
+            let grid = gtk::GridView::new(Some(self.selection.clone()), Some(factory));
+            grid.set_min_columns(1);
+            grid.set_max_columns(16);
+            grid.set_enable_rubberband(true);
+            grid.connect_activate(move |_, i| {
+                if let Some(pane) = weak.upgrade() {
+                    pane.open(i)
+                }
+            });
+            grid.upcast()
+        } else {
+            let list = gtk::ListView::new(Some(self.selection.clone()), Some(factory));
+            list.set_enable_rubberband(true);
+            list.connect_activate(move |_, i| {
+                if let Some(pane) = weak.upgrade() {
+                    pane.open(i)
+                }
+            });
+            list.upcast()
+        };
+        widget.add_css_class("listing");
+        self.scroll.set_child(Some(&widget));
+        self.columns.set_visible(!view.icons);
+        self.columns();
+    }
+
+    fn columns(self: &Rc<Self>) {
+        while let Some(c) = self.columns.first_child() {
+            self.columns.remove(&c);
+        }
+        let view = self.view.get();
+        for (text, sort, width) in [
+            ("Name", Sort::Name, 0),
+            ("Size", Sort::Size, 96),
+            ("Type", Sort::Type, 100),
+            ("Modified", Sort::Modified, 166),
+        ] {
+            let title = if sort == view.sort {
+                format!("{}  {}", text, if view.reverse { "↓" } else { "↑" })
+            } else {
+                text.to_owned()
+            };
+            let button = gtk::Button::new();
+            button.set_child(Some(&column(
+                &title,
+                0,
+                if sort == Sort::Size { 1. } else { 0. },
+            )));
+            button.set_hexpand(width == 0);
+            if width != 0 {
+                button.set_size_request(width, -1);
+            }
+            let weak = Rc::downgrade(self);
+            button.connect_clicked(move |_| {
+                if let Some(pane) = weak.upgrade() {
+                    let mut v = pane.view.get();
+                    v.reverse = sort == v.sort && !v.reverse;
+                    v.sort = sort;
+                    pane.set_view(v);
+                }
+            });
+            self.columns.append(&button);
+        }
+    }
+
+    pub fn selected(&self) -> Vec<Rc<Entry>> {
+        let chosen = self.selection.selection();
+        let rows = self.items.borrow();
+        (0..chosen.size() as u32)
+            .filter_map(|i| rows.get(chosen.nth(i) as usize).cloned())
+            .collect()
+    }
+
+    pub fn select(&self, index: u32) {
+        if index >= self.model.n_items() {
+            return;
+        }
+        self.selection.select_item(index, true);
+        if let Some(w) = self.scroll.child() {
+            let _ = gtk::prelude::WidgetExt::activate_action(
+                &w,
+                "list.scroll-to-item",
+                Some(&index.to_variant()),
+            );
+        }
+    }
+
+    pub fn entry(&self, index: u32) -> Option<Rc<Entry>> {
+        self.items.borrow().get(index as usize).cloned()
+    }
+    pub fn focus(&self) {
+        if let Some(w) = self.scroll.child() {
+            w.grab_focus();
+        }
+    }
+
+    pub fn set_view(self: &Rc<Self>, view: View) {
+        if self.view.get() == view {
+            return;
+        }
+        self.view.set(view);
+        self.rebuild();
+        self.populate(None);
+        self.focus();
+        if let Some(owner) = self.owner.upgrade() {
+            match Preferences::save(&owner.file, &self.folder.borrow(), view) {
+                Ok(views) => {
+                    owner.prefs.replace(views);
+                }
+                Err(e) => self.message(&format!("View changed here only. {e}")),
+            }
+        }
+    }
+
+    pub fn zoom(self: &Rc<Self>, larger: bool) {
+        let mut view = self.view.get();
+        view.icons = true;
+        view.size = (view.size + if larger { 16 } else { -16 }).clamp(32, 144);
+        self.set_view(view);
+    }
+
+    pub fn populate(&self, preferred: Option<&gio::File>) {
+        let mut chosen = std::collections::HashSet::new();
+        if let Some(f) = preferred {
+            chosen.insert(f.uri());
+        } else {
+            for entry in self.selected() {
+                chosen.insert(entry.file.uri());
+            }
+        }
+        let rows = catalog::displayed(&self.rows.borrow(), self.view.get(), &self.search.text());
+        let mut positions = Vec::new();
+        if !chosen.is_empty() {
+            for (i, row) in rows.iter().enumerate() {
+                if chosen.contains(&row.file.uri()) {
+                    positions.push(i as u32);
+                }
+            }
+        }
+        let names = rows.iter().map(|e| e.name.as_str()).collect::<Vec<_>>();
+        self.items.replace(rows.clone());
+        self.model.splice(0, self.model.n_items(), &names);
+        if let Some(first) = positions.first() {
+            self.select(*first);
+            if positions.len() > 1 {
+                let set = gtk::Bitset::new_empty();
+                for index in positions {
+                    set.add(index);
+                }
+                self.selection.set_selection(&set, &set);
+            }
+        }
+        self.summary();
+    }
+
+    pub fn summary(&self) {
+        let count = self.model.n_items();
+        let selected = self.selection.selection().size();
+        let mut status = format!("{count} item{}", if count == 1 { "" } else { "s" });
+        if selected > 0 {
+            status.push_str(&format!("   ·   {selected} selected"));
+        }
+        if !self.search.text().is_empty() {
+            status.push_str("   ·   Filtered");
+        }
+        if self.view.get().hidden {
+            status.push_str("   ·   Showing hidden files");
+        }
+        self.message(&status);
+    }
+}

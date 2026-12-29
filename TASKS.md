@@ -12,11 +12,22 @@ Keep `AGENTS.md` and `DESIGN.md` unchanged.
 3. Finish ordinary per-request ScreenCast and RemoteDesktop approval and control.
 4. Leave persistent personal RDP for the final deferred phase. Do not enable it in these rounds.
 
+## Floating windows
+
+- [x] Drag native application headers and PickleDE title strips, honor size hints
+  and visible borders, and verify focus and button checks on native Wayland and
+  XWayland. Check Calculator mode changes, work-area edges, keyboard controls,
+  workspace cancellation and private lock in [0.1.0-22](docs/validation.md#floating-controls).
+- [ ] Check physical pointer handling and mixed physical display arrangements in a user test.
+
 ## Local GPU diagnostics
 
 - [x] Provide a default-off [automatic GPU recorder](docs/gpu-capture.md), manual stop,
   status and a reports directory in System. Verify persistence, shutdown, quotas,
   synthetic incidents and virtual display timing in [0.1.0-21](docs/validation.md).
+- [x] Retry an empty or timed-out recorder startup probe once, cancel on logout
+  and distinguish unavailable, empty and timed-out journal results in
+  [0.1.0-22](docs/validation.md#recorder-startup).
 - [ ] Compare a naturally occurring AMDGPU reset on a physical seat with the recorded timeline.
   Never trigger a reset for this check.
 

@@ -4,6 +4,102 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Local amd64 package 0.1.0-22 on 2026-12-29
+
+Source `443b89a` includes interactive floating controls in `cacdc2b` and
+recorder startup recovery in `8c4fb46`. The archive
+`picklede_0.1.0-22_amd64.deb` is 11,743,316 bytes.
+SHA-256 `af1c53b337edf5adcd1d7ab3a286af7fa48a1c9f5c9493cf0fc326792b49720c`.
+All 14 amd64 executables extracted. Only `picklede`, `picklede-tools`
+and `picklede-preferences` changed from -21. Depends, Recommends and
+Suggests were identical.
+
+Build with `bash scripts/build-session`, set `PICKLEDE_RELEASE_DIR` to
+the absolute release directory and run `scripts/package-session` with a fresh
+temporary destination. Compare the control fields with `dpkg-deb -f`,
+extract with `dpkg-deb -x` and run `bash scripts/headless package "$archive"`.
+The existing suite passed 17 private session checks and nine interactive
+tests. An isolated `cargo test --locked --offline --features standalone --bin picklede`
+with the scripts/headless environment passed 181 tests. The private seat and
+X11 popup helpers marked ignored ran separately under their harnesses.
+
+### Floating controls
+
+Use the same private PID, network, home, D-Bus, software display and virtual
+seat setup as `scripts/test-apps`. Run both packages separately at 1920×1080.
+The following measurements used one idle-priority CPU. Disposable clients,
+debug logs and screenshots were removed after verification.
+
+1. Launch MATE Calculator 1.26 through `picklede-tools calculator` or the
+   Calculator key (140). Check `picklede --ctl query` for a floating
+   `mate-calc` without X11. Press button 272 at (745,327), move in steps
+   by (+151,+85), inspect the rectangle while held, release and move away.
+   On -21, GTK sent matching press and xdg move serials (43 and 51 on two
+   drags) without movement. On -22 the origin moved from (540,310) to
+   (691,395) before release and stayed there afterward. Dragging by
+   (−141,+83) reached (550,478).
+2. Drag to the lower right and upper left. Basic mode reached (1476,785)
+   and (0,30) at 444×295, respecting the panel. Open Mode → Advanced.
+   The first implementation clipped this switch after an edge move.
+   With the fix, GTK's new 804×370 minimum and maximum matched the displayed
+   rectangle. The lower right buttons were visible and `sin(30)` returned
+   `0.5`. Super + Alt + Right moved by 20 pixels. Super + Shift + Space
+   toggled tiling, where the same drag left geometry unchanged. Floating
+   again restored movement. Close removed the application. Also passed
+   `bash scripts/headless applications mate-calc 1` using the extracted
+   binary directory, including history, keypad, menu and theme checks.
+3. Use an xdg-shell client with two toplevels and a minimum of 240×140.
+   A stale serial, a request after release, a different window and a right
+   click all failed to move a window. A duplicate resize following a valid
+   move had no effect. Bottom-right and top-left resize kept the opposite
+   corner anchored and cleared the resizing flag on release. Shrinking
+   stopped at 240×140. A three-pixel border also accepted a corner and
+   left-edge drag. Switching workspaces while held canceled movement.
+4. Request a server-side decoration and drag the strip (+163,+87).
+   The body moved from (480,290) to (643,377). Moving to virtual output 2
+   produced (2563,377), preserving the local offset. Return to output 1,
+   start another drag and lock the private seat mid-move. The lock held
+   through further motion and release, with window details suppressed.
+   Existing minimize, maximize, fullscreen, restore and close tests passed.
+5. Start isolated XWayland with shared memory and GLX disabled. Send
+   `_NET_WM_MOVERESIZE` from a normal X client on a real virtual-seat press.
+   Direction 8 moved by (+127,+64). Direction 4 grew the window from
+   960×540 to 1060×585. A wrong button and a tiled move were rejected.
+   X11 has no Wayland press serial. This check covers the current XWM,
+   owner, focus and button within the shared X server.
+6. With recording off, open Calculator from key 140, compute `6*7`,
+   move off the window and settle for a second. Sample the compositor's
+   own process ticks, PSS and RSS over three consecutive five-second windows
+   per extracted package. Median CPU was 0.2% of one logical CPU for each.
+   Median PSS was 24,652 KiB on -21 and 24,639 KiB on -22. RSS was 40,888
+   and 40,960 KiB. The same four PickleDE processes were present. These
+   short measurements cannot resolve tiny differences or predict DRM costs.
+
+### Recorder startup
+
+In a private login with the saved switch enabled, replace journalctl only in
+the test namespace. Return an empty first response and a valid kernel
+transport JSON object on the next request. On -21 one empty response stopped
+the recorder. On -22 two probes and one follower reached `tracing`. Repeating
+Start kept one recorder. Feed an AMDGPU detail 59 seconds before a synthetic
+reset, then a later detail. The 12,052-byte report included both details,
+the reset and compositor operation counts. Its post-trigger window was ten
+seconds and a private sentinel in the input was absent from the report.
+
+Check `picklede --ctl gpu-capture status` after Stop and each new Start.
+A persistent empty result gave `kernel-empty` after two attempts. A nonzero
+exit gave `kernel-unavailable` after one attempt. Two hangs gave
+`kernel-timeout` in 5.24 seconds. Recovery reached `tracing` again.
+Stop and logout removed the worker. Closing its control pipe during a hung
+probe or retry delay returned in 3.6 or 1.3 ms in separate package tests.
+
+A read-only host check requested just the kernel transport field. The packaged
+managed probe passed in 15.2 ms with storage deliberately disabled before any
+journal follow or trace attachment. The installed -21 recorder remained
+`tracing`. This does not establish the cause of the earlier startup failure.
+Physical input, hardware scanout, actual GPU resets and a live -22 installation
+remain unverified. No live settings, permissions or services changed.
+
 ## Local amd64 package 0.1.0-21 on 2026-12-29
 
 Source `1052bec`, with graphics metadata in `71f89f1` and login management

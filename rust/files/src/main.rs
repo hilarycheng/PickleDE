@@ -2,7 +2,9 @@
 #[path = "../../application.rs"]
 mod application;
 mod catalog;
+mod changes;
 mod keys;
+mod local;
 mod pane;
 mod view;
 use application::button;
@@ -48,6 +50,7 @@ impl Tab {
 
 struct Browser {
     window: gtk::ApplicationWindow,
+    work: RefCell<Option<gio::Cancellable>>,
     tabs: RefCell<Vec<Rc<Tab>>>,
     book: gtk::Notebook,
     sidebar: gtk::ScrolledWindow,
@@ -95,6 +98,7 @@ impl Browser {
         let prefs = Preferences::load(&file).unwrap_or_default();
         let this = Rc::new(Self {
             window,
+            work: Default::default(),
             tabs: Default::default(),
             book,
             sidebar,
@@ -105,6 +109,16 @@ impl Browser {
             _palette: palette,
         });
         this.commands(&bar);
+        let weak = Rc::downgrade(&this);
+        this.window.connect_close_request(move |_| {
+            if let Some(owner) = weak.upgrade()
+                && let Some(cancel) = owner.work.borrow().as_ref()
+            {
+                cancel.cancel();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
         let weak = Rc::downgrade(&this);
         this.book.connect_switch_page(move |_, _, _| {
             let weak = weak.clone();

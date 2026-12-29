@@ -26,6 +26,9 @@ address edit. A folder read in progress can be replaced by opening another locat
 | Change icon size | **Ctrl + wheel** or **Ctrl + plus / minus** |
 | Show hidden files | **Ctrl + H** |
 | Select all | **Ctrl + A** |
+| New folder or rename | **Ctrl + Shift + N**, **F2** |
+| Move to Trash | **Delete**, then confirm |
+| Delete permanently | **Shift + Delete**, then confirm |
 | Preview a local image in [Pickle Pic](pic.md) | **Space** |
 
 Click the Name, Size, Type or Modified heading to sort. Click again to reverse. Folders stay
@@ -37,6 +40,18 @@ The browser accepts up to 12 tabs, with a 64-step history in each pane. Folder e
 runs in batches and stops with a message at 100,000 entries or a 32 MiB budget for entry
 structures, names, search keys and URIs. GTK and filesystem allocations are additional.
 There is no background indexer. Closing the last tab exits the application.
+
+## Change local files
+
+New Folder and Rename require an unused name in the current folder. F2 initially selects
+the name before the extension. A name conflict leaves both files unchanged. Use **F5** if
+a file or a folder's contents changed since the last listing.
+
+**Delete** asks GIO to move the selection to Trash. An unavailable Trash stops the operation.
+**Shift + Delete** asks separately before permanent removal including nested contents. Both
+dialogs default to Cancel. The permanent operation checks file identity, removes symbolic
+links themselves and refuses to descend across mounts. Recursive removal needs Linux
+`openat2` and stops at 128 levels. Cancelling a batch cannot restore items already removed.
 
 GIO handles `smb://server/share` and `sftp://server/path` through available GVfs backends.
 Use a mounted location when a service needs separate authentication. Do not put credentials

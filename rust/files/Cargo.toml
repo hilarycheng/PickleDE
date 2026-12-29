@@ -4,8 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+futures-channel = "0.3"
 gtk = { package = "gtk4", version = "0.10.3", features = ["v4_10"] }
 libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
 picklede-pic = { path = "../pic" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

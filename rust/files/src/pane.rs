@@ -14,6 +14,7 @@ pub struct Pane {
     pub owner: Weak<Browser>,
     pub root: gtk::Box,
     pub folder: RefCell<gio::File>,
+    pub preferred: RefCell<Option<gio::File>>,
     back: RefCell<VecDeque<gio::File>>,
     forward: RefCell<VecDeque<gio::File>>,
     prev: gtk::Button,
@@ -114,6 +115,7 @@ impl Pane {
             owner: Rc::downgrade(owner),
             root,
             folder: RefCell::new(folder.clone()),
+            preferred: Default::default(),
             back: Default::default(),
             forward: Default::default(),
             prev,
@@ -400,7 +402,8 @@ impl Pane {
                 pane.breadcrumbs();
                 pane.rows.replace(data);
                 let up = old.parent().is_some_and(|p| p.equal(&dir));
-                pane.populate(up.then_some(&old));
+                let preferred = pane.preferred.take();
+                pane.populate(preferred.as_ref().or_else(|| up.then_some(&old)));
                 pane.watch(&dir);
                 if let Some(owner) = pane.owner.upgrade() {
                     owner.update();
@@ -456,6 +459,30 @@ impl Pane {
         } else if entry.regular || entry.link {
             let weak = Rc::downgrade(self);
             glib::spawn_future_local(async move {
+                if entry.link {
+                    let target = entry
+                        .file
+                        .query_info_future(
+                            "standard::type",
+                            gio::FileQueryInfoFlags::NONE,
+                            catalog::LOW,
+                        )
+                        .await;
+                    let Some(pane) = weak.upgrade() else { return };
+                    match target.map(|info| info.file_type()) {
+                        Ok(gio::FileType::Directory) => {
+                            pane.visit(entry.file.clone());
+                            return;
+                        }
+                        Ok(gio::FileType::Regular) => {}
+                        _ => {
+                            pane.message(
+                                "The link target is not an accessible folder or document.",
+                            );
+                            return;
+                        }
+                    }
+                }
                 if let Err(e) = gio::AppInfo::launch_default_for_uri_future(
                     &entry.file.uri(),
                     gio::AppLaunchContext::NONE,

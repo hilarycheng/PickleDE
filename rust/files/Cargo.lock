@@ -593,9 +593,11 @@ dependencies = [
 name = "picklede-fm"
 version = "0.1.0"
 dependencies = [
+ "futures-channel",
  "gtk4",
  "libc",
  "picklede-pic",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

@@ -11,7 +11,7 @@ use std::{
 };
 
 pub const LOW: glib::Priority = glib::Priority::LOW;
-const FIELDS: &str = "standard::name,standard::display-name,standard::type,standard::size,standard::is-hidden,standard::is-symlink,time::modified";
+const FIELDS: &str = "standard::name,standard::display-name,standard::type,standard::size,standard::is-hidden,standard::is-symlink,time::modified,unix::inode,unix::device,time::changed,time::changed-nsec";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sort {
@@ -114,6 +114,7 @@ pub struct Entry {
     pub regular: bool,
     pub bytes: u64,
     pub modified: u64,
+    pub id: Option<crate::local::Identity>,
 }
 
 impl Entry {
@@ -172,7 +173,7 @@ impl Entry {
 pub async fn scan(folder: gio::File) -> Result<Vec<Rc<Entry>>, String> {
     let problem = |e: glib::Error| e.message().to_owned();
     let source = folder
-        .enumerate_children_future(FIELDS, gio::FileQueryInfoFlags::NONE, LOW)
+        .enumerate_children_future(FIELDS, gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS, LOW)
         .await
         .map_err(problem)?;
     let mut rows = Vec::new();
@@ -203,6 +204,7 @@ pub async fn scan(folder: gio::File) -> Result<Vec<Rc<Entry>>, String> {
                 hidden: info.is_hidden(),
                 bytes: info.size().max(0) as u64,
                 modified: info.attribute_uint64("time::modified"),
+                id: crate::local::Identity::from_info(&info),
             }));
         }
     }

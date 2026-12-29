@@ -22,6 +22,10 @@ pub enum Action {
     PrevTab,
     Sidebar,
     Preview,
+    Create,
+    Rename,
+    Trash,
+    Delete,
 }
 
 impl Pane {
@@ -30,7 +34,17 @@ impl Pane {
         let Some(owner) = self.owner.upgrade() else {
             return;
         };
+        if owner.work.borrow().is_some() {
+            return;
+        }
+        if !self.ready() && matches!(action, Create | Rename | Trash | Delete) {
+            return;
+        }
         match action {
+            Create => self.choose_name(true),
+            Rename => self.choose_name(false),
+            Trash => self.remove_selected(false),
+            Delete => self.remove_selected(true),
             Back => self.travel(Travel::Back),
             Forward => self.travel(Travel::Forward),
             Up => self.travel(Travel::Visit),
@@ -110,6 +124,10 @@ impl Pane {
             (false, true, false, K::Home) => Home,
             (false, false, false, K::F5) | (true, false, false, K::r) => Refresh,
             _ if editing => return false,
+            (true, false, true, K::n) => Create,
+            (false, false, false, K::F2) => Rename,
+            (false, false, false, K::Delete | K::KP_Delete) => Trash,
+            (false, false, true, K::Delete | K::KP_Delete) => Delete,
             (false, false, false, K::Return | K::KP_Enter) => {
                 let on_list = self
                     .owner
@@ -166,6 +184,15 @@ impl Browser {
             Sidebar,
         );
         self.tool(bar, "tab-new-symbolic", "New tab   Ctrl + T", NewTab);
+        bar.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        self.tool(
+            bar,
+            "folder-new-symbolic",
+            "New folder   Ctrl + Shift + N",
+            Create,
+        );
+        self.tool(bar, "document-edit-symbolic", "Rename   F2", Rename);
+        self.tool(bar, "user-trash-symbolic", "Move to Trash   Delete", Trash);
         let space = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         space.set_hexpand(true);
         bar.append(&space);

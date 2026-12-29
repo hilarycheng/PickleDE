@@ -377,6 +377,14 @@ PickleDE requests no connection secrets. It runs no background network checks fo
 Ubuntu supplies this editor in `network-manager-gnome`. Some VPN types need extra NetworkManager plugins.
 The external editors save their own changes. Opening this page leaves your connections unchanged.
 
+Open **Wi-Fi** or **Network → Available Wi-Fi**. **Refresh** reads NetworkManager's current access points.
+**Scan** explicitly requests a new scan. Select a network and enter its password if necessary.
+**Connect once** requests a volatile profile without autoconnect. It can interrupt the current connection.
+The profile is removed on disconnect. Credentials are sent to NetworkManager through the system bus.
+They are never included in command arguments or saved by PickleDE. Use **Network** for saved connections.
+Enterprise authentication, hidden networks and special security types still need a system editor.
+The preview does not contact wireless devices.
+
 Open **Bluetooth → Paired devices** to connect or disconnect a device through BlueZ.
 Disconnecting a keyboard or mouse can interrupt input. Use **Refresh** after pairing in an external tool.
 Device controls stay disabled in a preview.

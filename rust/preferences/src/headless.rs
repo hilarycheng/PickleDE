@@ -2,6 +2,7 @@
 use super::*;
 mod associations;
 mod system_clock;
+mod wireless_service;
 use gtk::glib;
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -1073,6 +1074,7 @@ esac
     find::<gtk::Entry>(&win, "input-method-test");
     power_services(&bus, &ui, &win);
     system_clock::check(&bus, &ui, &win);
+    wireless_service::check(&bus, &ui, &win);
     assert_eq!(*ui.draft.borrow(), json!({}));
     win.close();
     pump();

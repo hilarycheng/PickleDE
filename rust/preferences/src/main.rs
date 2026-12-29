@@ -20,6 +20,7 @@ mod system;
 mod theme;
 mod ui;
 mod welcome;
+mod wireless;
 
 use anyhow::{Context, Result, bail, ensure};
 use gtk::{gio, glib, prelude::*};
@@ -42,6 +43,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--displays", "ShowDisplays", "Displays"),
     ("--power", "ShowPower", "Power & Lock"),
     ("--system", "ShowSystem", "System"),
+    ("--wifi", "ShowWifi", "Wi-Fi"),
     ("--defaults", "ShowDefaults", "Default Apps"),
     ("--datetime", "ShowDateTime", "Date & Time"),
     ("--panel", "ShowPanel", "Panel"),
@@ -91,7 +93,7 @@ fn run() -> Result<()> {
         flag if LINKS.iter().any(|(name, ..)| flag == *name) => false,
         "--help" => {
             println!(
-                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
+                "picklede-preferences [--theme | --shortcuts | --startup-apps | --network | --bluetooth | --sound | --input-method | --mouse | --keyboard | --displays | --power | --system | --wifi | --defaults | --datetime | --panel | --health | --new-window | --welcome | --welcome-login | --startup]"
             );
             return Ok(());
         }

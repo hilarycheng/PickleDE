@@ -83,6 +83,15 @@ pub fn network(ui: &Model, area: &gtk::Box) {
         "Network",
         "Manage saved connections through NetworkManager. Switching a profile can interrupt network access.",
     );
+    let editor = ui.clone();
+    let wireless = ui::button("Wi-Fi", move || editor.go("Wi-Fi"));
+    wireless.set_widget_name("open-wifi");
+    ui::row(
+        area,
+        "Available Wi-Fi",
+        "Find a network and connect temporarily.",
+        &wireless,
+    );
     connections::controls(ui, area, connections::Service::Network);
     if !config::preview() {
         area.append(&ui::label("Network devices", "heading"));

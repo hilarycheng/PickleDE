@@ -752,8 +752,20 @@ sys.stdin.buffer.read(1)
             return
         apps = {"picklede" + ("-" + name if name else "") for name in (
             "", "session", "settings", "preferences", "tools", "terminal", "panel",
-            "notifications", "task-manager", "auth", "lock", "launcher", "pic")}
+            "notifications", "task-manager", "auth", "lock", "launcher", "pic", "fm")}
         self.assertSetEqual({p.name for p in (ROOT / "bin").iterdir()}, apps)
+        entries = ROOT / "share/picklede/applications"
+        cache = (entries / "mimeinfo.cache").read_text().splitlines()
+        for name, command, types in (
+            ("Files", "picklede-fm -- %u", ["inode/directory"]),
+            ("Pic", "picklede-pic -- %f", ["image/png", "image/jpeg", "image/webp", "image/bmp", "image/gif"]),
+        ):
+            filename = f"org.picklede.{name}.desktop"
+            entry = (entries / filename).read_text().splitlines()
+            self.assertIn("Exec=" + command, entry)
+            self.assertIn("TryExec=" + command.split()[0], entry)
+            for mime in types:
+                self.assertIn(f"{mime}={filename};", cache)
         for path in (ROOT / "bin").iterdir():
             with path.open("rb") as f:
                 self.assertEqual(f.read(4), b"\x7fELF", path)

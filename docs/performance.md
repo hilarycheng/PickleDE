@@ -417,6 +417,41 @@ File Roller kept working after the first rows appeared in a 10,000-entry ZIP. Th
 ended 27.9 and 15.8 seconds after first rows. Closing the smaller archive sooner left File Roller
 alive until its application timeout. No process stayed after the tests.
 
+### Packaged daily apps on 2026-12-29
+
+Use the 0.1.0-18 amd64 archive and the isolated [application workloads](#file-and-image-application-comparison).
+Set `PICKLEDE_RELEASE_DIR` to its extracted `opt/PickleDE/bin`. Use five launches per command, one fresh
+home per row, XWayland off, virtual input, GTK Cairo and one CPU at nice 19. For FM set
+`PICKLEDE_FOLDER_COUNT` to 50 or 10000. For Pic set `PICKLEDE_APP_SIZE` to 1920x1080 or 3840x2160.
+Use `bash scripts/headless applications picklede-fm 5` or replace the app with `picklede-pic`.
+No host caches were flushed. Each cell gives median / nearest-rank p95. With five launches p95 is
+the slowest or highest observation. Closed Δ is the change in total PSS of the four original
+desktop processes. The observer samples app PSS at 40 ms intervals, so peaks can be higher.
+
+| Workload | Usable ms | Idle MiB | Peak MiB | Sample CPU % | Exit ms | Closed Δ MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| FM • 50 entries | 303 / 307 | 35.8 / 35.8 | 36.6 / 40.0 | 1.99 / 2.98 | 33 / 46 | −0.1 / −0.1 |
+| FM • 10,000 entries | 463 / 542 | 44.6 / 44.8 | 45.5 / 45.5 | 1.99 / 2.98 | 84 / 88 | −0.9 / −0.9 |
+| Pic • 1080p markup | 291 / 334 | 36.4 / 36.5 | 46.4 / 47.5 | 0 / 0 | 30 / 43 | −1.1 / −1.1 |
+| Pic • 4K markup | 494 / 560 | 81.0 / 81.1 | 130.7 / 136.5 | 0 / 0 | 48 / 97 | +2.6 / +2.9 |
+
+First launch / median of four reopens took 303 / 300 ms and 463 / 478.5 ms for FM,
+291 / 287 ms and 560 / 487.5 ms for Pic. Every close returned to the same process identities.
+The 100 ms warm launch and PSS goals remain open. These software results exclude direct login and GPU buffers.
+Pic starts with markup active. Capture, circle, copy and paste into a GTK client took 1,205 / 1,379 ms
+at 1080p and 2,315 / 2,436 ms at 4K. Stroke start to a PNG on the clipboard took 464 / 488 and
+846 / 910 ms respectively. The pasted dimensions, sample colours, stroke and original bytes matched.
+The separate viewer-first `applications pic 1` trial used 46,386 KiB before markup, 46,810 KiB
+with markup and 46,395 KiB after 100 edits. Other process allocations can change between these readings.
+
+To check interaction cost, type a unique four-digit substring in **Ctrl + F** in 10,000 files
+named `account N.txt`. Immediately press Enter and **Ctrl + Shift + C**. All five paths matched.
+From Enter to a matching clipboard preview took 76–90 ms, median 82 ms. With the folder open,
+CPU ticks stopped increasing between seconds three and six. The one-second samples in the table
+can include short-lived startup work. Open a tab, split it with F3, press F6 and close the tab
+six times. The process kept 13 descriptors and six threads. Its PSS rose from 45,546 to 65,941 KiB
+after the extra views closed. Repeated tab closures need a separate memory check.
+
 ### Capture, circle and paste
 
 An isolated GTK test document fills a 1920 × 1080 or 3840 × 2160 output. The compositor saves an

@@ -4,6 +4,51 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Pickle FM and Pickle Pic package on 2026-12-29
+
+The local amd64 0.1.0-18 archive contains 14 executable programs. Its SHA-256 is
+`d3d94f5682794b980950988e20335d56485d60f0c1863ca482ada808bf440cab`.
+Only the session entry and portal selection file are outside `/opt/PickleDE`.
+Use `bash scripts/headless package "$archive"` with the trusted local archive. The package harness
+ran 17 session checks and nine interactive cases. The ignored `popup_client` is the private client
+run by the passing X11 popup driver. The inventory checked executable dependencies, both desktop
+commands and all six advertised MIME cache entries. No package was installed.
+
+Use the [private application seat](../scripts/test-apps) with XWayland off. For the following
+integration checks the seat extracted this archive via `PICKLEDE_TEST_PACKAGE` and used
+a 1920 × 1080 virtual output. No personal files, live display, host clipboard or physical devices were exposed.
+
+1. Register two inert handlers in the disposable home and choose them for directories and PNG
+   in the account MIME list. Confirm both with `gio mime`. In **Default Apps**, select
+   **Folders → Pickle FM** and **PNG images → Pickle Pic** and use each choice. Close and
+   reopen Settings between changes. The new handlers resolved only in this desktop's list.
+2. With symbolic desktop shortcuts enabled, click Files. Home appeared. Use **Shift + Print**
+   to save a 350 × 220 region, wait for the notification to finish drawing and choose **Folder**.
+   Select its only file in FM and press Enter. Pic received that exact PNG. Both exited after
+   **Ctrl + W**. The file bytes matched the original.
+3. Use `tests/paste.py source` and leave fullscreen to allow the paste target to receive focus.
+   Capture a 550 × 400 region from (680, 320). Use a fresh capture for the preview, Copy, Open,
+   Markup and **Ctrl + Shift + Print**. Dismiss an earlier copy confirmation before the next
+   action. The preview and Copy pasted identical pixels. A drag in Open kept the picture intact.
+   In both markup paths the same drag followed by **Ctrl + C** added over 650 solid orange pixels.
+   **Ctrl + V** into the GTK target kept the exact dimensions. All five original PNGs were unchanged.
+4. Restore both previous choices from Settings, reopening before each. Both initial handlers
+   resolved again and the account list stayed byte-identical. Every app close returned to
+   the original process set. This check excludes pasting into a hidden window behind fullscreen.
+5. Against the extracted programs run `bash scripts/headless applications` with `pic 1`,
+   `tasks 1`, `fans 1` and `mate-calc 1` in separate runs. All passed. Fan data here came
+   from the synthetic hwmon tree. The calculator used the separate MATE package.
+   See the [daily workload results](performance.md#packaged-daily-apps-on-2026-12-29)
+   for five launches per size, memory and remaining performance limits.
+
+With those extracted programs, run `bash scripts/headless default` and
+`bash scripts/headless standalone`. The harness passed 219 and 225 Rust test cases respectively.
+It runs private client and seat fixtures through their drivers. The X11 fixtures emitted
+nonfatal XKB symbol warnings and shutdown messages. `bash scripts/headless gpu "$PICKLEDE_RELEASE_DIR/picklede"`
+confirmed full, cropped and host-side colors with Mesa llvmpipe, automatic selection, Pixman
+and missing-driver recovery. No direct seat, display-manager boot, physical GPU or hardware
+operation was tested. Keep those release requirements open.
+
 ## Independent desktop checks on 2026-12-29
 
 These observations use one CPU, nice 19, disposable homes and private buses. See the
@@ -45,6 +90,7 @@ native controls from hardware requirements, optional providers and unsupported o
 | `5afdffd` | Run the 9 Pic checks, the 100-shape private editor case and the [normal-view profiles](performance.md#viewing-and-then-opening-markup). The 4K Markup delta fell from 30,216 KiB to 400 KiB. In a separate 1080p run the next 100 shapes cost 162 KiB. | Software-rendered, one sample at each step. Actual Size and idle PSS remain above the initial goals. |
 | `6354c7f` | Alternate the optimized viewer from `5afdffd` and current Pic in A, B, B, A order on 4K. See [first zoom](performance.md#first-zoom-on-a-4k-picture). First 1:1 dropped from about 114,100 KiB to 87,650 KiB. All nine unit checks and the private editor/clipboard regression passed. | No session allocator or account setting changed. No hardware acceleration or startup win inferred. |
 | `c1bc4b3` | Run 10 Pic checks, 8 FM checks and the private editor workflow. Compare a 2048 × 1024 JPEG of alternating four-pixel dark/light stripes with EXIF 6 and 8 against a pre-rotated JPEG on a 480 × 950 virtual output. At (240, 200), sample 600 vertical red-channel values after Fit. Standard deviation rose from 33.73/33.77 to 88.92/88.90, reference 88.92. | Synthetic JPEG, first-block orientation. Truncated headers and invalid marker lengths covered by unit checks. |
+| `d3bff66` | Use a 360 × 650 tile to close the app by pointer and 480 × 650 for all nine tools. Toggle M on a rotated 360 × 720 photo. Fit changed from 67% to 73% without pressing 0. On a 600 × 340 four-color PNG paste each result into the GTK fixture. Erasing cleared the pen. Highlight blended, text rendered and 10,170 black pixels survived erasing, 473 × 243 crop and rotation. Next showed 5/6. The source bytes matched. | Ten unit checks and `bash scripts/headless applications pic 1` passed. The 1080p run added 500 KiB for markup and 162 KiB for 100 edits. Synthetic pointer and keyboard only. |
 
 The fan round passed seven Task Manager, 45 panel and 42 Settings unit tests. One separately
 authorized, read-only host check ran `fans::tests::local_fan_readings` in the Task Manager
@@ -165,7 +211,7 @@ The package test runs programs from the archive. Review the source and contents 
 It extracts the payload into a temporary tree and leaves the installed session untouched.
 
 ```bash
-archive="dist/picklede_0.1.0-17_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-18_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"

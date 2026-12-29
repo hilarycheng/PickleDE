@@ -144,7 +144,7 @@ Distinguish immediate service actions from staged changes. Offer cancellation, r
 
 - [x] Map each control in the [panel inventory](session/panels.json) to a native page, optional plugin or external tool. Validate [all mappings](docs/panels.md) against the page list.
 - [x] Document hardware requirements and any GNOME Shell features without a PickleDE equivalent.
-- [ ] Keep one PickleDE DEB. Reuse the existing GTK4 Settings window, navigation and Apply workflow.
+- [x] Keep one PickleDE DEB. Reuse the existing GTK4 Settings window, navigation and Apply workflow.
 - [x] Build common pages as Rust modules. Keep creating widgets only when the user opens a page.
   - [x] Check every section for a single mounted page. Verify keyboard search, empty results and staged edits across navigation.
   - [x] Open all 40 sections directly, reuse one editor, verify old page contents are released and check D-Bus subscriptions over three passes.
@@ -259,11 +259,11 @@ Choose an existing independent GTK application if it meets the checks. Build a s
 
 ### 4. Integration and acceptance
 
-- [ ] Review the two daily apps at narrow and full desktop sizes. Exercise real file and image workflows, error recovery and keyboard and pointer navigation.
-- [ ] Repeat the performance checks on the optimized package. Record first usable content, interaction cost, idle and peak memory and exit after repeated use.
+- [x] Review the two daily apps at narrow and full desktop sizes. Exercise real file and image workflows, error recovery and keyboard and pointer navigation.
+- [x] Repeat the performance checks on the optimized package. Record first usable content, interaction cost, idle and peak memory and exit after repeated use.
 
-- [ ] Connect panel and screenshot actions. Offer reversible default app changes without replacing existing associations automatically.
-- [ ] Keep the existing single Debian package. Launch apps on demand and exit after the last window closes.
+- [x] Connect panel and screenshot actions. Offer reversible default app changes without replacing existing associations automatically.
+- [x] Keep the existing single Debian package. Launch apps on demand and exit after the last window closes.
 - [x] Run isolated Wayland tests for clipboard, file operations, archive handoff, missing handlers and large folders.
 - [ ] Repeat the baseline measurements and compare desktop login time and PSS with both apps closed.
 

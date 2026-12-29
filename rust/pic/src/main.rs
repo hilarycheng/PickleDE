@@ -647,6 +647,18 @@ impl Viewer {
 }
 
 fn main() -> glib::ExitCode {
+    // glibc can raise its dynamic mmap threshold after the first large image. Subsequent
+    // decoding then holds multi-megabyte temporary buffers in the worker arena after zoom.
+    #[cfg(target_env = "gnu")]
+    if std::env::var_os("GLIBC_TUNABLES").is_none()
+        && !std::env::vars_os().any(|(key, _)| key.as_encoded_bytes().starts_with(b"MALLOC_"))
+    {
+        // SAFETY: configure only this viewer, before GTK or worker threads start.
+        // An unsupported allocation policy can be ignored without affecting decoding.
+        unsafe {
+            libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024);
+        }
+    }
     glib::set_application_name("Pickle Pic");
     glib::set_prgname(Some(APP_ID));
     let mut args = std::env::args_os().skip(1).peekable();

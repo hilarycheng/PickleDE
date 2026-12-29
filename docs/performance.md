@@ -498,6 +498,25 @@ fullscreen and theme changes, the viewer measured 49,529 KiB before Markup, 49,9
 with tools visible and 50,111 KiB after 100 shapes. All 100 undos worked. The saved PNG
 matched the one pasted into a second GTK application pixel for pixel.
 
+### First zoom on a 4K picture
+
+Run the preceding viewer and the candidate in order A, B, B, A on the same private 4K
+seat. Open one synthetic 3840 × 2160 PNG, press 1, 0, Right to another copy, 1, Right
+to a truncated PNG, Right back to the first file, 1 and Left to the truncated PNG again.
+Allow 1.5 s at each step. All samples below are viewer PSS in KiB, with CPU seconds
+from the viewer's process counters over the sequence.
+
+| Build | Fit | First 1:1 | Second 1:1 | Third 1:1 | Last error | CPU seconds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A, `5afdffd` | 86,234 / 86,097 | 114,182 / 114,033 | 89,840 / 89,687 | 91,018 / 90,861 | 58,610 / 58,453 | 1.89 / 1.85 |
+| B, viewer allocation change | 84,036 / 84,057 | 87,656 / 87,641 | 87,664 / 87,652 | 89,003 / 88,966 | 56,599 / 56,559 | 1.90 / 1.90 |
+
+On glibc the viewer requests a 256 KiB mapping threshold at startup unless explicit
+allocator options are present. The setting applies only to that process. First zoom retained
+about 26 MiB less in these runs. First painted content varied from 381 to 926 ms in the
+candidate and from 415 to 558 ms before it. The sample does not establish a startup gain.
+The 100-shape test measured +405 KiB for the toolbar and +166 KiB for the edits.
+
 ## Accelerated XWayland in 0.1.0-12
 
 This test compared 0.1.0-11 with 0.1.0-12 on a Radeon RX 6600 and Xeon E3-1230 v3.

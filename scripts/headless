@@ -72,6 +72,10 @@ case "${1:-suite}" in
     nested) run_headless --test wayland nested_frame ;;
     session) run_headless --test session ;;
     interactive) seat_driver; run_headless --features standalone --test interactive "${2:-}" ;;
+    applications)
+        seat_driver
+        bash scripts/low-priority bash scripts/test-apps "${2:-mate-calc}" "${3:-2}"
+        ;;
     package)
         archive=$(realpath -e -- "${2:?Supply the trusted local PickleDE .deb}")
         if [[ $(dpkg-deb --field "$archive" Package) != picklede ]]; then

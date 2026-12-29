@@ -11,7 +11,7 @@ class Desktop(unittest.TestCase):
         host.mkdir(mode=0o700)
         env = dict(os.environ, HOME=str(host), TMPDIR=str(host), XDG_RUNTIME_DIR=str(host),
                    XDG_CONFIG_HOME=str(host / "config"), PICKLEDE_TEST_SEAT=str(host),
-                   PICKLEDE_OUTPUT_SIZE="1280x720", LIBGL_ALWAYS_SOFTWARE="1")
+                   PICKLEDE_OUTPUT_SIZE=getattr(self, "seat_size", "1280x720"), LIBGL_ALWAYS_SOFTWARE="1")
         binary = os.environ["PICKLEDE_PRIVATE_SEAT_DRIVER"]
         self.seat = sp.Popen([*WITH_DRIVER, binary, "--ignored", "--exact", "seat_driver::private_seat",
                               "--test-threads=1", "--nocapture"], env=env, stdin=sp.PIPE)

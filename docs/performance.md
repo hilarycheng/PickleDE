@@ -186,6 +186,49 @@ All 80 closes left the original four processes. Idle PSS increased in ten pairs 
 in ten. The first Settings map took longer in 14 of 20 pairs. The wide timing tails warrant
 repeating these measurements on the full build and on hardware before attributing a slowdown.
 
+## Calculator comparison
+
+The reference was GNOME Calculator 46.3. Alternatives were MATE Calculator 1.26 and Galculator 2.1.4
+from the Ubuntu 24.04 archive. The two GTK 3 candidates used extracted packages verified against the
+local package index. No package was installed. The test ran offline, so exchange rates could not update.
+All three opened a focused Wayland window through their real desktop entry. No GNOME session, GNOME
+Control Center, X server or calculator process was required at login.
+
+[The isolated workflow](validation.md#companion-application-checks) ran five fresh homes per provider,
+two launches per home, rotating application order. A 1920 × 1080 software-rendered nested seat used
+one CPU at idle priority. These developer builds measure the candidates on the same pre-integration
+desktop. A fresh profile does not imply a cold OS file cache. Times start at Enter in the picker. The
+visible sample includes a screenshot check. The result sample requires `2+3*4` to copy `14` through
+Wayland and includes a 140 ms allowance for asynchronous evaluation. The process monitor samples
+every 40 ms and can miss short peaks. The idle tick interval is about half a second.
+
+Times in milliseconds and process PSS in MiB give the median and nearest-rank p95. With five runs
+p95 is the maximum. The last two columns give medians only. The final change is PSS for the four
+desktop processes after closing relative to initial idle. It includes launcher and clipboard activity.
+All 30 closes restored the original process identities. The test makes no claim about GPU allocations.
+
+| Program | Profile | Mapped | Visible | First result | Idle PSS | Sampled peak | Idle CPU % | Closed Δ MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mate-calc | Fresh | 300 / 348 | 358 / 389 | 542 / 573 | 22.9 / 23.0 | 23.7 / 23.8 | 0.00 | +2.4 |
+| mate-calc | Relaunch | 310 / 331 | 366 / 384 | 543 / 561 | 23.0 / 23.0 | 23.8 / 23.8 | 0.00 | +2.5 |
+| gnome-calculator | Fresh | 423 / 451 | 453 / 480 | 639 / 669 | 44.5 / 44.6 | 45.4 / 45.6 | 1.78 | +2.4 |
+| gnome-calculator | Relaunch | 397 / 431 | 426 / 462 | 609 / 691 | 44.4 / 44.5 | 45.3 / 47.8 | 1.80 | +2.5 |
+| galculator | Fresh | 339 / 378 | 410 / 442 | 688 / 711 | 25.2 / 25.7 | 35.6 / 35.7 | 0.00 | +2.3 |
+| galculator | Relaunch | 353 / 378 | 425 / 448 | 673 / 718 | 25.1 / 25.1 | 35.6 / 35.8 | 0.00 | +2.3 |
+
+MATE Calculator supports precedence, parentheses, percentages, trigonometry in degrees, numeric
+keypad input, recovery after division by zero and clipboard round trips. **Alt + Up** recalled both
+previous expressions. The light default and PickleDE's generated dark GTK 3 palette were distinct on
+screen. GNOME Calculator handled the same arithmetic, keypad and paste operations. Both use MPC and
+MPFR. MATE uses GTK 3 and its own schemas. GNOME Calculator uses GTK 4, libadwaita, GtkSourceView
+and libsoup. Galculator has fewer direct library dependencies and uses libquadmath. In Basic mode,
+typing `200*15%` and `sin(30)` returned `3000` and `30` in the paced test. Dedicated buttons or another
+mode may give different results. Repeated digits entered faster than the button animation could be lost.
+
+Select MATE Calculator for a clean desktop. Existing GNOME Calculator remains usable without a GNOME
+desktop. An extra native arithmetic engine and a larger Qalculate installation were unnecessary for the
+tested workflow. This comparison covers keyboard commands and everyday arithmetic only.
+
 ## Accelerated XWayland in 0.1.0-12
 
 This test compared 0.1.0-11 with 0.1.0-12 on a Radeon RX 6600 and Xeon E3-1230 v3.

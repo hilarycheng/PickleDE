@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Minimal, offline application session. No host home, X server, system bus or hardware.
+set -euo pipefail
+candidate=${1:?Supply an application}
+runs=${2:-2}
+[[ $runs =~ ^([1-9]|10)$ ]] || { echo "Supply 1 to 10 launches" >&2; exit 2; }
+: "${PICKLEDE_PRIVATE_SEAT_DRIVER:?Run scripts/headless applications}"
+: "${PICKLEDE_RELEASE_DIR:?Supply a staged PickleDE release}"
+[[ $TMPDIR == /tmp/picklede-headless.* && $HOME == "$TMPDIR/home" && -O $TMPDIR && ! -L $TMPDIR ]] || exit 2
+fixture=${PICKLEDE_APP_ROOT:-/}
+case $candidate in
+    mate-calc) desktop=mate-calc ;;
+    gnome-calculator) desktop=org.gnome.Calculator ;;
+    galculator) desktop=galculator ;;
+    *) echo "Unknown application: $candidate" >&2; exit 2 ;;
+esac
+
+# An optional extracted distribution package supplies just the selected application.
+mounts=()
+bind_file() {
+    mounts+=(--ro-bind "$1" "${2:-$1}")
+}
+for path in /usr/lib /usr/lib64 /usr/share/{fonts,fontconfig,icons,glib-2.0,gtk-3.0,gtk-4.0,themes,mime,locale,zoneinfo,X11,gtksourceview-5,libadwaita-1,gnome-calculator} \
+            /etc/{fonts,ld.so.cache,localtime,mime.types,gtk-3.0} /var/cache/fontconfig; do
+    if [[ -e $path ]]; then bind_file "$path"; fi
+done
+for cmd in python3 sh dirname install readelf dbus-run-session dbus-daemon setpriv gsettings; do
+    bind_file "/usr/bin/$cmd"
+done
+bind_file "$fixture/usr/bin/$candidate" "/usr/bin/$candidate"
+bind_file "$fixture/usr/share/applications/$desktop.desktop" "/usr/share/applications/$desktop.desktop"
+case $candidate in
+    galculator) bind_file "$fixture/usr/share/galculator" /usr/share/galculator ;;
+    mate-calc)
+        if [[ $fixture != / ]]; then
+            test -s "$fixture/usr/share/glib-2.0/schemas/gschemas.compiled"
+            bind_file "$fixture/usr/share/glib-2.0/schemas" /opt/schemas
+            mounts+=(--setenv GSETTINGS_SCHEMA_DIR /opt/schemas)
+        fi ;;
+esac
+
+# Build disposable identity data for the private bus. Never bind the host's /etc.
+printf 'tester:x:%s:%s:Test:/tmp/seat:/bin/sh\n' "$(id -u)" "$(id -g)" > "$TMPDIR/passwd"
+printf 'test:x:%s:\n' "$(id -g)" > "$TMPDIR/group"
+dbus-uuidgen > "$TMPDIR/machine-id"
+for file in passwd group machine-id; do bind_file "$TMPDIR/$file" "/etc/$file"; done
+
+timeout --kill-after=5s 180s bwrap --die-with-parent --new-session --unshare-user --unshare-ipc \
+    --unshare-pid --unshare-net --unshare-uts --clearenv "${mounts[@]}" --dev /dev --proc /proc \
+    --symlink /usr/lib /lib --symlink /usr/lib64 /lib64 --symlink /usr/bin /bin \
+    --tmpfs /tmp --dir /tmp/seat --chmod 0700 /tmp/seat --dir /run \
+    --ro-bind "$PWD/session" /src/session --ro-bind "$PWD/scripts" /src/scripts \
+    --ro-bind "$PWD/tests" /src/tests --chdir /src --ro-bind "$PICKLEDE_PRIVATE_SEAT_DRIVER" /opt/driver \
+    --ro-bind "$PICKLEDE_RELEASE_DIR" /opt/release --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 \
+    --setenv HOME /tmp/seat --setenv TMPDIR /tmp/seat --setenv XDG_RUNTIME_DIR /tmp/seat \
+    --setenv DESTDIR /tmp/seat --setenv XDG_CACHE_HOME /tmp/seat/cache --setenv XDG_DATA_HOME /tmp/seat/data \
+    --setenv XDG_CONFIG_HOME /tmp/seat/config --setenv GDK_BACKEND wayland --setenv GSK_RENDERER cairo \
+    --setenv GTK_A11Y none --setenv NO_AT_BRIDGE 1 --setenv GSETTINGS_BACKEND memory \
+    --setenv GIO_USE_VFS local --setenv GIO_USE_VOLUME_MONITOR unix --setenv LP_NUM_THREADS 1 \
+    --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/tmp/seat/no-system --setenv PULSE_SERVER unix:/tmp/seat/no-pulse \
+    --setenv LIBGL_ALWAYS_SOFTWARE 1 --setenv PICKLEDE_PRIVATE_SEAT_DRIVER /opt/driver \
+    --setenv PICKLEDE_RELEASE_DIR /opt/release --setenv PICKLEDE_BIN /opt/release/picklede \
+    dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -B tests/applications.py "$candidate" "$runs"

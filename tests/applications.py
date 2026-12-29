@@ -1,0 +1,272 @@
+"""Application workflows on a software Wayland seat in a private PID and network namespace."""
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import time
+import threading
+import unittest
+
+import dbus
+import gi
+
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+
+if (Path.home() != Path("/tmp/seat") or Path("/proc/1/exe").readlink().name != "bwrap"
+        or os.environ.get("DBUS_SYSTEM_BUS_ADDRESS") != "unix:path=/tmp/seat/no-system"
+        or any(k in os.environ for k in ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"))):
+    raise RuntimeError("Run scripts/headless applications in the private test sandbox")
+
+from interactive import Desktop
+from private_session import ROOT, SHARE, WITH_DRIVER, await_ready, has_owner
+
+
+def processes(only=None):
+    # /proc is mounted in a new PID namespace by the test wrapper.
+    result = {}
+    for process in Path("/proc").iterdir():
+        if not process.name.isdigit():
+            continue
+        try:
+            name = (process / "exe").readlink().name
+            if only and name != only:
+                continue
+            stat = (process / "stat").read_text().rsplit(")", 1)[1].split()
+            lines = (process / "smaps_rollup").read_text().splitlines()
+            pss = int(next(line.split()[1] for line in lines if line.startswith("Pss:")))
+            result[(process.name, name, stat[19])] = (pss, int(stat[11]) + int(stat[12]))
+        except (FileNotFoundError, ProcessLookupError, StopIteration):
+            pass
+    return result
+
+
+class Apps(Desktop):
+    seat_size = "1920x1080"
+
+    def setUp(self):
+        super().setUp()
+        folder = self.root / "config/picklede"
+        folder.mkdir(parents=True)
+        self.preferences = folder / "desktop.json"
+        self.preferences.write_text(json.dumps({"theme": "Cinder"}))
+        self.profile = folder / "config.toml"
+        defaults = (ROOT / "config/config.toml").read_text()
+        self.profile.write_text(defaults.split("[plugins]")[0].replace("xwayland = true", "xwayland = false")
+                                + '[plugins]\nbar="picklede-panel"\nnotifications="picklede-notifications"\n'
+                                  'settings="picklede-settings"\n')
+        self.env = dict(os.environ, WAYLAND_DISPLAY=os.environ["PICKLEDE_TEST_HOST"],
+                        PATH=f"{ROOT / 'bin'}:/usr/bin:/bin", XDG_CURRENT_DESKTOP="PickleDE",
+                        XDG_DATA_DIRS=f"{SHARE}:/usr/share", XDG_SESSION_TYPE="wayland",
+                        GSETTINGS_BACKEND="keyfile", PICKLEDE_SESSION="1", PICKLEDE_OUTPUT_SIZE=self.seat_size)
+        self.server = sp.Popen([*WITH_DRIVER, ROOT / "bin/picklede", "--serve", "--nested",
+                                "--config", self.profile], env=self.env, stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+        self.addCleanup(self.server.wait, timeout=4)
+        self.addCleanup(self.server.terminate)
+        self.env["WAYLAND_DISPLAY"] = "picklede-0"
+        await_ready(lambda _: (self.root / "picklede-0.ctl").is_socket(), timeout=8)
+        bus = dbus.SessionBus()
+        await_ready(lambda end: has_owner(bus, "org.freedesktop.Notifications", end), timeout=8)
+        await_ready(lambda _: {key[1] for key in processes()} >= {
+            "picklede-settings", "picklede-panel", "picklede-notifications"}, timeout=8)
+        self.assertFalse(self.state()["xwayland"])
+        self.assertFalse(self.state()["windows"])
+        self.click(600, 300)
+        time.sleep(.4)
+        self.idle = processes()
+        self.assertEqual({key[1] for key in self.idle if key[1].startswith("picklede")},
+                         {"picklede-panel", "picklede-notifications", "picklede", "picklede-settings"})
+        self.assertFalse(any("gnome-" in key[1] or key[1] in ("mutter", "Xwayland") for key in self.idle))
+
+    def ctl(self, *args):
+        self.assertIsNone(self.server.poll())
+        return sp.check_output(["picklede", "--ctl", *args], env=self.env, timeout=4)
+
+    def state(self):
+        return json.loads(self.ctl("query"))
+
+    def window(self, app_id):
+        def focused(_):
+            state = self.state()
+            focus = state["workspaces"][state["active"] - 1]["focus"]
+            for window in state["windows"]:
+                if window["id"] == focus and window["app_id"] == app_id and window["rect"]:
+                    self.assertFalse(window.get("x11"))
+                    self.active = window
+                    return True
+            return False
+        await_ready(focused, f"Missing native foreground window {app_id}", timeout=10)
+        return self.active
+
+    def closed(self):
+        await_ready(lambda _: not self.state()["windows"], "Window did not close")
+        await_ready(lambda _: self.idle.keys() == processes().keys(), "Temporary workers still running", timeout=6)
+
+    def type_text(self, text, interval=0):
+        keys = {"*": (42, 9), "+": (42, 13), "-": (12,), "/": (53,), ".": (52,),
+                "(": (42, 10), ")": (42, 11), "%": (42, 6), " ": (57,)}
+        for row, idx in [("1234567890", 2), ("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44)]:
+            keys.update({ch: (i,) for i, ch in enumerate(row, idx)})
+        for ch in text:
+            self.key(*keys[ch])
+            if interval:
+                time.sleep(interval)
+
+    def pick(self, text):
+        self.key(125, 32)
+        self.window("org.picklede.Launcher")
+        self.type_text(text)
+        time.sleep(.2)
+        start = time.monotonic()
+        self.key(28)
+        return start
+
+    def capture(self, x, y, width, height):
+        loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+        loader.write(self.ctl("screenshot", *map(str, (x, y, width, height))))
+        loader.close()
+        image = loader.get_pixbuf()
+        self.assertEqual((image.get_width(), image.get_height()), (width, height))
+        return image.add_alpha(False, 0, 0, 0).get_pixels()
+
+    def clipboard(self):
+        data = json.loads(self.ctl("clipboard"))
+        return data[0]["preview"] if data else ""
+
+    def palette(self):
+        # Use the real Settings Apply action with a fresh keyfile backend for this disposable login.
+        config = json.loads(self.preferences.read_text())
+        config.update(gtk_palette=True, theme="Cinder")
+        self.preferences.write_text(json.dumps(config))
+        self.ctl("exec", "picklede-preferences", "--theme")
+        self.window("org.picklede.Preferences")
+        self.key(29, 28)
+        keyfile = self.root / "config/glib-2.0/settings/keyfile"
+        await_ready(lambda _: keyfile.is_file() and "PickleDE-" in keyfile.read_text(),
+                    "GTK palette was not saved", timeout=6)
+        self.ctl("close")
+        self.closed()
+
+    def monitor(self, executable):
+        samples = []
+        stop = threading.Event()
+
+        def collect():
+            while not stop.wait(.04):
+                samples.extend(value[0] for value in processes(executable).values())
+
+        observer = threading.Thread(target=collect)
+        self.addCleanup(observer.join, 2)
+        self.addCleanup(stop.set)
+        observer.start()
+        return samples, stop
+
+    def calculate(self, expression):
+        if self.provider == "galculator":
+            # The default Basic layout has no Select All operation.
+            self.key(1)
+        else:
+            self.key(29, 30)
+        # The GTK 3 button animation debounces closely repeated digits.
+        self.type_text(expression, interval=.17 if expression in ("200*15%", "1+1") else 0)
+        self.key(28)
+        return self.copy_result()
+
+    def copy_result(self):
+        # Give asynchronously evaluated expressions a turn before replacing the selection.
+        time.sleep(.14)
+        self.ctl("clipboard", "clear")
+        if self.provider != "galculator":
+            self.key(29, 30)
+        self.key(29, 46)
+        await_ready(lambda _: self.clipboard(), "No calculator result on the clipboard")
+        return self.clipboard()
+
+    def calculator(self):
+        executable, count = sys.argv[1:]
+        self.provider = executable
+        app_id, search = {"galculator": ("galculator", "galculator"),
+                          "gnome-calculator": ("org.gnome.Calculator", "calculator"),
+                          "mate-calc": ("mate-calc", "mate calculator")}[executable]
+        for run in range(1, int(count) + 1):
+            memory, stop = self.monitor(executable)
+            start = self.pick(search)
+            window = self.window(app_id)
+            mapped = time.monotonic()
+            x, y, w, h = window["rect"]
+            def content(_):
+                colors = self.capture(x + 8, y + 8, min(w - 16, 250), min(h - 16, 180))
+                return len(set(colors[::4])) > 5
+            await_ready(content, "No visible calculator content")
+            visible = time.monotonic()
+            self.assertEqual(self.calculate("2+3*4"), "14")
+            ready = time.monotonic()
+            samples = []
+            for _ in range(6):
+                time.sleep(.1)
+                tasks = processes()
+                extra = set(tasks).difference(self.idle)
+                self.assertEqual([p[1] for p in extra], [executable])
+                samples.append((*tasks[extra.pop()], time.monotonic()))
+            x, y, w, h = window["rect"]
+            colors = self.capture(x + 8, y + 8, min(w - 16, 250), min(h - 16, 180))
+            self.assertGreater(len(set(colors[::4])), 5)
+            report = dict(provider=executable, run=run, mapped_ms=round(1000 * (mapped - start)),
+                          result_ms=round(1000 * (ready - start)), visible_ms=round(1000 * (visible - start)),
+                          idle_kib=samples[-1][0],
+                          idle_cpu_percent=round(100 * (samples[-1][1] - samples[0][1])
+                                                 / (os.sysconf("SC_CLK_TCK") * (samples[-1][2] - samples[0][2])), 2))
+            self.assertEqual(self.calculate("(2+3)*4"), "20")
+            for expression, expected in [("200*15%", "30"), ("sin(30)", "0.5")]:
+                value = self.calculate(expression)
+                if executable != "galculator":
+                    self.assertEqual(value, expected)
+                report[expression] = value
+            self.assertNotEqual(self.calculate("1/0"), "0")
+            self.assertEqual(self.calculate("1+1"), "2")
+            if executable != "galculator":
+                self.key(29, 30)
+                self.type_text("9")
+                self.key(29, 30)
+                self.key(29, 47)
+                time.sleep(.15)
+                self.type_text("*6")
+                self.key(28)
+                self.assertEqual(self.copy_result(), "12")
+                self.key(29, 30)
+                if run == 1:
+                    self.key(69)
+                for code in (79, 80, 78, 81, 96):
+                    self.key(code)
+                self.assertEqual(self.copy_result(), "15")
+            if executable == "mate-calc":
+                self.key(56, 103)
+                self.assertEqual(self.copy_result(), "12+3")
+                self.key(56, 103)
+                self.assertIn(self.copy_result(), ("2x6", "2×6"))
+            stop.set()
+            report["sampled_peak_kib"] = max(memory + [item[0] for item in samples])
+            self.ctl("close")
+            self.closed()
+            after = processes()
+            report["closed_delta_kib"] = sum(after[p][0] - self.idle[p][0] for p in self.idle
+                                             if p[1].startswith("picklede"))
+            print(json.dumps(report), flush=True)
+        if executable == "mate-calc":
+            self.palette()
+            self.pick(search)
+            x, y, w, h = self.window(app_id)["rect"]
+            time.sleep(.3)
+            dark = self.capture(x + 8, y + 8, min(w - 16, 250), min(h - 16, 180))
+            accent = bytes.fromhex("1c1a19ff")
+            self.assertLess(colors.count(accent), 50)
+            self.assertGreater(dark.count(accent), 1000)
+            self.assertEqual(self.calculate("6*7"), "42")
+            self.ctl("close")
+            self.closed()
+
+
+if __name__ == "__main__":
+    if not unittest.TextTestRunner(verbosity=2).run(Apps("calculator")).wasSuccessful():
+        sys.exit(1)

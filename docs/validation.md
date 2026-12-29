@@ -4,6 +4,34 @@ Use the commands below from the repository root. They avoid the operator's displ
 For a released package, check `dist/Verification.md` beside the archive. Compare its checksum with `sha256sum`.
 Record each pass, failure and skipped dependency separately. The procedures here describe intended test coverage.
 
+## Companion application checks
+
+Use a staged release. The application harness requires Bubblewrap with unprivileged user namespaces,
+Python GI, GdkPixbuf, dbus-run-session, the desktop build and the chosen application. It launches the
+installed desktop entry through **Super + D** on a 1920 × 1080 virtual seat. XWayland, the host home,
+physical devices, networking, host buses and desktop service activation are unavailable. Only the requested
+program and selected runtime binaries are exposed. Each run uses a new temporary home and system identity.
+
+```bash
+export PICKLEDE_RELEASE_DIR="$PWD/target/release"
+export CARGO_TARGET_DIR="$PWD/target"
+bash scripts/headless applications mate-calc 2
+bash scripts/headless applications gnome-calculator 2
+bash scripts/headless applications galculator 2
+```
+
+The count is the number of launches per session. The harness also accepts a trusted, extracted application
+package under `PICKLEDE_APP_ROOT` containing its `usr/bin` and `usr/share`. For MATE Calculator merge
+`mate-calc-common` into that directory and run `glib-compile-schemas` on its private `usr/share/glib-2.0/schemas`.
+Do not point `PICKLEDE_APP_ROOT` at an unrelated tree.
+
+The test compares the clipboard to expected results. It records the two unsupported keyboard expressions
+in Galculator's default mode without treating them as successful calculations. MATE checks include the
+keypad, history, paste, error recovery, and a private **Settings → Themes** Apply. The test verifies Cinder
+pixels on a newly opened window. A check after each close requires the same resident process identities
+and start times. The per-launch JSON output includes mapped, visible and first copied result times, idle
+CPU, PSS and a sampled peak. See [the comparison](performance.md#calculator-comparison).
+
 ## Isolated compositor checks
 
 The [harness](../scripts/headless) clears inherited display connections and creates a temporary home, runtime and configuration.

@@ -98,7 +98,7 @@ Keep XWayland compatibility, nested presentation and physical login results sepa
 - [x] Offer reversible default handlers for PDF, images, text, folders and archives. Check for Wine associations before changing defaults.
 - [ ] Keep Evince for PDF. Verify search, zoom, copy, print preview and printing through CUPS.
 - [ ] Keep gedit as a lightweight editor option. Test CJK input, search, syntax colors and independent editor color schemes.
-- [ ] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
+- [x] Keep GNOME Calculator as the baseline. Compare keyboard use, launch time and PSS before considering a replacement.
 - [ ] Compare imv-wayland with Pickle Pic. Load Paint tools only on first edit and release drawing buffers on exit.
 - [ ] Prioritize native file browsing where Caja requires X11. Keep File Roller available for archive operations on demand.
 - [ ] Audit terminal, browser, media, office, scanning, screenshot, clipboard and Open With workflows. Record remaining X11 exceptions.
@@ -197,9 +197,9 @@ Calculator is a required everyday tool. Use the same desktop, renderer and workl
 Keep GNOME Calculator as the reference and compare galculator first, then mate-calc or Qalculate! GTK as needed.
 Choose an existing independent GTK application if it meets the checks. Build a small native alternative only for a demonstrated gap.
 
-- [ ] Launch Calculator from the application picker with XWayland disabled. Test keyboard and keypad input, precedence, parentheses, percentages, scientific functions, history, error recovery and clipboard round trips.
-- [ ] Check light and dark appearance, optional GTK palette integration and independence from GNOME desktop processes.
-- [ ] Compare dependencies, cold and warm first usable view, idle and peak PSS and repeated exit. Document the selected provider and any trade-offs.
+- [x] Launch Calculator from the application picker with XWayland disabled. Test keyboard and keypad input, precedence, parentheses, percentages, scientific functions, history, error recovery and clipboard round trips.
+- [x] Check light and dark appearance, optional GTK palette integration and independence from GNOME desktop processes.
+- [x] Compare dependencies, cold and warm first usable view, idle and peak PSS and repeated exit. See the [selection and trade-offs](docs/performance.md#calculator-comparison). Cold means a fresh home, without flushing the host file cache.
 
 ### Task Manager
 

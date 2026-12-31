@@ -1,6 +1,7 @@
 import { Button, LineEdit, ComboBox, CheckBox, ListView, Palette } from "std-widgets.slint";
 
-export struct Row { a: string, b: string, tone: int, caret: int, begin: int, finish: int, right: bool }
+export struct Mark { pane:int, start:int, size:int }
+export struct Row { c:string, numbers:[string], marks:[Mark], side:int, a: string, b: string, tone: int, caret: int, begin: int, finish: int, right: bool }
 
 export component Viewer inherits Window {
     in property <bool> dark: true;
@@ -33,7 +34,37 @@ export component Viewer inherits Window {
     in-out property <bool> pattern;
     in-out property <bool> binary;
     in-out property <bool> wrap-lines: true;
-    out property <int> columns: max(4, floor((sheet.width - 36px) / (mode == 3 ? 17.6px : 8.8px)));
+    in-out property <bool> spaces;
+    in-out property <bool> fold-case;
+    in-out property <bool> empty-lines;
+    in-out property <bool> eol;
+    in-out property <bool> changes-only;
+    in-out property <bool> synced:true;
+    in-out property <bool> triple;
+    in property <bool> needs-index;
+    in property <bool> third-open;
+    in-out property <bool> raw;
+    in-out property <string> third-path;
+    in-out property <string> ignore;
+    in-out property <string> include-mask;
+    in-out property <string> exclude-mask;
+    in-out property <bool> symbols;
+    in-out property <bool> numbered:true;
+    in-out property <int> zoom:14;
+    in property <[int]> overview;
+    in property <[string]> tabs;
+    in property <int> current-tab;
+    in property <[string]> results;
+    private property <bool> options;
+    callback tab(int);
+    callback result(int);
+    callback overview-click(int);
+    callback third-point(int,int,bool);
+    property <int> panes: !paired ? 1 : third-open && !binary ? 3 : 2;
+    property <length> gutter: numbered && !binary && !tree ? 58px : 0px;
+    property <length> pitch: max(22px, zoom * 1px + 8px);
+    property <length> pane-width: (sheet.width - 12px) / panes;
+    out property <int> columns: max(4, floor((pane-width - gutter - 22px) / (zoom * 0.63px)));
     changed columns => { root.resized(); }
     in-out property <bool> filtered;
     in-out property <bool> following;
@@ -46,13 +77,13 @@ export component Viewer inherits Window {
     in property <string> status;
     in property <string> note;
     in property <string> mono: "DejaVu Sans Mono";
-    out property <int> capacity: max(1, min(32, floor((sheet.height - 12px) / 22px)));
+    out property <int> capacity: max(1, min(32, floor((sheet.height - 12px) / root.pitch)));
     callback act(string);
     callback choose(int);
     callback point(int, int, bool, bool);
     private property <bool> paste-to-jump;
     private property <bool> paired: root.mode == 3 && !root.tree;
-    private property <length> type-size: root.binary && root.paired ? min(12px, (sheet.width - 40px) / 102) : 14px;
+    private property <length> type-size: root.binary && root.paired ? min(12px, (sheet.width - 40px) / 102) : zoom * 1px;
     measure := Text { visible: false; text: "0000000000"; font-family: root.mono; font-size: 14px; }
     private property <length> cell: max(1px, measure.preferred-width * (root.type-size / 14px) / 10);
     buffer := TextInput { visible: false; }
@@ -63,9 +94,11 @@ export component Viewer inherits Window {
         buffer.text = "";
     }
     public function hit(x: length, y: length, drag: bool) {
-        root.point(floor((y - 6px) / 22px),
-            floor((x - 10px - (root.paired && x >= sheet.width / 2 ? sheet.width / 2 + 3px : 0px)) / root.cell),
-            root.paired && x >= sheet.width / 2, drag);
+        if x >= 2 * pane-width && panes == 3 {
+            root.third-point(floor((y - 6px) / pitch), floor((x - 2 * pane-width - 9px - gutter) / cell), drag);
+        } else {
+            root.point(floor((y - 6px) / pitch), floor((x - 9px - gutter - (paired && x >= pane-width ? pane-width : 0px)) / cell),paired && x >= pane-width,drag);
+        }
     }
     public function focus-page() { keys.focus(); }
     forward-focus: keys;
@@ -89,6 +122,49 @@ export component Viewer inherits Window {
                 selected(v) => { root.act("codec"); }
             }
             Button { text: "Refresh"; clicked => { root.act("refresh"); } }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            for title[i] in root.tabs: Button {
+                text: title; primary: root.current-tab == i;
+                clicked => {root.tab(i);}
+            }
+            Button { text: "+ Tab"; clicked => {root.tab(-1);} }
+            Button { text: "Close tab"; clicked => {root.tab(-2);} }
+            Rectangle { horizontal-stretch: 1; }
+            if root.needs-index: Button {text:"Count lines";clicked=>{root.act("index");}}
+            CheckBox { text:"Lines"; checked <=> root.numbered; }
+            CheckBox { text:"¶"; checked <=> root.symbols; toggled => {root.act("display");} }
+            Button { text:"A−"; clicked => {root.zoom=max(10,root.zoom - 1);} }
+            Button { text:"A+"; clicked => {root.zoom=min(22,root.zoom + 1);} }
+            if root.mode == 3: Button {text:"Options"; clicked=>{root.options = !root.options;} }
+        }
+        if root.mode == 3 && root.options: VerticalLayout {
+            spacing:4px;
+            if !root.tree: HorizontalLayout {
+                spacing:6px;
+                CheckBox {text:"Ignore spaces"; checked <=> root.spaces;}
+                CheckBox {text:"Case"; checked <=> root.fold-case;}
+                CheckBox {text:"Blank lines"; checked <=> root.empty-lines;}
+                CheckBox {text:"CRLF / LF"; checked <=> root.eol;}
+                LineEdit {placeholder-text:"Ignore regex"; text <=> root.ignore;}
+                if !root.triple: CheckBox {text:"Byte mode"; checked <=> root.raw;}
+                Button {text:"Apply";clicked=>{root.act("open");}}
+            }
+            if root.tree: HorizontalLayout {
+                LineEdit {placeholder-text:"Include   *.rs;*.txt";text <=> root.include-mask;}
+                LineEdit {placeholder-text:"Exclude   target;*.tmp";text <=> root.exclude-mask;}
+                Button {text:"Apply";clicked=>{root.act("open");}}
+            }
+        }
+        if root.mode == 3 && !root.binary && !root.tree: HorizontalLayout {
+            spacing:6px;
+            if !root.raw || root.triple: CheckBox {text:"Sync scroll";checked <=> root.synced;toggled=>{root.act("sync");}}
+            if !root.raw || root.triple: CheckBox {text:"Differences only";checked <=> root.changes-only;toggled=>{root.act("changes");}}
+            CheckBox {text:"3-way";checked <=> root.triple;toggled=>{root.act("third");}}
+            if root.triple: LineEdit {placeholder-text:"Third file · first file is the base";text <=> root.third-path;accepted(v)=>{root.act("open");}}
+            if root.triple: Button {text:"Browse…";clicked=>{root.act("browse-third");}}
+            Rectangle {horizontal-stretch:1;}
         }
         HorizontalLayout {
             spacing: 6px;
@@ -144,6 +220,8 @@ export component Viewer inherits Window {
             }
             if root.mode < 2: CheckBox { text: "Regex"; checked <=> root.pattern; }
             if root.mode == 0: CheckBox { text: "Filter"; checked <=> root.filtered; toggled => { root.act("filter"); } }
+            if !root.tree: Button {text:"Find all";clicked=>{root.act("all");}}
+            if root.mode < 2: Button {text:"Match %";clicked=>{root.act("bracket");}}
             Button { text: "Prev"; clicked => { root.act("prev"); } }
             Button { text: "Next"; clicked => { root.act("next"); } }
             jump-edit := LineEdit {
@@ -155,6 +233,13 @@ export component Viewer inherits Window {
             }
             Button { text: "Go"; clicked => {root.act("jump");} }
             if root.busy: Button { text: "Cancel"; clicked => { root.act("cancel"); } }
+        }
+        if root.results.length > 0: HorizontalLayout {
+            ListView {
+                height:96px;
+                for hit[i] in root.results: Button {text:hit;clicked=>{root.result(i);}}
+            }
+            Button {text:"Close results";clicked=>{root.act("hide-results");}}
         }
         sheet := Rectangle {
             visible: !root.picking;
@@ -170,6 +255,7 @@ export component Viewer inherits Window {
                         if e.text == "c" || e.text == "C" {root.act("copy");return accept;}
                         return reject;
                     }
+                    if e.text == "%" {root.act("bracket");return accept;}
                     if e.text == "p" {
                         if root.paste-to-jump {jump-edit.focus();jump-edit.select-all();jump-edit.paste();}
                         else {search.focus();search.select-all();search.paste();}
@@ -197,35 +283,43 @@ export component Viewer inherits Window {
                 vertical-alignment: center;
             }
             for row[i] in root.rows: Rectangle {
-                y: 6px + i * 22px;
-                height: 22px;
+                y: 6px + i * root.pitch;
+                height: root.pitch;
                 visible: i < root.capacity;
-                property <length> origin: row.right ? sheet.width / 2 + 13px : 10px;
+                property <length> origin: row.side * root.pane-width + 9px + root.gutter;
+                background: row.tone > 0 ? root.accent.with-alpha(0.12) : transparent;
+                for mark in row.marks: Rectangle {
+                    x: mark.pane * root.pane-width + root.gutter + 9px + mark.start * root.cell;
+                    width: min(mark.size * root.cell, max(0px, (mark.pane + 1) * root.pane-width - self.x));
+                    background: mark.pane == 0 ? #dd645c66 : #4bb89066;
+                }
                 if row.finish > row.begin: Rectangle {
                     x: parent.origin + row.begin * root.cell;
-                    width: (row.finish - row.begin) * root.cell;
-                    height: parent.height;
+                    width: min((row.finish - row.begin) * root.cell, max(0px,(row.side + 1) * root.pane-width - self.x));
                     background: root.accent.with-alpha(0.42);
+                }
+                for value[n] in [row.a,row.b,row.c]: Rectangle {
+                    visible: n < root.panes;
+                    x: n * root.pane-width;
+                    width: root.pane-width;
+                    clip:true;
+                    if n > 0: Rectangle {x:0px;width:1px;background:root.ink.with-alpha(0.18);}
+                    if root.gutter > 0px: Text {
+                        x:0px; width:root.gutter; text: n < row.numbers.length ? row.numbers[n] : "";
+                        color:root.ink.with-alpha(0.6);horizontal-alignment:right;vertical-alignment:center;
+                        font-family:root.mono;font-size:11px;overflow:elide;
+                    }
+                    Text {
+                        x:root.gutter + 9px; width:parent.width - root.gutter - 12px;
+                        text:value; font-family:root.mono; font-size:root.type-size;
+                        color:row.tone == 2 ? root.accent : root.ink;
+                        vertical-alignment:center;overflow:elide;
+                    }
                 }
                 if row.caret >= 0: Rectangle {
                     x: parent.origin + row.caret * root.cell;
-                    width: 2px; height: 19px; y: 1px;
+                    width: 2px; height: root.pitch - 3px; y: 1px;
                     background: root.accent;
-                }
-                background: row.tone > 0 ? root.accent.with-alpha(0.14) : transparent;
-                HorizontalLayout {
-                    padding-left: 10px; padding-right: 10px; spacing: 8px;
-                    Text {
-                        width: root.mode == 3 && !root.tree ? (parent.width - 30px) / 2 : parent.width - 20px;
-                        text: row.a;
-                        font-family: root.mono; font-size: root.type-size;
-                        color: row.tone == 2 ? root.accent : root.ink;
-                        vertical-alignment: center; overflow: elide;
-                    }
-                    if root.mode == 3 && !root.tree: Text {
-                        text: row.b; font-family: root.mono; font-size: root.type-size;
-                        color: root.ink; vertical-alignment: center; overflow: elide;
-                    }
                 }
             }
             TouchArea {
@@ -237,9 +331,18 @@ export component Viewer inherits Window {
                 }
                 moved => { if self.pressed {root.hit(self.mouse-x, self.mouse-y, true);} }
                 scroll-event(e) => {
+                    if root.paired && !root.synced {root.act(self.mouse-x < root.pane-width ? "pane0" : self.mouse-x < 2 * root.pane-width ? "pane1" : "pane2");}
                     if e.delta-y != 0px {root.act(e.delta-y < 0px ? "wheel-down" : "wheel-up");return accept;}
                     return reject;
                 }
+            }
+            if root.overview.length > 0: Rectangle {
+                x: parent.width - 11px; width: 11px; background:root.paper;
+                for value[i] in root.overview: Rectangle {
+                    y: i * parent.height / 128; height:max(2px,parent.height / 128);
+                    background: value > 0 ? root.accent : transparent;
+                }
+                TouchArea {clicked=>{root.overview-click(floor(128 * self.mouse-y / self.height));}}
             }
         }
         HorizontalLayout {

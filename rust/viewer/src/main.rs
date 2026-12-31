@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-slint::slint! {export { Viewer, Row } from "ui.slint";}
+slint::slint! {export { Viewer, Row, Mark } from "ui.slint";}
+mod features;
 mod jobs;
 #[cfg(test)]
 mod keyboard_tests;
@@ -40,7 +41,15 @@ fn path_text(p: &Path) -> SharedString {
 struct Page {
     cursor: Cursor,
     pane: usize,
-    visible: Vec<[Option<Fragment>; 2]>,
+    visible: Vec<[Option<Fragment>; 3]>,
+    plan: Option<review::Plan>,
+    pan: usize,
+    top: [usize; 3],
+    third: Option<Source>,
+    results: Vec<u64>,
+    tabs: Vec<features::Tab>,
+    current: usize,
+    origin: Option<(u64, usize, usize)>,
     display: Vec<Row>,
     worker: Worker,
     work: Option<Pending>,
@@ -68,6 +77,14 @@ impl Page {
             cursor: Cursor::default(),
             pane: 0,
             visible: vec![],
+            plan: None,
+            pan: 0,
+            top: [0; 3],
+            third: None,
+            results: vec![],
+            tabs: vec![Default::default()],
+            current: 0,
+            origin: None,
             display: vec![],
             work: None,
             left: None,
@@ -98,7 +115,7 @@ impl Page {
         ui.get_capacity().clamp(1, HEX_ROWS as i32) as usize
     }
     fn len(&self) -> u64 {
-        [&self.left, &self.right]
+        [&self.left, &self.right, &self.third]
             .into_iter()
             .flatten()
             .map(|s| s.stamp.len)
@@ -152,7 +169,9 @@ impl Page {
         Ok(())
     }
     fn choose(&mut self, ui: &Viewer, path: PathBuf) -> Result<()> {
-        if self.side == 1 {
+        if self.side == 2 {
+            ui.set_third_path(path_text(&path))
+        } else if self.side == 1 {
             ui.set_right_path(path_text(&path))
         } else {
             ui.set_left_path(path_text(&path))
@@ -166,7 +185,16 @@ impl Page {
     fn tree(&mut self, ui: &Viewer) {
         ui.set_rows(model(vec![]));
         ui.set_status("Folder comparison • Pending".into());
-        self.submit(ui, Task::Tree(self.tree_start, self.changes), 0)
+        self.submit(
+            ui,
+            Task::Tree(
+                self.tree_start,
+                self.changes,
+                ui.get_include_mask().to_string(),
+                ui.get_exclude_mask().to_string(),
+            ),
+            0,
+        )
     }
     fn open(&mut self, ui: &Viewer, reset: bool) -> Result<()> {
         self.stop(ui);
@@ -180,6 +208,16 @@ impl Page {
         self.pane = 0;
         self.visible.clear();
         self.display.clear();
+        self.third = None;
+        ui.set_needs_index(false);
+        ui.set_third_open(false);
+        self.pan = 0;
+        self.plan = None;
+        self.origin = None;
+        self.top = [0; 3];
+        self.results.clear();
+        ui.set_results(model(vec![]));
+        ui.set_overview(model(vec![]));
         self.left = None;
         self.right = None;
         if reset {
@@ -209,7 +247,16 @@ impl Page {
         }
         let mut left = Source::open(&self.paths[0])?;
         if compare {
-            self.right = Some(Source::open(&self.paths[1])?)
+            self.right = Some(Source::open(&self.paths[1])?);
+            if ui.get_triple() && !Self::binary(ui) {
+                if ui.get_third_path().is_empty() {
+                    return Err(invalid("Choose a third file"));
+                }
+                self.third = Some(Source::open(&absolute(Path::new(
+                    ui.get_third_path().as_str(),
+                ))?)?);
+                ui.set_third_open(true);
+            }
         }
         self.enc = match ui.get_codec() {
             1 => Encoding::Utf8,
@@ -219,6 +266,7 @@ impl Page {
             _ => Encoding::detect(&left.read(0, 4)?),
         };
         self.left = Some(left);
+        self.tab_labels(ui);
         self.at = self.at.min(self.len());
         ui.set_note(
             if compare {
@@ -244,6 +292,13 @@ impl Page {
         let binary = Self::binary(ui);
         let enc = self.enc;
         let cols = Self::cols(ui);
+        if self.right.is_some() && !binary && (!ui.get_raw() || self.third.is_some()) {
+            if self.plan.as_ref().is_none_or(|p| p.columns != cols) {
+                return self.prepare_plan(ui);
+            }
+            return self.aligned(ui);
+        }
+        self.position(ui)?;
         let Some(left) = self.left.as_mut() else {
             return Ok(());
         };
@@ -261,7 +316,7 @@ impl Page {
                 }
                 let pair = pairs
                     .entry((part.line, index))
-                    .or_insert_with(|| [None, None]);
+                    .or_insert_with(|| [None, None, None]);
                 pair[side] = Some(part);
                 index += 1;
             }
@@ -279,8 +334,8 @@ impl Page {
         } else {
             None
         };
-        for pair in pairs.into_values() {
-            let [a, b] = pair.each_ref().map(|p| p.as_ref().map(|r| r.text.as_str()));
+        for mut pair in pairs.into_values() {
+            let [a, b, _] = pair.each_ref().map(|p| p.as_ref().map(|r| r.text.as_str()));
             let text = a.unwrap_or("");
             let hit = !q.is_empty()
                 && regex
@@ -298,7 +353,14 @@ impl Page {
             } else {
                 0
             };
-            rows.push(row(text, b.unwrap_or(""), tone));
+            let mut view = row(text, b.unwrap_or(""), tone);
+            if !binary {
+                for part in pair.iter_mut().flatten() {
+                    part.line = self.origin.map_or(0, |p| p.1 + part.line);
+                }
+                Self::decorate(ui, &pair, &mut view, false);
+            }
+            rows.push(view);
             visible.push(pair);
             if visible.len() == count {
                 break;
@@ -315,11 +377,21 @@ impl Page {
                 2,
             ))
         }
+        self.present(ui, rows, visible)
+    }
+    fn present(
+        &mut self,
+        ui: &Viewer,
+        rows: Vec<Row>,
+        visible: Vec<[Option<Fragment>; 3]>,
+    ) -> Result<()> {
         self.display = rows;
         self.visible = visible;
         if !self.visible.is_empty() {
             if !self.visible.iter().any(|pair| pair[self.pane].is_some()) {
-                self.pane = 1 - self.pane;
+                self.pane = (0..3)
+                    .find(|&side| self.visible.iter().any(|p| p[side].is_some()))
+                    .unwrap_or(0);
                 self.cursor = Cursor::default();
             }
             let locate = |offset| {
@@ -364,13 +436,14 @@ impl Page {
             cell.start
         }
     }
-    fn draw(&self, ui: &Viewer) {
+    fn draw(&mut self, ui: &Viewer) {
         let mut rows = self.display.clone();
         for (view, pair) in rows.iter_mut().zip(&self.visible) {
             let Some(part) = &pair[self.pane] else {
                 continue;
             };
             view.right = self.pane == 1;
+            view.side = self.pane as i32;
             if self.cursor.point.row == part.at {
                 view.caret = self.cursor.point.cell.col as i32;
             }
@@ -388,9 +461,10 @@ impl Page {
             Encoding::Be => "UTF-16 BE",
             Encoding::Big5 => "Big5",
         };
+        let detail = self.details(ui);
         ui.set_status(
             format!(
-                "Byte {at} / {len}     0x{at:X}     {label}     {} bookmarks     {}",
+                "{detail}Byte {at} / {len}     0x{at:X}     {label}     {} bookmarks     {}",
                 self.marks.len(),
                 match self.cursor.anchor {
                     Some((Kind::Character, _)) => "Visual",
@@ -404,17 +478,20 @@ impl Page {
         );
     }
     fn point(&mut self, ui: &Viewer, y: i32, x: i32, right: bool, drag: bool) {
-        if self.visible.is_empty() || (drag && self.pane != right as usize) {
+        self.pick_point(ui, y, x, right as usize, drag)
+    }
+    fn pick_point(&mut self, ui: &Viewer, y: i32, x: i32, side: usize, drag: bool) {
+        if self.visible.is_empty() || (drag && self.pane != side) {
             return;
         }
         let index = (y.max(0) as usize).min(self.visible.len() - 1);
-        let Some(part) = &self.visible[index][right as usize] else {
+        let Some(part) = &self.visible[index][side] else {
             return;
         };
         let point = part.hit(x.max(0) as usize, Self::binary(ui));
         self.stop(ui);
         self.pause(ui);
-        self.pane = right as usize;
+        self.pane = side;
         self.cursor.place(point, drag);
         self.draw(ui);
     }
@@ -434,7 +511,9 @@ impl Page {
             "V" => self.cursor.select(Kind::Line),
             "block" => self.cursor.select(Kind::Block),
             "y" | "copy" => {
-                let source = if self.pane == 0 {
+                let source = if self.pane == 2 {
+                    &mut self.third
+                } else if self.pane == 0 {
                     &mut self.left
                 } else {
                     &mut self.right
@@ -492,8 +571,13 @@ impl Page {
                 if let Some(part) = next {
                     self.cursor.vertical(part);
                 } else {
+                    if self.plan.is_some() {
+                        return self.plan_motion(ui, if down { "wheel-down" } else { "wheel-up" });
+                    }
                     let old = self.at;
-                    let source = if self.pane == 0 {
+                    let source = if self.pane == 2 {
+                        &mut self.third
+                    } else if self.pane == 0 {
                         &mut self.left
                     } else {
                         &mut self.right
@@ -609,6 +693,40 @@ impl Page {
         };
         self.stop(ui);
         match answer? {
+            Answer::Plan(plan) => {
+                file_check(&self.left)?;
+                file_check(&self.right)?;
+                file_check(&self.third)?;
+                self.install_plan(ui, plan)?;
+            }
+            Answer::Position(at, line, col) => {
+                file_check(&self.left)?;
+                if self.at == at {
+                    self.origin = Some((at, line, col));
+                    self.paint(ui)?;
+                    ui.set_note("Position indexed".into());
+                }
+            }
+            Answer::Results(mut hits) => {
+                file_check(&self.left)?;
+                let more = hits.len() > review::MAX_RESULTS;
+                hits.truncate(review::MAX_RESULTS);
+                ui.set_results(model(
+                    hits.iter()
+                        .enumerate()
+                        .map(|(i, n)| format!("{}    Byte {}    0x{:X}", i + 1, n, n).into())
+                        .collect(),
+                ));
+                self.results = hits;
+                ui.set_note(
+                    format!(
+                        "{} matches{}",
+                        self.results.len(),
+                        if more { " • showing first 500" } else { "" }
+                    )
+                    .into(),
+                );
+            }
             Answer::Offset(result) => {
                 if let Some(f) = &self.left {
                     f.verify()?
@@ -619,6 +737,7 @@ impl Page {
                 if let Some(offset) = result {
                     self.cursor = Cursor::default();
                     self.at = offset;
+                    self.seek_plan(offset);
                     self.last = Some(offset);
                     ui.set_note(format!("Found at byte {offset}").into());
                     self.paint(ui)?;
@@ -675,7 +794,24 @@ impl Page {
         }
         let key = if gg { "start" } else { key };
         let count = Self::count(ui);
+        if key == "display" {
+            if self.left.is_some() {
+                return self.paint(ui);
+            }
+            return Ok(());
+        }
+        if key == "hide-results" {
+            ui.set_results(model(vec![]));
+            return Ok(());
+        }
+        if key == "third" {
+            if !ui.get_triple() && self.right.is_some() {
+                return self.open(ui, false);
+            }
+            return Ok(());
+        }
         if key == "wrap" {
+            self.pan = 0;
             if !self.visible.is_empty() {
                 self.at = self.caret_offset();
             }
@@ -691,9 +827,15 @@ impl Page {
         }
         self.stop(ui);
         match key {
-            "browse-left" | "browse-right" => {
-                self.side = usize::from(key == "browse-right");
-                let path = if self.side == 0 {
+            "browse-left" | "browse-right" | "browse-third" => {
+                self.side = if key == "browse-third" {
+                    2
+                } else {
+                    usize::from(key == "browse-right")
+                };
+                let path = if self.side == 2 {
+                    ui.get_third_path()
+                } else if self.side == 0 {
                     ui.get_left_path()
                 } else {
                     ui.get_right_path()
@@ -798,6 +940,27 @@ impl Page {
         }
         file_check(&self.left)?;
         file_check(&self.right)?;
+        file_check(&self.third)?;
+        if self.plan.is_some()
+            && matches!(
+                key,
+                "pane0"
+                    | "pane1"
+                    | "pane2"
+                    | "start"
+                    | "G"
+                    | "up"
+                    | "down"
+                    | "wheel-up"
+                    | "wheel-down"
+                    | "sync"
+                    | "changes"
+                    | "diff"
+                    | "prior-diff"
+            )
+        {
+            return self.plan_motion(ui, key);
+        }
         let binary = Self::binary(ui);
         let len = self.len();
         let key = match key {
@@ -811,9 +974,43 @@ impl Page {
         ) {
             return self.motion(ui, key);
         }
+        if self.plan.is_some() && !Self::wrap(ui) && matches!(key, "left" | "right") {
+            let step = (ui.get_columns() as usize / 2).clamp(1, 32);
+            if key == "left" {
+                self.pan = self.pan.saturating_sub(step);
+            } else if self
+                .visible
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|p| p.cells.last().is_some_and(|c| c.edge() > step))
+            {
+                self.pan += step;
+            }
+            self.cursor = Cursor::default();
+            return self.aligned(ui);
+        }
         let caret = self.caret_offset();
         match key {
+            "index" => {
+                self.submit(ui, Task::Position, self.at);
+                return Ok(());
+            }
             "follow" | "filter" => {}
+            "all" => {
+                let p = Pattern::new(
+                    ui.get_needle().as_str(),
+                    self.enc,
+                    binary,
+                    ui.get_pattern() && ui.get_mode() < 2,
+                )?;
+                self.submit(ui, Task::All(p), 0);
+                return Ok(());
+            }
+            "bracket" if !binary => {
+                self.submit(ui, Task::Bracket, caret);
+                return Ok(());
+            }
             "mark" => {
                 if let Ok(idx) = self.marks.binary_search(&caret) {
                     self.marks.remove(idx);
@@ -872,6 +1069,7 @@ impl Page {
                     return Err(invalid("Offset exceeds file size"));
                 }
                 self.at = n;
+                self.seek_plan(n);
             }
             "find" | "n" | "N" | "next" | "prev" | "diff" | "prior-diff" => {
                 let rev = matches!(key, "N" | "prev" | "prior-diff");
@@ -974,6 +1172,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
     let state = Rc::new(RefCell::new(Page::new()));
     let handle = ui.as_weak();
     let s = state.clone();
+    features::callbacks(&ui, &state);
     ui.on_act(move |key| {
         let Some(ui) = handle.upgrade() else { return };
         if key == "refresh" {
@@ -1016,6 +1215,10 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         let p = PathBuf::from(path);
         ui.set_left_path(path_text(&p));
         if let Some(other) = args.next() {
+            if let Some(third) = args.next() {
+                ui.set_triple(true);
+                ui.set_third_path(path_text(Path::new(&third)));
+            }
             ui.set_right_path(path_text(Path::new(&other)));
             ui.set_mode(3)
         } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("log")) {
@@ -1048,6 +1251,7 @@ fn main() -> std::result::Result<(), slint::PlatformError> {
         }
     });
     let handle = ui.as_weak();
+    state.borrow().tab_labels(&ui);
     ui.on_pulse(move || {
         if let Some(ui) = handle.upgrade() {
             report(&ui, state.borrow_mut().tick(&ui))

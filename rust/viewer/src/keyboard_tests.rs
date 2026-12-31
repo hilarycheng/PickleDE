@@ -51,6 +51,8 @@ fn document_keys_and_field_paste_never_edit_the_file() {
         mouse.borrow_mut().point(&weak.unwrap(), y, x, right, drag);
     });
     let weak = ui.as_weak();
+    let inspect = page.clone();
+    features::callbacks(&ui, &page);
     ui.on_act(move |key| {
         let ui = weak.unwrap();
         page.borrow_mut().action(&ui, key.as_str()).unwrap();
@@ -127,6 +129,85 @@ fn document_keys_and_field_paste_never_edit_the_file() {
     ui.invoke_point(1, 1, false, true);
     press("c", true);
     assert_eq!(&*clipboard.borrow(), "abcdef\n12");
+    let third = tmp.path().join("third");
+    fs::write(&third, "abcdef\nZZZ\nXYZ").unwrap();
+    let originals = [&file, &right, &third].map(|p| {
+        (
+            fs::read(p).unwrap(),
+            p.metadata().unwrap().modified().unwrap(),
+        )
+    });
+    ui.set_triple(true);
+    ui.set_third_path(path_text(&third));
+    ui.invoke_act("open".into());
+    assert_eq!(ui.get_rows().row_data(1).unwrap().c.as_str(), "ZZZ");
+    assert!(ui.get_rows().row_data(0).unwrap().marks.row_count() > 0);
+    ui.invoke_third_point(1, 0, false);
+    ui.invoke_third_point(1, 2, true);
+    assert!(ui.get_status().contains("Ln 2  Col 3"));
+    assert!(
+        ui.get_status()
+            .contains("Selected 3 chars · 1 lines · 3 bytes")
+    );
+    key("y");
+    assert_eq!(&*clipboard.borrow(), "ZZZ");
+    ui.set_synced(false);
+    ui.invoke_act("pane2".into());
+    ui.invoke_act("wheel-down".into());
+    assert_eq!(inspect.borrow().top, [0, 0, 1]);
+    ui.set_synced(true);
+    ui.invoke_act("sync".into());
+    assert_eq!(inspect.borrow().top, [1; 3]);
+    ui.set_changes_only(true);
+    ui.invoke_act("changes".into());
+    ui.invoke_tab(-1);
+    assert!(!ui.get_changes_only());
+    ui.set_left_path(path_text(&file));
+    ui.invoke_act("open".into());
+    let before = ui.get_columns();
+    ui.set_zoom(19);
+    assert!(ui.get_columns() < before);
+    ui.set_needle("XYZ".into());
+    ui.invoke_act("all".into());
+    for _ in 0..200 {
+        inspect.borrow_mut().tick(&ui).unwrap();
+        if !ui.get_busy() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(inspect.borrow().results, [14]);
+    ui.invoke_result(0);
+    assert_eq!(inspect.borrow().at, 14);
+    let long = tmp.path().join("long");
+    let line = format!("{}END", "中a".repeat(200));
+    fs::write(&long, &line).unwrap();
+    ui.set_mode(3);
+    ui.set_left_path(path_text(&long));
+    ui.set_right_path(path_text(&long));
+    ui.set_wrap_lines(false);
+    ui.invoke_act("open".into());
+    for _ in 0..160 {
+        if inspect.borrow().pan >= 520 {
+            break;
+        }
+        ui.invoke_act("right".into());
+    }
+    assert!(ui.get_rows().row_data(0).unwrap().a.ends_with("END"));
+    assert!(inspect.borrow().pan >= 520);
+    assert!(inspect.borrow().visible[0][0].as_ref().unwrap().cells[0].start > 680);
+    ui.invoke_act("left".into());
+    assert_eq!(fs::read_to_string(&long).unwrap(), line);
+    ui.set_changes_only(true);
+    ui.invoke_act("changes".into());
+    assert!(inspect.borrow().visible.is_empty());
+    ui.invoke_tab(0);
+    assert!(ui.get_changes_only() && ui.get_triple());
+    assert_eq!(ui.get_third_path(), path_text(&third));
+    for (p, (data, modified)) in [&file, &right, &third].into_iter().zip(originals) {
+        assert_eq!(fs::read(p).unwrap(), data);
+        assert_eq!(p.metadata().unwrap().modified().unwrap(), modified);
+    }
     assert_eq!(fs::read_to_string(&right).unwrap(), "uvwxyz\n654321");
     assert_eq!(fs::read_to_string(file).unwrap(), original);
     ui.hide().unwrap();

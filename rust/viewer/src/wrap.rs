@@ -8,6 +8,10 @@ use crate::selection::Cell;
 
 #[derive(Default, Debug)]
 pub struct Fragment {
+    pub clipped: bool,
+    pub column: usize,
+    pub ending: &'static str,
+    pub tabs: Vec<usize>,
     pub cells: Vec<Cell>,
     pub at: u64,
     pub line: usize,
@@ -15,7 +19,7 @@ pub struct Fragment {
 }
 
 // Map grapheme boundaries back to source bytes, including malformed sequences.
-fn source_len(enc: Encoding, raw: &[u8], text: &str) -> usize {
+pub(crate) fn source_len(enc: Encoding, raw: &[u8], text: &str) -> usize {
     if enc == Encoding::Utf8 && !text.contains('�') {
         return text.len();
     }
@@ -150,7 +154,11 @@ impl Source {
             let text = decoded.trim_end_matches(['\r', '\n']);
             let mut offset = 0;
             let mut part = Fragment {
+                clipped: false,
                 cells: vec![],
+                column: 0,
+                ending: "",
+                tabs: vec![],
                 at: base + start as u64,
                 line,
                 text: String::new(),
@@ -164,10 +172,12 @@ impl Source {
                 }
                 let mut cells = if g == "\t" { 4 - width % 4 } else { g.width() };
                 if nowrap && width + cells > 512 {
+                    part.clipped = true;
                     part.text.push('…');
                     break;
                 }
                 if !nowrap && width + cells > cols && !part.text.is_empty() {
+                    let column = part.column + width;
                     rows.push_back(part);
                     if !back && rows.len() == limit {
                         return Ok(rows);
@@ -176,11 +186,16 @@ impl Source {
                         rows.pop_front();
                     }
                     part = Fragment {
+                        clipped: false,
                         cells: vec![],
+                        column: 0,
+                        ending: "",
+                        tabs: vec![],
                         at: base + (start + offset) as u64,
                         line,
                         text: String::new(),
                     };
+                    part.column = column;
                     width = 0;
                     if g == "\t" {
                         cells = 4;
@@ -193,6 +208,9 @@ impl Source {
                     col: width,
                     width: cells,
                 });
+                if g == "\t" {
+                    part.tabs.push(part.text.len())
+                }
                 match g {
                     "\t" => part.text.push_str(&"    "[..cells]),
                     "\0" => part.text.push('␀'),
@@ -201,6 +219,13 @@ impl Source {
                 offset += size;
                 width += cells;
             }
+            part.ending = if decoded.ends_with("\r\n") {
+                "CRLF"
+            } else if decoded.ends_with('\n') {
+                "LF"
+            } else {
+                ""
+            };
             rows.push_back(part);
             if !back && rows.len() == limit {
                 return Ok(rows);

@@ -13,10 +13,17 @@ pub enum Task {
     Find(Pattern, bool),
     Line(u64),
     Difference(bool),
-    Tree(usize, bool),
+    Tree(usize, bool, String, String),
+    Align(review::Options, usize, Option<(PathBuf, Stamp)>),
+    All(Pattern),
+    Bracket,
+    Position,
 }
 pub enum Answer {
     Offset(Option<u64>),
+    Plan(review::Plan),
+    Results(Vec<u64>),
+    Position(u64, usize, usize),
     Entries(Vec<(PathBuf, Status)>, bool),
 }
 pub struct Job {
@@ -84,7 +91,9 @@ impl Worker {
 impl Job {
     fn run(self, step: impl Fn(u64) -> Result<()>) -> Result<Answer> {
         step(self.at)?;
-        if let Task::Tree(skip, changes) = self.task {
+        if let Task::Tree(skip, changes, include, exclude) = self.task {
+            let include = review::globs(&include)?;
+            let exclude = review::globs(&exclude)?;
             let mut entries = Vec::new();
             let mut count = 0;
             let result = tree(
@@ -92,7 +101,9 @@ impl Job {
                 &self.b,
                 || step(0),
                 |path, status| {
-                    if changes && status == Status::Equal {
+                    if changes && status == Status::Equal
+                        || !review::path_matches(path, &include, &exclude)
+                    {
                         return Ok(());
                     }
                     count += 1;
@@ -124,6 +135,27 @@ impl Job {
             Task::Line(n) => line(&mut a, self.encoding, n, step)?,
             Task::Difference(rev) => {
                 difference(&mut a, &mut open(&self.b, self.other)?, self.at, rev, step)?
+            }
+            Task::All(p) => return Ok(Answer::Results(all(&mut a, &p, step)?)),
+            Task::Bracket => review::bracket(&mut a, self.encoding, self.at, step)?,
+            Task::Position => {
+                let (line, col) = review::position(&mut a, self.encoding, self.at, step)?;
+                return Ok(Answer::Position(self.at, line, col));
+            }
+            Task::Align(options, cols, extra) => {
+                let mut b = open(&self.b, self.other)?;
+                let mut c = extra.map(|(p, s)| open(&p, Some(s))).transpose()?;
+                let mut files = vec![&mut a, &mut b];
+                if let Some(f) = c.as_mut() {
+                    files.push(f)
+                }
+                return Ok(Answer::Plan(review::align(
+                    &mut files,
+                    self.encoding,
+                    &options,
+                    cols,
+                    step,
+                )?));
             }
             Task::Tree(..) => unreachable!(),
         };

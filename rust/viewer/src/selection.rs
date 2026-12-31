@@ -46,6 +46,7 @@ impl Fragment {
             line: 0,
             text: hex(at, data),
             cells,
+            ..Default::default()
         }
     }
     pub fn hit(&self, col: usize, binary: bool) -> Point {

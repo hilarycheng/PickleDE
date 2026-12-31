@@ -144,3 +144,33 @@ pub fn line(
     file.verify()?;
     Ok(None)
 }
+
+pub fn all(
+    file: &mut Source,
+    pattern: &Pattern,
+    mut step: impl FnMut(u64) -> Result<()>,
+) -> Result<Vec<u64>> {
+    let mut hits = vec![];
+    let mut at = 0;
+    while at < file.stamp.len {
+        step(at)?;
+        let base = at.saturating_sub(4);
+        let bytes = file.read(base, WINDOW + pattern.width() + 8)?;
+        let mut lo = (at - base) as usize;
+        let hi = (lo + WINDOW).min(bytes.len());
+        while let Some(n) = pattern.locate(&bytes, base, lo, hi, false) {
+            hits.push(base + n as u64);
+            if hits.len() > review::MAX_RESULTS {
+                file.verify()?;
+                return Ok(hits);
+            }
+            lo = n + 1;
+            if lo >= hi {
+                break;
+            }
+        }
+        at = base + hi as u64;
+    }
+    file.verify()?;
+    Ok(hits)
+}

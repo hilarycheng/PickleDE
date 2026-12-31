@@ -8,6 +8,7 @@ use std::{
 };
 
 pub mod compare;
+pub mod review;
 pub mod search;
 pub mod selection;
 pub mod watch;

@@ -1290,3 +1290,5 @@ esac
     bus.unregister_object(device_id).unwrap();
     bus.unregister_object(manager).unwrap();
 }
+
+mod app_workspaces;

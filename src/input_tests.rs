@@ -1471,3 +1471,6 @@ fn floating_ssd_respects_client_mode_fullscreen_and_button_targets() {
 
 #[path = "../tests/support/focus_boundaries.rs"]
 pub(crate) mod boundaries;
+
+#[path = "../tests/hard_rules/app_workspaces.rs"]
+mod app_workspaces;

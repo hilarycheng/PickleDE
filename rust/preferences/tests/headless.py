@@ -17,7 +17,14 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
-GROUPS = ("unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers", "portal", "sharing")
+WORKSPACES = {
+    "aw01": "aw01_desktop_catalog_uses_distinct_shortcut_names",
+    "aw02": "aw02_unopened_shortcuts_sharing_an_executable_save_separately",
+    "aw03": "aw03_manifest_without_shortcut",
+    "aw04": "aw04_running_only_app_can_be_saved",
+    "aw18": "aw18_follow_on_launch_defaults_off_and_persists",
+}
+GROUPS = (*WORKSPACES, "unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers", "portal", "sharing")
 
 
 def prefix(group):
@@ -79,7 +86,21 @@ def isolated(group, compositor, binary):
     config = Path(env["XDG_CONFIG_HOME"]) / "picklede"
     config.mkdir(parents=True)
     profile = config / "config.toml"
-    if group in ("settings", "displays"):
+    if group in WORKSPACES:
+        env["PICKLEDE_PREVIEW_DIR"] = str(home)
+        profile.write_text("xwayland = false\n")
+        (config / "desktop.json").write_text("{}")
+        apps = home / "data/applications"
+        apps.mkdir()
+        for name in ("Personal", "Work", "Notes"):
+            (apps / f"aw-{name.lower()}.desktop").write_text(
+                f"[Desktop Entry]\nType=Application\nName=AW {name}\nExec=/usr/bin/true\nIcon=system-run\n")
+        library = home / ".local/share/Steam/steamapps"
+        library.mkdir(parents=True)
+        (library / "appmanifest_1942280.acf").write_text(
+            '"AppState"\n{\n "appid" "1942280"\n "name" "Brotato"\n "StateFlags" "4"\n "installdir" "Brotato"\n}\n')
+        (library / "common/Brotato").mkdir(parents=True)
+    elif group in ("settings", "displays"):
         env["PICKLEDE_PREVIEW_DIR"] = str(home)
         (config / "desktop.json").write_text('{"theme":"Cinder"}')
         # Retain the packaged key bindings without launching any login services.
@@ -112,7 +133,9 @@ def isolated(group, compositor, binary):
     with launch([compositor, "--serve", "--config", profile], env) as seat:
         wait_for_socket(seat, home / "picklede-0.ctl")
         env["WAYLAND_DISPLAY"] = "picklede-0"
-        if group == "settings":
+        if group in WORKSPACES:
+            test(binary, "headless::app_workspaces::" + WORKSPACES[group], env)
+        elif group == "settings":
             test(binary, "headless::isolated_settings_and_welcome", env)
         elif group == "displays":
             test(binary, "headless::display_confirmation", env)

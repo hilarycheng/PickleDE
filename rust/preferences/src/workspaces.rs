@@ -385,3 +385,25 @@ mod tests {
         assert_eq!(encode(&dest), None);
     }
 }
+
+#[cfg(test)]
+mod follow_tests {
+    use super::*;
+
+    #[test]
+    fn aw18_follow_on_launch_round_trips_without_changing_child_policy() {
+        for follow in [false, true] {
+            let value =
+                json!({"workspace":10,"children":false,"lock":true,"follow_on_launch":follow});
+            let parsed = Destination::parse(&value).expect("valid Follow on Launch choice");
+            let saved = encode(&parsed).unwrap();
+            assert_eq!(saved["workspace"], 10);
+            assert_eq!(saved["children"], false);
+            assert_eq!(saved["lock"], true);
+            assert_eq!(saved["follow_on_launch"].as_bool().unwrap_or(false), follow);
+        }
+        for bad in [json!("true"), json!(1), Value::Null] {
+            assert!(Destination::parse(&json!({"workspace":10,"follow_on_launch":bad})).is_none());
+        }
+    }
+}

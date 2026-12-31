@@ -17,6 +17,25 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = "seat_driver::private_seat"
 INVENTORY = "fcdf26837cf3c022122af09ecb66d3d388acba910296a5749a3dccf57770f04c"
 ADDED = {
+    "input_tests::app_workspaces::aw05_detached_shortcut_uses_game_destination",
+    "input_tests::app_workspaces::aw06_already_running_steam_without_launcher",
+    "input_tests::app_workspaces::aw06_steam_process_identity_without_game_class",
+    "input_tests::app_workspaces::aw07_independent_groups_survive_moving_steam",
+    "input_tests::app_workspaces::aw08_explicit_game_beats_follow_children",
+    "input_tests::app_workspaces::aw09_game_does_not_inherit_steam_lock",
+    "input_tests::app_workspaces::aw10_dialog_and_descendants_follow_game",
+    "input_tests::app_workspaces::aw11_two_games_are_independent_in_both_orders",
+    "input_tests::app_workspaces::aw12_relaunch_after_client_disconnect",
+    "input_tests::app_workspaces::aw13_fullscreen_never_moves_the_game",
+    "input_tests::app_workspaces::aw14_xwayland_class_and_wayland_app_id_agree",
+    "input_tests::app_workspaces::aw15_remove_override_restores_steam_inheritance",
+    "input_tests::app_workspaces::aw16_title_and_similar_ids_cannot_claim_a_game",
+    "input_tests::app_workspaces::aw17_first_frame_and_keyboard_never_leak",
+    "input_tests::app_workspaces::aw17_late_identity_never_flashes",
+    "input_tests::app_workspaces::aw17_anonymous_windows_are_not_held_forever",
+    "input_tests::app_workspaces::aw18_explicit_off_stays_on_current_workspace",
+    "input_tests::app_workspaces::aw18_default_stays_on_current_workspace",
+    "input_tests::app_workspaces::aw18_follow_is_per_app_and_only_on_launch",
     "input_tests::boundaries::fb09_invalid_policy_cannot_enable_keep_active",
     "input_tests::boundaries::fb11_settings_reach_only_the_matching_app",
     "direct::motion::tests::nt04_notification_preserves_pointer_lock_and_relative_motion",
@@ -145,7 +164,8 @@ def run_suite(tmp):
             "apps::hard_rules::sp09_oversized_cache_is_rejected_without_truncating_the_live_catalog",
         ),
         "tools": ("only_new_profiles_start_without_history",),
-        "preferences": ("config::history_controls_reject_invalid_counts_before_apply",
+        "preferences": ("workspaces::follow_tests::aw18_follow_on_launch_round_trips_without_changing_child_policy",
+                        "config::history_controls_reject_invalid_counts_before_apply",
                         "workspaces::tests::fb11_settings_round_trip_per_app_focus_without_moving_windows"),
         "pic": ("undo_keeps_applied_marks_and_never_reopens_the_old_branch",),
         "viewer": ("wrap_is_bounded_and_round_trips_mixed_width_offsets",
@@ -210,6 +230,21 @@ def verify(release, expected, record):
     with tempfile.TemporaryDirectory(prefix="picklede-rules.", dir="/tmp") as tmp:
         seat = run_suite(Path(tmp))
         release = release.resolve(strict=True)
+        # GTK cases require separate processes and a disposable display, even under heavy load.
+        for group in ("aw01", "aw02", "aw03", "aw04", "aw18"):
+            output = sp.check_output(
+                ["/usr/bin/python3", "-B", "rust/preferences/tests/headless.py",
+                 release / "picklede", "--only", group], cwd=ROOT,
+                env=dict(os.environ, CARGO_TARGET_DIR=str(Path(tmp) / "target")),
+                text=True, timeout=180)
+            print(output, flush=True)
+            if len(re.findall(rf"^test headless::app_workspaces::{group}_\w+ \.\.\. ok$", output, re.M)) != 1:
+                raise ValueError(f"Missing Settings rule {group}")
+        output = sp.check_output(["/usr/bin/python3", "-I", "tests/hard_rules/workspace_launcher.py",
+                                  seat, release], cwd=ROOT, text=True, timeout=60)
+        print(output, flush=True)
+        if output.splitlines().count("AW05 Super+P PASS") != 1:
+            raise ValueError("Missing AW05 Super+P result")
         preflight = runpy.run_path(str(ROOT / "tests/hard_rules/system_load.py"))["preflight"]
         load = record["load"] = preflight()
         ready = load["ready"]

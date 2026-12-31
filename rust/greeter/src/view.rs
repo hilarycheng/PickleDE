@@ -229,7 +229,7 @@ pub fn paint(a: &App) -> Result<File> {
     let py = field[1];
     text("Password", [x, py - 25., 360., 20.], 13., ink, 0);
     if let Some(t) = a.bounce {
-        field[0] += [0., -8., 7., -5., 3., 0.][(t.elapsed().as_millis() / 76).min(5) as usize]
+        field[0] += [-8., 7., -5., 3.][(t.elapsed().as_millis() / 95).min(3) as usize]
     }
     button(Password, field, card)?;
     let mask = "•".repeat(a.secret.count().min(32));

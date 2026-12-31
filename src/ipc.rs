@@ -735,7 +735,7 @@ impl ServerState {
             .enumerate()
             .map(|(i, ws)| {
                 let (x, y) = d.origin(i);
-                json!({"id":i+1,"x":x,"y":y,"width":width,"height":height,"workspace":ws+1})
+                json!({"id":i+1,"name":self.output_name(i),"x":x,"y":y,"width":width,"height":height,"workspace":ws+1})
             })
             .collect();
         let urgent = self.urgent_workspaces();

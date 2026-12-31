@@ -178,8 +178,8 @@ pub fn validate(options: &Value) -> Result<()> {
                 && entries
                     .iter()
                     .all(|(id, ws)| workspace_defaults::valid_id(id)
-                        && ws.as_u64().is_some_and(|n| (1..=10).contains(&n))),
-            "Use exact application IDs and workspace numbers from 1 to 10."
+                        && workspace_defaults::Destination::parse(ws).is_some()),
+            "Choose a workspace or monitor for each exact application ID."
         );
     }
     for key in ["language_locale", "formats_locale"] {

@@ -1,6 +1,6 @@
 //! Editable initial destinations. Changing a preference never moves an existing window.
 use crate::{
-    config::workspace_defaults::{LIMIT, valid_id},
+    config::workspace_defaults::{Destination, LIMIT, valid_id},
     ui::{self, Model},
 };
 use gtk::prelude::*;
@@ -9,10 +9,10 @@ use std::collections::BTreeSet;
 
 const KEY: &str = "/app_workspaces";
 
-fn update(model: &Model, app: &str, workspace: Option<u32>) {
+fn update(model: &Model, app: &str, workspace: Option<Value>) {
     let mut map = model.get(KEY, json!({}));
     if let Some(n) = workspace {
-        map[app] = json!(n);
+        map[app] = n;
     } else if let Some(entries) = map.as_object_mut() {
         entries.remove(app);
         if entries.is_empty() {
@@ -34,10 +34,79 @@ fn choice(selected: u32) -> gtk::DropDown {
         "Workspace 8",
         "Workspace 9",
         "Workspace 10 (0)",
+        "Auto workspace",
     ]);
-    menu.set_selected(selected.saturating_sub(1));
+    menu.set_selected(if selected == 0 { 10 } else { selected - 1 });
     menu.update_property(&[gtk::accessible::Property::Label("Default workspace")]);
     menu
+}
+
+fn encode(dest: &Destination) -> Option<Value> {
+    if dest.monitor.is_none() && dest.children && !dest.lock {
+        return dest.workspace.map(|ws| json!(ws));
+    }
+    let mut value = json!({"children":dest.children,"lock":dest.lock});
+    if let Some(ws) = dest.workspace {
+        value["workspace"] = json!(ws);
+    }
+    if let Some(name) = &dest.monitor {
+        value["monitor"] = json!(name);
+    }
+    Destination::parse(&value).map(|_| value)
+}
+
+fn monitors(model: &Model, saved: Option<&str>) -> (gtk::DropDown, Vec<String>) {
+    let mut names = Vec::new();
+    let mut labels = vec!["Auto monitor".to_owned()];
+    for output in model.state.borrow()["outputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if let (Some(name), Some(id)) = (output["name"].as_str(), output["id"].as_u64()) {
+            names.push(name.to_owned());
+            labels.push(format!("Monitor {id} ({name})"));
+        }
+    }
+    let mut selected = 0;
+    if let Some(name) = saved {
+        if let Some(i) = names.iter().position(|n| n == name) {
+            selected = i + 1;
+        } else {
+            names.push(name.to_owned());
+            labels.push(format!("{name} (offline)"));
+            selected = names.len();
+        }
+    }
+    let menu = ui::dropdown(
+        &labels.iter().map(String::as_str).collect::<Vec<_>>(),
+        selected,
+    );
+    menu.update_property(&[gtk::accessible::Property::Label("Default monitor")]);
+    (menu, names)
+}
+
+fn flags(row: &gtk::Box, children: bool, lock: bool) -> (gtk::CheckButton, gtk::CheckButton) {
+    let follow = gtk::CheckButton::with_label("Follow child apps");
+    follow.set_active(children);
+    let pin = gtk::CheckButton::with_label("Lock");
+    pin.set_active(lock);
+    row.append(&follow);
+    row.append(&pin);
+    (follow, pin)
+}
+
+fn edit(model: &Model, app: &str, change: impl FnOnce(&mut Destination)) -> bool {
+    let Some(mut dest) = Destination::parse(&model.get(KEY, json!({}))[app]) else {
+        return false;
+    };
+    change(&mut dest);
+    let Some(value) = encode(&dest) else {
+        model.note("Select a workspace or monitor first.", true);
+        return false;
+    };
+    update(model, app, Some(value));
+    true
 }
 
 fn saved(model: &Model, list: &gtk::Box) {
@@ -46,14 +115,52 @@ fn saved(model: &Model, list: &gtk::Box) {
     let Some(entries) = rules.as_object() else {
         return;
     };
-    for (id, number) in entries {
-        let controls = ui::hbox(6);
-        let menu = choice(number.as_u64().unwrap_or(1) as u32);
+    for (id, value) in entries {
+        let Some(dest) = Destination::parse(value) else {
+            continue;
+        };
+        let controls = ui::vbox(4);
+        let targets = ui::hbox(6);
+        let menu = choice(dest.workspace.unwrap_or(0) as u32);
+        let (monitor, names) = monitors(model, dest.monitor.as_deref());
         let (editor, app) = (model.clone(), id.clone());
+        let previous = std::cell::Cell::new(menu.selected());
         menu.connect_selected_notify(move |m| {
-            if m.selected() < 10 {
-                update(&editor, &app, Some(m.selected() + 1));
+            let i = m.selected();
+            if edit(&editor, &app, |d| {
+                d.workspace = (i < 10).then_some(i as usize + 1)
+            }) {
+                previous.set(i);
+            } else {
+                m.set_selected(previous.get());
             }
+        });
+        let (editor, app) = (model.clone(), id.clone());
+        let previous = std::cell::Cell::new(monitor.selected());
+        monitor.connect_selected_notify(move |m| {
+            let i = m.selected();
+            if edit(&editor, &app, |d| {
+                d.monitor = i
+                    .checked_sub(1)
+                    .and_then(|n| names.get(n as usize).cloned())
+            }) {
+                previous.set(i);
+            } else {
+                m.set_selected(previous.get());
+            }
+        });
+        targets.append(&menu);
+        targets.append(&monitor);
+        controls.append(&targets);
+        let options = ui::hbox(6);
+        let (follow, pin) = flags(&options, dest.children, dest.lock);
+        let (editor, app) = (model.clone(), id.clone());
+        follow.connect_toggled(move |button| {
+            edit(&editor, &app, |d| d.children = button.is_active());
+        });
+        let (editor, app) = (model.clone(), id.clone());
+        pin.connect_toggled(move |button| {
+            edit(&editor, &app, |d| d.lock = button.is_active());
         });
         let remove = ui::icon("edit-delete-symbolic", &format!("Remove default for {id}"));
         remove.set_widget_name("workspace-remove");
@@ -64,8 +171,8 @@ fn saved(model: &Model, list: &gtk::Box) {
                 saved(&editor, &list);
             }
         });
-        controls.append(&menu);
-        controls.append(&remove);
+        options.append(&remove);
+        controls.append(&options);
         ui::row(list, id, "", &controls);
     }
 }
@@ -74,7 +181,7 @@ pub fn section(model: &Model, area: &gtk::Box) {
     ui::heading(
         area,
         "App workspaces",
-        "Choose where an app and its child windows open. You can still move them. Apply changes for future launches. Explicit placements and locks take priority.",
+        "Choose a workspace, monitor or both for future launches. Moving a workspace moves all its windows. Lock keeps the group in place until you unlock it.",
     );
     let ids: BTreeSet<_> = model.state.borrow()["windows"]
         .as_array()
@@ -129,9 +236,20 @@ pub fn section(model: &Model, area: &gtk::Box) {
         }
     });
     line.append(&id);
-    line.append(&target);
+
     line.append(&add);
     area.append(&line);
+    let targets = ui::hbox(6);
+    targets.append(&target);
+    let (monitor, names) = monitors(model, None);
+    monitor.set_widget_name("workspace-monitor");
+    targets.append(&monitor);
+    area.append(&targets);
+    let options = ui::hbox(6);
+    let (follow, pin) = flags(&options, true, false);
+    follow.set_widget_name("workspace-children");
+    pin.set_widget_name("workspace-lock");
+    area.append(&options);
     let list = ui::vbox(4);
     area.append(&list);
     saved(model, &list);
@@ -139,7 +257,7 @@ pub fn section(model: &Model, area: &gtk::Box) {
     add.connect_clicked(move |_| {
         let app = id.text();
         let rules = editor.get(KEY, json!({}));
-        if !valid_id(&app) || target.selected() >= 10 {
+        if !valid_id(&app) {
             return;
         }
         if rules
@@ -149,9 +267,44 @@ pub fn section(model: &Model, area: &gtk::Box) {
             editor.note("Remove an app first. The limit is 128 defaults.", true);
             return;
         }
-        update(&editor, &app, Some(target.selected() + 1));
+        let i = target.selected();
+        let dest = Destination {
+            workspace: (i < 10).then_some(i as usize + 1),
+            monitor: monitor
+                .selected()
+                .checked_sub(1)
+                .and_then(|n| names.get(n as usize).cloned()),
+            children: follow.is_active(),
+            lock: pin.is_active(),
+        };
+        let Some(value) = encode(&dest) else {
+            editor.note("Select a workspace or monitor first.", true);
+            return;
+        };
+        update(&editor, &app, Some(value));
         saved(&editor, &list);
         id.set_text("");
         editor.note("Choose Apply to save the workspace defaults.", false);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_preserve_legacy_numbers_and_round_trip_monitor_rules() {
+        for value in [
+            json!(3),
+            json!({"monitor":"DP-1","children":false,"lock":true}),
+            json!({"workspace":4,"monitor":"HDMI-A-1","children":true,"lock":true}),
+            json!({"workspace":2,"children":false,"lock":false}),
+        ] {
+            let dest = Destination::parse(&value).unwrap();
+            assert_eq!(encode(&dest), Some(value));
+        }
+        let mut dest = Destination::parse(&json!(3)).unwrap();
+        dest.workspace = None;
+        assert_eq!(encode(&dest), None);
+    }
 }

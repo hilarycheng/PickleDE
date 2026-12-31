@@ -812,6 +812,25 @@ fn isolated_settings_and_welcome() {
     app.register(gio::Cancellable::NONE).unwrap();
     let editor = ui::show(&app, state, opts.clone(), "Layout", &display);
     let win = editor.window.upgrade().unwrap();
+    let monitor = find::<gtk::DropDown>(&win, "workspace-monitor");
+    let workspace = find::<gtk::DropDown>(&win, "workspace-target");
+    let app_id = find::<gtk::Entry>(&win, "workspace-id");
+    let set = find::<gtk::Button>(&win, "workspace-set");
+    app_id.set_text("org.example.Test");
+    workspace.set_selected(10);
+    set.emit_clicked();
+    assert!(editor.draft.borrow().get("app_workspaces").is_none());
+    monitor.set_selected(1);
+    find::<gtk::CheckButton>(&win, "workspace-lock").set_active(true);
+    set.emit_clicked();
+    editor.save();
+    assert_eq!(
+        config::read().unwrap()["app_workspaces"]["org.example.Test"],
+        json!({"monitor":"HEADLESS-1","children":true,"lock":true})
+    );
+    find::<gtk::Button>(&win, "workspace-remove").emit_clicked();
+    editor.save();
+    assert_eq!(config::read().unwrap(), opts);
     let stack = find::<gtk::Stack>(&win, "section-stack");
     let search = find::<gtk::SearchEntry>(&win, "section-filter");
     let empty = find::<gtk::Label>(&win, "section-empty");
@@ -829,9 +848,14 @@ fn isolated_settings_and_welcome() {
     }
     assert_eq!(search.text(), "");
     let mut opened = Vec::new();
-    for &(name, _) in ui::SECTIONS {
+    // The preview omits the direct session's Login Screen page.
+    assert!(stack.child_by_name("Login Screen").is_none());
+    let pages = ui::SECTIONS
+        .iter()
+        .filter(|(name, _)| *name != "Login Screen");
+    for &(name, _) in pages.clone() {
         editor.go(name);
-        for &(page, _) in ui::SECTIONS {
+        for &(page, _) in pages.clone() {
             let child = stack
                 .child_by_name(page)
                 .unwrap()

@@ -573,9 +573,10 @@ It restores tiling if another fullscreen window covers the target. Unknown IDs l
 Use [App workspaces](settings.md#app-workspaces) for an editable default.
 For example, `"app_workspaces": {"org.picklede.Files": 3}` in `desktop.json`
 sends future Pickle File Manager windows to workspace 3. The map accepts up to 128
-exact, case-sensitive application IDs or X11 classes. Use the numbers 1–10.
-The default changes only the initial workspace of an unlocked profile rule.
-Explicit placement, locks and existing windows keep their destinations.
+exact, case-sensitive application IDs or X11 classes. Numeric entries retain their original behavior.
+For a locked group, use `"app_workspaces": {"steam": {"workspace": 3, "monitor": "DP-1", "children": true, "lock": true}}`.
+Use the connector name from `outputs[].name` in the IPC query. Omit either destination for automatic placement.
+Child tracking defaults to enabled and locking defaults to disabled.
 
 A mapped native owner can pass its current workspace to a new child process
 even when the child has a different ID. PickleDE checks the Wayland peer's

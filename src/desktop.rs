@@ -239,6 +239,18 @@ impl ServerState {
         // Hotplug and explicit output changes supersede an older confirmation dialog.
         self.desktop.preview = None;
         self.desktop.count(count, additions);
+        // A disconnected connector must not pin its fallback workspace to another monitor.
+        let names: Vec<_> = (0..count).map(|i| self.output_name(i)).collect();
+        for group in self.placement.groups.values_mut() {
+            if group
+                .locked_monitor
+                .as_ref()
+                .is_some_and(|name| *name != names[self.desktop.assigned[group.workspace]])
+            {
+                group.output_lock = false;
+                group.locked_monitor = None;
+            }
+        }
         self.desktop.vertical = vertical;
         self.output_info();
         while self.globals.len() < count {

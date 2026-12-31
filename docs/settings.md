@@ -92,11 +92,20 @@ Keep **Automatic · Native** for the monitor's preferred mode. Manual modes requ
 
 Open **Settings → Layout → App workspaces**. Choose a running app from
 **Open windows** or enter its exact Wayland application ID or X11 class.
-Select workspace 1–10, press **Set**, then **Apply**. Change the number beside
-a saved app or use its delete button and **Apply** to remove the default.
-Existing windows stay where they are.
+Choose a workspace, monitor or both, press **Set**, then **Apply**.
+Edit saved rows directly or remove them with the delete button.
 
-For example, set Pickle File Manager (`org.picklede.Files`) to workspace 3. A new window
+#### Hard rules
+
+- Apply affects new groups only. Explicit launches and locked profile rules take priority over saved defaults.
+- Workspace numbers range from 1 to 10. A monitor alone selects its visible workspace.
+- Selecting both assigns the entire workspace to that monitor. Existing output locks take priority.
+- **Follow child apps** includes identifiable descendants, even with different application IDs. Dialogs always follow their parent.
+- **Lock** pins the group to its resolved workspace and any selected available monitor, including during fullscreen.
+- **Super + Shift + U** unlocks the current group only. Saved rules remain active for future launches.
+- Missing monitors fall back to an available output. New launches use the saved connector when it returns.
+
+For example, set Pickle File Manager (`org.picklede.Files`) to workspace 3 with **Lock** off. A new window
 opens there. Press **Super + Shift + 5** to move it. Open a local PNG in
 Pickle Pic with **Space**, **Enter**, a double-click or **Ctrl + O** (Open With).
 A newly launched viewer and its Open Image dialog open on 5. Starting Pickle Pic
@@ -104,7 +113,6 @@ separately still uses its own placement. Moving only the viewer leaves the next
 viewer with File Manager. This also works with ordinary desktop entries that
 start a new child process. Portal and D-Bus activation keep their usual behaviour.
 
-An explicit launch destination or a locked profile rule takes priority.
 Titles and similar names do not establish parentage. For apps that reuse a
 previously running service, see [Placement and locks](guide.md#placement-and-locks).
 

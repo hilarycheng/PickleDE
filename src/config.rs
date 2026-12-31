@@ -73,7 +73,7 @@ pub struct Config {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct DesktopOptions {
-    app_workspaces: BTreeMap<String, usize>,
+    app_workspaces: BTreeMap<String, serde_json::Value>,
     notifications: Notices,
     software_renderer: bool,
     gpu_recording: bool,
@@ -407,10 +407,10 @@ impl DesktopOptions {
     fn validate(self) -> Result<Self, String> {
         validate_tab_height(self.tab_height)?;
         if self.app_workspaces.len() > workspace_defaults::LIMIT
-            || self
-                .app_workspaces
-                .iter()
-                .any(|(app, ws)| !workspace_defaults::valid_id(app) || !(1..=10).contains(ws))
+            || self.app_workspaces.iter().any(|(app, ws)| {
+                !workspace_defaults::valid_id(app)
+                    || workspace_defaults::Destination::parse(ws).is_none()
+            })
         {
             return Err("invalid application workspace defaults".into());
         }
@@ -703,6 +703,34 @@ fn valid(text: &str, regions: &BTreeMap<String, [i32; 4]>) -> Result<(), String>
 }
 
 impl Config {
+    pub(crate) fn apply_app_workspaces(&mut self, entries: BTreeMap<String, serde_json::Value>) {
+        let mut defaults = Vec::with_capacity(entries.len());
+        for (app, value) in entries {
+            let dest =
+                workspace_defaults::Destination::parse(&value).expect("validated destination");
+            let mut rule = self
+                .rules
+                .iter()
+                .find(|r| r.matches(&app))
+                .cloned()
+                .unwrap_or_default();
+            if !rule.lock {
+                rule.workspace = dest.workspace;
+                if dest.monitor.is_some() {
+                    rule.output = None;
+                    rule.monitor = dest.monitor;
+                }
+                rule.lock = dest.lock;
+                rule.track_children = Some(dest.children);
+            } else {
+                rule.track_children = Some(true);
+            }
+            rule.app_id = app;
+            defaults.push(rule);
+        }
+        self.rules.splice(..0, defaults);
+    }
+
     pub fn launcher(&self) -> Vec<String> {
         vec!["picklede-launcher".into(), "launch".into()]
     }
@@ -757,23 +785,7 @@ impl Config {
             match options.and_then(DesktopOptions::validate) {
                 Ok(mut opts) => {
                     config.startup = opts.has_startup();
-                    // Override only the initial workspace. Preserve profile geometry and locks.
-                    let mut defaults = Vec::with_capacity(opts.app_workspaces.len());
-                    for (app, workspace) in opts.app_workspaces {
-                        let mut rule = config
-                            .rules
-                            .iter()
-                            .find(|r| r.matches(&app))
-                            .cloned()
-                            .unwrap_or_default();
-                        if !rule.lock {
-                            rule.workspace = Some(workspace);
-                        }
-                        rule.app_id = app;
-                        rule.track_children = true;
-                        defaults.push(rule);
-                    }
-                    config.rules.splice(..0, defaults);
+                    config.apply_app_workspaces(opts.app_workspaces);
                     config.notification_motion = opts.notifications.motion;
                     config.software_renderer = opts.software_renderer;
                     config.gpu_recording = opts.gpu_recording

@@ -25,7 +25,9 @@ use std::{
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     #[serde(skip)]
-    pub track_children: bool,
+    pub track_children: Option<bool>,
+    #[serde(skip)]
+    pub monitor: Option<String>,
     pub app_id: String,
     pub workspace: Option<usize>,
     pub output: Option<usize>,
@@ -144,6 +146,8 @@ pub struct Group {
     pub region: Option<Rect>,
     pub locked: bool,
     pub output_lock: bool,
+    pub locked_monitor: Option<String>,
+    track_children: Option<bool>,
     pub app: String,
     pub launch: Option<Rule>,
 }
@@ -210,8 +214,8 @@ impl Placement {
                     "steam" | "com.valvesoftware.steam"
                 )
             });
-            let (&group, _) = steam.next()?;
-            if steam.next().is_none() {
+            let (&group, owner) = steam.next()?;
+            if steam.next().is_none() && owner.track_children != Some(false) {
                 return Some(group);
             }
         }
@@ -346,6 +350,11 @@ impl ServerState {
             region: rect,
             locked: rule.lock,
             output_lock: rule.lock && rule.output.is_some(),
+            locked_monitor: rule
+                .monitor
+                .clone()
+                .filter(|_| rule.lock && rule.output.is_some()),
+            track_children: rule.track_children,
             app,
             launch: launch.then(|| rule.clone()),
         })
@@ -379,15 +388,11 @@ impl ServerState {
             pid.filter(|_| inherited.is_none())
                 .and_then(|p| self.placement.parent_window(p))
         });
-        let follow = related.is_some_and(|id| self.placement.owners.contains_key(&id))
-            || self
-                .config
-                .rules
-                .iter()
-                .find(|r| r.matches(&app))
-                .is_some_and(|r| r.track_children);
         self.place_app(id, app, parent, related, pid, inherited);
-        if follow
+        if self
+            .placement
+            .group(id)
+            .is_some_and(|g| g.track_children == Some(true))
             && let Some(pid) = pid
             && let Some((_, started)) = process_parent(pid)
         {
@@ -415,10 +420,19 @@ impl ServerState {
             .cloned()
             .unwrap_or_default();
         let existing = inherited.or_else(|| self.placement.related(&app, related, &process));
+        // Resolve the connector at launch, since hotplug can renumber outputs.
+        if existing.is_none()
+            && let Some(name) = &rule.monitor
+        {
+            rule.output = (0..self.desktop.visible.len())
+                .find(|&i| self.output_name(i) == *name)
+                .map(|i| i + 1);
+        }
         let group = existing.unwrap_or_else(|| self.make_group(&rule, app.clone(), false));
         let g = self.placement.groups.get_mut(&group).unwrap();
         if g.app.is_empty() {
-            g.app = app
+            g.app = app;
+            g.track_children = rule.track_children;
         }
         if let Some(choice) = g.launch.take() {
             rule.floating |= choice.floating;
@@ -447,6 +461,14 @@ impl ServerState {
                 *k != group && g.output_lock && (g.workspace == ws || g.workspace == occupied)
             }) {
                 self.desktop.move_workspace(ws, output)
+            } else if existing.is_none()
+                && rule.monitor.is_some()
+                && self.desktop.assigned[ws] != output
+            {
+                // An older lock wins. Do not pin the fallback monitor.
+                let group = self.placement.groups.get_mut(&group).unwrap();
+                group.output_lock = false;
+                group.locked_monitor = None;
             }
         }
         let centered = rule
@@ -532,6 +554,7 @@ impl ServerState {
                     group.locked = false;
                     group.region = None;
                     group.output_lock = false;
+                    group.locked_monitor = None;
                 } else {
                     if group.locked {
                         return Err("unlock the current group first".into());
@@ -626,6 +649,145 @@ os.read(0, 1)
         assert_eq!(placement.related("game", None, &chain), Some(7));
         placement.launches.insert(pgid, 8);
         assert_eq!(placement.related("game", None, &chain), Some(8));
+    }
+
+    #[test]
+    fn app_destination_locks_children_grandchildren_and_fullscreen_until_unlock() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        state.outputs(2, false).unwrap();
+        state.config.rules.push(Rule {
+            app_id: "game".into(),
+            fullscreen: true,
+            ..Default::default()
+        });
+        state.config.apply_app_workspaces(BTreeMap::from([
+            (
+                "parent".into(),
+                serde_json::json!({"workspace":3,"monitor":"HEADLESS-2","lock":true}),
+            ),
+            (
+                "game".into(),
+                serde_json::json!({"workspace":6,"monitor":"HEADLESS-1"}),
+            ),
+        ]));
+        state.place_app(1, "parent".into(), None, None, None, None);
+        state.place_app(2, "dialog".into(), Some(1), Some(1), None, None);
+        state.place_app(3, "game".into(), None, Some(2), None, None);
+        for id in 1..=3 {
+            assert_eq!(state.desktop.locate(id), Some(2));
+            let g = state.placement.group(id).unwrap();
+            assert!(g.locked && g.output_lock);
+            assert_eq!(g.track_children, Some(true));
+        }
+        assert_eq!(state.desktop.assigned[2], 1);
+        assert_eq!(state.desktop.spaces[2].fullscreen, Some(3));
+        state.desktop.select(3);
+        assert!(state.command("move workspace 4").is_err());
+        assert!(state.command("workspace output 1").is_err());
+        state.command("unlock").unwrap();
+        state.command("workspace output 1").unwrap();
+        state.command("move workspace 4").unwrap();
+        assert_eq!(state.desktop.locate(3), Some(3));
+        assert!(!state.placement.group(1).unwrap().locked);
+        state.place_app(4, "parent".into(), None, None, None, None);
+        assert!(state.placement.group(4).unwrap().output_lock);
+        assert_eq!(state.desktop.assigned[2], 1);
+    }
+
+    #[test]
+    fn app_destination_monitor_only_tracks_visible_workspace_and_reconnects() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        state.outputs(2, false).unwrap();
+        state.desktop.move_workspace(6, 1);
+        state.config.apply_app_workspaces(BTreeMap::from([(
+            "chat".into(),
+            serde_json::json!({"monitor":"HEADLESS-2","lock":true}),
+        )]));
+        state.place_app(1, "chat".into(), None, None, None, None);
+        assert_eq!(state.desktop.locate(1), Some(6));
+        assert!(state.placement.group(1).unwrap().output_lock);
+        state.outputs(1, false).unwrap();
+        assert_eq!(state.desktop.assigned[6], 0);
+        assert!(!state.placement.group(1).unwrap().output_lock);
+        state.place_app(2, "chat".into(), None, None, None, None);
+        assert_eq!(state.desktop.locate(2), Some(state.desktop.active));
+        assert!(!state.placement.group(2).unwrap().output_lock);
+        state.outputs(2, false).unwrap();
+        state.place_app(3, "chat".into(), None, None, None, None);
+        assert_eq!(state.desktop.locate(3), Some(state.desktop.visible[1]));
+        assert!(state.placement.group(3).unwrap().output_lock);
+    }
+
+    #[test]
+    fn app_destination_respects_an_older_monitor_lock_and_recovers_after_hotplug() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        state.outputs(2, false).unwrap();
+        state.config.apply_app_workspaces(BTreeMap::from([
+            (
+                "steam".into(),
+                serde_json::json!({"workspace":3,"monitor":"HEADLESS-2","lock":true}),
+            ),
+            (
+                "other".into(),
+                serde_json::json!({"workspace":3,"monitor":"HEADLESS-1","lock":true}),
+            ),
+        ]));
+        state.place_app(1, "steam".into(), None, None, None, None);
+        state.place_app(2, "steam_app_42".into(), None, None, None, None);
+        assert_eq!(state.placement.members[&1], state.placement.members[&2]);
+        state.place_app(3, "other".into(), None, None, None, None);
+        assert_eq!(state.desktop.assigned[2], 1);
+        assert!(!state.placement.group(3).unwrap().output_lock);
+        state.outputs(1, false).unwrap();
+        state.place_app(4, "steam".into(), None, None, None, None);
+        assert_eq!(state.desktop.locate(4), Some(2));
+        assert_eq!(state.desktop.assigned[2], 0);
+        state.outputs(2, false).unwrap();
+        state.place_app(5, "steam".into(), None, None, None, None);
+        assert_eq!(state.desktop.assigned[2], 1);
+        assert!(state.placement.group(5).unwrap().output_lock);
+        // No ambiguous Steam group receives an unrelated launch.
+        assert_eq!(state.placement.related("steam_app_42", None, &[]), None);
+    }
+
+    #[test]
+    fn app_destination_keeps_profile_locks_explicit_launches_and_legacy_defaults() {
+        let display = Display::<ServerState>::new().unwrap();
+        let mut state = ServerState::new(&display.handle()).unwrap();
+        state.outputs(2, false).unwrap();
+        state.config.rules.push(Rule {
+            app_id: "fixed".into(),
+            workspace: Some(4),
+            output: Some(1),
+            lock: true,
+            ..Default::default()
+        });
+        state.config.apply_app_workspaces(BTreeMap::from([
+            ("fixed".into(),serde_json::json!({"workspace":3,"monitor":"HEADLESS-2"})),
+            ("old".into(),serde_json::json!(5)),
+            ("steam".into(),serde_json::json!({"workspace":7,"monitor":"HEADLESS-2","children":false,"lock":true})),
+        ]));
+        state.place_app(1, "fixed".into(), None, None, None, None);
+        assert_eq!(state.desktop.locate(1), Some(3));
+        assert_eq!(state.desktop.assigned[3], 0);
+        assert!(state.placement.group(1).unwrap().output_lock);
+        state.place_app(2, "old".into(), None, None, None, None);
+        assert_eq!(state.desktop.locate(2), Some(4));
+        let old = state.placement.group(2).unwrap();
+        assert!(!old.locked && !old.output_lock);
+        assert_eq!(old.track_children, Some(true));
+        let rule = Rule::launch(&["workspace=8", "output=1"]).unwrap();
+        let group = state.make_group(&rule, String::new(), true);
+        state.place_app(3, "steam".into(), None, None, None, Some(group));
+        assert_eq!(state.desktop.locate(3), Some(7));
+        assert!(!state.placement.group(3).unwrap().locked);
+        state.place_app(4, "steam_app_123".into(), None, None, None, None);
+        assert_ne!(state.placement.members[&4], group);
+        state.place_app(5, "dialog".into(), Some(3), Some(3), None, None);
+        assert_eq!(state.desktop.locate(5), Some(7));
     }
 
     #[test]

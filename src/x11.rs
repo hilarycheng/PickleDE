@@ -56,6 +56,7 @@ pub struct X11 {
     pub display: Option<String>,
     pub dri3: Option<bool>,
     pub windows: Vec<(Id, X11Surface)>,
+    pub waiting: Vec<(X11Surface, Instant)>,
     pub views: Vec<(Id, View)>,
     visible_stack: Vec<Id>,
     popups: Vec<X11Surface>,
@@ -77,6 +78,7 @@ impl X11 {
             display: None,
             dri3: None,
             windows: Vec::new(),
+            waiting: Vec::new(),
             views: Vec::new(),
             visible_stack: Vec::new(),
             popups: Vec::new(),
@@ -494,7 +496,45 @@ impl ServerState {
         self.x11.release_sources();
     }
 
+    pub(super) fn resolve_pending_x11(&mut self) {
+        let mut i = 0;
+        while i < self.x11.waiting.len() {
+            let (window, end) = &self.x11.waiting[i];
+            if Instant::now() >= *end || !window.class().is_empty() {
+                let (window, _) = self.x11.waiting.remove(i);
+                self.place_x11(window);
+            } else {
+                i += 1;
+            }
+        }
+    }
+    fn place_x11(&mut self, window: X11Surface) {
+        let id = self.next_id;
+        self.next_id += 1;
+        if window.wl_surface().is_some() {
+            self.begin_reveal(id);
+        }
+        let parent = window.is_transient_for().and_then(|wid| {
+            self.x11
+                .windows
+                .iter()
+                .find(|(_, w)| w.window_id() == wid)
+                .map(|(i, _)| *i)
+        });
+        self.place_app(id, window.class(), parent, parent, window.pid(), None);
+        if let Some(ws) = self.desktop.locate(id)
+            && window.is_fullscreen()
+        {
+            self.desktop.spaces[ws].set_fullscreen(id, true)
+        }
+        if window.hints().is_some_and(|h| h.urgent) {
+            self.urgent.insert(id);
+        }
+        self.x11.windows.push((id, window));
+        self.repaint = true;
+    }
     fn forget_x11(&mut self, window: &X11Surface) {
+        self.x11.waiting.retain(|(w, _)| w != window);
         self.x11.popups.retain(|w| w != window);
         if self.x11.focused_popup == Some(window.window_id()) {
             self.x11.focused_popup = None;
@@ -556,29 +596,18 @@ impl XwmHandler for ServerState {
         if self.x11.windows.iter().any(|(_, w)| *w == window) {
             return;
         }
-        let id = self.next_id;
-        self.next_id += 1;
-        if window.wl_surface().is_some() {
-            self.begin_reveal(id);
+        if self.x11.waiting.iter().any(|(w, _)| *w == window) {
+            return;
         }
-        let parent = window.is_transient_for().and_then(|wid| {
-            self.x11
-                .windows
-                .iter()
-                .find(|(_, w)| w.window_id() == wid)
-                .map(|(i, _)| *i)
-        });
-        self.place_app(id, window.class(), parent, parent, window.pid(), None);
-        if let Some(ws) = self.desktop.locate(id)
-            && window.is_fullscreen()
+        if window.class().is_empty()
+            && window.is_transient_for().is_none()
+            && self.x11.waiting.len() < 64
+            && let Some(end) = self.identity_deadline()
         {
-            self.desktop.spaces[ws].set_fullscreen(id, true)
+            self.x11.waiting.push((window, end));
+            return;
         }
-        if window.hints().is_some_and(|h| h.urgent) {
-            self.urgent.insert(id);
-        }
-        self.x11.windows.push((id, window));
-        self.repaint = true;
+        self.place_x11(window);
     }
     fn map_window_notify(&mut self, _: XwmId, _: X11Surface) {
         // A background window can map above an unchanged visible stack.

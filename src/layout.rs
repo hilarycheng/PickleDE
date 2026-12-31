@@ -325,8 +325,31 @@ impl ServerState {
             self.urgent.remove(id);
             false
         });
+        self.placement
+            .waiting
+            .retain(|(top, _)| mapped.contains(top));
         for surface in mapped {
             if !self.windows.iter().any(|(_, old)| old == &surface) {
+                let pending = self
+                    .placement
+                    .waiting
+                    .iter()
+                    .position(|(top, _)| top == &surface);
+                if surface.parent().is_none() && crate::placement::metadata(&surface).0.is_empty() {
+                    if let Some(index) = pending {
+                        if std::time::Instant::now() < self.placement.waiting[index].1 {
+                            continue;
+                        }
+                    } else if self.placement.waiting.len() < 64
+                        && let Some(end) = self.identity_deadline()
+                    {
+                        self.placement.waiting.push((surface, end));
+                        continue;
+                    }
+                }
+                if let Some(index) = pending {
+                    self.placement.waiting.swap_remove(index);
+                }
                 let id = self.next_id;
                 self.next_id += 1;
                 self.begin_reveal(id);

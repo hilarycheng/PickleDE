@@ -184,6 +184,17 @@ pub fn launch(app: &gio::AppInfo, placement: Option<&[String]>) -> Result<()> {
             "--".to_string(),
         ]);
     }
+    // Preserve the selected shortcut even when multiple entries share an executable.
+    if let Some(id) = desktop.id()
+        && id.ends_with(".desktop")
+        && !id.chars().any(char::is_control)
+    {
+        args.extend([
+            "/usr/bin/env".into(),
+            "--".into(),
+            format!("PICKLEDE_DESKTOP_ID={id}"),
+        ]);
+    }
     if desktop.boolean("Terminal") {
         args.extend(terminal());
     }

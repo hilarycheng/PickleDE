@@ -740,6 +740,7 @@ impl Config {
                 defaults.push(rule);
                 continue;
             }
+            rule.follow_on_launch = dest.follow_on_launch;
             if !rule.lock {
                 rule.workspace = dest.workspace;
                 if dest.monitor.is_some() {

@@ -30,6 +30,7 @@ pub struct Desktop {
     pub vertical: bool,
     preview: Option<OutputPreview>,
     settings_return: Option<SettingsReturn>,
+    pub app_keys: std::collections::BTreeMap<Id, String>,
 }
 
 impl Default for Desktop {
@@ -42,6 +43,7 @@ impl Default for Desktop {
             vertical: false,
             preview: None,
             settings_return: None,
+            app_keys: Default::default(),
         }
     }
 }
@@ -68,7 +70,7 @@ impl Desktop {
         {
             return false;
         }
-        let app = app();
+        let app = self.app_keys.get(&id).cloned().unwrap_or_else(app);
         !app.is_empty()
             && rules
                 .iter()
@@ -93,6 +95,7 @@ impl Desktop {
     }
 
     pub fn unmap(&mut self, id: Id) {
+        self.app_keys.remove(&id);
         let focused = self.current().focus == Some(id);
         for space in &mut self.spaces {
             // Remove the dialog while its parent link is still available.

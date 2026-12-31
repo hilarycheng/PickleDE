@@ -48,7 +48,7 @@ Start only after ordinary sharing and remote control pass their checks.
 - **Window management** — Windows support resizable splits, tabs, stacks, floating, fullscreen and scratchpad access.
 - **Workspaces** — Users can move windows and workspaces between monitors across ten workspaces.
 - **Focus policy** — Keep Active preserves activation for selected apps on hidden workspaces while keyboard and pointer focus move away.
-- **Placement** — [App workspaces](docs/settings.md#app-workspaces) assigns new groups to a workspace, monitor or both, with optional child tracking and locking.
+- **Placement** — [App workspaces](docs/settings.md#app-workspaces) assigns shortcuts, Steam games and running apps to workspaces or monitors with optional child tracking, locking and Follow on Launch.
 - **X11** — The compositor starts XWayland during session startup when enabled.
 - **Input** — The desktop supports configurable shortcuts, input methods and cross-application drag and drop.
 - **Automation** — IPC, CLI commands, event subscriptions and optional plugins expose desktop controls.

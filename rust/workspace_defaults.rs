@@ -71,6 +71,7 @@ pub struct AppRule {
     pub children: bool,
     pub lock: bool,
     pub focus_policy: Option<FocusPolicy>,
+    pub follow_on_launch: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -93,6 +94,13 @@ impl FocusPolicy {
 impl AppRule {
     pub fn parse(value: &Value) -> Option<Self> {
         let mut placement = value.clone();
+        let follow_on_launch = match placement
+            .as_object_mut()
+            .and_then(|m| m.remove("follow_on_launch"))
+        {
+            Some(v) => v.as_bool()?,
+            None => false,
+        };
         let focus_policy = match placement
             .as_object_mut()
             .and_then(|m| m.remove("focus_policy"))
@@ -100,13 +108,17 @@ impl AppRule {
             Some(v) => Some(FocusPolicy::parse(v.as_str()?)?),
             None => None,
         };
-        if focus_policy.is_some() && placement.as_object().is_some_and(|m| m.is_empty()) {
+        if !follow_on_launch
+            && focus_policy.is_some()
+            && placement.as_object().is_some_and(|m| m.is_empty())
+        {
             return Some(Self {
                 workspace: None,
                 monitor: None,
                 children: true,
                 lock: false,
                 focus_policy,
+                follow_on_launch: false,
             });
         }
         let dest = Destination::parse(&placement)?;
@@ -115,6 +127,7 @@ impl AppRule {
             monitor: dest.monitor,
             children: dest.children,
             lock: dest.lock,
+            follow_on_launch,
             focus_policy,
         })
     }

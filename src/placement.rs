@@ -31,6 +31,8 @@ pub struct Rule {
     pub app_id: String,
     #[serde(default, deserialize_with = "focus_policy")]
     pub focus_policy: crate::config::FocusPolicy,
+    #[serde(default)]
+    pub follow_on_launch: bool,
     pub workspace: Option<usize>,
     pub output: Option<usize>,
     pub region: Option<String>,
@@ -108,6 +110,7 @@ pub fn region([x, y, w, h]: [i32; 4]) -> Result<Rect, String> {
 #[derive(Default)]
 pub struct Placement {
     pub members: BTreeMap<Id, Id>,
+    pub waiting: Vec<(ToplevelSurface, std::time::Instant)>,
     pub groups: BTreeMap<Id, Group>,
     pub launches: HashMap<u32, Id>,
     // Only native peers with a saved default and their mapped descendants.
@@ -315,7 +318,108 @@ fn process_chain(mut pid: u32) -> Vec<u32> {
     ids
 }
 
+fn steam_game(app: &str) -> bool {
+    app.strip_prefix("steam_app_")
+        .is_some_and(|id| id.parse::<u32>().is_ok_and(|n| n != 0))
+}
+
+fn steam_client(app: &str) -> bool {
+    matches!(
+        app.to_ascii_lowercase().as_str(),
+        "steam" | "com.valvesoftware.steam" | "steamwebhelper"
+    )
+}
+
+// Use only exact placement hints. These client-supplied values grant no permissions.
+fn window_key(app: &str, pid: Option<u32>, rules: &[Rule]) -> Option<String> {
+    use std::io::Read;
+    if steam_game(app) {
+        return None;
+    }
+    let games = rules.iter().any(|r| steam_game(&r.app_id));
+    let shortcuts = rules.iter().any(|r| r.app_id.ends_with(".desktop"));
+    if !games && !shortcuts {
+        return None;
+    }
+    let mut shortcut = None;
+    if let Some(pid) = pid
+        && let Ok(file) = std::fs::File::open(format!("/proc/{pid}/environ"))
+    {
+        // Read a bounded prefix once at map time, discarding incomplete fields.
+        let mut bytes = Vec::new();
+        if file.take(131072).read_to_end(&mut bytes).is_ok() {
+            for field in bytes.split_inclusive(|b| *b == 0) {
+                let Some(field) = field.strip_suffix(&[0]) else {
+                    break;
+                };
+                if games
+                    && !steam_client(app)
+                    && let Some(v) = field.strip_prefix(b"SteamAppId=")
+                    && let Ok(value) = std::str::from_utf8(v)
+                    && let Ok(n) = value.parse::<u32>()
+                    && n != 0
+                {
+                    return Some(format!("steam_app_{n}"));
+                }
+                if shortcuts
+                    && let Some(v) = field.strip_prefix(b"PICKLEDE_DESKTOP_ID=")
+                    && let Ok(key) = std::str::from_utf8(v)
+                    && key.ends_with(".desktop")
+                    && rules.iter().any(|r| r.app_id == key)
+                {
+                    shortcut = Some(key.to_owned());
+                }
+            }
+        }
+    }
+    shortcut.or_else(|| {
+        if app.is_empty() || rules.iter().any(|r| r.app_id == app) {
+            return None;
+        }
+        let exact = rules
+            .iter()
+            .find(|r| r.app_id.strip_suffix(".desktop") == Some(app));
+        // Steam's X11 class is capitalized but its desktop file is steam.desktop.
+        exact
+            .or_else(|| {
+                app.eq_ignore_ascii_case("steam")
+                    .then(|| rules.iter().find(|r| r.app_id == "steam.desktop"))
+                    .flatten()
+            })
+            .map(|r| r.app_id.clone())
+    })
+}
+
 impl ServerState {
+    // Only unidentified roots can benefit from a grace period. Named windows never wait.
+    pub(super) fn identity_deadline(&self) -> Option<std::time::Instant> {
+        use calloop::timer::{TimeoutAction, Timer};
+        use std::time::{Duration, Instant};
+        let steam_open = self.placement.groups.values().any(|g| steam_client(&g.app));
+        if !self
+            .config
+            .rules
+            .iter()
+            .any(|r| (steam_open && steam_game(&r.app_id)) || r.app_id.ends_with(".desktop"))
+        {
+            return None;
+        }
+        let deadline = Instant::now() + Duration::from_millis(100);
+        if let Some(clock) = &self.frames {
+            clock
+                .handle
+                .insert_source(Timer::from_deadline(deadline), |_, _, (display, state)| {
+                    if let Err(err) = state.render_if_needed() {
+                        eprintln!("pending window: {err}");
+                    }
+                    let _ = display.flush_clients();
+                    TimeoutAction::Drop
+                })
+                .ok()?;
+        }
+        Some(deadline)
+    }
+
     pub fn prune_launches(&mut self) {
         use smithay::reexports::rustix::process::{Pid, test_kill_process_group};
         #[cfg(target_os = "linux")]
@@ -421,14 +525,40 @@ impl ServerState {
             .filter(|_| inherited.is_none() && !self.placement.launches.is_empty())
             .map(process_chain)
             .unwrap_or_default();
+        let key = window_key(&app, pid, &self.config.rules);
+        let identity = key.as_deref().unwrap_or(&app);
         let mut rule = self
             .config
             .rules
             .iter()
-            .find(|r| r.matches(&app))
+            .find(|r| r.matches(identity))
             .cloned()
             .unwrap_or_default();
-        let existing = inherited.or_else(|| self.placement.related(&app, related, &process));
+        let mut existing =
+            inherited.or_else(|| self.placement.related(identity, related, &process));
+        // A game with its own saved destination is a new root, even under a locked Steam.
+        // Explicit launch choices, transient parents and unrelated locked groups still win.
+        let independent = parent.is_none()
+            && steam_game(identity)
+            && rule.app_id == identity
+            && (rule.workspace.is_some() || rule.monitor.is_some() || rule.output.is_some())
+            && existing
+                .and_then(|key| self.placement.groups.get(&key))
+                .is_some_and(|g| steam_client(&g.app) && g.launch.is_none());
+        let related = if independent {
+            existing = None;
+            None
+        } else {
+            related
+        };
+        let group_app = if steam_game(identity) {
+            identity.to_owned()
+        } else {
+            app
+        };
+        if let Some(key) = key {
+            self.desktop.app_keys.insert(id, key);
+        }
         // Resolve the connector at launch, since hotplug can renumber outputs.
         if existing.is_none()
             && let Some(name) = &rule.monitor
@@ -437,10 +567,10 @@ impl ServerState {
                 .find(|&i| self.output_name(i) == *name)
                 .map(|i| i + 1);
         }
-        let group = existing.unwrap_or_else(|| self.make_group(&rule, app.clone(), false));
+        let group = existing.unwrap_or_else(|| self.make_group(&rule, group_app.clone(), false));
         let g = self.placement.groups.get_mut(&group).unwrap();
         if g.app.is_empty() {
-            g.app = app;
+            g.app = group_app;
             g.track_children = rule.track_children;
         }
         if let Some(choice) = g.launch.take() {
@@ -469,7 +599,16 @@ impl ServerState {
             if !self.placement.groups.iter().any(|(k, g)| {
                 *k != group && g.output_lock && (g.workspace == ws || g.workspace == occupied)
             }) {
-                self.desktop.move_workspace(ws, output)
+                if rule.monitor.is_some()
+                    && !rule.follow_on_launch
+                    && occupied == self.desktop.active
+                    && !self.desktop.visible.contains(&ws)
+                {
+                    // Assign the hidden workspace without replacing the user's active one.
+                    self.desktop.assigned[ws] = output;
+                } else {
+                    self.desktop.move_workspace(ws, output)
+                }
             } else if existing.is_none()
                 && rule.monitor.is_some()
                 && self.desktop.assigned[ws] != output
@@ -497,6 +636,9 @@ impl ServerState {
         space.insert(id);
         if rule.fullscreen {
             space.set_fullscreen(id, true)
+        }
+        if rule.follow_on_launch && existing.is_none() && parent.is_none() && !self.shell.locked {
+            self.desktop.switch(ws);
         }
     }
 

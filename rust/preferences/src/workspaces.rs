@@ -5,7 +5,8 @@ use crate::{
 };
 use gtk::prelude::*;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::rc::Rc;
+mod catalog;
 
 const KEY: &str = "/app_workspaces";
 
@@ -42,7 +43,12 @@ fn choice(selected: u32) -> gtk::DropDown {
 }
 
 fn encode(dest: &Destination) -> Option<Value> {
-    if dest.focus_policy.is_none() && dest.monitor.is_none() && dest.children && !dest.lock {
+    if !dest.follow_on_launch
+        && dest.focus_policy.is_none()
+        && dest.monitor.is_none()
+        && dest.children
+        && !dest.lock
+    {
         return dest.workspace.map(|ws| json!(ws));
     }
     let mut value = if dest.monitor.is_none() && dest.workspace.is_none() {
@@ -50,6 +56,9 @@ fn encode(dest: &Destination) -> Option<Value> {
     } else {
         json!({"children":dest.children,"lock":dest.lock})
     };
+    if dest.follow_on_launch && (dest.workspace.is_some() || dest.monitor.is_some()) {
+        value["follow_on_launch"] = json!(true);
+    }
     if let Some(policy) = dest.focus_policy {
         value["focus_policy"] = json!(match policy {
             FocusPolicy::Default => "default",
@@ -122,29 +131,37 @@ fn flags(
     monitor: &gtk::DropDown,
     children: bool,
     lock: bool,
-) -> (gtk::CheckButton, gtk::CheckButton) {
+    switch: bool,
+) -> (gtk::CheckButton, gtk::CheckButton, gtk::CheckButton) {
     let follow = gtk::CheckButton::with_label("Follow child apps");
     follow.set_active(children);
     let pin = gtk::CheckButton::with_label("Lock");
     pin.set_active(lock);
     row.append(&follow);
     row.append(&pin);
+    let jump = gtk::CheckButton::with_label("Follow on Launch");
+    jump.set_tooltip_text(Some(
+        "Switch to the destination workspace when this app opens.",
+    ));
+    jump.set_active(switch);
+    row.append(&jump);
     // A focus-only rule has no placement to lock or pass to children.
     let update = {
         let (ws, output) = (workspace.downgrade(), monitor.downgrade());
-        let (follow, pin) = (follow.clone(), pin.clone());
+        let (follow, pin, jump) = (follow.clone(), pin.clone(), jump.clone());
         move |_: &gtk::DropDown| {
             if let (Some(ws), Some(output)) = (ws.upgrade(), output.upgrade()) {
                 let enabled = ws.selected() < 10 || output.selected() != 0;
                 follow.set_sensitive(enabled);
                 pin.set_sensitive(enabled);
+                jump.set_sensitive(enabled);
             }
         }
     };
     update(workspace);
     workspace.connect_selected_notify(update.clone());
     monitor.connect_selected_notify(update);
-    (follow, pin)
+    (follow, pin, jump)
 }
 
 fn edit(model: &Model, app: &str, change: impl FnOnce(&mut Destination)) -> bool {
@@ -160,7 +177,7 @@ fn edit(model: &Model, app: &str, change: impl FnOnce(&mut Destination)) -> bool
     true
 }
 
-fn saved(model: &Model, list: &gtk::Box) {
+fn saved(model: &Model, list: &gtk::Box, apps: &Rc<Vec<catalog::App>>) {
     ui::empty(list);
     let rules = model.get(KEY, json!({}));
     let Some(entries) = rules.as_object() else {
@@ -204,7 +221,18 @@ fn saved(model: &Model, list: &gtk::Box) {
         targets.append(&monitor);
         controls.append(&targets);
         let options = ui::hbox(6);
-        let (follow, pin) = flags(&options, &menu, &monitor, dest.children, dest.lock);
+        let (follow, pin, jump) = flags(
+            &options,
+            &menu,
+            &monitor,
+            dest.children,
+            dest.lock,
+            dest.follow_on_launch,
+        );
+        let (editor, app) = (model.clone(), id.clone());
+        jump.connect_toggled(move |button| {
+            edit(&editor, &app, |d| d.follow_on_launch = button.is_active());
+        });
         let (editor, app) = (model.clone(), id.clone());
         follow.connect_toggled(move |button| {
             edit(&editor, &app, |d| d.children = button.is_active());
@@ -216,13 +244,13 @@ fn saved(model: &Model, list: &gtk::Box) {
         let remove = ui::icon("edit-delete-symbolic", &format!("Remove default for {id}"));
         remove.set_widget_name("workspace-remove");
         let (editor, app, weak) = (model.clone(), id.clone(), list.downgrade());
+        let catalog = apps.clone();
         remove.connect_clicked(move |_| {
             update(&editor, &app, None);
             if let Some(list) = weak.upgrade() {
-                saved(&editor, &list);
+                saved(&editor, &list, &catalog);
             }
         });
-        options.append(&remove);
         controls.append(&options);
         let focus_row = ui::hbox(6);
         let policy = focus_menu(&focus_row, dest.focus_policy);
@@ -232,8 +260,18 @@ fn saved(model: &Model, list: &gtk::Box) {
                 d.focus_policy = Some(selected_policy(menu))
             });
         });
+        focus_row.append(&remove);
         controls.append(&focus_row);
-        ui::row(list, id, "", &controls);
+        let info = apps.iter().find(|app| app.key == *id);
+        let row = ui::row(
+            list,
+            info.map_or(id.as_str(), |app| &app.name),
+            "",
+            &controls,
+        );
+        if let Some(app) = info {
+            row.prepend(&gtk::Image::from_gicon(&app.icon));
+        }
     }
 }
 
@@ -243,14 +281,9 @@ pub fn section(model: &Model, area: &gtk::Box) {
         "App workspaces",
         "Choose where apps launch. Lock keeps the group in place. Keep Active preserves activation without background input. Choose both Auto options for focus only.",
     );
-    let ids: BTreeSet<_> = model.state.borrow()["windows"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|w| w["app_id"].as_str())
-        .filter(|id| valid_id(id))
-        .map(str::to_owned)
-        .collect();
+    let apps = Rc::new(catalog::entries(model));
+    let open = catalog::picker(&apps);
+    open.update_property(&[gtk::accessible::Property::Label("Application")]);
     let id = gtk::Entry::builder()
         .placeholder_text("Application ID or X11 class")
         .hexpand(true)
@@ -261,27 +294,6 @@ pub fn section(model: &Model, area: &gtk::Box) {
     id.update_property(&[gtk::accessible::Property::Label(
         "Application ID or X11 class",
     )]);
-    if !ids.is_empty() {
-        let mut names = vec!["Choose an open app…"];
-        names.extend(ids.iter().map(String::as_str));
-        let open = ui::dropdown(&names, 0);
-        open.set_widget_name("workspace-open");
-        let entry = id.clone();
-        open.connect_selected_notify(move |menu| {
-            if menu.selected() != 0
-                && let Some(item) = menu.selected_item().and_downcast::<gtk::StringObject>()
-            {
-                entry.set_text(&item.string());
-                menu.set_selected(0);
-            }
-        });
-        ui::row(
-            area,
-            "Open windows",
-            "Pick a running app or enter its exact ID below.",
-            &open,
-        );
-    }
     let line = ui::hbox(6);
     let current = model.state.borrow()["active"].as_u64().unwrap_or(1) as u32;
     let target = choice(current.clamp(1, 10));
@@ -295,10 +307,16 @@ pub fn section(model: &Model, area: &gtk::Box) {
             button.set_sensitive(valid_id(entry.text().as_str()));
         }
     });
-    line.append(&id);
-
+    line.append(&open);
     line.append(&add);
     area.append(&line);
+    let advanced = gtk::CheckButton::with_label("Advanced · Application ID or X11 class");
+    advanced
+        .bind_property("active", &id, "visible")
+        .sync_create()
+        .build();
+    area.append(&advanced);
+    area.append(&id);
     let targets = ui::hbox(6);
     targets.append(&target);
     let (monitor, names) = monitors(model, None);
@@ -306,7 +324,8 @@ pub fn section(model: &Model, area: &gtk::Box) {
     targets.append(&monitor);
     area.append(&targets);
     let options = ui::hbox(6);
-    let (follow, pin) = flags(&options, &target, &monitor, true, false);
+    let (follow, pin, jump) = flags(&options, &target, &monitor, true, false, false);
+    jump.set_widget_name("workspace-follow-on-launch");
     follow.set_widget_name("workspace-children");
     pin.set_widget_name("workspace-lock");
     area.append(&options);
@@ -316,7 +335,42 @@ pub fn section(model: &Model, area: &gtk::Box) {
     area.append(&focus_row);
     let list = ui::vbox(4);
     area.append(&list);
-    saved(model, &list);
+    saved(model, &list, &apps);
+    {
+        let (items, entry) = (apps.clone(), id.clone());
+        let (editor, ws, output) = (model.clone(), target.clone(), monitor.clone());
+        let (children, lock, switch, focus) =
+            (follow.clone(), pin.clone(), jump.clone(), policy.clone());
+        let names = names.clone();
+        open.connect_selected_notify(move |menu| {
+            let Some(app) = menu
+                .selected()
+                .checked_sub(1)
+                .and_then(|n| items.get(n as usize))
+            else {
+                entry.set_text("");
+                return;
+            };
+            entry.set_text(&app.key);
+            let rules = editor.get(KEY, json!({}));
+            let dest = Destination::parse(&rules[&app.key]);
+            let dest = dest.as_ref();
+            ws.set_selected(dest.map_or(current.clamp(1, 10) - 1, |d| {
+                d.workspace.map_or(10, |w| w as u32 - 1)
+            }));
+            output.set_selected(
+                dest.and_then(|d| d.monitor.as_ref())
+                    .and_then(|m| names.iter().position(|n| n == m))
+                    .map_or(0, |i| i as u32 + 1),
+            );
+            children.set_active(dest.is_none_or(|d| d.children));
+            lock.set_active(dest.is_some_and(|d| d.lock));
+            switch.set_active(dest.is_some_and(|d| d.follow_on_launch));
+            focus.set_selected(u32::from(
+                dest.is_some_and(|d| d.focus_policy == Some(FocusPolicy::KeepActive)),
+            ));
+        });
+    }
     let editor = model.clone();
     add.connect_clicked(move |_| {
         let app = id.text();
@@ -340,6 +394,7 @@ pub fn section(model: &Model, area: &gtk::Box) {
                 .and_then(|n| names.get(n as usize).cloned()),
             children: follow.is_active(),
             lock: pin.is_active(),
+            follow_on_launch: jump.is_sensitive() && jump.is_active(),
             focus_policy: (policy.selected() == 1
                 || rules[app.as_str()].get("focus_policy").is_some())
             .then(|| selected_policy(&policy)),
@@ -349,7 +404,8 @@ pub fn section(model: &Model, area: &gtk::Box) {
             return;
         };
         update(&editor, &app, Some(value));
-        saved(&editor, &list);
+        saved(&editor, &list, &apps);
+        open.set_selected(0);
         id.set_text("");
         editor.note("Choose Apply to save the workspace defaults.", false);
     });

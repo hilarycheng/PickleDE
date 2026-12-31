@@ -412,6 +412,16 @@ impl ServerState {
     }
 
     fn draw_frame(&mut self) -> Result<bool, Box<dyn std::error::Error + Send + Sync>> {
+        self.repaint |= self
+            .placement
+            .waiting
+            .iter()
+            .any(|(_, end)| std::time::Instant::now() >= *end)
+            || self
+                .x11
+                .waiting
+                .iter()
+                .any(|(_, end)| std::time::Instant::now() >= *end);
         if !self.shell.locked {
             self.clipboard.fetch(&self.handle)
         }
@@ -425,6 +435,7 @@ impl ServerState {
         }
 
         let selected = self.desktop.current().focus;
+        self.resolve_pending_x11();
         let old_headers = std::mem::take(&mut self.headers);
         let layout_changed = self.update_tiles() | self.update_views();
         self.clip_titles();

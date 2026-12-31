@@ -438,6 +438,14 @@ Unsupported images leave the notification text and controls available within the
 
 ![PickleDE screenshot preview](screenshots/screenshot-actions.png)
 
+### Hard boundaries
+
+- Screenshot **Copy**, **Open**, **Markup**, **Folder** and **Delete** remain available after the toast expires through persistent **Screenshot Actions**.
+- Notification banners remain click-through and never take mouse or keyboard input from the current app.
+- **Dismiss** closes only the notification. It never removes the screenshot file.
+- **Delete** requires confirmation and moves only the matching saved screenshot to the user's Trash.
+- Screenshot actions accept only verified files in `~/Pictures/Screenshots`. They never act on an arbitrary notification path.
+
 ## Sound
 
 Click the volume indicator or run `picklede-preferences --sound`.

@@ -7,6 +7,10 @@
 - [ ] Run the viewer on Windows and check input, clipboard, scaling and file handling.
 - [ ] Review [merge safeguards](docs/text-viewer-design.md#safe-merge) before enabling any file writes.
 
+### Screenshot actions
+
+- [ ] Restore persistent saved screenshot actions after notification expiry. Keep banners click-through and require confirmation before moving a verified screenshot to Trash. See [notification hard boundaries](docs/settings.md#hard-boundaries).
+
 ### Performance research
 
 - [ ] Measure large-file navigation and search on Linux and Windows with the [viewer workloads](docs/text-viewer-design.md#acceptance-plan).

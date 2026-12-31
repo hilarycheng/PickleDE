@@ -374,6 +374,11 @@ impl ServerState {
             .map(|i| self.work_area(i))
             .collect();
         let scene = self.desktop.scene(&areas, &self.placement);
+        // Navigation can rebuild hit targets several times before the next frame.
+        // Damage the last painted headers, not an intermediate workspace's layout.
+        if self.previous_headers.is_none() {
+            self.previous_headers = Some(std::mem::take(&mut self.headers));
+        }
         self.headers = scene.headers;
         self.title_regions.clear();
         self.titles_under_notices.clear();

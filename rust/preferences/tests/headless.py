@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
 WORKSPACES = {
+    "ux01": "ux01_settings_keep_outer_margins",
+    "ux02": "ux02_apply_saves_workspace_without_set_and_supports_batches",
     "aw01": "aw01_desktop_catalog_uses_distinct_shortcut_names",
     "aw02": "aw02_unopened_shortcuts_sharing_an_executable_save_separately",
     "aw03": "aw03_manifest_without_shortcut",

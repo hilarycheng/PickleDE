@@ -200,6 +200,7 @@ struct ServerState {
     title_regions: Vec<(usize, tree::Rect)>,
     titles_under_notices: Vec<(usize, tree::Rect)>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
+    previous_headers: Option<Vec<(tree::Id, tree::Rect, bool)>>,
     tab_labels: tabs::Labels,
     background: wallpaper::Background,
     resize_mode: bool,
@@ -303,6 +304,7 @@ impl ServerState {
             surface_outputs: Default::default(),
             logical_outputs: Vec::new(),
             headers: Vec::new(),
+            previous_headers: None,
             floating_headers: 0,
             title_regions: Vec::new(),
             titles_under_notices: Vec::new(),
@@ -436,8 +438,8 @@ impl ServerState {
 
         let selected = self.desktop.current().focus;
         self.resolve_pending_x11();
-        let old_headers = std::mem::take(&mut self.headers);
         let layout_changed = self.update_tiles() | self.update_views();
+        let old_headers = self.previous_headers.take().unwrap_or_default();
         self.clip_titles();
         if self.config.focus_on_map && selected != self.desktop.current().focus {
             self.focus_window();

@@ -92,7 +92,8 @@ Keep **Automatic · Native** for the monitor's preferred mode. Manual modes requ
 
 Open **Settings → Layout → App workspaces**. Search **Choose an application** for a desktop shortcut,
 an installed Steam game or a running app. **Advanced** accepts a Wayland application ID or X11 class.
-Choose a workspace, monitor or both, press **Set**, then **Apply**.
+Choose a workspace, monitor or both, then click **Apply** or press **Ctrl+Enter**.
+For several apps, click **Add to list** before choosing the next app. **Apply** saves the list and the current choice.
 Edit saved rows directly or remove them with the delete button.
 
 For example, choose **Brotato** and **Workspace 10 (0)**. Leave **Follow on Launch** off to stay on your current workspace.
@@ -102,7 +103,7 @@ Remove the game's rule to restore inheritance. The game must expose a recognisab
 
 **Focus policy** defaults to **Default**. To try **Keep Active** with Brotato, select the game.
 Choose **Auto workspace** and **Auto monitor** to keep its usual launch location.
-Select **Keep Active**, press **Set**, then **Apply**. For an existing rule, edit its focus policy directly.
+Select **Keep Active**, then click **Apply**. For an existing rule, edit its focus policy directly.
 Switch workspaces while the game has focus. The window retains activation, but keyboard and pointer input move away.
 Games that pause on keyboard focus loss may still pause.
 

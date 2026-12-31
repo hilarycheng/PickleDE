@@ -3097,3 +3097,50 @@ mod resource_rules {
 mod wm_rules {
     include!("../tests/hard_rules/wm.rs");
 }
+
+#[test]
+fn ux03_empty_workspace_clears_previous_titles_on_first_frame() {
+    let mut display = Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&display.handle()).unwrap();
+    state.config.title_bar = crate::titlebar::Mode::Thin3d;
+    state.desktop.current_mut().title_bar = state.config.title_bar;
+    let pixels = |s: &mut ServerState| {
+        ServerState::framebuffer_bytes(&mut s.framebuffer, OUTPUT_SIZE)
+            .unwrap()
+            .to_vec()
+    };
+    let mut first = Window::new(&mut display, &mut state);
+    first.role.set_title("Private document".into());
+    first.paint(&mut display, &mut state, 0xff225566, 0);
+    let mut second = Window::new(&mut display, &mut state);
+    second.role.set_title("Another document".into());
+    second.paint(&mut display, &mut state, 0xff334455, 0);
+    for layout in ["layout horizontal", "layout tabbed", "layout stacked"] {
+        state.command(layout).unwrap();
+        state.render_if_needed().unwrap();
+        assert_eq!(state.headers.len(), 2);
+        assert!(!state.tab_labels.is_empty());
+        let occupied = pixels(&mut state);
+        state.command("workspace 2").unwrap();
+        assert!(state.headers.is_empty());
+        assert!(state.title_hit((30., 10.).into()).is_none());
+        state.render_if_needed().unwrap();
+        assert!(state.tab_labels.is_empty());
+        let empty = pixels(&mut state);
+        state.frame_damage = None;
+        state.repaint = true;
+        state.render_if_needed().unwrap();
+        let clean = pixels(&mut state);
+        assert!(occupied != clean);
+        assert!(
+            empty == clean,
+            "{layout}: stale pixels on first empty frame"
+        );
+        state.command("workspace 1").unwrap();
+        state.render_if_needed().unwrap();
+        assert!(
+            pixels(&mut state) == occupied,
+            "{layout}: title did not return"
+        );
+    }
+}

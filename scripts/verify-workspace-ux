@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Build only the affected binaries and run UX01-UX03 on disposable headless displays.
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+export CARGO_NET_OFFLINE=true
+runner=scripts/low-priority
+tmp=$(mktemp -d /tmp/picklede-ux.XXXXXXXX)
+trap 'rm -rf -- "$tmp"' EXIT
+core=(--offline --locked --features standalone --bin picklede)
+"$runner" cargo build "${core[@]}"
+"$runner" cargo build --offline --locked --manifest-path rust/preferences/Cargo.toml --bin picklede-preferences
+"$runner" cargo test "${core[@]}" --no-run --message-format=json-render-diagnostics >"$tmp/build"
+binary=$(/usr/bin/python3 -I -c '
+import json, sys
+exe, = [m["executable"] for m in map(json.loads, sys.stdin)
+        if m.get("executable") and m["target"]["name"] == "picklede"]
+print(exe)' <"$tmp/build")
+case_name=layout_tests::ux03_empty_workspace_clears_previous_titles_on_first_frame
+failed=0
+env -i PATH=/usr/bin:/bin HOME="$tmp" XDG_RUNTIME_DIR="$tmp" TMPDIR="$tmp" \
+    XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" \
+    LIBGL_ALWAYS_SOFTWARE=1 DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/absent" \
+    "$runner" dbus-run-session --config-file=tests/session-bus.conf -- \
+    "$binary" --exact "$case_name" --test-threads=1 --color never | tee "$tmp/result" || failed=1
+grep -Fxq "test $case_name ... ok" "$tmp/result" || failed=1
+for group in ux01 ux02; do
+    "$runner" /usr/bin/python3 -B rust/preferences/tests/headless.py \
+        "$CARGO_TARGET_DIR/debug/picklede" --only "$group" || failed=1
+done
+exit "$failed"

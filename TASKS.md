@@ -69,6 +69,7 @@ Start only after ordinary sharing and remote control pass their checks.
 
 ### Settings
 
+- **Workspace controls** — [UX01–UX03](scripts/verify-workspace-ux) check Settings margins, single and batch assignments, and the first frame on an empty workspace.
 - **Control Center** — [PickleDE Settings](docs/settings.md) loads native pages on demand and offers external editors for specialist tasks.
 - **Appearance** — Users can change themes, wallpaper, panel appearance and desktop layout.
 - **Displays and input** — Settings exposes display arrangements, mouse, touchpad, keyboard and shortcut controls.

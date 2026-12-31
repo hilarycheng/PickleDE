@@ -114,3 +114,56 @@ fn aw18_follow_on_launch_defaults_off_and_persists() {
         true
     );
 }
+
+#[test]
+#[ignore = "Dedicated private Settings seat"]
+fn ux01_settings_keep_outer_margins() {
+    let (_app, model, win) = editor(false);
+    for page in ["Layout", "Desktop"] {
+        model.go(page);
+        pump();
+        let body = win.child().unwrap();
+        let bar = win.titlebar().unwrap();
+        for widget in [&bar, &body] {
+            assert!(widget.is_mapped());
+            assert!(widget.margin_start() >= 12 && widget.margin_end() >= 12);
+            assert!(widget.width() > 0 && widget.width() <= win.width() - 24);
+        }
+        assert!(bar.margin_top() >= 12 && body.margin_bottom() >= 12);
+    }
+}
+
+#[test]
+#[ignore = "Dedicated private Settings seat"]
+fn ux02_apply_saves_workspace_without_set_and_supports_batches() {
+    let (_app, model, win) = editor(false);
+    choose(&win, "Brotato");
+    find::<gtk::DropDown>(&win, "workspace-target").set_selected(9);
+    find::<gtk::CheckButton>(&win, "workspace-follow-on-launch").set_active(true);
+    assert!(config::read().unwrap().get("app_workspaces").is_none());
+    gtk::prelude::WidgetExt::activate_action(&win, "win.apply", None).unwrap();
+    saved("steam_app_1942280", 10);
+    assert_eq!(
+        config::read().unwrap()["app_workspaces"]["steam_app_1942280"]["follow_on_launch"],
+        true
+    );
+    let add = find::<gtk::Button>(&win, "workspace-set");
+    assert_eq!(add.label().as_deref(), Some("Add to list"));
+    assert!(add.is_mapped());
+    choose(&win, "AW Personal");
+    assign(&win, 3);
+    choose(&win, "AW Work");
+    find::<gtk::DropDown>(&win, "workspace-target").set_selected(3);
+    assert_eq!(
+        config::read().unwrap()["app_workspaces"]
+            .as_object()
+            .unwrap()
+            .len(),
+        1
+    );
+    find::<gtk::Button>(&win, "settings-apply").emit_clicked();
+    saved("aw-personal.desktop", 3);
+    saved("aw-work.desktop", 4);
+    saved("steam_app_1942280", 10);
+    assert_eq!(model.draft.borrow().clone(), config::read().unwrap());
+}

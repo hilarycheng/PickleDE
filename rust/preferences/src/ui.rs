@@ -15,6 +15,8 @@ pub struct Editor {
     pub profile_drafts: RefCell<crate::addresses::Drafts>,
     pub default_type: std::cell::Cell<usize>,
     pub window: glib::WeakRef<gtk::ApplicationWindow>,
+    // The Layout page owns the form. Dropping the page releases its widgets.
+    pub workspace_form: RefCell<Option<std::rc::Weak<dyn Fn() -> bool>>>,
     stack: glib::WeakRef<gtk::Stack>,
     message: gtk::Label,
     style: gtk::CssProvider,
@@ -387,6 +389,16 @@ impl Editor {
         if let Some(win) = self.window.upgrade() {
             gtk::prelude::GtkWindowExt::set_focus(&win, gtk::Widget::NONE);
         }
+        let form = self
+            .workspace_form
+            .borrow()
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade);
+        if let Some(stage) = form
+            && !stage()
+        {
+            return;
+        }
         let before = self.saved.borrow().clone();
         let mut after = self.draft.borrow().clone();
         appearance::remember(&before, &mut after);
@@ -564,6 +576,9 @@ pub fn show(
         .build();
     win.add_css_class("preferences");
     let bar = gtk::HeaderBar::builder().show_title_buttons(false).build();
+    bar.set_margin_top(12);
+    bar.set_margin_start(12);
+    bar.set_margin_end(12);
     win.set_titlebar(Some(&bar));
     let close = icon("window-close-symbolic", "Close");
     close.connect_clicked(glib::clone!(
@@ -605,6 +620,7 @@ pub fn show(
     let title = label("PickleDE Settings", "heading");
     bar.set_title_widget(Some(&title));
     let save = gtk::Button::with_label("Apply");
+    save.set_widget_name("settings-apply");
     save.set_tooltip_text(Some("Apply changes · Ctrl + Enter"));
     save.add_css_class("suggested-action");
     bar.pack_end(&save);
@@ -622,6 +638,9 @@ pub fn show(
     let compact = dropdown(&sections.iter().map(|&(n, _)| n).collect::<Vec<_>>(), 0);
     compact.update_property(&[gtk::accessible::Property::Label("Settings section")]);
     let content = hbox(0);
+    content.set_margin_start(12);
+    content.set_margin_end(12);
+    content.set_margin_bottom(12);
     win.set_child(Some(&content));
     let nav = vbox(4);
     let side = vbox(8);
@@ -674,6 +693,7 @@ pub fn show(
         message,
         stack: stack.downgrade(),
         window: win.downgrade(),
+        workspace_form: RefCell::default(),
     });
     ui.restyle();
     let mut captions = Vec::new();

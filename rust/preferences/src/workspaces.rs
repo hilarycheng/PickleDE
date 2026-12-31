@@ -279,7 +279,7 @@ pub fn section(model: &Model, area: &gtk::Box) {
     ui::heading(
         area,
         "App workspaces",
-        "Choose where apps launch. Lock keeps the group in place. Keep Active preserves activation without background input. Choose both Auto options for focus only.",
+        "Choose an app and its destination, then click Apply. To set up several apps before applying, use Add to list.",
     );
     let apps = Rc::new(catalog::entries(model));
     let open = catalog::picker(&apps);
@@ -294,11 +294,13 @@ pub fn section(model: &Model, area: &gtk::Box) {
     id.update_property(&[gtk::accessible::Property::Label(
         "Application ID or X11 class",
     )]);
-    let line = ui::hbox(6);
     let current = model.state.borrow()["active"].as_u64().unwrap_or(1) as u32;
     let target = choice(current.clamp(1, 10));
     target.set_widget_name("workspace-target");
-    let add = gtk::Button::with_label("Set");
+    let add = gtk::Button::with_label("Add to list");
+    add.set_tooltip_text(Some(
+        "Keep this choice and select another app. Apply saves the whole list.",
+    ));
     add.set_widget_name("workspace-set");
     add.set_sensitive(false);
     let button = add.downgrade();
@@ -307,9 +309,7 @@ pub fn section(model: &Model, area: &gtk::Box) {
             button.set_sensitive(valid_id(entry.text().as_str()));
         }
     });
-    line.append(&open);
-    line.append(&add);
-    area.append(&line);
+    area.append(&open);
     let advanced = gtk::CheckButton::with_label("Advanced · Application ID or X11 class");
     advanced
         .bind_property("active", &id, "visible")
@@ -333,6 +333,7 @@ pub fn section(model: &Model, area: &gtk::Box) {
     let policy = focus_menu(&focus_row, None);
     policy.set_widget_name("workspace-focus-policy");
     area.append(&focus_row);
+    area.append(&add);
     let list = ui::vbox(4);
     area.append(&list);
     saved(model, &list, &apps);
@@ -372,18 +373,22 @@ pub fn section(model: &Model, area: &gtk::Box) {
         });
     }
     let editor = model.clone();
-    add.connect_clicked(move |_| {
+    let stage: Rc<dyn Fn() -> bool> = Rc::new(move || {
         let app = id.text();
+        if app.is_empty() {
+            return true;
+        }
         let rules = editor.get(KEY, json!({}));
         if !valid_id(&app) {
-            return;
+            editor.note("Enter a valid application ID or X11 class.", true);
+            return false;
         }
         if rules
             .as_object()
             .is_some_and(|map| map.len() >= LIMIT && !map.contains_key(app.as_str()))
         {
             editor.note("Remove an app first. The limit is 128 defaults.", true);
-            return;
+            return false;
         }
         let i = target.selected();
         let dest = Destination {
@@ -401,13 +406,23 @@ pub fn section(model: &Model, area: &gtk::Box) {
         };
         let Some(value) = encode(&dest) else {
             editor.note("Select a workspace, monitor or Keep Active first.", true);
-            return;
+            return false;
         };
         update(&editor, &app, Some(value));
         saved(&editor, &list, &apps);
         open.set_selected(0);
         id.set_text("");
-        editor.note("Choose Apply to save the workspace defaults.", false);
+        true
+    });
+    model.workspace_form.replace(Some(Rc::downgrade(&stage)));
+    let editor = model.clone();
+    add.connect_clicked(move |_| {
+        if stage() {
+            editor.note(
+                "Added to the list. Choose another app or click Apply to save.",
+                false,
+            );
+        }
     });
 }
 

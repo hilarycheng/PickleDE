@@ -11,6 +11,12 @@
 
 - [ ] Restore persistent saved screenshot actions after notification expiry. Keep banners click-through and require confirmation before moving a verified screenshot to Trash. See [notification hard boundaries](docs/settings.md#hard-boundaries).
 
+### Clipboard Link Monitoring
+
+- [ ] Define trusted app identity and resource limits for [Clipboard Link Monitoring](docs/clipboard-link-monitoring.md).
+- [ ] Add per-app permissions in Settings and event-driven subscriptions for magnet links and exact HTTPS hosts.
+- [ ] Enforce [CM01–CM15](docs/clipboard-link-monitoring.md#hard-boundaries) with unit tests and isolated headless checks.
+
 ### Performance research
 
 - [ ] Measure large-file navigation and search on Linux and Windows with the [viewer workloads](docs/text-viewer-design.md#acceptance-plan).

@@ -70,6 +70,8 @@ def main():
     gates = dict.fromkeys(GATES + PHYSICAL if args.native else GATES, 'UNKNOWN')
     try:
         driver = build()
+        keyboard_only(driver)
+        stress(driver)
         exercise(driver)
         if args.fixture:
             if args.candidate and all(x == 'PASS' for x in gates.values()):
@@ -228,13 +230,14 @@ def reply(conn, kind, **kwargs):
     conn.sendall(struct.pack('=I', len(body)) + body)
 
 
-def begin(s, account='fixture'):
-    s.key(30, 48, 46, 28)
+def begin(s, account="fixture", alternate=False, caps=False):
+    s.key(30, 48, 32 if alternate else 46, 28)
     conn = s.auth.accept()[0]
     conn.settimeout(4)
     assert receive(conn) == dict(type='create_session', username=account)
     reply(conn, 'auth_message', auth_message_type='secret', auth_message='Password')
-    assert receive(conn) == dict(type='post_auth_message_response', response='abc')
+    expected = "abd" if alternate else "abc"
+    assert receive(conn) == dict(type="post_auth_message_response", response=expected.upper() if caps else expected)
     return conn
 
 
@@ -602,6 +605,252 @@ def native():
             else:
                 assert sample['radio_streams']==1 and sample['peak']>0
     passed('audio-device')
+
+
+STRESS = ('caps-failure', 'caps-toggle', 'wrong-password', 'wrong-user', 'wrong-both',
+          'radio-toggle', 'radio-failure', 'reduced-motion', 'success')
+GATES += STRESS + ('keyboard-only',)
+
+
+def trace(s):
+    return [json.loads(line) for line in (s.root/'frames').read_text().splitlines()]
+
+
+def measure(s):
+    stats=s.root/'stats'
+    stats.unlink(missing_ok=True)
+    (s.root/'sample').touch()
+    s.click('Password')
+    wait(stats.exists)
+    sample=json.loads(stats.read_text())
+    smaps=sample.pop('smaps')
+    pid=s.server.pid
+    proc=Path(f'/proc/{pid}')
+    [child]=(proc/f'task/{pid}/children').read_text().split()
+    sample['threads']=len(list((proc/'task').iterdir()))+len(list(Path(f'/proc/{child}/task').iterdir()))
+    for fd in (proc/'fd').iterdir():
+        try:
+            sample['sockets']+=os.readlink(fd).startswith('socket:')
+            sample['fds']+=1
+        except FileNotFoundError:
+            continue
+    parent=(proc/'smaps_rollup').read_text()
+    for key in ('Rss','Pss','Private_Dirty'):
+        for name,text in [('client',smaps),('server',parent)]:
+            sample[name+'_'+key]=int(text.split('\n'+key+':')[1].split()[0])
+    sample.update({k:v for k,v in memory(s).items() if k!='fds'})
+    return sample
+
+
+def toggle(s,on):
+    s.click('Radio')
+    op=b'P' if on else b'S'
+    s.reply(op,op)
+    s.state(ready=True,playing=on)
+
+
+def cycle(s,case):
+    frames=s.root/'frames'
+    frames.write_bytes(b'')
+    if case in ('caps-toggle','caps-failure'):
+        s.key(58)
+        s.state(caps=True)
+        assert trace(s)[-1]['caps']>0
+    if case.startswith('radio'):
+        toggle(s,True)
+        s.click('Password')
+        s.state(focus='Password')
+    if case not in ('caps-toggle','radio-toggle'):
+        other=case in ('wrong-user','wrong-both')
+        if other:
+            s.click('Other')
+            s.state(focus='User')
+            s.key(45,28)
+            s.state(focus='Password')
+        with begin(s, 'x' if other else 'fixture', case in ('wrong-user', 'success'),
+                   caps=case=='caps-failure') as c:
+            if case=='success':
+                s.state(busy=True)
+                reply(c,'success')
+                assert receive(c)['cmd']==['/opt/PickleDE/bin/picklede-session','--login']
+                reply(c,'success')
+                assert s.server.wait(timeout=6)==0
+                return
+            reply(c,'error',error_type='auth_error',description='denied')
+            assert receive(c)['type']=='cancel_session'
+        s.state(busy=False,empty=True,focus='Password',bounce=False,
+                error='Incorrect password. Try again.',playing=case=='radio-failure')
+        if other:
+            s.click('Other')
+            s.state(other=False)
+    if case.startswith('caps'):
+        s.key(58)
+        s.state(caps=False)
+        assert trace(s)[-1]['caps']==0
+    if case.startswith('radio'):
+        toggle(s,False)
+    s.key(1)
+    s.state(error='',busy=False)
+
+
+def check_frames(case,frames):
+    assert frames and max(f['buffers'] for f in frames)<=3
+    assert len({f['login'] for f in frames if f['login'] is not None})<=1
+    failed=[f for f in frames if f['error'].startswith('Incorrect') and f['edge'] is not None]
+    if case in ('success','radio-toggle','caps-toggle'):
+        assert not failed and not any(f['bounce'] for f in frames)
+        return {}
+    assert failed and failed[-1]['edge']==216
+    if case=='caps-failure':
+        assert failed[0]['caps']>0
+    moves=[f['edge']-216 for f in failed if f['edge'] is not None]
+    if case=='reduced-motion':
+        assert set(moves)=={0} and not any(f['bounce'] for f in frames)
+        return {}
+    # Only visible displacement and return are required. Timing is diagnostic.
+    assert any(moves) and moves[-1]==0, moves
+    last=max(i for i,offset in enumerate(moves) if offset)
+    ms=failed[last+1]['time']-failed[0]['time']
+    return dict(ms=ms,offsets=moves)
+
+
+def growth(samples):
+    import statistics
+    assert len(samples)==10
+    trends={}
+    for key in samples[0]:
+        if key=='ticks':
+            continue
+        values=[m[key] for m in samples]
+        delta=statistics.median(values[-3:])-statistics.median(values[:3])
+        slope=statistics.linear_regression(range(10),values).slope
+        limit=2 if key in ('threads','fds','sockets') else 8192
+        trends[key]=dict(delta=delta,trend=round(slope*9,2),limit=limit,
+                         passed=delta<limit and slope*9<limit)
+    return dict(metrics=trends, passed=max(m['kib'] for m in samples)<192*1024
+                and all(v['passed'] for v in trends.values()))
+
+
+def stress(driver):
+    for case in STRESS:
+        samples=[]
+        runs=[]
+        path=out/(case+'.json')
+        try:
+            with ExitStack() as group:
+                for i in range(1,101):
+                    with ExitStack() as once:
+                        if i==1 or case=='success':
+                            s=Seat(once if case=='success' else group,driver,'800x600',100,
+                                   radio=case.startswith('radio'),motion=case!='reduced-motion',clock='off')
+                            (s.root/'stress').touch()
+                            s.click('Password')
+                            wait((s.root/'frames').exists)
+                            if i==1:
+                                start=measure(s)
+                                time.sleep(.5)
+                                idle=measure(s)
+                                cpu=(idle['ticks']-start['ticks'])/os.sysconf('SC_CLK_TCK')/.5
+                                assert cpu<.25
+                        if case=='success' and i%10==0:
+                            samples.append(measure(s))
+                        cycle(s,case)
+                        try:
+                            record=check_frames(case,trace(s))
+                        except (AssertionError, StopIteration, ValueError, IndexError) as error:
+                            record=dict(failure=type(error).__name__,frames=trace(s))
+                        runs.append(record)
+                        if i%10==0:
+                            if case!='success':
+                                samples.append(measure(s))
+                            path.write_text(json.dumps(dict(initial=start,idle_cpu=cpu,samples=samples,runs=runs)))
+                            print(case,i,flush=True)
+            assert len(runs)==100 and len(samples)==10
+            result=growth(samples)
+            (out/(case+'-growth.json')).write_text(json.dumps(result,indent=2))
+            assert result['passed'], (case, result)
+            failures = [i for i,r in enumerate(runs,1) if 'failure' in r]
+            assert not failures, (case, failures)
+            passed(case)
+        except Exception:
+            import traceback
+            gates[case]='FAIL'
+            traceback.print_exc()
+            if case=='wrong-password' and not runs:
+                raise
+
+
+class KeyboardSeat(Seat):
+    def send(self, *lines):
+        assert all(line.startswith('key ') and len(line.splitlines())==1 for line in lines)
+        super().send(*lines)
+
+    def back(self):
+        self.send('key 42 1','key 15 1','key 15 0','key 42 0')
+
+
+def keyboard_only(driver):
+    records=[]
+    for i in range(100):
+        with ExitStack() as stack:
+            s=KeyboardSeat(stack,driver,'800x600',100,clock='off')
+            s.state(focus='Password')
+            # Wait for the parent to present the first frame before pressing Tab.
+            s.shot('keyboard-start',lambda im: im.getpixel((260,463))==(230,183,134))
+            # The nested host is an ordinary window on the disposable parent.
+            # Give that window the seat before testing the guest's own focus.
+            ctl=[BIN/'picklede','--ctl']
+            [host]=json.loads(sp.check_output([*ctl,'query'],env=s.env))['windows']
+            run(*ctl,'focus','window',str(host['id']),env=s.env,stdout=sp.DEVNULL)
+            order=[]
+            def press(code, focus, **wanted):
+                if code=='back':
+                    s.back()
+                else:
+                    s.key(code)
+                s.state(focus=focus,**wanted)
+                order.append(focus)
+            for focus in ('Login','Radio','Power','Session','Other','Password'):
+                press(15,focus)
+            press('back','Other')
+            press(28,'User',other=True)
+            s.key(45)
+            press(15,'Password')
+            press('back','User')
+            press('back','Other')
+            press(57,'Password',other=False)
+            press(15,'Login')
+            press(15,'Radio')
+            for key,op in [(57,b'P'),(28,b'S')]:
+                s.key(key)
+                s.reply(op,op)
+                s.state(playing=op==b'P',ready=True)
+            press(15,'Power')
+            press(28,'Row(0)',menu='Power')
+            press(108,'Row(1)')
+            press(28,'Cancel',menu='Confirm(ShutDown)')
+            press(15,'Confirm')
+            press(1,'Power',menu='None')
+            assert not (s.root/'power.action').exists()
+            press(15,'Session')
+            press(57,'Row(0)',menu='Sessions')
+            press(108,'Row(1)')
+            press(28,'Password',index=1,menu='None')
+            with begin(s) as c:
+                reply(c,'error',error_type='auth_error',description='denied')
+                assert receive(c)['type']=='cancel_session'
+            s.state(focus='Password',empty=True,error='Incorrect password. Try again.')
+            with begin(s,alternate=True) as c:
+                reply(c,'success')
+                assert receive(c)['cmd']==['/usr/local/bin/mesa-unified-session']
+                reply(c,'success')
+                assert s.server.wait(timeout=6)==0
+            records.append(order)
+            (out/'keyboard-only.json').write_text(json.dumps(records))
+            if (i+1)%10==0:
+                print('keyboard-only',i+1,flush=True)
+    assert len(records)==100
+    passed('keyboard-only')
 
 
 if __name__=='__main__':

@@ -396,6 +396,59 @@ pub fn paint(a: &App) -> Result<File> {
                 json!(r.map(|n| (n * l.scale).round() as i32)),
             );
         }
+        if root.join("stress").exists() {
+            use std::io::Write;
+            let time = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis();
+            let mut edge = None;
+            let mut login = None;
+            let mut caps = 0;
+            image.with_data(|bytes| {
+                let pixel = |px: usize, py: usize| {
+                    let i = (py * width as usize + px) * 4;
+                    [bytes[i + 2], bytes[i + 1], bytes[i]]
+                };
+                let left = x as usize;
+                let row = (py + 22.) as usize;
+                edge = (left - 18..left + 18).find(|&i| pixel(i, row) == error);
+                login = (left - 18..left + 18)
+                    .find(|&i| pixel(i, (l.rect(Login)[1] + 22.) as usize) == key);
+                for j in py as usize + 48..py as usize + 68 {
+                    for i in left..left + 150 {
+                        if pixel(i, j) == key {
+                            caps += 1;
+                        }
+                    }
+                }
+            })?;
+            let mut log = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(root.join("frames"))?;
+            writeln!(
+                log,
+                "{}",
+                json!({"time":time,"edge":edge,"login":login,"caps":caps,"bounce":a.bounce.is_some(),"buffers":a.buffers,"error":a.error})
+            )?;
+            if root.join("sample").exists() {
+                let mut sockets = 0;
+                let mut fds = 0;
+                for fd in std::fs::read_dir("/proc/self/fd")? {
+                    fds += 1;
+                    if std::fs::read_link(fd?.path())?
+                        .to_string_lossy()
+                        .starts_with("socket:")
+                    {
+                        sockets += 1
+                    }
+                }
+                let data = json!({"fds":fds,"sockets":sockets,"smaps":std::fs::read_to_string("/proc/self/smaps_rollup")?});
+                std::fs::write(root.join("sample.tmp"), data.to_string())?;
+                std::fs::remove_file(root.join("sample"))?;
+                std::fs::rename(root.join("sample.tmp"), root.join("stats"))?;
+            }
+        }
         let data = json!({"size":a.size,"items":items,"menu":format!("{:?}",a.menu),"focus":format!("{:?}",a.focus),
             "caps":a.caps,"other":a.other,"empty":mask.is_empty(),"bounce":a.bounce.is_some(),"error":a.error,"index":a.index,
             "clock":a.clock,"playing":a.playing,"busy":a.attempt.is_some(),"ready":a.job.is_none(),"entries":a.sessions.len()});

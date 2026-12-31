@@ -88,3 +88,23 @@ Record memory for at least 100 cycles. Measure the intended sink across desktop 
 greeter playback, Stop, Play and desktop return. Each audible phase requires one radio stream and nonzero samples.
 Stop requires zero radio streams and silence. Check input responsiveness without the audio device.
 A fixture verdict cannot establish physical readiness.
+
+### Repeated interaction gates
+
+The fixture runs 100 cycles each for success, wrong password, wrong username, both wrong,
+Caps Lock toggles, Caps Lock with rejection, Radio toggles, Radio with rejection and reduced motion.
+Successful handoffs use fresh processes. The other groups keep one seat across all cycles.
+The test samples rendered pixels to locate the password outline, Caps Lock indicator and login button.
+An enabled bounce must visibly move and settle at its original position. Duration and direction are diagnostic only.
+An incomplete cycle or missing measurement blocks the group.
+
+Each group records an initial sample and ten checkpoints at 800 × 600.
+The verifier checks the difference between the first and last three checkpoint medians.
+It also checks a linear trend across all ten checkpoints.
+Growth must stay below 8 MiB per memory metric and two descriptors, threads or sockets per count.
+It checks client and compositor RSS, PSS and private dirty pages separately.
+Each sampled frame permits at most three outstanding buffers before submission.
+Radio uses a mock peer. These bounds cannot exclude smaller leaks or measure a physical audio player.
+
+A tenth group starts 100 fresh seats. Each run begins with Tab and forbids pointer injection.
+It verifies forward and reverse focus traversal, Other user, Radio, Power, session choice, rejection and successful retry.

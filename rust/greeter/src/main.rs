@@ -53,6 +53,7 @@ struct App {
     size: (u32, u32),
     dirty: bool,
     ready: bool,
+    buffers: usize,
     keyboard: Option<xkb::State>,
     caps: bool,
     mouse: (f64, f64),
@@ -212,7 +213,8 @@ dispatch!(role, ZwlrLayerSurfaceV1, a, s, e, {
         _ => (),
     }
 });
-dispatch!(wl_buffer, WlBuffer, _a, b, _e, {
+dispatch!(wl_buffer, WlBuffer, a, b, _e, {
+    a.buffers -= 1;
     b.destroy();
 });
 dispatch!(wl_callback, WlCallback, a, _s, _e, {
@@ -327,6 +329,7 @@ fn main() -> Result<()> {
         size: (0, 0),
         dirty: true,
         ready: true,
+        buffers: 0,
         keyboard: None,
         caps: false,
         mouse: (0., 0.),
@@ -394,6 +397,7 @@ fn main() -> Result<()> {
             let file = view::paint(&a)?;
             let pool = shm.create_pool(file.as_fd(), w * h * 4, &q, ());
             let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &q, ());
+            a.buffers += 1;
             pool.destroy();
             surface.attach(Some(&buffer), 0, 0);
             surface.damage(0, 0, w, h);

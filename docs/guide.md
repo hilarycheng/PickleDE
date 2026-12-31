@@ -32,7 +32,10 @@ In a full login, try these controls first.
 ## Install a login session
 
 The [Ubuntu package builder](../scripts/package-session) targets Ubuntu 24.04. Run it from the repository root.
-For a local preview, run `scripts/package-session target/preview.deb`. Packages outside `dist/` carry a `~preview` version.
+For a local preview, run `scripts/package-session --preview`.
+Use the printed path under `/var/tmp/picklede-preview.*/` with `sudo apt install`.
+Explicit paths under `target/` also produce an APT-readable copy there.
+Packages outside `dist/` carry a `~preview` version.
 To build only the executables, use `bash scripts/build-session`.
 
 Formal acceptance runs only on request. With the external guard installed, run `~/.local/share/picklede/rules/rule-guard --acceptance` from the committed checkout.

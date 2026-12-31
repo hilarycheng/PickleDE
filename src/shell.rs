@@ -542,7 +542,9 @@ impl ServerState {
     }
 
     pub fn idle(&mut self) {
-        self.expire_outputs(Instant::now());
+        let now = Instant::now();
+        self.expire_outputs(now);
+        self.access.sessions.expire(now);
         // Descendants outside the child list do not send us SIGCHLD.
         self.prune_launches();
         if let LockerRecovery::Delay(since) = self.shell.recovery

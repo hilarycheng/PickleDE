@@ -22,11 +22,11 @@
 Start after everyday applications, desktop tools, Settings and performance work.
 Follow the [sharing requirements](docs/sharing.md#required-boundaries).
 
-- [ ] Authenticate each request and prompt locally for a specific source and one-time approval.
+- [ ] Authenticate portal callers and connect each Start request to a local, single-use approval prompt.
 - [ ] Restrict each capture connection and PipeWire stream to its approved source and session.
 - [ ] Show the requester, source, permissions and elapsed time for each share.
 - [ ] Add individual session controls alongside the existing global stop action.
-- [ ] Track pending and active grants per requester and revoke them when their source, owner or session disappears.
+- [ ] Connect portal owner loss, cancellation and session closure to the compositor's revocation logic.
 - [ ] Implement RemoteDesktop with separate keyboard and pointer grants, view-only access and protection for local security prompts.
 - [ ] Determine whether an authorized provider supports EIS and keep unsupported input paths disabled.
 
@@ -63,6 +63,7 @@ Start only after ordinary sharing and remote control pass their checks.
 - **Authentication** — The session provides a polkit authentication agent for privileged actions.
 - **Locking and power** — The desktop supports manual locking, automatic locking and power management.
 - **Screen sharing** — Users can allow or stop sharing globally, and locking or resizing the desktop revokes access.
+- **Sharing policy** — The [Rust policy](src/sharing.rs) tracks per-session approval, device limits, timeout and revocation independently of the live portal.
 - **Packaging** — One Debian package distributes the desktop, session components and bundled tools.
 
 ### Settings

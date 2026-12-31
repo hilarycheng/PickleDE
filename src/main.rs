@@ -34,6 +34,7 @@ mod placement;
 mod seat_driver;
 mod seat_timeout;
 mod settings;
+pub mod sharing;
 mod shell;
 mod shortcuts;
 mod space;

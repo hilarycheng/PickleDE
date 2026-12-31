@@ -168,12 +168,14 @@ impl ServerState {
 
 pub struct Access {
     pub enabled: bool,
+    pub(crate) sessions: crate::sharing::Sessions,
     epoch: Arc<AtomicBool>,
 }
 impl Default for Access {
     fn default() -> Self {
         Self {
             enabled: false,
+            sessions: Default::default(),
             epoch: Arc::new(AtomicBool::new(true)),
         }
     }

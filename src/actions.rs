@@ -139,6 +139,7 @@ impl ServerState {
                 return Err("finish the display preview before screen sharing".into());
             }
             self.access.enabled = true;
+            self.access.sessions.enable(self.desktop.visible.len());
             return Ok(());
         }
         if command == "share stop" {

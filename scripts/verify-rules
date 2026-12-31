@@ -17,6 +17,12 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = "seat_driver::private_seat"
 INVENTORY = "fcdf26837cf3c022122af09ecb66d3d388acba910296a5749a3dccf57770f04c"
 ADDED = {
+    "sharing::tests::sh01_deny_cancel_and_replay_never_approve_a_later_request",
+    "sharing::tests::sh02_prompt_deadline_is_strict_even_before_idle_cleanup",
+    "sharing::tests::sh03_concurrent_sessions_are_bound_to_owner_source_and_devices",
+    "sharing::tests::sh04_no_window_fallback_no_device_escalation_and_bounded_pending_work",
+    "sharing::tests::sh05_lock_stop_and_output_change_revoke_pending_and_active_sessions",
+    "sharing::tests::sh06_stopping_one_share_preserves_its_sibling_and_never_reuses_consent",
     "layout_tests::hard_rules::sp11_repeated_shortcuts_do_not_spawn_even_before_the_first_window_maps",
     "clipboard::history_item_limit_revokes_search_and_preserves_paste",
     "config::history_counts_are_strict_and_bounded",

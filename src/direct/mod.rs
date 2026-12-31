@@ -524,6 +524,8 @@ impl ServerState {
         if routes == d.routes && d.heads.len() == routes.len() {
             return Ok(());
         }
+        // A replacement monitor may reuse the same output index and resolution.
+        self.access.sessions = Default::default();
         if routes.is_empty() {
             for head in &mut d.heads {
                 let _ = head.disable(&d.card);

@@ -116,8 +116,9 @@ impl ServerState {
                 })
                 .min_by_key(|(_, workspace)| *workspace != self.desktop.active);
             if let Some((id, workspace)) = existing {
+                let previous = self.desktop.visible.clone();
                 self.desktop.recall_settings(id, workspace);
-                self.focus_window();
+                self.focus_after_navigation(&previous);
                 return Ok(());
             }
             // The normal launcher serializes simultaneous first clicks.

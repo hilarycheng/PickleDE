@@ -109,6 +109,7 @@ impl ServerState {
                     .views
                     .iter()
                     .skip(self.shell.background_count)
+                    .filter(|view| !view.click_through)
                     .any(|view| view.rect.to_f64().contains(at) || self.border_hit(view, at))
         {
             return None;
@@ -334,7 +335,8 @@ impl ServerState {
             else {
                 continue;
             };
-            let above = self.shell.views[owner + 1..].iter().map(|view| {
+            let above = &self.shell.views[owner + 1..];
+            let bounds = |view: &crate::shell::View| {
                 let mut rect = view.rect;
                 if let Some(border) = self
                     .decorations
@@ -346,15 +348,28 @@ impl ServerState {
                     rect.size.h += 2 * border.width;
                 }
                 rect
-            });
-            self.title_regions
-                .extend(bar.subtract_rects(above).into_iter().map(|r| (index, r)));
+            };
+            // A banner occludes the paint, but the same controls still receive clicks.
+            if above
+                .iter()
+                .any(|v| v.click_through && v.rect.overlaps(bar))
+            {
+                let blockers = above.iter().filter(|v| !v.click_through).map(bounds);
+                self.titles_under_notices
+                    .extend(bar.subtract_rects(blockers).into_iter().map(|r| (index, r)));
+            }
+            self.title_regions.extend(
+                bar.subtract_rects(above.iter().map(bounds))
+                    .into_iter()
+                    .map(|r| (index, r)),
+            );
         }
     }
 
     pub(super) fn floating_title_at(&self, at: Point<f64, Logical>) -> Option<(Id, Rect, bool)> {
         self.title_regions
             .iter()
+            .chain(&self.titles_under_notices)
             .rev()
             .find(|(_, rect)| rect.to_f64().contains(at))
             .map(|(index, _)| self.headers[*index])

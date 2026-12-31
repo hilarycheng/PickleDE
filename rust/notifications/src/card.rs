@@ -3,7 +3,7 @@ use crate::{
     config::Config,
     queue::{Data, Notice},
 };
-use cairo::{Context, Format, ImageSurface, LineCap};
+use cairo::{Context, Format, ImageSurface};
 use pangocairo::{
     functions as pc,
     pango::{self, FontDescription, SCALE, Weight},
@@ -51,6 +51,13 @@ pub struct Card {
     buttons: Vec<Rect>,
 }
 impl Card {
+    // A passive banner ends after its content. Actions belong in Notification Center.
+    pub fn banner_height(&self) -> i32 {
+        self.buttons
+            .first()
+            .map_or(self.height, |row| row.j - 8 + 14)
+    }
+
     pub fn has_preview(&self) -> bool {
         self.preview.is_some()
     }
@@ -343,7 +350,7 @@ impl Canvas {
         c.set_operator(cairo::Operator::Clear);
         c.paint()?;
         c.set_operator(cairo::Operator::Over);
-        let (w, h) = (card.width as f64, card.height as f64);
+        let (w, h) = (card.width as f64, card.banner_height() as f64);
         round(
             c,
             0.5,
@@ -401,40 +408,7 @@ impl Canvas {
                 c.fill()?;
             }
         }
-        for (index, r) in card.buttons.iter().copied().enumerate() {
-            let hot = hover == Some(Target::Action(index));
-            color(c, accent, if hot { 0.24 } else { 0.11 });
-            r.round(c, 7.);
-            c.fill()?;
-            color(c, if hot { accent } else { ink }, 1.);
-            self.label(
-                c,
-                Rect {
-                    i: r.i + 6,
-                    w: r.w - 12,
-                    ..r
-                },
-                &data.actions[index].title,
-                size - 2,
-                Weight::Medium,
-                true,
-            );
-        }
-        let (x, y) = (w - 18., 18.);
-        let hot = hover == Some(Target::Close);
-        if hot {
-            card.close.round(c, 9.);
-            color(c, accent, 0.22);
-            c.fill()?;
-        }
-        color(c, if hot { accent } else { ink }, 1.);
-        c.set_line_cap(LineCap::Round);
-        c.set_line_width(2.);
-        c.move_to(x - 4.5, y - 4.5);
-        c.line_to(x + 4.5, y + 4.5);
-        c.move_to(x - 4.5, y + 4.5);
-        c.line_to(x + 4.5, y - 4.5);
-        c.stroke()
+        Ok(())
     }
 }
 

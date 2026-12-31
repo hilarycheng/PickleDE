@@ -1,6 +1,6 @@
 //! Editable initial destinations. Changing a preference never moves an existing window.
 use crate::{
-    config::workspace_defaults::{Destination, LIMIT, valid_id},
+    config::workspace_defaults::{AppRule as Destination, FocusPolicy, LIMIT, valid_id},
     ui::{self, Model},
 };
 use gtk::prelude::*;
@@ -42,10 +42,20 @@ fn choice(selected: u32) -> gtk::DropDown {
 }
 
 fn encode(dest: &Destination) -> Option<Value> {
-    if dest.monitor.is_none() && dest.children && !dest.lock {
+    if dest.focus_policy.is_none() && dest.monitor.is_none() && dest.children && !dest.lock {
         return dest.workspace.map(|ws| json!(ws));
     }
-    let mut value = json!({"children":dest.children,"lock":dest.lock});
+    let mut value = if dest.monitor.is_none() && dest.workspace.is_none() {
+        json!({})
+    } else {
+        json!({"children":dest.children,"lock":dest.lock})
+    };
+    if let Some(policy) = dest.focus_policy {
+        value["focus_policy"] = json!(match policy {
+            FocusPolicy::Default => "default",
+            FocusPolicy::KeepActive => "keep-active",
+        });
+    }
     if let Some(ws) = dest.workspace {
         value["workspace"] = json!(ws);
     }
@@ -53,6 +63,26 @@ fn encode(dest: &Destination) -> Option<Value> {
         value["monitor"] = json!(name);
     }
     Destination::parse(&value).map(|_| value)
+}
+
+fn focus_menu(row: &gtk::Box, policy: Option<FocusPolicy>) -> gtk::DropDown {
+    let menu = ui::dropdown(
+        &["Default", "Keep Active"],
+        usize::from(policy == Some(FocusPolicy::KeepActive)),
+    );
+    menu.update_property(&[gtk::accessible::Property::Label("Focus policy")]);
+    menu.set_tooltip_text(Some("Keep Active retains the active appearance on another workspace. Keyboard and mouse focus still move."));
+    row.append(&gtk::Label::new(Some("Focus policy")));
+    row.append(&menu);
+    menu
+}
+
+fn selected_policy(menu: &gtk::DropDown) -> FocusPolicy {
+    if menu.selected() == 1 {
+        FocusPolicy::KeepActive
+    } else {
+        FocusPolicy::Default
+    }
 }
 
 fn monitors(model: &Model, saved: Option<&str>) -> (gtk::DropDown, Vec<String>) {
@@ -86,13 +116,34 @@ fn monitors(model: &Model, saved: Option<&str>) -> (gtk::DropDown, Vec<String>) 
     (menu, names)
 }
 
-fn flags(row: &gtk::Box, children: bool, lock: bool) -> (gtk::CheckButton, gtk::CheckButton) {
+fn flags(
+    row: &gtk::Box,
+    workspace: &gtk::DropDown,
+    monitor: &gtk::DropDown,
+    children: bool,
+    lock: bool,
+) -> (gtk::CheckButton, gtk::CheckButton) {
     let follow = gtk::CheckButton::with_label("Follow child apps");
     follow.set_active(children);
     let pin = gtk::CheckButton::with_label("Lock");
     pin.set_active(lock);
     row.append(&follow);
     row.append(&pin);
+    // A focus-only rule has no placement to lock or pass to children.
+    let update = {
+        let (ws, output) = (workspace.downgrade(), monitor.downgrade());
+        let (follow, pin) = (follow.clone(), pin.clone());
+        move |_: &gtk::DropDown| {
+            if let (Some(ws), Some(output)) = (ws.upgrade(), output.upgrade()) {
+                let enabled = ws.selected() < 10 || output.selected() != 0;
+                follow.set_sensitive(enabled);
+                pin.set_sensitive(enabled);
+            }
+        }
+    };
+    update(workspace);
+    workspace.connect_selected_notify(update.clone());
+    monitor.connect_selected_notify(update);
     (follow, pin)
 }
 
@@ -102,7 +153,7 @@ fn edit(model: &Model, app: &str, change: impl FnOnce(&mut Destination)) -> bool
     };
     change(&mut dest);
     let Some(value) = encode(&dest) else {
-        model.note("Select a workspace or monitor first.", true);
+        model.note("Select a workspace, monitor or Keep Active first.", true);
         return false;
     };
     update(model, app, Some(value));
@@ -153,7 +204,7 @@ fn saved(model: &Model, list: &gtk::Box) {
         targets.append(&monitor);
         controls.append(&targets);
         let options = ui::hbox(6);
-        let (follow, pin) = flags(&options, dest.children, dest.lock);
+        let (follow, pin) = flags(&options, &menu, &monitor, dest.children, dest.lock);
         let (editor, app) = (model.clone(), id.clone());
         follow.connect_toggled(move |button| {
             edit(&editor, &app, |d| d.children = button.is_active());
@@ -173,6 +224,15 @@ fn saved(model: &Model, list: &gtk::Box) {
         });
         options.append(&remove);
         controls.append(&options);
+        let focus_row = ui::hbox(6);
+        let policy = focus_menu(&focus_row, dest.focus_policy);
+        let (editor, app) = (model.clone(), id.clone());
+        policy.connect_selected_notify(move |menu| {
+            edit(&editor, &app, |d| {
+                d.focus_policy = Some(selected_policy(menu))
+            });
+        });
+        controls.append(&focus_row);
         ui::row(list, id, "", &controls);
     }
 }
@@ -181,7 +241,7 @@ pub fn section(model: &Model, area: &gtk::Box) {
     ui::heading(
         area,
         "App workspaces",
-        "Choose a workspace, monitor or both for future launches. Moving a workspace moves all its windows. Lock keeps the group in place until you unlock it.",
+        "Choose where apps launch. Lock keeps the group in place. Keep Active preserves activation without background input. Choose both Auto options for focus only.",
     );
     let ids: BTreeSet<_> = model.state.borrow()["windows"]
         .as_array()
@@ -246,10 +306,14 @@ pub fn section(model: &Model, area: &gtk::Box) {
     targets.append(&monitor);
     area.append(&targets);
     let options = ui::hbox(6);
-    let (follow, pin) = flags(&options, true, false);
+    let (follow, pin) = flags(&options, &target, &monitor, true, false);
     follow.set_widget_name("workspace-children");
     pin.set_widget_name("workspace-lock");
     area.append(&options);
+    let focus_row = ui::hbox(6);
+    let policy = focus_menu(&focus_row, None);
+    policy.set_widget_name("workspace-focus-policy");
+    area.append(&focus_row);
     let list = ui::vbox(4);
     area.append(&list);
     saved(model, &list);
@@ -276,9 +340,12 @@ pub fn section(model: &Model, area: &gtk::Box) {
                 .and_then(|n| names.get(n as usize).cloned()),
             children: follow.is_active(),
             lock: pin.is_active(),
+            focus_policy: (policy.selected() == 1
+                || rules[app.as_str()].get("focus_policy").is_some())
+            .then(|| selected_policy(&policy)),
         };
         let Some(value) = encode(&dest) else {
-            editor.note("Select a workspace or monitor first.", true);
+            editor.note("Select a workspace, monitor or Keep Active first.", true);
             return;
         };
         update(&editor, &app, Some(value));

@@ -198,6 +198,7 @@ struct ServerState {
     logical_outputs: Vec<output_info::LogicalOutput>,
     floating_headers: usize,
     title_regions: Vec<(usize, tree::Rect)>,
+    titles_under_notices: Vec<(usize, tree::Rect)>,
     headers: Vec<(tree::Id, tree::Rect, bool)>,
     tab_labels: tabs::Labels,
     background: wallpaper::Background,
@@ -304,6 +305,7 @@ impl ServerState {
             headers: Vec::new(),
             floating_headers: 0,
             title_regions: Vec::new(),
+            titles_under_notices: Vec::new(),
             tab_labels: Default::default(),
             background: Default::default(),
             resize_mode: false,
@@ -928,7 +930,13 @@ impl SeatHandler for ServerState {
             .filter(|_| !self.shell.locked)
             .and_then(Resource::client);
         self.activate_toplevel(focused);
-        let x11_focus = self.x11.activate(focused, &mut self.urgent);
+        let x11_focus = self.x11.activate(
+            focused,
+            &mut self.urgent,
+            &self.desktop,
+            &self.config.rules,
+            self.shell.locked,
+        );
         self.clipboard.x11.focus(x11_focus && !self.shell.locked);
         self.clipboard.set_focus(&self.handle, client);
     }

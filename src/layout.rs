@@ -146,9 +146,16 @@ impl ServerState {
             if Some(top.wl_surface()) == active {
                 self.repaint |= self.urgent.remove(id);
             }
+            let retain = !self.shell.locked
+                && self.desktop.keep_activation(*id, &self.config.rules, || {
+                    crate::placement::metadata(top).0
+                });
             let changed = top.with_pending_state(|state| {
                 if Some(top.wl_surface()) == active {
                     state.states.set(xdg_toplevel::State::Activated)
+                } else if retain {
+                    // Only preserve an existing activation, never activate a background launch.
+                    false
                 } else {
                     state.states.unset(xdg_toplevel::State::Activated)
                 }
@@ -346,6 +353,7 @@ impl ServerState {
         let scene = self.desktop.scene(&areas, &self.placement);
         self.headers = scene.headers;
         self.title_regions.clear();
+        self.titles_under_notices.clear();
         self.floating_headers = 0;
         for (id, rect, _) in &mut self.headers {
             if !rect.is_empty()

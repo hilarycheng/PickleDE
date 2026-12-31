@@ -530,8 +530,9 @@ fn matches_section(name: &str, text: &str) -> bool {
         "Sound" => "speaker volume output",
         "Panel" => "radio after logout account lingering background playback widgets",
         "Layout" => {
-            "workspaces tiling multitasking desktop default placement window rules applications children"
+            "workspaces tiling multitasking desktop default placement window rules applications children focus policy keep active"
         }
+        "Notifications" => "notification center alerts dismiss",
         "GTK & GNOME" => "fonts cursor",
         "Accessibility" => "universal access contrast",
         "Printers" => "cups printing",

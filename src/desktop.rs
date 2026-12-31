@@ -53,6 +53,29 @@ impl Desktop {
     pub fn current_mut(&mut self) -> &mut Space {
         &mut self.spaces[self.active]
     }
+    // Activation is visual state only. Never infer seat or clipboard ownership from it.
+    pub fn keep_activation(
+        &self,
+        id: Id,
+        rules: &[crate::placement::Rule],
+        app: impl FnOnce() -> String,
+    ) -> bool {
+        if !self
+            .spaces
+            .iter()
+            .enumerate()
+            .any(|(index, space)| space.focus == Some(id) && !self.visible.contains(&index))
+        {
+            return false;
+        }
+        let app = app();
+        !app.is_empty()
+            && rules
+                .iter()
+                .find(|r| r.matches(&app))
+                .is_some_and(|r| r.focus_policy == crate::config::FocusPolicy::KeepActive)
+    }
+
     pub fn locate(&self, id: Id) -> Option<usize> {
         self.spaces.iter().position(|space| space.contains(id))
     }
@@ -373,6 +396,7 @@ impl ServerState {
 
     pub fn desktop_command(&mut self, words: &[&str]) -> Result<bool, String> {
         let n = self.desktop.visible.len();
+        let previous = self.desktop.visible.clone();
         match words {
             ["switch", direction @ ("next" | "previous")] => {
                 let held = self.keyboard.modifier_state().alt;
@@ -458,7 +482,22 @@ impl ServerState {
             }
             _ => return Ok(false),
         }
-        self.focus_window();
+        self.focus_after_navigation(&previous);
         Ok(true)
+    }
+
+    pub(super) fn focus_after_navigation(&mut self, previous: &[usize]) {
+        let switched = previous != self.desktop.visible;
+        if switched {
+            // Axis, relative motion and buttons can follow a shortcut in the same
+            // device batch. Rebuild hit targets before returning to the input loop.
+            self.update_tiles();
+            self.update_views();
+            self.clip_titles();
+        }
+        self.focus_window();
+        if switched {
+            self.refresh_input_focus(true);
+        }
     }
 }

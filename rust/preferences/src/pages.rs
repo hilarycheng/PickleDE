@@ -1217,8 +1217,9 @@ pub fn notifications(ui: &Model, area: &gtk::Box) {
     ui::heading(
         area,
         "Notifications",
-        "Click a notification to open it or use the top-right close button to dismiss it.",
+        "Manage active messages and choose how desktop banners appear.",
     );
+    crate::notification_center::section(area);
     let banner = ui::vbox(5);
     banner.add_css_class("card");
     let title = ui::hbox(8);
@@ -1226,7 +1227,6 @@ pub fn notifications(ui: &Model, area: &gtk::Box) {
     caption.set_hexpand(true);
     title.append(&gtk::Image::from_icon_name("dialog-information-symbolic"));
     title.append(&caption);
-    title.append(&gtk::Image::from_icon_name("window-close-symbolic"));
     banner.append(&title);
     banner.append(&ui::label("Preview of a desktop notification.", "muted"));
     area.append(&banner);

@@ -37,6 +37,7 @@ pub struct View {
     pub origin: Point<i32, Logical>,
     pub border: Option<crate::effects::Border>,
     pub exclusive: bool,
+    pub click_through: bool,
     panel_keyboard: Option<KeyboardInteractivity>,
 }
 impl View {
@@ -47,6 +48,7 @@ impl View {
             origin: rect.loc,
             border: None,
             exclusive,
+            click_through: false,
             panel_keyboard: None,
         }
     }
@@ -663,12 +665,12 @@ impl ServerState {
                     continue;
                 }
                 let mut rect = panel_rect(data);
-                // Keep managed notifications and their input regions clear of reserved panels.
-                if self
+                let notice = self
                     .shell
                     .notices
                     .iter()
-                    .any(|(surface, _)| surface == s.wl_surface())
+                    .any(|(surface, _)| surface == s.wl_surface());
+                if notice
                     && self.desktop.spaces[self.desktop.visible[*i]]
                         .fullscreen
                         .is_none()
@@ -679,9 +681,14 @@ impl ServerState {
                 let mut view = View::new(
                     s.wl_surface(),
                     rect,
-                    data.keyboard_interactivity == KeyboardInteractivity::Exclusive,
+                    !notice && data.keyboard_interactivity == KeyboardInteractivity::Exclusive,
                 );
-                view.panel_keyboard = Some(data.keyboard_interactivity);
+                view.click_through = notice;
+                view.panel_keyboard = Some(if notice {
+                    KeyboardInteractivity::None
+                } else {
+                    data.keyboard_interactivity
+                });
                 if data.layer == Layer::Background {
                     // GNOME can replace its wallpaper after a bottom-layer panel has mapped.
                     views.insert(backgrounds, view);
@@ -791,7 +798,12 @@ impl ServerState {
             view.rect = clip;
             view.origin.y += dy;
         }
-        let changed = views != self.shell.views;
+        // Moving a toast must not synthesize pointer motion on the window below.
+        let changed = views.iter().filter(|v| !v.click_through).ne(self
+            .shell
+            .views
+            .iter()
+            .filter(|v| !v.click_through));
         let restore = self.shell.exclusive().is_some()
             || (changed
                 && self.keyboard.current_focus().is_some_and(|focus| {

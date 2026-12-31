@@ -29,6 +29,8 @@ pub struct Rule {
     #[serde(skip)]
     pub monitor: Option<String>,
     pub app_id: String,
+    #[serde(default, deserialize_with = "focus_policy")]
+    pub focus_policy: crate::config::FocusPolicy,
     pub workspace: Option<usize>,
     pub output: Option<usize>,
     pub region: Option<String>,
@@ -40,6 +42,13 @@ pub struct Rule {
     #[serde(default)]
     pub lock: bool,
 }
+fn focus_policy<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<crate::config::FocusPolicy, D::Error> {
+    crate::config::FocusPolicy::parse(&String::deserialize(de)?)
+        .ok_or_else(|| serde::de::Error::custom("expected default or keep-active"))
+}
+
 impl Rule {
     pub fn matches(&self, app: &str) -> bool {
         self.app_id

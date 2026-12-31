@@ -1,5 +1,6 @@
 //! Native PickleDE implementation of org.freedesktop.Notifications.
 mod card;
+mod center;
 mod config;
 mod display;
 #[path = "../../panel/src/icon.rs"]
@@ -383,6 +384,7 @@ fn main() -> Result<(), Error> {
     bus.set_exit_on_close(false);
     let app = App::new(screen, cfg, main_loop.clone(), bus.clone());
     let registration = register(&bus, Rc::downgrade(&app))?;
+    let center = center::register(&bus, Rc::downgrade(&app))?;
     let quit = main_loop.clone();
     // GIO's shared bus owner reports a disconnected bus as None.
     let owner = gio::bus_own_name(
@@ -454,6 +456,7 @@ fn main() -> Result<(), Error> {
     });
     main_loop.run();
     gio::bus_unown_name(owner);
+    let _ = bus.unregister_object(center);
     let _ = bus.unregister_object(registration);
     Ok(())
 }

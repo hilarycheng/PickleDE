@@ -64,6 +64,62 @@ impl Destination {
     }
 }
 
+/// A focus preference may be set independently of the launch destination.
+pub struct AppRule {
+    pub workspace: Option<usize>,
+    pub monitor: Option<String>,
+    pub children: bool,
+    pub lock: bool,
+    pub focus_policy: Option<FocusPolicy>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum FocusPolicy {
+    #[default]
+    Default,
+    KeepActive,
+}
+
+impl FocusPolicy {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "default" => Some(Self::Default),
+            "keep-active" => Some(Self::KeepActive),
+            _ => None,
+        }
+    }
+}
+
+impl AppRule {
+    pub fn parse(value: &Value) -> Option<Self> {
+        let mut placement = value.clone();
+        let focus_policy = match placement
+            .as_object_mut()
+            .and_then(|m| m.remove("focus_policy"))
+        {
+            Some(v) => Some(FocusPolicy::parse(v.as_str()?)?),
+            None => None,
+        };
+        if focus_policy.is_some() && placement.as_object().is_some_and(|m| m.is_empty()) {
+            return Some(Self {
+                workspace: None,
+                monitor: None,
+                children: true,
+                lock: false,
+                focus_policy,
+            });
+        }
+        let dest = Destination::parse(&placement)?;
+        Some(Self {
+            workspace: dest.workspace,
+            monitor: dest.monitor,
+            children: dest.children,
+            lock: dest.lock,
+            focus_policy,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

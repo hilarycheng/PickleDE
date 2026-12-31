@@ -94,6 +94,7 @@ impl ServerState {
             .views
             .iter()
             .rev()
+            .filter(|tile| !tile.click_through)
             .take_while(|tile| !self.border_hit(tile, location))
             .find_map(|tile| {
                 if !tile.rect.to_f64().contains(location) {

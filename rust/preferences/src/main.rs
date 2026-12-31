@@ -19,6 +19,7 @@ mod keyboard;
 mod locale;
 mod login_screen;
 mod microphones;
+mod notification_center;
 mod online;
 mod pages;
 mod pairing;

@@ -29,7 +29,7 @@ struct Buffer {
 }
 impl Buffer {
     fn new(wire: &Wire, card: &Card, scale: i32) -> Result<Self, Error> {
-        let (w, h) = (card.width * scale, card.height * scale);
+        let (w, h) = (card.width * scale, card.banner_height() * scale);
         let len = i64::from(w) * i64::from(h) * 4;
         if len <= 0 || len > 32 * 1024 * 1024 {
             return Err("unexpected notification size".into());
@@ -101,6 +101,10 @@ impl Drop for Window {
 impl Window {
     fn create(wire: &Wire, id: u32, card: Card, cfg: &Config, offset: i32, scale: i32) -> Self {
         let surface = wire.compositor.create_surface(&wire.queue, ());
+        // Empty input region from the first commit, including on other compositors.
+        let region = wire.compositor.create_region(&wire.queue, ());
+        surface.set_input_region(Some(&region));
+        region.destroy();
         let role = wire.shell.get_layer_surface(
             &surface,
             None,
@@ -137,7 +141,7 @@ impl Window {
         };
         self.role.set_anchor(vertical | horizontal);
         self.role
-            .set_size(self.card.width as u32, self.card.height as u32);
+            .set_size(self.card.width as u32, self.card.banner_height() as u32);
         let (left, right) = match cfg.align {
             Align::Left => (10, 0),
             Align::Right => (0, 10),
@@ -152,8 +156,8 @@ impl Window {
         self.surface.commit();
     }
     fn update(&mut self, card: Card, cfg: &Config, offset: i32, scale: i32, changed: bool) {
-        let resize =
-            (self.card.width, self.card.height, self.scale) != (card.width, card.height, scale);
+        let resize = (self.card.width, self.card.banner_height(), self.scale)
+            != (card.width, card.banner_height(), scale);
         self.dirty |= changed
             || resize
             || self.card.revision != card.revision
@@ -189,7 +193,8 @@ impl Window {
         buffer.image.flush();
         self.surface.set_buffer_scale(self.scale);
         self.surface.attach(Some(&buffer.object), 0, 0);
-        self.surface.damage(0, 0, self.card.width, self.card.height);
+        self.surface
+            .damage(0, 0, self.card.width, self.card.banner_height());
         self.surface.commit();
         buffer.busy = true;
         self.dirty = false;
@@ -316,18 +321,18 @@ impl Screen {
                 })
                 .map(|w| w.card.clone())
                 .unwrap_or_else(|| canvas.measure(notice, cfg, width));
-            if idx > 0 && offset + card.height > limit {
+            if idx > 0 && offset + card.banner_height() > limit {
                 full = true;
                 notice.hide();
                 continue;
             }
             notice.show(cfg.timeout, now);
-            let h = card.height;
+            let h = card.banner_height();
             if let Some(window) = self.windows.get_mut(&notice.id) {
                 if self.focus == Some(notice.id) {
                     // The pointer can stay still while an image moves a button or another card.
                     let dy = if cfg.bottom {
-                        offset + h - window.offset - window.card.height
+                        offset + h - window.offset - window.card.banner_height()
                     } else {
                         window.offset - offset
                     };
@@ -571,6 +576,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Screen {
         }
     }
 }
+delegate_noop!(Screen:ignore wayland_client::protocol::wl_region::WlRegion);
 delegate_noop!(Screen:ignore wl_surface::WlSurface);
 delegate_noop!(Screen:ignore wl_compositor::WlCompositor);
 delegate_noop!(Screen:ignore wl_shm::WlShm);

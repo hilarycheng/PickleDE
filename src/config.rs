@@ -1,5 +1,6 @@
 #[path = "../rust/workspace_defaults.rs"]
 mod workspace_defaults;
+pub(crate) use workspace_defaults::FocusPolicy;
 
 use crate::{
     ServerState,
@@ -419,7 +420,7 @@ impl DesktopOptions {
         if self.app_workspaces.len() > workspace_defaults::LIMIT
             || self.app_workspaces.iter().any(|(app, ws)| {
                 !workspace_defaults::valid_id(app)
-                    || workspace_defaults::Destination::parse(ws).is_none()
+                    || workspace_defaults::AppRule::parse(ws).is_none()
             })
         {
             return Err("invalid application workspace defaults".into());
@@ -723,14 +724,22 @@ impl Config {
     pub(crate) fn apply_app_workspaces(&mut self, entries: BTreeMap<String, serde_json::Value>) {
         let mut defaults = Vec::with_capacity(entries.len());
         for (app, value) in entries {
-            let dest =
-                workspace_defaults::Destination::parse(&value).expect("validated destination");
+            let dest = workspace_defaults::AppRule::parse(&value).expect("validated destination");
             let mut rule = self
                 .rules
                 .iter()
                 .find(|r| r.matches(&app))
                 .cloned()
                 .unwrap_or_default();
+            if let Some(policy) = dest.focus_policy {
+                rule.focus_policy = policy;
+            }
+            if dest.workspace.is_none() && dest.monitor.is_none() {
+                // A focus-only override must preserve existing launch and child rules.
+                rule.app_id = app;
+                defaults.push(rule);
+                continue;
+            }
             if !rule.lock {
                 rule.workspace = dest.workspace;
                 if dest.monitor.is_some() {
@@ -1272,7 +1281,24 @@ impl ServerState {
         );
         self.resize_mode = false;
         let recording_changed = self.config.gpu_recording != next.gpu_recording;
+        let refresh_activation = self
+            .config
+            .rules
+            .iter()
+            .chain(&next.rules)
+            .any(|rule| rule.focus_policy == FocusPolicy::KeepActive);
         self.config = next;
+        if refresh_activation {
+            let focus = self.keyboard.current_focus();
+            self.activate_toplevel(focus.as_ref());
+            self.x11.activate(
+                focus.as_ref(),
+                &mut self.urgent,
+                &self.desktop,
+                &self.config.rules,
+                self.shell.locked,
+            );
+        }
         if recording_changed {
             self.set_recording(self.config.gpu_recording);
         }

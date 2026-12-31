@@ -107,7 +107,14 @@ impl X11 {
     pub fn window(&self, id: Id) -> Option<&X11Surface> {
         self.windows.iter().find(|(i, _)| *i == id).map(|(_, w)| w)
     }
-    pub fn activate(&mut self, focused: Option<&WlSurface>, urgent: &mut BTreeSet<Id>) -> bool {
+    pub fn activate(
+        &mut self,
+        focused: Option<&WlSurface>,
+        urgent: &mut BTreeSet<Id>,
+        desktop: &crate::desktop::Desktop,
+        rules: &[crate::placement::Rule],
+        locked: bool,
+    ) -> bool {
         let popup = focused.and_then(|s| self.popup(s));
         let owner = popup.and_then(|w| self.popup_owner(w));
         self.focused_popup = popup.map(X11Surface::window_id);
@@ -119,12 +126,22 @@ impl X11 {
                 urgent.remove(id);
                 target.get_or_insert(window.window_id());
             }
-            if window.is_activated() != active {
-                let _ = window.set_activated(active);
+            let was_active = window.is_activated();
+            let activated = active
+                || (was_active
+                    && !locked
+                    && desktop.keep_activation(*id, rules, || window.class()));
+            if was_active != activated {
+                let _ = window.set_activated(activated);
             }
         }
-        if let (Some(window), Some(conn)) = (target, &self.focus) {
-            let _ = conn.set_input_focus(InputFocus::NONE, window, x11rb::CURRENT_TIME);
+        if let Some(conn) = &self.focus {
+            // Clearing Wayland focus alone does not send FocusOut inside XWayland.
+            let _ = conn.set_input_focus(
+                InputFocus::NONE,
+                target.unwrap_or(x11rb::NONE),
+                x11rb::CURRENT_TIME,
+            );
             let _ = conn.flush();
         }
         target.is_some()

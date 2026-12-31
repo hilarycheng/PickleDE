@@ -109,9 +109,13 @@ impl Space {
 
     fn fallback(&mut self) {
         self.focus = None;
+        // Keep Alt+Tab order intact and skip parked scratchpad windows.
         if let Some(id) = self
-            .maximized
-            .or_else(|| self.order.iter().rev().find(|i| !self.hidden(**i)).copied())
+            .recent
+            .iter()
+            .rev()
+            .copied()
+            .find(|&id| !self.hidden(id))
         {
             self.select(id);
         }
@@ -137,7 +141,14 @@ impl Space {
             self.fullscreen = None
         }
         if self.focus == Some(id) {
-            self.fallback()
+            if let Some(&parent) = self.transient_for.get(&id)
+                && self.contains(parent)
+                && !self.hidden(parent)
+            {
+                self.select(parent);
+            } else {
+                self.fallback();
+            }
         }
     }
 

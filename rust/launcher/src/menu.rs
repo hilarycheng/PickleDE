@@ -25,6 +25,7 @@ pub enum Screen {
 #[derive(Clone)]
 pub enum Action {
     Run(gio::AppInfo),
+    Desktop(String),
     Open(Screen),
     Command(Vec<String>),
     Power(Operation),

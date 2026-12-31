@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, env, time::Duration};
 // Only the query and command parts of the shared endpoint are needed here.
 #[path = "../../settings/src/ipc.rs"]
 #[allow(dead_code)]
-mod ipc;
+pub(super) mod ipc;
 
 const LOGIN: &str = "org.freedesktop.login1";
 const PATH: &str = "/org/freedesktop/login1";

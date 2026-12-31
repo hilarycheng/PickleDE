@@ -1072,7 +1072,7 @@ pub fn clipboard(ui: &Model, area: &gtk::Box) {
     ui::heading(
         area,
         "Clipboard history",
-        "Super + C opens up to 32 entries. Each can use up to 4 MiB. The oldest expire first.",
+        "Super + C opens saved entries. Each can use up to 4 MiB. The oldest expire first.",
     );
     let limit = ui.number(
         area,
@@ -1081,6 +1081,38 @@ pub fn clipboard(ui: &Model, area: &gtk::Box) {
         "Set to zero and apply to clear and turn off history.",
         (16, 0, 16),
     );
+    let items = ui.number(
+        area,
+        "/clipboard_items",
+        "Maximum entries",
+        "Keep between 1 and 256 entries within the memory limit.",
+        (32, 1, 256),
+    );
+    items.set_sensitive(limit.value() > 0.);
+    let enabled = gtk::Switch::builder().active(limit.value() > 0.).build();
+    ui::row(
+        area,
+        "Save clipboard history",
+        "Turning this off keeps the current selection available.",
+        &enabled,
+    );
+    let previous = std::cell::Cell::new(if limit.value() > 0. {
+        limit.value()
+    } else {
+        16.
+    });
+    enabled.connect_active_notify(glib::clone!(
+        #[weak]
+        limit,
+        move |switch| {
+            if switch.is_active() && limit.value() == 0. {
+                limit.set_value(previous.get());
+            } else if !switch.is_active() && limit.value() > 0. {
+                previous.set(limit.value());
+                limit.set_value(0.);
+            }
+        }
+    ));
     let images = gtk::Switch::builder()
         .active(ui.draft.borrow()["clipboard_text_only"] != true)
         .sensitive(limit.value() > 0.)
@@ -1096,7 +1128,11 @@ pub fn clipboard(ui: &Model, area: &gtk::Box) {
         ui,
         move |w| ui.set("/clipboard_text_only", json!(!w.is_active()))
     ));
-    limit.connect_value_changed(move |f| images.set_sensitive(f.value() > 0.));
+    limit.connect_value_changed(move |f| {
+        enabled.set_active(f.value() > 0.);
+        images.set_sensitive(f.value() > 0.);
+        items.set_sensitive(f.value() > 0.);
+    });
     let data = config::query(&["clipboard", "usage"]).unwrap_or_default();
     let count = data["count"].as_u64().unwrap_or_default();
     let cap = data["limit_bytes"].as_u64().unwrap_or_default() / 1_048_576;
@@ -1162,6 +1198,18 @@ pub fn clipboard(ui: &Model, area: &gtk::Box) {
         "Clear saved entries",
         "You can still paste the current selection.",
         &group,
+    );
+    ui::heading(
+        area,
+        "Pickle Pic",
+        "These settings apply when you open an image.",
+    );
+    ui.number(
+        area,
+        "/pic_undo",
+        "Undo history",
+        "Keep 1 to 1,024 edits available for undo.",
+        (1024, 1, 1024),
     );
 }
 

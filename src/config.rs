@@ -53,6 +53,8 @@ pub struct Config {
     #[serde(skip)]
     pub clipboard_mib: Option<u8>,
     #[serde(skip)]
+    pub clipboard_items: Option<u16>,
+    #[serde(skip)]
     pub clipboard_text_only: bool,
     pub default_layout: crate::tree::Mode,
     pub tab_height: Option<i32>,
@@ -83,6 +85,10 @@ struct DesktopOptions {
     login_size: Option<[i32; 2]>,
     #[serde(deserialize_with = "clipboard_limit")]
     clipboard_mib: Option<u8>,
+    #[serde(deserialize_with = "history_count")]
+    clipboard_items: Option<u16>,
+    #[serde(deserialize_with = "history_count")]
+    pic_undo: Option<u16>,
     clipboard_text_only: bool,
     default_layout: Option<crate::tree::Mode>,
     tab_height: Option<i32>,
@@ -106,6 +112,10 @@ struct DesktopOptions {
 // Only an absent limit uses the default. Reject an explicit null like the GTK editor.
 fn clipboard_limit<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<u8>, D::Error> {
     u8::deserialize(value).map(Some)
+}
+
+fn history_count<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<u16>, D::Error> {
+    u16::deserialize(value).map(Some)
 }
 
 const PANEL_MODULES: [&str; 5] = ["clock", "tray", "network", "bluetooth", "pulseaudio"];
@@ -452,6 +462,13 @@ impl DesktopOptions {
             .is_some_and(|n| n > crate::clipboard::MAX_MIB)
         {
             return Err("invalid clipboard history limit".into());
+        }
+        if self
+            .clipboard_items
+            .is_some_and(|n| !(1..=crate::clipboard::MAX_ITEMS).contains(&n))
+            || self.pic_undo.is_some_and(|n| !(1..=1024).contains(&n))
+        {
+            return Err("invalid history count".into());
         }
         if self.appearance_slot > 1 || self.custom_themes.len() > 32 {
             return Err("invalid appearance preferences".into());
@@ -821,6 +838,7 @@ impl Config {
                     config.title_bar = opts.title_bar;
                     config.login_size = opts.login_size;
                     config.clipboard_mib = opts.clipboard_mib;
+                    config.clipboard_items = opts.clipboard_items;
                     config.clipboard_text_only = opts.clipboard_text_only;
                     if config
                         .plugins
@@ -1145,6 +1163,12 @@ impl ServerState {
         }
         self.children
             .retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+        if self
+            .launcher_pid
+            .is_some_and(|pid| !self.children.iter().any(|child| child.id() == pid))
+        {
+            self.launcher_pid = None;
+        }
         self.prune_launches();
         let sharing = self.plugins.contains_key("screencast");
         self.plugins.retain(|name, p| match p.child.try_wait() {
@@ -1241,8 +1265,11 @@ impl ServerState {
         self.repaint |= self.config.tab_height != next.tab_height
             || self.config.effects != next.effects
             || self.config.gaming_mode != next.gaming_mode;
-        self.clipboard
-            .set_policy(next.clipboard_mib, next.clipboard_text_only);
+        self.clipboard.configure(
+            next.clipboard_mib,
+            next.clipboard_text_only,
+            next.clipboard_items,
+        );
         self.resize_mode = false;
         let recording_changed = self.config.gpu_recording != next.gpu_recording;
         self.config = next;
@@ -1882,5 +1909,27 @@ early = "/usr/bin/false"
             argv("example 'two words'").unwrap(),
             ["example", "two words"]
         );
+    }
+}
+
+#[test]
+fn history_counts_are_strict_and_bounded() {
+    for (name, max) in [("clipboard_items", 256), ("pic_undo", 1024)] {
+        for value in [
+            "0",
+            "-1",
+            "null",
+            "true",
+            "1.5",
+            "\"2\"",
+            "1",
+            &max.to_string(),
+            &(max + 1).to_string(),
+        ] {
+            let raw = format!(r#"{{"{name}":{value}}}"#);
+            let valid = serde_json::from_str::<DesktopOptions>(&raw)
+                .is_ok_and(|opts| opts.validate().is_ok());
+            assert_eq!(valid, value == "1" || value == max.to_string(), "{raw}");
+        }
     }
 }

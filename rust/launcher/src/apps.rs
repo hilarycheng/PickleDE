@@ -7,6 +7,25 @@ use anyhow::{Context, Result, bail, ensure};
 use gtk::{gio, glib, prelude::*};
 use std::path::Path;
 
+#[path = "catalog.rs"]
+mod catalog;
+#[path = "../../app_catalog.rs"]
+mod shared;
+pub use catalog::Catalog;
+#[cfg(test)]
+use catalog::promote;
+
+pub fn launch_id(id: &str) -> Result<()> {
+    let app = gio::DesktopAppInfo::new(id).context("This application is no longer installed.")?;
+    ensure!(
+        app.should_show(),
+        "This application is no longer available."
+    );
+    launch(app.upcast_ref(), None)?;
+    catalog::remember(id);
+    Ok(())
+}
+
 pub fn entries() -> Vec<Choice> {
     let settings = read_config("desktop.json")
         .and_then(|data| serde_json::from_str::<serde_json::Value>(&data).ok())
@@ -211,3 +230,7 @@ mod tests {
         assert!(expand("test %z", "", None, None).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/hard_rules/launcher_apps.rs"]
+mod hard_rules;

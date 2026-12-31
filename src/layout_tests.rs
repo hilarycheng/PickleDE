@@ -3085,3 +3085,15 @@ fn desktop_effects_slide_moves_input_with_pixels_and_stops_when_hidden() {
     assert_eq!(state.shell.views[0].origin.y, 0);
     assert_eq!(state.shell.views[0].rect.size, OUTPUT_SIZE.into());
 }
+
+mod hard_rules {
+    include!("../tests/hard_rules/focus.rs");
+}
+
+mod resource_rules {
+    include!("../tests/hard_rules/resources.rs");
+}
+
+mod wm_rules {
+    include!("../tests/hard_rules/wm.rs");
+}

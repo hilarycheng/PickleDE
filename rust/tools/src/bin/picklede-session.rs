@@ -104,6 +104,22 @@ fn external_input() -> bool {
     .and_then(|v| v.get::<(bool,)>())
     .is_some_and(|t| t.0)
 }
+// Seed only fresh login profiles. Never replace a user's preferences during an upgrade.
+fn initial_history(root: &Path) -> std::io::Result<()> {
+    use std::{fs::DirBuilder, io::Write, os::unix::fs::DirBuilderExt};
+    if root.join("welcome-v1").try_exists()?
+        || root.join("config.toml").try_exists()?
+        || root.join("desktop.json").try_exists()?
+    {
+        return Ok(());
+    }
+    DirBuilder::new().mode(0o700).recursive(true).create(root)?;
+    let mut file = tempfile::NamedTempFile::new_in(root)?;
+    file.write_all(br#"{"clipboard_mib":0}"#)?;
+    file.persist_noclobber(root.join("desktop.json"))?;
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let login = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => false,
@@ -140,6 +156,9 @@ fn run() -> Result<()> {
         c.arg("--").arg(&compositor);
         c
     };
+    if let Err(error) = initial_history(&root) {
+        eprintln!("Cannot initialize clipboard preferences: {error}");
+    }
     locale_preferences(&root, &mut command);
     for name in [
         "DISPLAY",
@@ -201,4 +220,22 @@ fn run() -> Result<()> {
 }
 fn main() -> Result<()> {
     run()
+}
+
+#[test]
+fn only_new_profiles_start_without_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let path = root.join("desktop.json");
+    for marker in ["welcome-v1", "config.toml"] {
+        std::fs::write(root.join(marker), "").unwrap();
+        initial_history(root).unwrap();
+        assert!(!path.exists());
+        std::fs::remove_file(root.join(marker)).unwrap();
+    }
+    initial_history(root).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), br#"{"clipboard_mib":0}"#);
+    std::fs::write(&path, br#"{"clipboard_mib":8}"#).unwrap();
+    initial_history(root).unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), br#"{"clipboard_mib":8}"#);
 }

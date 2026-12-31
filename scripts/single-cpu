@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Keep the parent's affinity when already pinned. Never expand a restricted CPU set.
+set -eu
+# Cargo also uses the test runner for "cargo run". Leave ordinary apps alone.
+if [[ ${1:-} == --cargo-runner ]]; then
+    shift
+    case "$1" in
+        */deps/*|*/examples/*-????????????????) ;;
+        *) exec "$@" ;;
+    esac
+fi
+allowed=$(awk '/^Cpus_allowed_list:/ { print $2 }' /proc/self/status)
+cpu=${PICKLEDE_CPU:-}
+if [[ -z $cpu ]]; then
+    cpu=${allowed%%[-,]*}
+    # Keep the existing desktop measurements on CPU 2 when available.
+    if [[ $allowed == 0-* && ${allowed#0-} =~ ^([0-9]+)$ ]] && (( BASH_REMATCH[1] >= 2 )); then
+        cpu=2
+    fi
+fi
+[[ $cpu =~ ^[0-9]+$ ]] || { echo "Expected one logical CPU" >&2; exit 2; }
+export CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1
+if [[ $allowed == "$cpu" ]]; then
+    exec "$@"
+fi
+IFS=, read -ra ranges <<< "$allowed"
+for range in "${ranges[@]}"; do
+    if (( cpu >= ${range%-*} && cpu <= ${range#*-} )); then
+        exec taskset -c "$cpu" "$@"
+    fi
+done
+echo "CPU $cpu outside allowed set $allowed" >&2
+exit 2

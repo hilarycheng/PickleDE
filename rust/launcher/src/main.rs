@@ -1,3 +1,4 @@
+mod app_icons;
 mod apps;
 #[cfg(test)]
 mod headless;
@@ -81,6 +82,28 @@ fn close_preview() -> Result<()> {
     Ok(pipe.write_all(b"\n")?)
 }
 
+// Keep the file in place so concurrent launches always lock the same inode.
+// The kernel releases the lock on exit, including an unexpected GTK shutdown.
+fn claim_picker(dir: &std::path::Path, display: &str) -> Result<Option<std::fs::File>> {
+    ensure!(
+        dir.is_absolute() && !display.is_empty() && !display.contains('/'),
+        "Invalid display"
+    );
+    let guard = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(format!("{display}.launcher.lock")))?;
+    ensure!(guard.metadata()?.is_file(), "Invalid launcher lock");
+    match guard.try_lock() {
+        Ok(()) => Ok(Some(guard)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(err)) => Err(err.into()),
+    }
+}
+
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     let arg = args.next().unwrap_or_else(|| "launch".to_owned());
@@ -109,7 +132,13 @@ fn run() -> Result<()> {
         }
         _ => bail!("Unknown launcher action: {arg}"),
     };
-    let state = query(&["query"])?;
+    // Use the same bounded control socket as power actions, without starting a second process.
+    let endpoint = power::ipc::Endpoint::from_env()?;
+    let dir = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").context("Missing runtime directory")?);
+    let Some(_instance) = claim_picker(&dir, &env::var("WAYLAND_DISPLAY")?)? else {
+        return Ok(());
+    };
+    let state = glib::MainContext::default().block_on(endpoint.query())?;
     if state["locked"] == true {
         return Ok(());
     }

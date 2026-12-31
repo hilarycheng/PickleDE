@@ -29,11 +29,39 @@ struct Document {
     pixels: ImageSurface,
     marks: Vec<Mark>,
     redo: Vec<Mark>,
+    undo_limit: usize,
+    undo_floor: usize,
     zoom: Option<f64>,
     pan: Point,
 }
 
+fn undo_limit(options: &serde_json::Value) -> usize {
+    options["pic_undo"]
+        .as_u64()
+        .filter(|n| (1..=MAX_EDITS as u64).contains(n))
+        .map_or(MAX_EDITS, |n| n as usize)
+}
+
 impl Document {
+    fn step(&mut self, forward: bool) -> bool {
+        let (source, target) = if forward {
+            (&mut self.redo, &mut self.marks)
+        } else if self.marks.len() > self.undo_floor {
+            (&mut self.marks, &mut self.redo)
+        } else {
+            return false;
+        };
+        let Some(op) = source.pop() else {
+            return false;
+        };
+        let geometry = matches!(op.tool, Tool::Crop | Tool::Rotate);
+        target.push(op);
+        if geometry {
+            self.reset_view();
+        }
+        true
+    }
+
     fn layout(&self) -> Layout {
         Layout::after(self.size, &self.marks)
     }
@@ -62,6 +90,10 @@ impl Document {
             self.reset_view();
         }
         self.marks.push(mark);
+        // Older marks still render and export. A new branch cannot make them undoable again.
+        self.undo_floor = self
+            .undo_floor
+            .max(self.marks.len().saturating_sub(self.undo_limit));
         self.redo.clear();
         true
     }
@@ -301,6 +333,13 @@ impl Viewer {
                         pixels: frame.pixels.into_inner(),
                         marks: Vec::new(),
                         redo: Vec::new(),
+                        undo_floor: 0,
+                        undo_limit: undo_limit(
+                            &application::options(
+                                &glib::user_config_dir().join("picklede/desktop.json"),
+                            )
+                            .unwrap_or_default(),
+                        ),
                         zoom: None,
                         pan: (0., 0.),
                     }));
@@ -439,20 +478,13 @@ impl Viewer {
         self.queue.keep_current();
         self.draft.take();
         self.gesture.set(None);
-        if let Some(doc) = self.image.borrow_mut().as_mut() {
-            let (source, target) = if forward {
-                (&mut doc.redo, &mut doc.marks)
-            } else {
-                (&mut doc.marks, &mut doc.redo)
-            };
-            if let Some(op) = source.pop() {
-                let geometry = matches!(op.tool, Tool::Crop | Tool::Rotate);
-                self.exported.set(false);
-                target.push(op);
-                if geometry {
-                    doc.reset_view();
-                }
-            }
+        if self
+            .image
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|doc| doc.step(forward))
+        {
+            self.exported.set(false);
         }
         self.caption();
         self.sharpen();
@@ -723,4 +755,46 @@ fn main() -> glib::ExitCode {
         }
     });
     app.run_with_args(&[APP_ID])
+}
+
+#[test]
+fn undo_keeps_applied_marks_and_never_reopens_the_old_branch() {
+    use serde_json::json;
+    assert_eq!(undo_limit(&json!({})), 1024);
+    assert_eq!(undo_limit(&json!({"pic_undo":1025})), 1024);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut doc = Document {
+        path: file.path().into(),
+        stamp: file.as_file().metadata().unwrap().into(),
+        format: image::ImageFormat::Png,
+        size: (2, 3),
+        pixels: ImageSurface::create(gtk::cairo::Format::ARgb32, 2, 3).unwrap(),
+        marks: vec![],
+        redo: vec![],
+        undo_floor: 0,
+        undo_limit: undo_limit(&json!({"pic_undo":2})),
+        zoom: None,
+        pan: (0., 0.),
+    };
+    let rotate = || Mark::new(Tool::Rotate, (0., 0.), 1., [0; 3]);
+    let pixels = doc.pixels.to_raw_none();
+    for _ in 0..3 {
+        assert!(doc.push(rotate()));
+    }
+    assert!(doc.step(false) && doc.step(false));
+    assert!(!doc.step(false));
+    assert_eq!(doc.marks.len(), 1);
+    assert!(doc.step(true));
+    assert!(doc.push(rotate()));
+    assert!(!doc.step(true));
+    assert!(doc.step(false) && doc.step(false));
+    assert!(doc.push(rotate()));
+    assert!(doc.step(false));
+    assert!(!doc.step(false));
+    assert_eq!(doc.marks.len(), 1);
+    assert_eq!(doc.pixels.to_raw_none(), pixels);
+    for _ in 1..1024 {
+        assert!(doc.push(rotate()));
+    }
+    assert!(!doc.push(rotate()));
 }

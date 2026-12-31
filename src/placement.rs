@@ -918,3 +918,7 @@ os.read(0, 1)
         assert!(state.placement.groups.is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/hard_rules/placement.rs"]
+mod placement_rules;

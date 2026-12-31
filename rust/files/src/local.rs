@@ -32,6 +32,12 @@ impl Identity {
             nanos: info.attribute_uint32("time::changed-nsec"),
         })
     }
+    pub fn matches(self, meta: &fs::Metadata) -> bool {
+        self.device == meta.dev()
+            && self.inode == meta.ino()
+            && self.changed == meta.ctime() as u64
+            && self.nanos == meta.ctime_nsec() as u32
+    }
     pub fn read(path: &Path) -> io::Result<Self> {
         let meta = fs::symlink_metadata(path)?;
         Ok(Self {

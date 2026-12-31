@@ -4,12 +4,14 @@ import json
 import os
 from pathlib import Path
 import resource
+import runpy
 import shutil
 import signal
 import struct
 import subprocess as sp
 import sys
 import time
+from threading import Event, Thread
 
 from desktop_metrics import CORE, settled, totals
 
@@ -100,23 +102,32 @@ def pixel(x, y):
     return pixels(x, y)[:3]
 
 
-def sample(pid, seen):
+benchmark_cpu = runpy.run_path(str(Path(__file__).parent / "hard_rules/single_cpu.py"))["lock_cpu"]()
+
+
+def sample(pid, seen, *, memory_only=False):
     if pid in seen:
         return
     proc = Path("/proc", str(pid))
     try:
-        name = (proc / "exe").readlink().name
         memory = (proc / "smaps_rollup").read_text()
         pss = int(next(l.split()[1] for l in memory.splitlines() if l.startswith("Pss:")))
-        shmem = next((int(l.split()[1]) for l in memory.splitlines() if l.startswith("Pss_Shmem:")), None)
-        anon = next((int(l.split()[1]) for l in memory.splitlines() if l.startswith("Pss_Anon:")), None)
-        stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
-        seen[pid] = dict(name=name, pss_kib=pss, shmem_kib=shmem, anon_kib=anon,
-                         ticks=int(stat[11]) + int(stat[12]), start_ticks=int(stat[19]),
-                         threads=int(stat[17]), fds=len(list((proc / "fd").iterdir())))
+        if memory_only:
+            seen[pid] = dict(pss_kib=pss)
+        else:
+            name = (proc / "exe").readlink().name
+            shmem = next((int(l.split()[1]) for l in memory.splitlines() if l.startswith("Pss_Shmem:")), None)
+            anon = next((int(l.split()[1]) for l in memory.splitlines() if l.startswith("Pss_Anon:")), None)
+            stat = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+            seen[pid] = dict(name=name, pss_kib=pss, shmem_kib=shmem, anon_kib=anon,
+                             ticks=int(stat[11]) + int(stat[12]), start_ticks=int(stat[19]),
+                             threads=int(stat[17]), fds=len(list((proc / "fd").iterdir())))
         for task in (proc / "task").iterdir():
+            if not memory_only and os.sched_getaffinity(int(task.name)) != benchmark_cpu:
+                thread = (task / "comm").read_text().strip()
+                raise RuntimeError(f"SP12: {thread} has CPUs {os.sched_getaffinity(int(task.name))}, expected {benchmark_cpu}")
             for child in (task / "children").read_text().split():
-                sample(int(child), seen)
+                sample(int(child), seen, memory_only=memory_only)
     except (FileNotFoundError, ProcessLookupError):
         return
 
@@ -248,6 +259,23 @@ with ExitStack() as instances:
             return (len(windows) == 1 and windows[0]["app_id"] == "org.picklede.Launcher"
                     and windows[0]["rect"] and windows[0]["floating"])
 
+        # Sample the complete process tree, including short-lived helpers between checkpoints.
+        stop = Event()
+        peaks = []
+        finished = Event()
+
+        def observe():
+            while not stop.is_set():
+                processes = {}
+                sample(server.pid, processes, memory_only=True)
+                if server.pid not in processes:
+                    return
+                peaks.append(sum(p["pss_kib"] for p in processes.values()))
+                stop.wait(.01)
+            finished.set()
+
+        observer = Thread(target=observe, daemon=True)
+        observer.start()
         for n, method in enumerate(("tools", "direct", "direct", "tools", "tools", "direct")):
             start = time.monotonic()
             if method == "direct":
@@ -262,7 +290,11 @@ with ExitStack() as instances:
                 raise RuntimeError("Unexpected launcher helper count")
             ctl("close")
             check_closed("launcher", n + 1)
-        report("closed", server)
+        stop.set()
+        observer.join(timeout=2)
+        if not finished.is_set() or observer.is_alive() or len(peaks) < 6:
+            raise RuntimeError("Missing peak samples")
+        report("closed", server, dict(peak_pss_kib=max(peaks), samples=len(peaks)))
         sys.exit(0)
 
     for n in range(2):

@@ -1,3 +1,4 @@
+mod catalog;
 mod display;
 mod ipc;
 mod playback;
@@ -179,6 +180,7 @@ async fn display_service(
 fn main() -> Result<()> {
     let ctl = Rc::new(ipc::Endpoint::from_env()?);
     let main_loop = MainLoop::new(None, false);
+    let _catalog = catalog::start();
     let quit = {
         let ctl = ctl.clone();
         let event_loop = main_loop.clone();

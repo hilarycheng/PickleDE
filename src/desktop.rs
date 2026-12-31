@@ -16,6 +16,12 @@ struct OutputPreview {
     previous: bool,
     expires: Instant,
 }
+struct SettingsReturn {
+    editor: Id,
+    workspace: usize,
+    focus: Option<Id>,
+}
+
 pub struct Desktop {
     pub spaces: [Space; 10],
     pub active: usize,
@@ -23,6 +29,7 @@ pub struct Desktop {
     pub assigned: [usize; 10],
     pub vertical: bool,
     preview: Option<OutputPreview>,
+    settings_return: Option<SettingsReturn>,
 }
 
 impl Default for Desktop {
@@ -34,6 +41,7 @@ impl Default for Desktop {
             assigned: [0; 10],
             vertical: false,
             preview: None,
+            settings_return: None,
         }
     }
 }
@@ -48,14 +56,40 @@ impl Desktop {
     pub fn locate(&self, id: Id) -> Option<usize> {
         self.spaces.iter().position(|space| space.contains(id))
     }
+    pub fn recall_settings(&mut self, id: Id, workspace: usize) {
+        let origin = SettingsReturn {
+            editor: id,
+            workspace: self.active,
+            focus: self.current().focus,
+        };
+        self.spaces[workspace].reveal(id);
+        self.select(id);
+        if origin.workspace != self.active {
+            self.settings_return = Some(origin);
+        }
+    }
+
     pub fn unmap(&mut self, id: Id) {
-        // A dialog and its parent may have moved to separate workspaces.
+        let focused = self.current().focus == Some(id);
         for space in &mut self.spaces {
+            // Remove the dialog while its parent link is still available.
+            if space.contains(id) {
+                space.remove(id);
+            }
             space
                 .transient_for
                 .retain(|&child, parent| child != id && *parent != id);
-            if space.contains(id) {
-                space.remove(id);
+        }
+        if let Some(origin) = self.settings_return.take_if(|r| r.editor == id)
+            && focused
+        {
+            self.switch(origin.workspace);
+            if let Some(previous) = origin.focus
+                && self.current().contains(previous)
+                && !self.current().hidden(previous)
+                && self.current().fullscreen.is_none()
+            {
+                self.current_mut().select(previous);
             }
         }
     }
@@ -67,10 +101,28 @@ impl Desktop {
                 self.current_mut().fullscreen = None;
             }
             self.current_mut().select(id);
+            self.manual_focus();
         }
     }
+
+    // Only explicit navigation cancels a return. Temporary child dialogs can take focus.
+    pub fn manual_focus(&mut self) {
+        let Some(origin) = &self.settings_return else {
+            return;
+        };
+        let mut focus = self.current().focus;
+        while let Some(id) = focus {
+            if id == origin.editor {
+                return;
+            }
+            focus = self.current().transient_for.get(&id).copied();
+        }
+        self.settings_return = None;
+    }
+
     pub fn switch(&mut self, ws: usize) {
         if self.active != ws {
+            self.settings_return = None;
             self.current_mut().finish_switch();
         }
         self.visible[self.assigned[ws]] = ws;
@@ -88,6 +140,7 @@ impl Desktop {
             return;
         };
         if ws != source {
+            self.settings_return.take_if(|r| r.editor == id);
             let (left, right) = self.spaces.split_at_mut(ws.max(source));
             if ws > source {
                 left[source].transfer(id, &mut right[0])
@@ -326,6 +379,7 @@ impl ServerState {
                 self.desktop
                     .current_mut()
                     .switch_recent(*direction == "previous", held)?;
+                self.desktop.manual_focus();
             }
             ["workspace", w] => self.desktop.switch(number(w, 10)?),
             ["move", "workspace", w] => self.move_unlocked(number(w, 10)?)?,
@@ -341,8 +395,17 @@ impl ServerState {
             ["focus", "window", value] => {
                 let id = value.parse::<Id>().map_err(|_| "invalid window ID")?;
                 let ws = self.desktop.locate(id).ok_or("unknown window ID")?;
-                self.desktop.spaces[ws].reveal(id);
-                self.desktop.select(id);
+                if ws != self.desktop.active
+                    && self
+                        .windows
+                        .iter()
+                        .any(|(window, top)| *window == id && Self::settings_window(top))
+                {
+                    self.desktop.recall_settings(id, ws);
+                } else {
+                    self.desktop.spaces[ws].reveal(id);
+                    self.desktop.select(id);
+                }
             }
             [
                 "outputs",

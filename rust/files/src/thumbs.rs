@@ -10,7 +10,10 @@ use std::{
     },
 };
 
-const LIMIT: usize = 96; // At most 96 × 144 × 144 × 4 bytes of cached pixels.
+mod disk;
+
+const SIDE: i32 = 96;
+const LIMIT: usize = 96; // 3.375 MiB of decoded pixels at most.
 
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
@@ -121,7 +124,11 @@ impl Pane {
         }
         self.thumbs.bound.borrow_mut().push(Rc::new(Slot {
             icon: icon.downgrade(),
-            key: Key { path, id, size },
+            key: Key {
+                path,
+                id,
+                size: size.clamp(1, SIDE),
+            },
             drawn: Cell::new(false),
         }));
         self.request_images();
@@ -192,6 +199,7 @@ pub struct Cache {
     queue: RefCell<VecDeque<(Weak<Slot>, Arc<AtomicBool>)>>,
     items: RefCell<VecDeque<(Key, Option<gdk::MemoryTexture>)>>,
     busy: Cell<bool>,
+    secret: Arc<std::sync::OnceLock<Option<disk::Secret>>>,
 }
 
 impl Browser {
@@ -208,28 +216,43 @@ impl Browser {
                 continue;
             };
             let mut items = cache.items.borrow_mut();
-            if let Some(i) = items.iter().position(|(key, _)| *key == slot.key) {
-                let hit = items.remove(i).unwrap();
-                slot.draw(hit.1.as_ref());
-                items.push_front(hit);
-                continue;
-            }
+            let hit = items
+                .iter()
+                .position(|(key, _)| *key == slot.key)
+                .and_then(|i| items.remove(i))
+                .and_then(|(_, texture)| texture);
+            let secret = cache.secret.clone();
             cache.busy.set(true);
             let weak = Rc::downgrade(self);
             let key = slot.key.clone();
             glib::spawn_future_local(async move {
                 let flag = stop.clone();
-                let data = gio::spawn_blocking(move || decode(&key, &flag)).await;
+                let cached = hit.is_some();
+                let data = gio::spawn_blocking(move || {
+                    let file = pin(&key)?;
+                    if cached {
+                        return Some(None);
+                    }
+                    let secret = secret.get_or_init(disk::key).as_ref();
+                    decode(&key, &file, &flag, secret).map(Some)
+                })
+                .await;
                 let Some(owner) = weak.upgrade() else { return };
                 let cache = &owner.images;
                 cache.busy.set(false);
                 if !stop.load(Ordering::Relaxed)
                     && let Some(slot) = target.upgrade()
                 {
-                    let texture = data.ok().flatten().and_then(texture);
+                    let texture = match data {
+                        Ok(Some(None)) => hit,
+                        Ok(Some(Some(pixels))) => Some(pixels.texture()),
+                        _ => None,
+                    };
                     slot.draw(texture.as_ref());
                     let mut items = cache.items.borrow_mut();
-                    items.push_front((slot.key.clone(), texture));
+                    if texture.is_some() {
+                        items.push_front((slot.key.clone(), texture));
+                    }
                     items.truncate(LIMIT);
                 }
                 owner.load_next_image();
@@ -240,32 +263,135 @@ impl Browser {
 }
 
 // Pin a regular file before passing it to Pickle Pic's bounded, cancellable decoder.
-fn decode(key: &Key, cancel: &AtomicBool) -> Option<picklede_pic::Frame> {
+fn pin(key: &Key) -> Option<File> {
     key.id.check(&key.path).ok()?;
-    let input = File::options()
+    let file = File::options()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&key.path)
         .ok()?;
-    if !input.metadata().ok()?.is_file() {
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 64 << 20 || !key.id.matches(&meta) {
         return None;
+    }
+    Some(file)
+}
+
+fn decode(
+    key: &Key,
+    input: &File,
+    cancel: &AtomicBool,
+    secret: Option<&disk::Secret>,
+) -> Option<Pixels> {
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let store = secret.and_then(|s| disk::Store::open(s, key));
+    if let Some(pixels) = store.as_ref().and_then(disk::Store::read) {
+        key.id.check(&key.path).ok()?;
+        return Some(pixels);
     }
     let pinned = PathBuf::from(format!("/proc/self/fd/{}", input.as_raw_fd()));
     let frame = picklede_pic::decode(&pinned, Some((key.size, key.size)), cancel).ok()?;
     key.id.check(&key.path).ok()?;
-    Some(frame)
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let image = frame.pixels.into_inner();
+    let (w, h) = (image.width(), image.height());
+    if !(1..=SIDE).contains(&w) || !(1..=SIDE).contains(&h) || image.stride() != w * 4 {
+        return None;
+    }
+    let opaque = image.format() == gtk::cairo::Format::Rgb24;
+    let mut rgba = image.take_data().ok()?.as_ref().to_vec();
+    for pixel in rgba.chunks_exact_mut(4) {
+        let [a, r, g, b] = u32::from_ne_bytes(pixel.try_into().ok()?).to_be_bytes();
+        pixel.copy_from_slice(&[r, g, b, if opaque { 255 } else { a }]);
+    }
+    let pixels = Pixels { w, h, rgba };
+    if let Some(store) = store {
+        store.write(&pixels);
+    }
+    Some(pixels)
 }
 
-fn texture(frame: picklede_pic::Frame) -> Option<gdk::MemoryTexture> {
-    let image = frame.pixels.into_inner();
-    let (width, height, stride) = (image.width(), image.height(), image.stride() as usize);
-    let format = if cfg!(target_endian = "little") {
-        gdk::MemoryFormat::B8g8r8a8Premultiplied
-    } else {
-        gdk::MemoryFormat::A8r8g8b8Premultiplied
-    };
-    let bytes = glib::Bytes::from_owned(image.take_data().ok()?);
-    Some(gdk::MemoryTexture::new(
-        width, height, format, &bytes, stride,
-    ))
+struct Pixels {
+    w: i32,
+    h: i32,
+    rgba: Vec<u8>,
+}
+
+impl Pixels {
+    fn texture(self) -> gdk::MemoryTexture {
+        gdk::MemoryTexture::new(
+            self.w,
+            self.h,
+            gdk::MemoryFormat::R8g8b8a8Premultiplied,
+            &glib::Bytes::from_owned(self.rgba),
+            self.w as usize * 4,
+        )
+    }
+    fn pack(&self) -> Option<Vec<u8>> {
+        let mut out = Vec::new();
+        image_webp::WebPEncoder::new(&mut out)
+            .encode(
+                &self.rgba,
+                self.w as u32,
+                self.h as u32,
+                image_webp::ColorType::Rgba8,
+            )
+            .ok()?;
+        Some(out)
+    }
+    fn unpack(bytes: &[u8]) -> Option<Self> {
+        let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+        let (w, h) = decoder.dimensions();
+        if !(1..=SIDE as u32).contains(&w)
+            || !(1..=SIDE as u32).contains(&h)
+            || decoder.is_animated()
+        {
+            return None;
+        }
+        decoder.set_memory_limit(1 << 20);
+        let mut rgba = vec![0; decoder.output_buffer_size()?];
+        decoder.read_image(&mut rgba).ok()?;
+        if !decoder.has_alpha() {
+            rgba = rgba
+                .chunks_exact(3)
+                .flat_map(|rgb| [rgb[0], rgb[1], rgb[2], 255])
+                .collect();
+        }
+        Some(Self {
+            w: w as i32,
+            h: h as i32,
+            rgba,
+        })
+    }
+}
+
+impl Browser {
+    pub fn clear_thumbnails(self: &Rc<Self>) {
+        self.images.items.borrow_mut().clear();
+        for (_, flag) in self.images.queue.borrow_mut().drain(..) {
+            flag.store(true, Ordering::Relaxed);
+        }
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(disk::clear).await;
+            if let Some(owner) = weak.upgrade() {
+                match result {
+                    Ok(Ok(())) => changes::problem(
+                        &owner,
+                        "Thumbnail cache cleared",
+                        "Open folders keep their visible previews.",
+                    ),
+                    _ => changes::problem(
+                        &owner,
+                        "Could not clear the cache",
+                        "Wait for image loading to finish and try again.",
+                    ),
+                }
+            }
+        });
+    }
 }

@@ -80,6 +80,18 @@ impl Browser {
             actions.add_action(&action);
             view.append(Some(label), Some(&format!("files.{id}")));
         }
+        let clear = gio::SimpleAction::new("clear-thumbnails", None);
+        let weak = Rc::downgrade(self);
+        clear.connect_activate(move |_, _| {
+            if let Some(owner) = weak.upgrade() {
+                owner.clear_thumbnails();
+            }
+        });
+        actions.add_action(&clear);
+        view.append(
+            Some("Clear Thumbnail Cache"),
+            Some("files.clear-thumbnails"),
+        );
         menu.insert_submenu(1, Some("View and Navigation"), &view);
         self.window.insert_action_group("files", Some(&actions));
         let more = &self.actions;

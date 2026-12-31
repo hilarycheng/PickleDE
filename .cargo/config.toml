@@ -1,0 +1,9 @@
+[build]
+jobs = 1
+rustc-wrapper = "scripts/single-cpu"
+
+[env]
+RUST_TEST_THREADS = { value = "1", force = true }
+
+[target.'cfg(target_os = "linux")']
+runner = ["scripts/single-cpu", "--cargo-runner"]

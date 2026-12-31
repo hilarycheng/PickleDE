@@ -1,0 +1,25 @@
+#!/bin/bash
+# Arguments are the private seat test executable and a release bin directory.
+set -eu
+cd "$(dirname "$0")/.."
+seat=$(realpath "$1")
+bin=$(realpath "$2")
+test -x "$seat" && test -x "$bin/picklede" && test -x "$bin/picklede-launcher" || exit 2
+if [[ ! $(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status) =~ ^[0-9]+$ ]]; then
+    exec scripts/single-cpu bash scripts/measure-launcher "$seat" "$bin"
+fi
+status=0
+for size in 100 180 500 1000; do
+echo "Super+P: $size apps"
+tmp=$(mktemp -d /tmp/picklede-launcher.XXXXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+cc -shared -fPIC -o "$tmp/probe.so" tests/hard_rules/launcher_probe.c $(pkg-config --libs --cflags gtk4 gio-unix-2.0) -ldl
+env -i PATH="$bin:/usr/bin:/bin" HOME="$tmp" TMPDIR="$tmp" LANG=C.UTF-8 \
+ XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" \
+ XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/share" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system" \
+ PICKLEDE_PREVIEW_DIR="$tmp" GSETTINGS_BACKEND=memory GDK_BACKEND=wayland GDK_DEBUG=no-portals \
+ GTK_A11Y=none LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo PICKLEDE_OUTPUT_SIZE=1920x1080 \
+ dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -I -u tests/hard_rules/launcher.py "$seat" "$size" || status=1
+rm -rf "$tmp"
+done
+exit "$status"

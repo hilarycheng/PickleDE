@@ -304,6 +304,8 @@ pub fn validate(options: &Value) -> Result<()> {
     for (key, range) in [
         ("tab_height", 18..=48),
         ("clipboard_mib", 0..=16),
+        ("clipboard_items", 1..=256),
+        ("pic_undo", 1..=1024),
         ("appearance_slot", 0..=1),
     ] {
         ensure!(
@@ -474,6 +476,23 @@ mod tests {
             json!({"applet_apps":["../hidden.desktop"]}),
         ] {
             assert!(validate(&bad).is_err());
+        }
+    }
+}
+
+#[test]
+fn history_controls_reject_invalid_counts_before_apply() {
+    for (key, max) in [("clipboard_items", 256), ("pic_undo", 1024)] {
+        for n in [1, max] {
+            assert!(validate(&serde_json::json!({(key):n})).is_ok());
+        }
+        for n in [
+            serde_json::json!(null),
+            serde_json::json!("1"),
+            serde_json::json!(0),
+            serde_json::json!(max + 1),
+        ] {
+            assert!(validate(&serde_json::json!({(key):n})).is_err());
         }
     }
 }

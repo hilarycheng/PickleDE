@@ -50,10 +50,14 @@ pub(super) fn apply_style() {
 }
 
 fn score(choice: &Choice, query: &str, parts: &[&str], fuzzy: bool) -> Option<u8> {
+    score_text(&choice.label, &choice.search, query, parts, fuzzy)
+}
+
+fn score_text(label: &str, search: &str, query: &str, parts: &[&str], fuzzy: bool) -> Option<u8> {
     if query.is_empty() {
         return Some(0);
     }
-    let title = choice.label.to_lowercase();
+    let title = label.to_lowercase();
     if title == query {
         return Some(0);
     }
@@ -63,7 +67,7 @@ fn score(choice: &Choice, query: &str, parts: &[&str], fuzzy: bool) -> Option<u8
     if title.contains(query) {
         return Some(2);
     }
-    if parts.iter().all(|word| choice.search.contains(word)) {
+    if parts.iter().all(|word| search.contains(word)) {
         return Some(3);
     }
     if fuzzy && parts.len() == 1 {
@@ -84,12 +88,16 @@ fn label(class: &str) -> gtk::Label {
     w
 }
 
-fn factory() -> gtk::SignalListItemFactory {
+fn factory(apps: bool) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
-    factory.connect_setup(|_, obj| {
+    factory.connect_setup(move |_, obj| {
         let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let image = gtk::Image::builder().pixel_size(27).build();
+        image.set_size_request(27, 27);
+        if apps {
+            crate::app_icons::watch(item, &image);
+        }
         line.append(&image);
         let words = gtk::Box::new(gtk::Orientation::Vertical, 1);
         words.set_hexpand(true);
@@ -104,10 +112,12 @@ fn factory() -> gtk::SignalListItemFactory {
         let choice = value.borrow::<Choice>();
         let line = item.child().unwrap();
         let words = line.last_child().unwrap();
-        line.first_child()
-            .and_downcast::<gtk::Image>()
-            .unwrap()
-            .set_from_gicon(&choice.icon);
+        let image = line.first_child().and_downcast::<gtk::Image>().unwrap();
+        if matches!(choice.action, Action::Desktop(_)) {
+            image.clear();
+        } else {
+            image.set_from_gicon(&choice.icon);
+        }
         words
             .first_child()
             .and_downcast::<gtk::Label>()
@@ -131,6 +141,8 @@ struct Picker {
     page: RefCell<Screen>,
     history: RefCell<Vec<Screen>>,
     all: RefCell<Vec<glib::BoxedAnyObject>>,
+    catalog: RefCell<Option<apps::Catalog>>,
+    page_size: Cell<usize>,
     model: gio::ListStore,
     selection: gtk::SingleSelection,
     input: glib::WeakRef<gtk::Entry>,
@@ -225,7 +237,12 @@ impl Picker {
     }
 
     fn page(&self, next: Screen, push: bool) -> Result<()> {
-        let entries = self.entries(&next)?;
+        let entries = if next == Screen::Apps {
+            self.catalog.replace(Some(apps::Catalog::load()));
+            Vec::new()
+        } else {
+            self.entries(&next)?
+        };
         let old = self.page.replace(next.clone());
         if push {
             self.history.borrow_mut().push(old);
@@ -317,6 +334,35 @@ impl Picker {
             matches!(&*page, Screen::Apps) || matches!(&*page,Screen::Place(opts) if opts.len()==4);
         let query = text.trim().to_lowercase();
         let parts = query.split_whitespace().collect::<Vec<_>>();
+        if *page == Screen::Apps {
+            let mut active = self.catalog.borrow_mut();
+            let Some(catalog) = active.as_mut() else {
+                return;
+            };
+            catalog.filter(&query, |name, search, q| {
+                score_text(name, search, q, &parts, true)
+            });
+            let total = catalog.len();
+            drop(active);
+            self.show_apps(0, self.page_size.get());
+            self.count.set_label(&if total == 1 {
+                "1 result".to_owned()
+            } else {
+                format!("{total} results")
+            });
+            self.message(
+                if total == 0 {
+                    "No matches. Try a shorter search."
+                } else {
+                    ""
+                },
+                false,
+            );
+            if total > 0 {
+                self.select(0);
+            }
+            return;
+        }
         let mut matches = self
             .all
             .borrow()
@@ -357,6 +403,38 @@ impl Picker {
         }
     }
 
+    fn show_apps(&self, start: usize, count: usize) {
+        let rows = {
+            let active = self.catalog.borrow();
+            let Some(catalog) = active.as_ref() else {
+                return;
+            };
+            catalog
+                .rows(start, count)
+                .map(|[id, label, detail, _]| {
+                    glib::BoxedAnyObject::new(Choice {
+                        label: label.clone(),
+                        detail: detail.clone(),
+                        icon: crate::menu::symbol("application-x-executable-symbolic"),
+                        action: Action::Desktop(id.clone()),
+                        search: String::new(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        if start == 0 || !rows.is_empty() {
+            self.model.splice(
+                start as u32,
+                if start == 0 { self.model.n_items() } else { 0 },
+                &rows,
+            );
+        }
+    }
+
+    fn more(&self) {
+        self.show_apps(self.model.n_items() as usize, self.page_size.get());
+    }
+
     fn select(&self, n: u32) {
         if n >= self.model.n_items() {
             return;
@@ -371,9 +449,18 @@ impl Picker {
         }
     }
     fn step(&self, delta: i64) {
-        let total = self.model.n_items() as i64;
+        let loaded = self.model.n_items() as usize;
+        let total = self
+            .catalog
+            .borrow()
+            .as_ref()
+            .map_or(loaded, apps::Catalog::len) as i64;
         if total > 0 {
-            self.select((self.selection.selected() as i64 + delta).rem_euclid(total) as u32);
+            let next = (self.selection.selected() as i64 + delta).rem_euclid(total) as usize;
+            if next >= loaded {
+                self.show_apps(loaded, (next + 1 - loaded).max(self.page_size.get()));
+            }
+            self.select(next as u32);
         }
     }
     fn previous(&self) {
@@ -419,6 +506,7 @@ impl Picker {
             Action::Command(args) => {
                 control(&args)?;
             }
+            Action::Desktop(id) => apps::launch_id(&id)?,
             Action::Run(app) => {
                 let page = self.page.borrow();
                 let opts = if let Screen::Place(args) = &*page {
@@ -493,7 +581,10 @@ pub fn show(app: &gtk::Application, state: Value, initial: Screen, session: bool
     root.append(&head);
     let model = gio::ListStore::new::<glib::BoxedAnyObject>();
     let selection = gtk::SingleSelection::new(Some(model.clone()));
-    let list = gtk::ListView::new(Some(selection.clone()), Some(factory()));
+    let list = gtk::ListView::new(
+        Some(selection.clone()),
+        Some(factory(initial == Screen::Apps)),
+    );
     list.set_widget_name("launcher-list");
     list.set_single_click_activate(true);
     let scroll = gtk::ScrolledWindow::builder()
@@ -525,12 +616,60 @@ pub fn show(app: &gtk::Application, state: Value, initial: Screen, session: bool
         page: RefCell::new(initial.clone()),
         history: RefCell::default(),
         all: RefCell::default(),
+        catalog: RefCell::default(),
+        // The default 500px picker fits six 53px rows and part of the seventh.
+        page_size: Cell::new(7),
         state,
         session,
         power: RefCell::default(),
         busy: Cell::new(false),
         confirmation,
     });
+    if initial == Screen::Apps {
+        let adjustment = scroll.vadjustment();
+        adjustment.connect_value_changed(glib::clone!(
+            #[weak]
+            view,
+            move |adj| {
+                if adj.value() > 0. && adj.value() + adj.page_size() >= adj.upper() - 1. {
+                    view.more();
+                }
+            }
+        ));
+        adjustment.connect_changed(glib::clone!(
+            #[weak]
+            view,
+            #[weak]
+            list,
+            move |_| {
+                // During allocation GTK can report the previous, provisional row height.
+                glib::idle_add_local_once(glib::clone!(
+                    #[weak]
+                    view,
+                    #[weak]
+                    list,
+                    move || {
+                        let Some(row) = list.first_child() else {
+                            return;
+                        };
+                        let Some(adj) = list.vadjustment() else {
+                            return;
+                        };
+                        let h = row.allocated_height();
+                        if h <= 0 || adj.page_size() <= 0. {
+                            return;
+                        }
+                        let page = (adj.page_size() / h as f64).ceil() as usize;
+                        view.page_size.set(page.max(1));
+                        let loaded = view.model.n_items() as usize;
+                        if loaded < page {
+                            view.show_apps(loaded, page - loaded);
+                        }
+                    }
+                ));
+            }
+        ));
+    }
     close.connect_clicked(glib::clone!(
         #[weak]
         window,

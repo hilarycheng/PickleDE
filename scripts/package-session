@@ -19,7 +19,7 @@ required = set("""
     libpango-1.0-0 libpangocairo-1.0-0 libgcc-s1 libcairo2 libgdk-pixbuf-2.0-0
     libglib2.0-0t64 librsvg2-common libpulse0 libpulse-mainloop-glib0
     libpam0g libpolkit-agent-1-0 libpolkit-gobject-1-0 polkitd
-    dbus-user-session dbus-daemon gsettings-desktop-schemas
+    dbus-user-session dbus-daemon gsettings-desktop-schemas libdbus-1-3 libsqlite3-0
     pipewire pipewire-pulse wireplumber xwayland
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
 """.split())

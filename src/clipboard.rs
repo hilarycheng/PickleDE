@@ -45,6 +45,7 @@ const ITEM_LIMIT: usize = 4 * 1024 * 1024;
 pub const MAX_MIB: u8 = 16;
 const MIB: usize = 1024 * 1024;
 const COUNT: usize = 32;
+pub const MAX_ITEMS: u16 = 256;
 const PREVIEW_CHARS: usize = 120;
 const TEXT_TYPES: [&str; 6] = [
     "text/plain;charset=utf-8",
@@ -140,6 +141,7 @@ pub struct Clipboard {
     pending: Option<String>,
     history: VecDeque<Item>,
     history_limit: usize,
+    history_items: usize,
     #[cfg(test)]
     heap_trim_requests: usize,
     text_only: bool,
@@ -180,6 +182,7 @@ impl Clipboard {
             pending: None,
             history: VecDeque::new(),
             history_limit: usize::from(MAX_MIB) * MIB,
+            history_items: COUNT,
             #[cfg(test)]
             heap_trim_requests: 0,
             text_only: false,
@@ -263,10 +266,19 @@ impl Clipboard {
         self.release_history_pages(previous);
     }
 
+    #[cfg(test)]
     pub fn set_policy(&mut self, mib: Option<u8>, text_only: bool) {
+        self.configure(mib, text_only, None);
+    }
+
+    pub fn configure(&mut self, mib: Option<u8>, text_only: bool, count: Option<u16>) {
+        let items = count.map_or(COUNT, |n| usize::from(n.clamp(1, MAX_ITEMS)));
         let limit = usize::from(mib.unwrap_or(MAX_MIB).min(MAX_MIB)) * MIB;
         let mut previous = 0;
-        if limit < self.history_limit || (text_only && !self.text_only) {
+        if items < self.history_items
+            || limit < self.history_limit
+            || (text_only && !self.text_only)
+        {
             self.drain();
             previous = self.history_bytes();
             self.invalidate_history_jobs();
@@ -274,6 +286,7 @@ impl Clipboard {
                 .retain(|item| item.bytes.len() <= limit && (!text_only || text_type(&item.mime)));
         }
         self.history_limit = limit;
+        self.history_items = items;
         self.text_only = text_only;
         self.trim_history();
         self.release_history_pages(previous);
@@ -301,7 +314,7 @@ impl Clipboard {
 
     fn trim_history(&mut self) {
         let mut bytes = self.history_bytes();
-        while self.history.len() > COUNT || bytes > self.history_limit {
+        while self.history.len() > self.history_items || bytes > self.history_limit {
             bytes -= self.history.pop_back().unwrap().bytes.len();
         }
     }
@@ -312,6 +325,7 @@ impl Clipboard {
             "count": self.history.len(),
             "bytes": self.history_bytes(),
             "limit_bytes": self.history_limit,
+            "limit_items": self.history_items,
             "text_only": self.text_only,
         })
         .to_string()
@@ -1150,4 +1164,40 @@ mod tests {
         assert_eq!(history.history.len(), 4);
         assert_eq!(history.history.front().unwrap().id, 46);
     }
+}
+
+#[test]
+fn history_item_limit_revokes_search_and_preserves_paste() {
+    let d = smithay::reexports::wayland_server::Display::<ServerState>::new().unwrap();
+    let mut state = ServerState::new(&d.handle()).unwrap();
+    let history = &mut state.clipboard;
+    let item = |id| Item::from_transfer(id, "text/plain".into(), vec![id as u8; MIB]);
+    history.configure(Some(2), false, Some(3));
+    for id in [1, 3, 2] {
+        history.insert(item(id));
+    }
+    assert_eq!(
+        history.history.iter().map(|x| x.id).collect::<Vec<_>>(),
+        [3, 2]
+    );
+    history.offer_item(&d.handle(), item(3));
+    let snapshot = history.search_snapshot().unwrap();
+    history.configure(Some(16), false, Some(1));
+    assert!(snapshot.run("").is_err());
+    assert_eq!(history.history.len(), 1);
+    assert_eq!(history.history[0].id, 3);
+    history.configure(Some(0), false, Some(256));
+    history.insert(item(4));
+    assert_eq!(history.history_bytes(), 0);
+    assert_eq!(history.active.as_ref().unwrap().bytes[0], 3);
+    history.configure(None, false, Some(u16::MAX));
+    for id in 1u64..=300 {
+        history.insert(Item::from_transfer(
+            id,
+            "text/plain".into(),
+            id.to_string().into_bytes(),
+        ));
+    }
+    assert_eq!(history.history.len(), 256);
+    assert_eq!(history.history.back().unwrap().id, 45);
 }

@@ -12,4 +12,4 @@ if ionice -c 3 true 2>/dev/null; then
 else
     echo "Idle I/O scheduling unavailable" >&2
 fi
-exec taskset -c "${PICKLEDE_CPU:-2}" nice -n 19 "$@"
+exec "$(dirname "$0")/single-cpu" nice -n 19 "$@"

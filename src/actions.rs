@@ -116,8 +116,8 @@ impl ServerState {
                 })
                 .min_by_key(|(_, workspace)| *workspace != self.desktop.active);
             if let Some((id, workspace)) = existing {
-                self.desktop.spaces[workspace].reveal(id);
-                self.select_window(id);
+                self.desktop.recall_settings(id, workspace);
+                self.focus_window();
                 return Ok(());
             }
             // The normal launcher serializes simultaneous first clicks.
@@ -166,10 +166,18 @@ impl ServerState {
                     )?
                 };
                 self.reap();
+                // Suppress repeated shortcuts even before the picker has mapped.
+                if words[0] == "launcher" && self.launcher_pid.is_some() {
+                    return Ok(());
+                }
                 if self.children.len() >= 256 {
                     return Err("too many running programs".into());
                 }
-                self.children.push(self.launch(&args)?);
+                let child = self.launch(&args)?;
+                if words[0] == "launcher" {
+                    self.launcher_pid = Some(child.id());
+                }
+                self.children.push(child);
                 return Ok(());
             }
             _ => {}
@@ -244,6 +252,16 @@ impl ServerState {
             }
         } else {
             self.desktop.current_mut().apply(action, area)?;
+            if matches!(
+                action,
+                Command::Focus(_)
+                    | Command::Cycle
+                    | Command::ToggleFocus
+                    | Command::Hide
+                    | Command::Recall
+            ) {
+                self.desktop.manual_focus();
+            }
         }
         self.focus_window();
         Ok(())

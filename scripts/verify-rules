@@ -1,0 +1,181 @@
+#!/usr/bin/python3 -I
+"""Run the Linux standalone rules against a fingerprint kept outside the checkout."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+import tempfile
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+# This is the private seat driver, invoked separately with an anonymous input pipe.
+FIXTURE = "seat_driver::private_seat"
+INVENTORY = "fcdf26837cf3c022122af09ecb66d3d388acba910296a5749a3dccf57770f04c"
+ADDED = {
+    "layout_tests::hard_rules::sp11_repeated_shortcuts_do_not_spawn_even_before_the_first_window_maps",
+    "clipboard::history_item_limit_revokes_search_and_preserves_paste",
+    "config::history_counts_are_strict_and_bounded",
+    "layout_tests::wm_rules::decks_restore_each_workspaces_focus_and_layout_across_output_changes",
+    "layout_tests::wm_rules::invalid_destinations_and_stale_focus_requests_leave_the_tree_unchanged",
+    "layout_tests::wm_rules::nested_splits_cover_odd_and_even_outputs_after_resize_float_and_close",
+    "placement::placement_rules::every_workspace_and_monitor_preserves_existing_members_on_new_rules",
+    "placement::placement_rules::real_process_ancestry_requires_live_owner_and_matching_start_time",
+    "placement::placement_rules::steam_fallback_never_guesses_between_owners_or_overrides_opt_out",
+}
+# Include inline Rust tests and resource bounds alongside dedicated test files.
+PROTECTED = re.compile(
+    rb"^([ \t]*)#\[test\].*?^\1\}[ \t]*$"
+    rb"|^[^\n]*\bconst (?:MAX_\w+|\w*LIMIT|COUNT|TTL|SIDE|\w*BUDGET)\s*:[^\n]*$"
+    rb"|^[ \t]*#\[(?:ignore|should_panic|cfg[^\n]*test)[^\n]*$",
+    re.M | re.S,
+)
+
+
+def fingerprint(root):
+    digest = hashlib.sha256()
+    files = {root / name for name in ("Cargo.toml", "Cargo.lock", "build.rs")}
+    for pattern in ("tests/**/*", "scripts/*", "src/**/*.rs", "rust/*/src/**/*.rs",
+                    "rust/*/tests/**/*", "rust/*/Cargo.*", "rust/*.rs", ".cargo/config*"):
+        files.update(root.glob(pattern))
+    for path in sorted(files):
+        name = path.relative_to(root)
+        if "__pycache__" in name.parts:
+            continue
+        if path.is_symlink():
+            raise ValueError(f"Unexpected symbolic link: {name}")
+        if path.is_dir():
+            continue
+        data = path.read_bytes()
+        if (path.suffix == ".rs" and "tests" not in name.parts and "headless" not in name.parts
+                and not path.stem.endswith(("test", "tests", "headless")) and name != Path("build.rs")):
+            data = b"\n".join(m[0] for m in PROTECTED.finditer(data))
+            if not data:
+                continue
+        digest.update(os.fsencode(name) + b"\0" + hashlib.sha256(data).digest())
+    return digest.hexdigest()
+
+
+def verify_pin(root, expected):
+    if fingerprint(root) != expected:
+        raise ValueError("Unreviewed changes to tests, runner, workloads or resource limits")
+
+
+def inventory(output):
+    names = re.findall(r"^(\S+): test$", output, re.M)
+    if not ADDED.issubset(names) or len(names) != len(set(names)):
+        raise ValueError("Missing or duplicate P1-P3 rules")
+    encoded = "".join(name + "\n" for name in sorted(set(names) - ADDED)).encode()
+    if hashlib.sha256(encoded).hexdigest() != INVENTORY:
+        raise ValueError("Unexpected standalone unit test inventory")
+    return set(names)
+
+
+def check_results(names, output):
+    passed = re.findall(r"^test (\S+) \.\.\. ok$", output, re.M)
+    ignored = re.findall(r"^test (\S+) \.\.\. ignored\b", output, re.M)
+    expected = names - {FIXTURE}
+    if ignored != [FIXTURE] or set(passed) != expected or len(passed) != len(expected):
+        raise ValueError("Missing, duplicate or unexpectedly ignored tests")
+    summary = f"test result: ok. {len(expected)} passed; 0 failed; 1 ignored; 0 measured; 0 filtered out;"
+    if output.count(summary) != 1:
+        raise ValueError("Incomplete standalone test run")
+
+
+def run_suite(tmp):
+    # Rebuild from the checkout. Never trust an existing test binary or a shell filter.
+    build_env = {k: os.environ[k] for k in ("PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME") if k in os.environ}
+    build_env.update(CARGO_TARGET_DIR=str(tmp / "target"), CARGO_PROFILE_TEST_DEBUG="0",
+                     CARGO_NET_OFFLINE="true", CARGO_INCREMENTAL="0", CARGO_BUILD_JOBS="1")
+    build = sp.check_output([
+        "cargo", "test", "--offline", "--locked", "--bin", "picklede", "--features",
+        "standalone", "-j", "1", "--no-run", "--message-format=json-render-diagnostics",
+    ], cwd=ROOT, env=build_env, text=True, timeout=1200)
+    binary, = [msg["executable"] for msg in map(json.loads, build.splitlines())
+               if msg.get("executable") and msg["target"]["name"] == "picklede"]
+    env = dict(PATH="/usr/bin:/bin", HOME=str(tmp), TMPDIR=str(tmp), XDG_CONFIG_HOME=str(tmp/"config"),
+               XDG_CACHE_HOME=str(tmp/"cache"), XDG_DATA_HOME=str(tmp/"data"), GSETTINGS_BACKEND="memory",
+               DBUS_SYSTEM_BUS_ADDRESS=f"unix:path={tmp}/no-system", LIBGL_ALWAYS_SOFTWARE="1")
+    names = inventory(sp.check_output([binary, "--list"], env=env, text=True, timeout=30))
+    run = sp.run(["dbus-run-session", "--config-file=tests/session-bus.conf", "--", binary,
+                  "--test-threads=1", "--format=pretty", "--color=never"],
+                 cwd=ROOT, env=env, text=True, stdout=sp.PIPE, timeout=300)
+    print(run.stdout, flush=True)
+    run.check_returncode()
+    check_results(names, run.stdout)
+    # Check named application rules explicitly. An ignored or renamed rule must fail.
+    for crate, required in {
+        "launcher": (
+            "picker::tests::fuzzy_only_for_app_names",
+            "apps::hard_rules::sp11_only_one_picker_per_display_and_exit_releases_it",
+            "apps::hard_rules::sp12_rust_tests_run_on_one_logical_cpu",
+            "apps::hard_rules::sp02_sp03_sp07_visible_rows_only_and_search_is_lazy_and_complete",
+            "apps::hard_rules::sp06_recent_successes_are_unique_bounded_and_respect_hidden_apps",
+            "apps::hard_rules::sp09_oversized_cache_is_rejected_without_truncating_the_live_catalog",
+        ),
+        "tools": ("only_new_profiles_start_without_history",),
+        "preferences": ("config::history_controls_reject_invalid_counts_before_apply",),
+        "pic": ("undo_keeps_applied_marks_and_never_reopens_the_old_branch",),
+        "files": (
+            "thumbs::disk::tests::database_and_dump_contain_no_clear_image_path_or_secret",
+            "thumbs::disk::tests::expired_replaced_or_inaccessible_sources_never_return_old_pixels",
+            "thumbs::disk::tests::page_pressure_removes_old_rows_and_never_grows_past_cap",
+            "thumbs::disk::tests::no_secret_decodes_without_a_disk_cache_and_memory_has_a_fixed_ceiling",
+        ),
+    }.items():
+        command = ["cargo", "test", "--offline", "--locked", "--manifest-path",
+                   f"rust/{crate}/Cargo.toml", "-j", "1", "--no-run",
+                   "--message-format=json-render-diagnostics"]
+        build = sp.check_output(command, cwd=ROOT, env=build_env, text=True, timeout=1200)
+        binaries = [m["executable"] for m in map(json.loads, build.splitlines())
+                    if m.get("executable") and m.get("profile", {}).get("test")]
+        passed = []
+        for exe in binaries:
+            output = sp.check_output([exe, "--test-threads=1", "--format=pretty", "--color=never"],
+                                     env=env, cwd=ROOT, text=True, timeout=180)
+            print(output, flush=True)
+            passed.extend(re.findall(r"^test (\S+) \.\.\. ok$", output, re.M))
+        if any(passed.count(name) != 1 for name in required):
+            raise ValueError(f"Missing required {crate} tests")
+    return binary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--fingerprint", action="store_true", help="Print for review only, without running tests")
+    group.add_argument("--expect", help="Previously approved SHA-256 fingerprint")
+    parser.add_argument("--release-dir", type=Path, default=ROOT / "target/release",
+                        help="Staged release binaries for mandatory timing and memory checks")
+    args = parser.parse_args()
+    if args.fingerprint:
+        print(fingerprint(ROOT))
+        return
+    verify_pin(ROOT, args.expect)
+    if len(os.sched_getaffinity(0)) != 1:
+        os.execv(ROOT / "scripts/single-cpu", ["single-cpu", str(ROOT / "scripts/verify-rules"), *sys.argv[1:]])
+    for test in ("tests/hard_rules/test_integrity.py", "tests/test_desktop_metrics.py",
+                 "tests/hard_rules/test_performance.py"):
+        sp.run(["/usr/bin/python3", "-B", test], cwd=ROOT, check=True, timeout=30)
+    with tempfile.TemporaryDirectory(prefix="picklede-rules.", dir="/tmp") as tmp:
+        seat = run_suite(Path(tmp))
+        release = args.release_dir.resolve(strict=True)
+        sp.run(["bash", "scripts/measure-launcher", seat, release], cwd=ROOT, check=True, timeout=4 * 180)
+        reports = []
+        for i in range(3):
+            report = Path(tmp) / f"session-{i}.jsonl"
+            with report.open("w") as out:
+                sp.run(["bash", "scripts/headless", "desktop-launcher", release / "picklede"],
+                       env=dict(os.environ, PICKLEDE_RELEASE_DIR=str(release)), cwd=ROOT,
+                       check=True, stdout=out, timeout=100)
+            reports.append(report)
+        sp.run(["/usr/bin/python3", "-I", "tests/hard_rules/performance.py", *reports],
+               cwd=ROOT, check=True, timeout=30)
+    verify_pin(ROOT, args.expect)
+    print("Standalone, application, performance and integrity checks passed.")
+
+
+if __name__ == "__main__":
+    main()

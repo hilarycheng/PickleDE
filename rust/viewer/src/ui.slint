@@ -1,0 +1,267 @@
+import { Button, LineEdit, ComboBox, CheckBox, ListView, Palette } from "std-widgets.slint";
+
+export struct Row { a: string, b: string, tone: int, caret: int, begin: int, finish: int, right: bool }
+
+export component Viewer inherits Window {
+    in property <bool> dark: true;
+    init => { Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light; }
+    changed dark => { Palette.color-scheme = dark ? ColorScheme.dark : ColorScheme.light; }
+    callback pulse();
+    callback resized();
+    changed capacity => { root.resized(); }
+    Timer {
+        running: root.busy || root.following;
+        interval: 180ms;
+        triggered => { root.pulse(); }
+    }
+    title: "Pickle Text Viewer";
+    preferred-width: 1100px;
+    preferred-height: 748px;
+    min-width: 920px;
+    min-height: 480px;
+    in property <color> paper: #1c1a19;
+    in property <color> ink: #f6f1e9;
+    in property <color> accent: #e6b786;
+    in property <color> surface: #39322e;
+    background: paper;
+    in-out property <int> mode: 1;
+    in-out property <int> codec: 0;
+    in-out property <string> left-path;
+    in-out property <string> right-path;
+    in-out property <string> needle;
+    in-out property <string> jump;
+    in-out property <bool> pattern;
+    in-out property <bool> binary;
+    in-out property <bool> wrap-lines: true;
+    out property <int> columns: max(4, floor((sheet.width - 36px) / (mode == 3 ? 17.6px : 8.8px)));
+    changed columns => { root.resized(); }
+    in-out property <bool> filtered;
+    in-out property <bool> following;
+    in property <bool> busy;
+    in property <bool> tree;
+    in property <bool> picking;
+    in property <string> folder;
+    in property <[string]> choices;
+    in property <[Row]> rows;
+    in property <string> status;
+    in property <string> note;
+    in property <string> mono: "DejaVu Sans Mono";
+    out property <int> capacity: max(1, min(32, floor((sheet.height - 12px) / 22px)));
+    callback act(string);
+    callback choose(int);
+    callback point(int, int, bool, bool);
+    private property <bool> paste-to-jump;
+    private property <bool> paired: root.mode == 3 && !root.tree;
+    private property <length> type-size: root.binary && root.paired ? min(12px, (sheet.width - 40px) / 102) : 14px;
+    measure := Text { visible: false; text: "0000000000"; font-family: root.mono; font-size: 14px; }
+    private property <length> cell: max(1px, measure.preferred-width * (root.type-size / 14px) / 10);
+    buffer := TextInput { visible: false; }
+    public function copy-text(value: string) {
+        buffer.text = value;
+        buffer.select-all();
+        buffer.copy();
+        buffer.text = "";
+    }
+    public function hit(x: length, y: length, drag: bool) {
+        root.point(floor((y - 6px) / 22px),
+            floor((x - 10px - (root.paired && x >= sheet.width / 2 ? sheet.width / 2 + 3px : 0px)) / root.cell),
+            root.paired && x >= sheet.width / 2, drag);
+    }
+    public function focus-page() { keys.focus(); }
+    forward-focus: keys;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 9px;
+        HorizontalLayout {
+            spacing: 6px;
+            for name[i] in ["Log", "Text", "Hex", "Compare"]: Button {
+                text: name;
+                primary: root.mode == i;
+                clicked => { root.mode = i; root.act("mode"); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: "READ ONLY"; color: root.accent; font-size: 11px; font-weight: 700; vertical-alignment: center; }
+            encoding := ComboBox {
+                width: 178px;
+                model: ["Auto", "UTF-8", "UTF-16 LE", "UTF-16 BE", "Big5"];
+                current-index <=> root.codec;
+                accessible-label: "Encoding";
+                selected(v) => { root.act("codec"); }
+            }
+            Button { text: "Refresh"; clicked => { root.act("refresh"); } }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            LineEdit {
+                text <=> root.left-path;
+                placeholder-text: root.mode == 3 ? "Left file or folder" : "File path";
+                accessible-label: self.placeholder-text;
+                accepted(v) => { root.act("open"); }
+            }
+            Button { text: "Browse…"; clicked => { root.act("browse-left"); } }
+            if root.mode == 3: LineEdit {
+                text <=> root.right-path;
+                placeholder-text: "Right file or folder";
+                accessible-label: self.placeholder-text;
+                accepted(v) => { root.act("open"); }
+            }
+            if root.mode == 3: Button { text: "Browse…"; clicked => { root.act("browse-right"); } }
+            Button { text: root.mode == 3 ? "Compare" : "Open"; primary: true; clicked => { root.act("open"); } }
+        }
+        if root.picking: Rectangle {
+            background: root.surface;
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    Button { text: "Up"; clicked => {root.act("parent");} }
+                    Text { text: root.folder; color: root.ink; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                    if root.mode == 3: Button { text: "Use folder"; clicked => {root.act("folder");} }
+                    Button { text: "Back"; clicked => { root.act("dismiss"); } }
+                }
+                ListView {
+                    for item[i] in root.choices: Button {
+                        text: item;
+                        clicked => { root.choose(i); }
+                    }
+                }
+                HorizontalLayout {
+                    Button { text: "Previous"; clicked => {root.act("pick-prev");} }
+                    Button { text: "More"; clicked => {root.act("pick-next");} }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            search := LineEdit {
+                text <=> root.needle;
+                changed has-focus => { if self.has-focus {root.paste-to-jump = false;} }
+                accessible-label: "Search";
+                placeholder-text: root.mode == 2 || (root.mode == 3 && root.binary) ? "Hex bytes   00 FF" : "Find text or timestamp   /";
+                accepted(v) => { root.act("find"); }
+            }
+            if root.mode < 2: CheckBox { text: "Regex"; checked <=> root.pattern; }
+            if root.mode == 0: CheckBox { text: "Filter"; checked <=> root.filtered; toggled => { root.act("filter"); } }
+            Button { text: "Prev"; clicked => { root.act("prev"); } }
+            Button { text: "Next"; clicked => { root.act("next"); } }
+            jump-edit := LineEdit {
+                text <=> root.jump;
+                changed has-focus => { if self.has-focus {root.paste-to-jump = true;} }
+                placeholder-text: "Byte, 0x… or :line";
+                accessible-label: "Jump to byte or line";
+                accepted(v) => {root.act("jump");}
+            }
+            Button { text: "Go"; clicked => {root.act("jump");} }
+            if root.busy: Button { text: "Cancel"; clicked => { root.act("cancel"); } }
+        }
+        sheet := Rectangle {
+            visible: !root.picking;
+            max-height: root.picking ? 0px : 10000px;
+            vertical-stretch: 1;
+            background: root.surface;
+            border-radius: 5px;
+            clip: true;
+            keys := FocusScope {
+                key-pressed(e) => {
+                    if e.modifiers.control {
+                        if e.text == "v" || e.text == "V" {root.act("block");return accept;}
+                        if e.text == "c" || e.text == "C" {root.act("copy");return accept;}
+                        return reject;
+                    }
+                    if e.text == "p" {
+                        if root.paste-to-jump {jump-edit.focus();jump-edit.select-all();jump-edit.paste();}
+                        else {search.focus();search.select-all();search.paste();}
+                        return accept;
+                    }
+                    if e.text == ":" {jump-edit.focus();return accept;}
+                    if e.text == "v" || e.text == "V" || e.text == "y" || e.text == "h" || e.text == "l" {root.act(e.text);return accept;}
+                    if e.text == "/" {search.focus();return accept;}
+                    if e.text == Key.Escape {root.act("cancel");return accept;}
+                    if e.text == Key.LeftArrow {root.act("left");return accept;}
+                    if e.text == Key.RightArrow {root.act("right");return accept;}
+                    if e.text == Key.DownArrow {root.act("j");return accept;}
+                    if e.text == Key.UpArrow {root.act("k");return accept;}
+                    if e.text == Key.PageDown {root.act("down");return accept;}
+                    if e.text == Key.PageUp {root.act("up");return accept;}
+                    if e.text == Key.End {root.act("G");return accept;}
+                    if e.text == Key.Home {root.act("start");return accept;}
+                    if e.text == "j" || e.text == "k" || e.text == "g" || e.text == "G" || e.text == "n" || e.text == "N" {root.act(e.text);return accept;}
+                    return reject;
+                }
+            }
+            if root.rows.length == 0: Text {
+                color: root.ink; text: root.busy ? "Reading…" : "Choose a file or enter a path above";
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            for row[i] in root.rows: Rectangle {
+                y: 6px + i * 22px;
+                height: 22px;
+                visible: i < root.capacity;
+                property <length> origin: row.right ? sheet.width / 2 + 13px : 10px;
+                if row.finish > row.begin: Rectangle {
+                    x: parent.origin + row.begin * root.cell;
+                    width: (row.finish - row.begin) * root.cell;
+                    height: parent.height;
+                    background: root.accent.with-alpha(0.42);
+                }
+                if row.caret >= 0: Rectangle {
+                    x: parent.origin + row.caret * root.cell;
+                    width: 2px; height: 19px; y: 1px;
+                    background: root.accent;
+                }
+                background: row.tone > 0 ? root.accent.with-alpha(0.14) : transparent;
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 10px; spacing: 8px;
+                    Text {
+                        width: root.mode == 3 && !root.tree ? (parent.width - 30px) / 2 : parent.width - 20px;
+                        text: row.a;
+                        font-family: root.mono; font-size: root.type-size;
+                        color: row.tone == 2 ? root.accent : root.ink;
+                        vertical-alignment: center; overflow: elide;
+                    }
+                    if root.mode == 3 && !root.tree: Text {
+                        text: row.b; font-family: root.mono; font-size: root.type-size;
+                        color: root.ink; vertical-alignment: center; overflow: elide;
+                    }
+                }
+            }
+            TouchArea {
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                        keys.focus();
+                        root.hit(self.mouse-x, self.mouse-y, false);
+                    }
+                }
+                moved => { if self.pressed {root.hit(self.mouse-x, self.mouse-y, true);} }
+                scroll-event(e) => {
+                    if e.delta-y != 0px {root.act(e.delta-y < 0px ? "wheel-down" : "wheel-up");return accept;}
+                    return reject;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button { text: "Start"; clicked => {root.act("start");} }
+            Button { text: "Page up"; clicked => {root.act("up");} }
+            Button { text: "Page down"; clicked => {root.act("down");} }
+            Button { text: "End"; clicked => {root.act("G");} }
+            Rectangle { horizontal-stretch: 1; }
+            if root.mode != 2 && !(root.mode == 3 && (root.binary || root.tree)): CheckBox {
+                text: "Wrap";
+                checked <=> root.wrap-lines;
+                toggled => { root.act("wrap"); }
+            }
+            if root.mode == 0: Button { text: root.following ? "Pause" : "Follow"; clicked => {root.act("follow");} }
+            if root.mode < 2: Button { text: "Bookmark"; clicked => {root.act("mark");} }
+            if root.mode < 2: Button { text: "Next mark"; clicked => {root.act("recall");} }
+            if root.mode == 3: CheckBox { text: "Hex"; checked <=> root.binary; toggled => {root.act("codec");} }
+            if root.mode == 3: Button { text: "Prev diff"; clicked => {root.act("prior-diff");} }
+            if root.mode == 3: Button { text: "Next diff"; clicked => {root.act("diff");} }
+        }
+        Text { color: root.accent; text: root.note; overflow: elide; font-size: 13px; }
+        Text { color: root.ink; text: root.status; overflow: elide; font-size: 13px; }
+    }
+}

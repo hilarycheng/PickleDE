@@ -25,6 +25,7 @@ pub enum Action {
     Preview,
     Open,
     OpenWith,
+    Compare,
     Properties,
     Terminal,
     CopyPath,
@@ -70,6 +71,7 @@ impl Pane {
         match action {
             Open => self.open(self.selection.selection().minimum()),
             OpenWith => self.open_with(),
+            Compare => self.compare(),
             Properties => self.properties(),
             Terminal => self.terminal(),
             CopyPath => self.copy_path(),

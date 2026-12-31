@@ -184,7 +184,7 @@ def launch_without_icon(send, size):
     wait(lambda: not windows())
 
 
-def run(size):
+def run(size, *, functional=False):
     host = ROOT / "parent"
     host.mkdir(mode=0o700)
     share = ROOT / "share"
@@ -234,7 +234,7 @@ def run(size):
         send("move 600 300\nbutton 272 1\nbutton 272 0\n")
         time.sleep(.15)
         rows = []
-        for _ in range(ROUNDS + 1):
+        for _ in range(1 if functional else ROUNDS + 1):
             rows.append(sample(send))
             time.sleep(.1)
         launch_without_icon(send, size)
@@ -264,4 +264,10 @@ def check(rows):
 
 if __name__ == "__main__":
     runpy.run_path(str(Path(__file__).with_name("single_cpu.py")))["lock_cpu"]()
-    check(run(int(sys.argv[2])))
+    if sys.argv[3:] == ["--functional"]:
+        run(int(sys.argv[2]), functional=True)
+        print("Functional checks only. No launcher timing verdict.")
+    elif len(sys.argv) == 3:
+        check(run(int(sys.argv[2])))
+    else:
+        raise ValueError("Unexpected launcher arguments")

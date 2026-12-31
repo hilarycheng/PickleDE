@@ -1,0 +1,35 @@
+[package]
+name = "picklede-viewer"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+default = ["ui"]
+ui = ["dep:slint","dep:serde_json"]
+
+[[bin]]
+name = "picklede-viewer"
+path = "src/main.rs"
+required-features = ["ui"]
+
+[dependencies]
+encoding_rs = "0.8"
+unicode-segmentation = "1.13"
+unicode-width = "0.2"
+regex = "1"
+regex-syntax = "0.8"
+serde_json = { version="1", optional=true }
+slint = { optional=true, version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "accessibility", "compat-1-18"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Storage_FileSystem","Win32_System_IO","Win32_System_Ioctl","Win32_Security","Win32_System_Threading"]}
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+strip = "debuginfo"

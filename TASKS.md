@@ -2,15 +2,14 @@
 
 ## TODO
 
-### Next decision — Pickle Text Viewer
+### Pickle Text Viewer
 
-- [ ] Review the [proposal](docs/text-viewer-design.md) with the owner before implementation.
-
-The proposal covers Windows and Linux, a shared Rust file core, and read-only Log, Text, Hex and Compare views.
-The review also covers merge safeguards and performance targets for large files.
+- [ ] Run the viewer on Windows and check input, clipboard, scaling and file handling.
+- [ ] Review [merge safeguards](docs/text-viewer-design.md#safe-merge) before enabling any file writes.
 
 ### Performance research
 
+- [ ] Measure large-file navigation and search on Linux and Windows with the [viewer workloads](docs/text-viewer-design.md#acceptance-plan).
 - [ ] Resolve launcher discovery in the [deferred XWayland experiment](docs/performance.md#starting-xwayland-at-first-use) before considering on-demand startup.
 - [ ] Measure first-use latency and idle memory for screenshot selection, clipboard history, locking, authentication and terminal handoff.
 - [ ] Compare startup latency, idle CPU, frame times and PSS across equivalent direct sessions.
@@ -84,6 +83,8 @@ Start only after ordinary sharing and remote control pass their checks.
 - **Clipboard** — Clipboard history supports text, images, search and restoration.
 - **Screenshots** — Users can capture a region or the full screen and open images for markup.
 - **Pickle File Manager** — [Files](docs/files.md) supports dual panes, file transfers, conflict handling and archive handoff.
+- **Thumbnails** — Files caches compressed previews in a private SQLite database with a 128 MiB limit and 30-day expiry.
+- **Pickle Text Viewer** — The [viewer](docs/text-viewer-design.md) supports read-only Log, Text, Hex and Compare modes with keyboard and mouse selection.
 - **Pickle Pic** — [Pic](docs/pic.md) supports image navigation, zoom, markup and Save As.
 - **Calculator** — The [calculator integration](rust/calculator.rs) honors the selected provider and prefers MATE Calculator in automatic mode.
 - **Task Manager** — Task Manager displays processes, resource usage and available fan speeds without a resident monitor.

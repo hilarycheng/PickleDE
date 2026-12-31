@@ -77,11 +77,18 @@ There is no background indexer. Closing the last tab exits the application.
 
 For local PNG, JPEG, GIF, WebP and BMP files, visible rows request thumbnails after
 layout. A single worker uses Pickle Pic's image limits. Changing folders cancels
-outstanding requests. Both panes share a 96-entry cache of images up to 144 × 144
-pixels (under 8 MiB of cached pixel data). Active widgets and the decoder use additional
-memory. Closing Files discards the cache. No thumbnails are written to disk.
+outstanding requests. Both panes share up to 96 decoded previews of at most 96 × 96 pixels each.
+Active widgets and the decoder use additional memory.
+
+Files stores compressed pixel differences and hashed identifiers in a private SQLite cache.
+The cache evicts the least recently used previews under pressure and limits the database to 128 MiB.
+Entries expire after 30 days without use. A database dump contains no directly viewable image files.
+The data is reversible without a secret key. Choose **Clear Thumbnail Cache** to remove cached previews.
 
 ## File actions
+
+Choose **Open With → Pickle Text Viewer** to inspect a local file.
+Select two local files or two folders and choose **Compare in Pickle Text Viewer** to see differences.
 
 **Open With** lists installed applications for the selected document's MIME type. Choosing
 one launches it once. If its activation service is missing, Files reports that error.

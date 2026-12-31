@@ -11,6 +11,7 @@ impl Browser {
             &[
                 ("open", "Open", Open),
                 ("with", "Open With…", OpenWith),
+                ("compare", "Compare in Pickle Text Viewer", Compare),
                 ("preview", "Preview Image", Preview),
             ],
             &[
@@ -204,6 +205,28 @@ impl Pane {
         }
     }
 
+    pub fn compare(&self) {
+        let rows = self.selected();
+        let [a, b] = rows.as_slice() else {
+            self.message("Select two local files or two folders.");
+            return;
+        };
+        if !((a.regular && b.regular) || (a.folder && b.folder)) {
+            self.message("Choose two files or two folders of the same type.");
+            return;
+        }
+        let (Some(left), Some(right)) = (a.file.path(), b.file.path()) else {
+            self.message("Compare requires local paths.");
+            return;
+        };
+        if let Err(err) = launch(
+            "picklede-viewer",
+            &["--".as_ref(), left.as_os_str(), right.as_os_str()],
+        ) {
+            self.message(&format!("Cannot start Pickle Text Viewer. {err}"));
+        }
+    }
+
     pub fn open_with(&self) {
         let Some(owner) = self.owner.upgrade() else {
             return;
@@ -239,7 +262,8 @@ impl Pane {
             apps.retain(|app| {
                 app.should_show() && app.id().as_deref() != Some("org.picklede.Files.desktop")
             });
-            if apps.is_empty() {
+            let local = file.path();
+            if apps.is_empty() && local.is_none() {
                 problem(
                     &owner,
                     "No compatible application",
@@ -250,6 +274,22 @@ impl Pane {
             let (window, layout) = dialog(&owner, "Open With");
             layout.append(&field("File", &file.parse_name()));
             layout.append(&field("Type", &kind));
+            if let Some(path) = local {
+                let button = gtk::Button::with_label("Pickle Text Viewer");
+                let weak = window.downgrade();
+                let parent = Rc::downgrade(&owner);
+                button.connect_clicked(move |_| {
+                    if let Some(win) = weak.upgrade() {
+                        win.close();
+                    }
+                    if let Err(err) = launch("picklede-viewer", &["--".as_ref(), path.as_os_str()])
+                        && let Some(owner) = parent.upgrade()
+                    {
+                        problem(&owner, "Cannot start Pickle Text Viewer", &err);
+                    }
+                });
+                layout.append(&button);
+            }
             for app in apps {
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 9);
                 if let Some(icon) = app.icon() {

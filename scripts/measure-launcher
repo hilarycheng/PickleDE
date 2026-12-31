@@ -19,7 +19,7 @@ env -i PATH="$bin:/usr/bin:/bin" HOME="$tmp" TMPDIR="$tmp" LANG=C.UTF-8 \
  XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/share" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system" \
  PICKLEDE_PREVIEW_DIR="$tmp" GSETTINGS_BACKEND=memory GDK_BACKEND=wayland GDK_DEBUG=no-portals \
  GTK_A11Y=none LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo PICKLEDE_OUTPUT_SIZE=1920x1080 \
- dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -I -u tests/hard_rules/launcher.py "$seat" "$size" || status=1
+ dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -I -u tests/hard_rules/launcher.py "$seat" "$size" "${@:3}" || status=1
 rm -rf "$tmp"
 done
 exit "$status"

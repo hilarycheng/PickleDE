@@ -12,6 +12,22 @@ os.umask(0o022)
 version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"] + "-35"
 arch = sp.check_output(["dpkg", "--print-architecture"], text=True).strip()
 dest = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else repo / "dist" / f"picklede_{version}_{arch}.deb"
+official = dest.resolve().is_relative_to((repo / "dist").resolve())
+
+
+def check_release(*arguments):
+    guard = Path.home() / ".local/share/picklede/rules/rule-guard"
+    if not guard.is_file():
+        sys.exit("Release blocked. Install the external rule guard first.")
+    if sp.run([guard, "--check-release", *arguments], cwd=repo).returncode:
+        sys.exit("Release blocked. A matching formal acceptance PASS is required.")
+
+
+if official:
+    check_release()
+else:
+    version += "~preview"
+    print("Local preview package only. No acceptance PASS implied.", file=sys.stderr)
 dest.parent.mkdir(parents=True, exist_ok=True)
 required = set("""
     libpixman-1-0 libwayland-client0 libwayland-egl1 libegl1 libgles2
@@ -33,11 +49,13 @@ suggested = set("""
     fonts-noto-cjk fcitx5 fcitx5-config-qt fcitx5-chinese-addons fcitx5-table-cangjie3 fcitx5-frontend-all
     gnome-control-center network-manager-gnome pavucontrol playerctl blueman udiskie cups cups-pk-helper accountsservice
 """.split())
-if not os.getenv("PICKLEDE_RELEASE_DIR"):
+if not official and not os.getenv("PICKLEDE_RELEASE_DIR"):
     sp.run([repo / "scripts/build-session"], cwd=repo, check=True)
 with tempfile.TemporaryDirectory(prefix="picklede-package-") as tmp:
     sp.run([repo / "scripts/install-session"], cwd=repo, env=dict(os.environ, DESTDIR=tmp), check=True)
     root = Path(tmp)
+    if official:
+        check_release("--stage", root)
     root.chmod(0o755)
     for program in (root / "opt/PickleDE/bin").iterdir():
         sp.run(["strip", "--strip-unneeded", program], check=True)

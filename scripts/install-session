@@ -6,7 +6,7 @@ root="${DESTDIR:-}/opt/PickleDE"
 release="${PICKLEDE_RELEASE_DIR:-${CARGO_TARGET_DIR:-target}/release}"
 programs="picklede picklede-session picklede-tools picklede-terminal picklede-preferences
 picklede-panel picklede-notifications picklede-task-manager picklede-lock picklede-auth
-picklede-launcher picklede-settings picklede-pic picklede-fm"
+picklede-launcher picklede-settings picklede-pic picklede-fm picklede-viewer"
 for name in $programs; do
     test -x "$release/$name" && readelf -h "$release/$name" >/dev/null || {
         echo "Missing Rust executable $name. Run scripts/build-session first." >&2
@@ -24,7 +24,7 @@ for name in nightfall daybreak starlight milkyway aurora moonlight chillhills oc
     install -Dm644 "session/$name.svg" "$root/wallpapers/$name.svg"
 done
 install -Dm644 session/mimeinfo.cache "$root/share/picklede/applications/mimeinfo.cache"
-for name in Preferences TaskManager Pic Files; do
+for name in Preferences TaskManager Pic Files Viewer; do
     file="org.picklede.$name.desktop"
     install -Dm644 "session/$file" "$root/share/picklede/applications/$file"
 done

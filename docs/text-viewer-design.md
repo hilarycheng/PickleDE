@@ -1,8 +1,18 @@
 # Pickle Text Viewer
 
-**Design for review.** Get the owner's approval for the feature set, architecture,
-UI choice and performance criteria before implementation. No implementation or
-benchmark is included here.
+The read-only viewer uses Slint and a shared Rust core. Merge and performance work remain deferred.
+The design below includes proposed work. Windows runtime validation remains open.
+
+## Reading and copying
+
+Text, Log and text Compare wrap by default. Hex displays 16 bytes per row.
+Move with `h j k l` or drag to select. Use `v` for characters and `V` for whole logical lines.
+Use `Ctrl+V` in the document for a rectangular selection. Press `Esc` to cancel.
+Copy with `y` or `Ctrl+C`. Without a selection, copy takes the current line.
+Selections and clipboard output have a 1 MiB limit.
+
+Focus Search with `/` or Jump with `:`. Both fields accept `Ctrl+V`.
+In the document, `p` pastes into the last active field, initially Search.
 
 ## Why a viewer
 

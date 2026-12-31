@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
+import time
 import subprocess as sp
 import tempfile
 import sys
@@ -28,7 +30,7 @@ ADDED = {
 # Include inline Rust tests and resource bounds alongside dedicated test files.
 PROTECTED = re.compile(
     rb"^([ \t]*)#\[test\].*?^\1\}[ \t]*$"
-    rb"|^[^\n]*\bconst (?:MAX_\w+|\w*LIMIT|COUNT|TTL|SIDE|\w*BUDGET)\s*:[^\n]*$"
+    rb"|^[^\n]*\bconst (?:MAX_\w+|\w*LIMIT|COUNT|TTL|SIDE|WINDOW|ROWS|HEX_ROWS|\w*BUDGET)\s*:[^\n]*$"
     rb"|^[ \t]*#\[(?:ignore|should_panic|cfg[^\n]*test)[^\n]*$",
     re.M | re.S,
 )
@@ -118,7 +120,15 @@ def run_suite(tmp):
         "tools": ("only_new_profiles_start_without_history",),
         "preferences": ("config::history_controls_reject_invalid_counts_before_apply",),
         "pic": ("undo_keeps_applied_marks_and_never_reopens_the_old_branch",),
+        "viewer": ("wrap_is_bounded_and_round_trips_mixed_width_offsets",
+                   "sparse_100_gib_keeps_exact_positions", "comparison_is_exact_and_read_only",
+                   "search_crosses_windows_and_cancels", "encodings_follow_rotation_and_truncation",
+                   "keyboard_tests::document_keys_and_field_paste_never_edit_the_file",
+                   "cursor_drag_and_line_selection_use_original_graphemes_and_line_endings",
+                   "block_selection_preserves_columns_across_short_wide_and_paged_rows",
+                   "hex_selection_copies_bytes_and_rejects_stale_or_oversized_ranges"),
         "files": (
+            "thumbs::disk::tests::keyless_pixels_reject_oversized_or_invalid_data",
             "thumbs::disk::tests::database_and_dump_contain_no_clear_image_path_or_secret",
             "thumbs::disk::tests::expired_replaced_or_inaccessible_sources_never_return_old_pixels",
             "thumbs::disk::tests::page_pressure_removes_old_rows_and_never_grows_past_cap",
@@ -142,6 +152,56 @@ def run_suite(tmp):
     return binary
 
 
+def run_workload(tmp, seat, release, *, ready):
+    # Only the independent preflight can select the shorter functional probe.
+    command = ["bash", "scripts/measure-launcher", seat, release]
+    if not ready:
+        command.append("--functional")
+    sp.run(command, cwd=ROOT, check=True, timeout=4 * 180)
+    sessions = []
+    for i in range(3):
+        report = tmp / f"session-{i}.jsonl"
+        with report.open("w") as out:
+            sp.run(["bash", "scripts/headless", "desktop-launcher", release / "picklede"],
+                   env=dict(os.environ, PICKLEDE_RELEASE_DIR=str(release)), cwd=ROOT,
+                   check=True, stdout=out, timeout=100)
+        sessions.append([json.loads(line) for line in report.read_text().splitlines()])
+    check = runpy.run_path(str(ROOT / "tests/hard_rules/performance.py"))["check"]
+    check(sessions, resources_only=not ready)
+
+
+def verify(release, expected, record):
+    verify_pin(ROOT, expected)
+    for test in ("tests/hard_rules/test_integrity.py", "tests/test_desktop_metrics.py",
+                 "tests/hard_rules/test_performance.py", "tests/hard_rules/test_system_load.py"):
+        sp.run(["/usr/bin/python3", "-B", test], cwd=ROOT, check=True, timeout=30)
+    with tempfile.TemporaryDirectory(prefix="picklede-rules.", dir="/tmp") as tmp:
+        seat = run_suite(Path(tmp))
+        release = release.resolve(strict=True)
+        preflight = runpy.run_path(str(ROOT / "tests/hard_rules/system_load.py"))["preflight"]
+        load = record["load"] = preflight()
+        ready = load["ready"]
+        print("Latency preflight:", "READY" if ready else "DEFERRED", flush=True)
+        run_workload(Path(tmp), seat, release, ready=ready)
+    verify_pin(ROOT, expected)
+    return "PASS" if ready else "DEFERRED"
+
+
+def recorded_run(release, expected, log):
+    record = dict(started_ns=time.time_ns(), fingerprint=expected, status="FAIL")
+    try:
+        record["status"] = verify(release, expected, record)
+    finally:
+        log.parent.mkdir(exist_ok=True, parents=True)
+        with log.open("a") as out:
+            print(json.dumps(record, allow_nan=False), file=out)
+        print(f'{record["status"]}  {log}', flush=True)
+    if record["status"] == "DEFERRED":
+        print("Latency deferred due to system load. Commit and branch push allowed. Release blocked.")
+        return 75
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
@@ -156,26 +216,8 @@ def main():
     verify_pin(ROOT, args.expect)
     if len(os.sched_getaffinity(0)) != 1:
         os.execv(ROOT / "scripts/single-cpu", ["single-cpu", str(ROOT / "scripts/verify-rules"), *sys.argv[1:]])
-    for test in ("tests/hard_rules/test_integrity.py", "tests/test_desktop_metrics.py",
-                 "tests/hard_rules/test_performance.py"):
-        sp.run(["/usr/bin/python3", "-B", test], cwd=ROOT, check=True, timeout=30)
-    with tempfile.TemporaryDirectory(prefix="picklede-rules.", dir="/tmp") as tmp:
-        seat = run_suite(Path(tmp))
-        release = args.release_dir.resolve(strict=True)
-        sp.run(["bash", "scripts/measure-launcher", seat, release], cwd=ROOT, check=True, timeout=4 * 180)
-        reports = []
-        for i in range(3):
-            report = Path(tmp) / f"session-{i}.jsonl"
-            with report.open("w") as out:
-                sp.run(["bash", "scripts/headless", "desktop-launcher", release / "picklede"],
-                       env=dict(os.environ, PICKLEDE_RELEASE_DIR=str(release)), cwd=ROOT,
-                       check=True, stdout=out, timeout=100)
-            reports.append(report)
-        sp.run(["/usr/bin/python3", "-I", "tests/hard_rules/performance.py", *reports],
-               cwd=ROOT, check=True, timeout=30)
-    verify_pin(ROOT, args.expect)
-    print("Standalone, application, performance and integrity checks passed.")
+    return recorded_run(args.release_dir, args.expect, ROOT / "target/rule-results.jsonl")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

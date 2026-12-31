@@ -199,7 +199,6 @@ pub struct Cache {
     queue: RefCell<VecDeque<(Weak<Slot>, Arc<AtomicBool>)>>,
     items: RefCell<VecDeque<(Key, Option<gdk::MemoryTexture>)>>,
     busy: Cell<bool>,
-    secret: Arc<std::sync::OnceLock<Option<disk::Secret>>>,
 }
 
 impl Browser {
@@ -221,7 +220,6 @@ impl Browser {
                 .position(|(key, _)| *key == slot.key)
                 .and_then(|i| items.remove(i))
                 .and_then(|(_, texture)| texture);
-            let secret = cache.secret.clone();
             cache.busy.set(true);
             let weak = Rc::downgrade(self);
             let key = slot.key.clone();
@@ -233,8 +231,7 @@ impl Browser {
                     if cached {
                         return Some(None);
                     }
-                    let secret = secret.get_or_init(disk::key).as_ref();
-                    decode(&key, &file, &flag, secret).map(Some)
+                    decode(&key, &file, &flag, disk::Store::open(&key)).map(Some)
                 })
                 .await;
                 let Some(owner) = weak.upgrade() else { return };
@@ -281,12 +278,11 @@ fn decode(
     key: &Key,
     input: &File,
     cancel: &AtomicBool,
-    secret: Option<&disk::Secret>,
+    store: Option<disk::Store>,
 ) -> Option<Pixels> {
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
-    let store = secret.and_then(|s| disk::Store::open(s, key));
     if let Some(pixels) = store.as_ref().and_then(disk::Store::read) {
         key.id.check(&key.path).ok()?;
         return Some(pixels);
@@ -331,6 +327,7 @@ impl Pixels {
             self.w as usize * 4,
         )
     }
+    #[cfg(test)]
     fn pack(&self) -> Option<Vec<u8>> {
         let mut out = Vec::new();
         image_webp::WebPEncoder::new(&mut out)
@@ -343,6 +340,7 @@ impl Pixels {
             .ok()?;
         Some(out)
     }
+    #[cfg(test)]
     fn unpack(bytes: &[u8]) -> Option<Self> {
         let mut decoder = image_webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
         let (w, h) = decoder.dimensions();

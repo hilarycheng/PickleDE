@@ -8,6 +8,6 @@ build() {
     bash scripts/low-priority cargo build --locked --release "$@"
 }
 build --features standalone --bin picklede
-for crate in greeter tools settings task-manager pic files lock launcher preferences auth panel notifications; do
+for crate in greeter tools settings task-manager pic files viewer lock launcher preferences auth panel notifications; do
     build --manifest-path "rust/$crate/Cargo.toml" --bins
 done

@@ -1,0 +1,199 @@
+#!/usr/bin/python3 -I
+"""Pin Git inputs externally. Formal acceptance runs only on explicit request."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import shlex
+import subprocess as sp
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+
+
+def git(*args, **kwargs):
+    return sp.check_output(["git", "--no-replace-objects", *args], **kwargs)
+
+
+def snapshot(oid, directory):
+    """Materialize raw Git blobs. No checkout filters, attributes or symlinks."""
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", oid):
+        raise ValueError("Expected a full Git object ID")
+    files = git("ls-tree", "-rz", oid + "^{tree}", "--", "Cargo.toml", "Cargo.lock",
+                "build.rs", ".cargo", "src", "rust", "tests", "scripts")
+    with sp.Popen(["git", "--no-replace-objects", "cat-file", "--batch"], stdin=sp.PIPE,
+                  stdout=sp.PIPE) as reader:
+        for entry in files.split(b"\0"):
+            if not entry:
+                continue
+            meta, name = entry.split(b"\t", 1)
+            mode, kind, blob = meta.split()
+            path = Path(os.fsdecode(name))
+            if kind != b"blob" or mode not in (b"100644", b"100755") or path.is_absolute() or ".." in path.parts:
+                raise ValueError(f"Unsafe rule input {path}")
+            reader.stdin.write(blob + b"\n")
+            reader.stdin.flush()
+            ident, typ, length = reader.stdout.readline().split()
+            if ident != blob or typ != b"blob":
+                raise ValueError("Unexpected Git object")
+            output = directory / path
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with output.open("xb") as target:
+                remaining = int(length)
+                while remaining:
+                    chunk = reader.stdout.read(min(remaining, 65536))
+                    if not chunk:
+                        raise ValueError("Truncated Git blob")
+                    target.write(chunk)
+                    remaining -= len(chunk)
+            if reader.stdout.read(1) != b"\n":
+                raise ValueError("Malformed Git batch response")
+        reader.stdin.close()
+        if reader.wait():
+            raise ValueError("Git failed to read rule inputs")
+
+
+def install(root, pin):
+    if root != HERE.parent or not re.fullmatch("[a-f0-9]{64}", pin):
+        raise ValueError("Install from this checkout with an explicit reviewed fingerprint")
+    runner = HERE / "verify-rules"
+    runpy.run_path(str(runner))["verify_pin"](root, pin)
+    hooks = Path(os.fsdecode(git("rev-parse", "--absolute-git-dir").strip())) / "hooks"
+    if sp.run(["git", "config", "--get", "core.hooksPath"], stdout=sp.DEVNULL).returncode != 1:
+        raise ValueError("An existing hooks directory is configured")
+    hook = hooks / "pre-push"
+    if os.path.lexists(hook):
+        raise ValueError("An existing pre-push hook must be preserved")
+    target = Path.home() / ".local/share/picklede/rules"
+    if target.resolve().is_relative_to(root):
+        raise ValueError("Store the pin outside the checkout")
+    target.mkdir(mode=0o700, parents=True, exist_ok=False)
+    for path, data in (("verify-rules", runner.read_bytes()), ("rule-guard", Path(__file__).read_bytes()),
+                       ("fingerprint", (pin + "\n").encode())):
+        dest = target / path
+        dest.write_bytes(data)
+        dest.chmod(0o500 if path == "rule-guard" else 0o400)
+    hooks.mkdir(exist_ok=True)
+    with hook.open("x") as out:
+        out.write("#!/bin/sh\nexec /usr/bin/python3 -I " + shlex.quote(str(target / "rule-guard")) + " --pre-push\n")
+    hook.chmod(0o700)
+    print(target, hook, sep="\n")
+
+
+def payload_digest(stage):
+    digest = hashlib.sha256()
+    files = 0
+    for path in sorted(stage.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("Unexpected link in staged package")
+        if path.is_file():
+            files += 1
+            with path.open("rb") as source:
+                content = hashlib.file_digest(source, "sha256").digest()
+            digest.update(os.fsencode(path.relative_to(stage)) + b"\0" + (path.stat().st_mode & 0o777).to_bytes(2) + content)
+    if not files:
+        raise ValueError("Missing staged package")
+    return digest.hexdigest()
+
+
+def candidate(root, verify, pin):
+    verify(root, pin)
+    paths = ("Cargo.toml", "Cargo.lock", "build.rs", ".cargo", "src", "rust", "tests", "scripts", "session")
+    if git("status", "--porcelain", "--untracked-files=all", "--", *paths, cwd=root):
+        raise ValueError("Commit the release inputs before formal acceptance")
+    return git("rev-parse", "--verify", "HEAD", cwd=root).strip().decode()
+
+
+def require_pass(commit, pin, stage=None):
+    path = HERE / "acceptance.json"
+    if not path.is_file():
+        raise ValueError("Release blocked. No formal acceptance PASS.")
+    result = json.loads(path.read_text())
+    if not isinstance(result, dict):
+        raise ValueError("Invalid acceptance record")
+    if (result.get("status") != "PASS" or result.get("commit") != commit
+            or result.get("fingerprint") != pin or not re.fullmatch("[a-f0-9]{64}", result.get("payload", ""))):
+        raise ValueError("Release blocked. Acceptance does not cover this commit and rule set.")
+    if stage is not None and payload_digest(stage) != result["payload"]:
+        raise ValueError("Release blocked. Staged files changed after acceptance.")
+
+
+def accept(root, verify, pin):
+    commit = candidate(root, verify, pin)
+    receipt = HERE / "acceptance.json"
+    receipt.unlink(missing_ok=True)
+    release = root / "target/release"
+    sp.run(["bash", "scripts/build-session"], cwd=root, check=True,
+           env=dict(os.environ, CARGO_TARGET_DIR=str(release.parent)))
+
+    def staged():
+        with tempfile.TemporaryDirectory(prefix="picklede-candidate.") as tmp:
+            sp.run(["sh", "scripts/install-session"], cwd=root, check=True,
+                   env=dict(os.environ, DESTDIR=tmp, PICKLEDE_RELEASE_DIR=str(release)))
+            return payload_digest(Path(tmp))
+
+    payload = staged()
+    result = sp.run([root / "scripts/verify-rules", "--expect", pin, "--release-dir", release], cwd=root)
+    if result.returncode == 75:
+        raise SystemExit(75)
+    result.check_returncode()
+    if candidate(root, verify, pin) != commit or staged() != payload:
+        raise ValueError("Candidate changed during acceptance")
+    record = dict(status="PASS", commit=commit, fingerprint=pin, payload=payload)
+    with tempfile.NamedTemporaryFile(mode="w", dir=HERE, delete=False) as out:
+        json.dump(record, out)
+    os.replace(out.name, receipt)
+    print(f"Acceptance PASS for {commit}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--install", metavar="SHA256")
+    mode.add_argument("--pre-push", action="store_true")
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--acceptance", action="store_true", help="Explicit formal acceptance for the current commit")
+    mode.add_argument("--check-release", action="store_true")
+    parser.add_argument("--stage", type=Path)
+    args = parser.parse_args()
+    root = Path(os.fsdecode(git("rev-parse", "--show-toplevel").strip()))
+    if args.install:
+        return install(root, args.install)
+    if HERE.is_relative_to(root):
+        raise ValueError("Use the installed external verifier")
+    pin = (HERE / "fingerprint").read_text().strip()
+    verify = runpy.run_path(str(HERE / "verify-rules"))["verify_pin"]
+    if args.acceptance:
+        return accept(root, verify, pin)
+    if args.check_release:
+        require_pass(candidate(root, verify, pin), pin, args.stage)
+        return
+    if args.check:
+        verify(root, pin)
+        print("Working tree matches the pinned rules.")
+        return
+    checked = set()
+    for line in sys.stdin:
+        ref, oid, remote, previous = line.split()
+        if set(oid) == {"0"}:
+            continue
+        if re.match(r"refs/tags/(?:v?\d+(?:[.-]|$)|release(?:[-/]|$))", remote, re.I):
+            require_pass(git("rev-parse", "--verify", oid + "^{commit}").strip().decode(), pin)
+        if oid in checked:
+            continue
+        with tempfile.TemporaryDirectory(prefix="picklede-rule-tree.") as tmp:
+            snapshot(oid, Path(tmp))
+            verify(Path(tmp), pin)
+        checked.add(oid)
+        print(f"Verified pinned rules for {remote} at {oid[:12]}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, sp.CalledProcessError) as err:
+        sys.exit(f"PickleDE rule guard failed: {err}")

@@ -10,7 +10,7 @@ PEAK_KIB = 285008
 WARM_P95_MS = 1457.4
 
 
-def check(sessions):
+def check(sessions, *, resources_only=False):
     if len(sessions) != 3:
         raise ValueError("Need three complete desktop sessions")
     warm = []
@@ -36,13 +36,13 @@ def check(sessions):
         if max(idle["pss_kib"], closed["pss_kib"]) > IDLE_KIB * 1.05:
             raise ValueError("Idle process tree PSS exceeds baseline by over 5%")
         for i, (opened, returned) in enumerate(zip(cycles[::2], cycles[1::2]), 1):
-            if opened["run"] != i or returned["run"] != i or opened["mapped_ms"] <= 0:
+            if opened["run"] != i or returned["run"] != i or not (0 < opened["mapped_ms"] < math.inf):
                 raise ValueError("Missing or repeated launch")
             if i > 1:
                 warm.append(opened["mapped_ms"])
     p95 = sorted(warm)[math.ceil(len(warm) * .95) - 1]
     print(f'Warm map p95 {p95} ms, peak {max(s[-1]["peak_pss_kib"] for s in sessions)} KiB')
-    if p95 > WARM_P95_MS * 1.10:
+    if not resources_only and p95 > WARM_P95_MS * 1.10:
         raise ValueError("Warm map p95 exceeds baseline by over 10%")
 
 

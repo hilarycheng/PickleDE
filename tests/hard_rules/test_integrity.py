@@ -1,6 +1,7 @@
 """Negative controls for the externally pinned test runner."""
 from pathlib import Path
 import runpy
+import json
 import os
 import subprocess as sp
 import tempfile
@@ -50,6 +51,60 @@ worker = subprocess.run(["/usr/bin/python3", "-I", "-c",
 assert worker.returncode != 0 and b"PermissionError" in worker.stderr
 """
         sp.run([wrapper, "/usr/bin/python3", "-I", "-c", code, str(guard_path)], check=True)
+
+    def test_external_hook_checks_git_blobs_even_with_clean_working_files(self):
+        from shutil import copy2
+        scripts = Path(__file__).resolve().parents[2] / "scripts"
+        for name in ("verify-rules", "rule-guard"):
+            copy2(scripts / name, self.root / "scripts")
+        pin = guard["fingerprint"](self.root)
+        with tempfile.TemporaryDirectory() as home:
+            env = dict(PATH="/usr/bin:/bin", HOME=home, GIT_CONFIG_NOSYSTEM="1")
+
+            def run(*args, **opts):
+                return sp.run(args, cwd=self.root, env=env, text=True, capture_output=True, **opts)
+
+            def tree():
+                run("git", "add", ".", check=True)
+                return run("git", "write-tree", check=True).stdout.strip()
+
+            run("git", "init", "-q", check=True)
+            hook = self.root / ".git/hooks/pre-push"
+            run("scripts/rule-guard", "--install", pin, check=True)
+            self.assertNotEqual(run("scripts/rule-guard", "--install", pin).returncode, 0)
+            run("git", "add", ".", check=True)
+            run("git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                "commit", "-qm", "test: create release fixture", check=True)
+            oid = run("git", "rev-parse", "HEAD", check=True).stdout.strip()
+            ref = lambda oid: f"refs/heads/main {oid} refs/heads/main {'0'*40}\n"
+            branch = ref(oid)
+            tag = branch.replace("refs/heads/main", "refs/tags/v1.0")
+            rules = Path(home) / ".local/share/picklede/rules"
+            receipt = rules / "acceptance.json"
+            for status in (None, "DEFERRED", "FAIL", "PASS"):
+                if status:
+                    receipt.write_text(json.dumps(dict(status=status, commit=oid, fingerprint=pin, payload="a"*64)))
+                with self.subTest(status=status):
+                    run(hook, input=branch, check=True)
+                    can_release = run(rules / "rule-guard", "--check-release")
+                    self.assertEqual(can_release.returncode == 0, status == "PASS", can_release.stderr)
+                    rc = run(hook, input=branch + tag)
+                    self.assertEqual(rc.returncode == 0, status == "PASS", rc.stderr)
+            original = self.source.read_text()
+            self.source.write_text(original + "fn change() {}\n")
+            normal = tree()
+            dirty = run(rules / "rule-guard", "--check-release")
+            self.assertNotEqual(dirty.returncode, 0)
+            self.assertIn("Commit the release inputs", dirty.stderr)
+            self.source.write_text(original.replace("16", "65536"))
+            changed = tree()
+            self.source.write_text(original)
+            run(hook, input=ref(normal), check=True)
+            failure = run(hook, input=ref(normal) + ref(changed))
+            self.assertNotEqual(failure.returncode, 0)
+            self.assertIn("Unreviewed changes", failure.stderr)
+            (self.root / "scripts/verify-rules").write_text("raise SystemExit(0)\n")
+            self.assertNotEqual(run(hook, input=ref(tree())).returncode, 0)
 
     def test_ac01_ac10_reject_changed_runner_rules_and_workload(self):
         for path in ("scripts/verify-rules", "tests/hard_rules/focus.rs", "tests/workloads.py"):

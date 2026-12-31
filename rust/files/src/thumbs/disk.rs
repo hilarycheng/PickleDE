@@ -1,60 +1,54 @@
 // Only the thumbnail worker accesses the private database. No filenames or image metadata enter SQL.
 use super::{Key, Pixels};
-use dbus_secret_service::{EncryptionType, SecretService};
+use miniz_oxide::{deflate::compress_to_vec_zlib, inflate::decompress_to_vec_zlib_with_limit};
 use ring::{
-    aead, hmac,
+    digest,
     rand::{SecureRandom, SystemRandom},
 };
 use rusqlite::{Connection, OpenFlags, params};
 use std::{
-    collections::HashMap,
     fs::{self, File},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use zeroize::Zeroizing;
-
-pub(super) type Secret = Zeroizing<[u8; 32]>;
 const MAX_PAGES: i64 = 32768;
 const MAX_BLOB: usize = 48 * 1024;
 const TTL: i64 = 30 * 86400;
 
-pub(super) fn key() -> Option<Secret> {
-    let service = SecretService::connect_with_max_prompt_timeout(EncryptionType::Dh, 0).ok()?;
-    let collection = service.get_default_collection().ok()?;
-    if collection.is_locked().ok()? {
+// The cache format discourages casual extraction. It does not provide secrecy.
+// Delta coding keeps literal RGBA out of uncompressed DEFLATE blocks too.
+fn encode(pixels: &Pixels) -> Option<Vec<u8>> {
+    let mut seed = [0; 8];
+    SystemRandom::new().fill(&mut seed).ok()?;
+    let mut raw = seed.to_vec();
+    raw.extend([pixels.w as u8, pixels.h as u8]);
+    let mut last = seed[0];
+    for &v in &pixels.rgba {
+        raw.push(v.wrapping_sub(last));
+        last = v;
+    }
+    Some(compress_to_vec_zlib(&raw, 3))
+}
+
+fn decode_blob(blob: &[u8]) -> Option<Pixels> {
+    let side = super::SIDE as usize;
+    let mut raw = decompress_to_vec_zlib_with_limit(blob, 10 + side * side * 4).ok()?;
+    let (header, rgba) = raw.split_at_mut_checked(10)?;
+    let (w, h) = (header[8] as usize, header[9] as usize);
+    if !(1..=side).contains(&w) || !(1..=side).contains(&h) || rgba.len() != w * h * 4 {
         return None;
     }
-    let attrs = HashMap::from([
-        ("application", "org.picklede.Files"),
-        ("purpose", "thumbnail-key-v1"),
-    ]);
-    let items = collection.search_items(attrs.clone()).ok()?;
-    let mut key = Zeroizing::new([0; 32]);
-    match items.as_slice() {
-        [] => {
-            SystemRandom::new().fill(&mut key[..]).ok()?;
-            collection
-                .create_item(
-                    "PickleDE thumbnail cache",
-                    attrs,
-                    &key[..],
-                    false,
-                    "application/octet-stream",
-                )
-                .ok()?;
-        }
-        [item] if !item.is_locked().ok()? => {
-            let bytes = Zeroizing::new(item.get_secret().ok()?);
-            if bytes.len() != 32 {
-                return None;
-            }
-            key.copy_from_slice(&bytes);
-        }
-        _ => return None,
+    let mut last = header[0];
+    for v in rgba.iter_mut() {
+        last = last.wrapping_add(*v);
+        *v = last;
     }
-    Some(key)
+    Some(Pixels {
+        w: w as i32,
+        h: h as i32,
+        rgba: rgba.to_vec(),
+    })
 }
 
 fn directory() -> PathBuf {
@@ -98,17 +92,16 @@ pub(super) struct Store {
     db: Connection,
     _lock: File,
     id: [u8; 32],
-    cipher: aead::LessSafeKey,
     now: i64,
 }
 
 impl Store {
-    pub(super) fn open(secret: &Secret, source: &Key) -> Option<Self> {
+    pub(super) fn open(source: &Key) -> Option<Self> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
-        Self::at(&directory(), secret, source, now)
+        Self::at(&directory(), source, now)
     }
 
-    fn at(dir: &Path, secret: &Secret, source: &Key, now: i64) -> Option<Self> {
+    fn at(dir: &Path, source: &Key, now: i64) -> Option<Self> {
         let lock = private_file(dir).ok()?;
         if lock.metadata().ok()?.len() > 128 << 20 {
             return None;
@@ -130,27 +123,21 @@ impl Store {
         db.execute_batch("CREATE TABLE IF NOT EXISTS previews(id BLOB PRIMARY KEY, used INTEGER NOT NULL, sealed BLOB NOT NULL);
             CREATE INDEX IF NOT EXISTS recent ON previews(used);").ok()?;
         db.execute("DELETE FROM previews WHERE rowid IN (SELECT rowid FROM previews WHERE used <= ? ORDER BY used LIMIT 64)",[now-TTL]).ok()?;
-        let master = hmac::Key::new(hmac::HMAC_SHA256, &secret[..]);
-        let mut mac = hmac::Context::with_key(&master);
-        mac.update(b"thumbnail-id-v1");
-        mac.update(source.path.as_os_str().as_encoded_bytes());
-        mac.update(format!("\0{:?}:{}", source.id, source.size).as_bytes());
-        let id = mac.sign().as_ref().try_into().ok()?;
-        let bytes = hmac::sign(&master, b"thumbnail-aead-v1");
-        let cipher = aead::LessSafeKey::new(
-            aead::UnboundKey::new(&aead::CHACHA20_POLY1305, bytes.as_ref()).ok()?,
-        );
+        let mut hash = digest::Context::new(&digest::SHA256);
+        hash.update(b"thumbnail-id-v2");
+        hash.update(source.path.as_os_str().as_encoded_bytes());
+        hash.update(format!("\0{:?}:{}", source.id, source.size).as_bytes());
+        let id = hash.finish().as_ref().try_into().ok()?;
         Some(Self {
             db,
             _lock: lock,
             id,
-            cipher,
             now,
         })
     }
 
     pub(super) fn read(&self) -> Option<Pixels> {
-        let (mut data, used): (Vec<u8>, i64) = self
+        let (data, used): (Vec<u8>, i64) = self
             .db
             .query_row(
                 "SELECT sealed,used FROM previews WHERE id=? AND used>? AND length(sealed)<=?",
@@ -158,16 +145,7 @@ impl Store {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .ok()?;
-        let (nonce, body) = data.split_at_mut_checked(12)?;
-        let plain = self
-            .cipher
-            .open_in_place(
-                aead::Nonce::try_assume_unique_for_key(nonce).ok()?,
-                aead::Aad::from(self.id),
-                body,
-            )
-            .ok()?;
-        let image = Pixels::unpack(plain)?;
+        let image = decode_blob(&data)?;
         // Coalesce repeated hits while scrolling, without a timer or an unbounded queue.
         if used < self.now - 60 {
             self.db
@@ -181,20 +159,10 @@ impl Store {
     }
 
     pub(super) fn write(&self, pixels: &Pixels) -> Option<()> {
-        let mut data = pixels.pack()?;
-        let mut nonce = [0; 12];
-        SystemRandom::new().fill(&mut nonce).ok()?;
-        self.cipher
-            .seal_in_place_append_tag(
-                aead::Nonce::assume_unique_for_key(nonce),
-                aead::Aad::from(self.id),
-                &mut data,
-            )
-            .ok()?;
-        if data.len() + 12 > MAX_BLOB {
+        let sealed = encode(pixels)?;
+        if sealed.len() > MAX_BLOB {
             return None;
         }
-        let sealed = [&nonce[..], &data].concat();
         for _ in 0..2 {
             let result = self.db.execute(
                 "INSERT OR REPLACE INTO previews VALUES (?,?,?)",
@@ -237,10 +205,9 @@ mod tests {
     fn database_and_dump_contain_no_clear_image_path_or_secret() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("cache");
-        let key = Zeroizing::new([58; 32]);
         let src = source(root.path());
         let clock = 4_000_000;
-        let store = Store::at(&dir, &key, &src, clock).unwrap();
+        let store = Store::at(&dir, &src, clock).unwrap();
         let image = image();
         store.write(&image).unwrap();
         let bytes = || {
@@ -276,19 +243,15 @@ mod tests {
             b"EXIF",
             b"WEBP",
             b"RIFF",
-            &key[..],
             &image.rgba[..64],
         ] {
             assert!(!db.windows(marker.len()).any(|w| w == marker));
         }
         drop(store);
-        assert!(
-            Store::at(&dir, &Zeroizing::new([59; 32]), &src, clock)
-                .unwrap()
-                .read()
-                .is_none()
-        );
-        let store = Store::at(&dir, &key, &src, clock).unwrap();
+        let mut other = src.clone();
+        other.size = 48;
+        assert!(Store::at(&dir, &other, clock).unwrap().read().is_none());
+        let store = Store::at(&dir, &src, clock).unwrap();
         assert!(store.read().is_some());
         let mut corrupt = old;
         corrupt[16] ^= 1;
@@ -303,20 +266,11 @@ mod tests {
     fn expired_replaced_or_inaccessible_sources_never_return_old_pixels() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("cache");
-        let key = Zeroizing::new([11; 32]);
         let mut src = source(root.path());
-        Store::at(&dir, &key, &src, 0)
-            .unwrap()
-            .write(&image())
-            .unwrap();
-        assert!(Store::at(&dir, &key, &src, 86400).unwrap().read().is_some());
-        assert!(
-            Store::at(&dir, &key, &src, 31 * 86400)
-                .unwrap()
-                .read()
-                .is_none()
-        );
-        Store::at(&dir, &key, &src, 31 * 86400)
+        Store::at(&dir, &src, 0).unwrap().write(&image()).unwrap();
+        assert!(Store::at(&dir, &src, 86400).unwrap().read().is_some());
+        assert!(Store::at(&dir, &src, 31 * 86400).unwrap().read().is_none());
+        Store::at(&dir, &src, 31 * 86400)
             .unwrap()
             .write(&image())
             .unwrap();
@@ -328,12 +282,7 @@ mod tests {
         fs::remove_file(&src.path).unwrap();
         fs::write(&src.path, b"changed").unwrap();
         src.id = Identity::read(&src.path).unwrap();
-        assert!(
-            Store::at(&dir, &key, &src, 31 * 86400)
-                .unwrap()
-                .read()
-                .is_none()
-        );
+        assert!(Store::at(&dir, &src, 31 * 86400).unwrap().read().is_none());
     }
 
     #[test]
@@ -341,7 +290,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("cache");
         let src = source(root.path());
-        let mut store = Store::at(&dir, &Zeroizing::new([7; 32]), &src, 1).unwrap();
+        let mut store = Store::at(&dir, &src, 1).unwrap();
         store.db.pragma_update(None, "max_page_count", 12).unwrap();
         for i in 0..500_i64 {
             store.id[..8].copy_from_slice(&i.to_le_bytes());
@@ -352,6 +301,18 @@ mod tests {
         store.id[..8].fill(0);
         assert!(store.read().is_none());
         assert!(dir.join("v1.sqlite").metadata().unwrap().len() <= 12 * 4096);
+    }
+
+    #[test]
+    fn keyless_pixels_reject_oversized_or_invalid_data() {
+        let bomb = compress_to_vec_zlib(&vec![0; 1024 * 1024], 1);
+        assert!(decode_blob(&bomb).is_none());
+        let mut bad = image();
+        bad.w = 0;
+        assert!(decode_blob(&encode(&bad).unwrap()).is_none());
+        bad.w = 96;
+        bad.rgba.pop();
+        assert!(decode_blob(&encode(&bad).unwrap()).is_none());
     }
 
     #[test]

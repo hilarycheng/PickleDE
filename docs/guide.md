@@ -32,12 +32,18 @@ In a full login, try these controls first.
 ## Install a login session
 
 The [Ubuntu package builder](../scripts/package-session) targets Ubuntu 24.04. Run it from the repository root.
-It builds the release executables and creates a local Debian archive without installing it.
-To build the executables alone, use `bash scripts/build-session`.
+For a local preview, run `scripts/package-session target/preview.deb`. Packages outside `dist/` carry a `~preview` version.
+To build only the executables, use `bash scripts/build-session`.
+
+Formal acceptance runs only on request. With the external guard installed, run `~/.local/share/picklede/rules/rule-guard --acceptance` from the committed checkout.
+The guard builds the candidate and records a PASS only after all checks succeed.
+Exit code 75 means latency checks were deferred. Inspect `target/rule-results.jsonl` for the load samples.
+Branch pushes remain available. Version tags and packages under `dist/` require a matching PASS.
+Packaging checks the staged files against the accepted build before stripping symbols.
 
 ```bash
 scripts/package-session
-archive="dist/picklede_0.1.0-34_$(dpkg --print-architecture).deb"
+archive="dist/picklede_0.1.0-35_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"

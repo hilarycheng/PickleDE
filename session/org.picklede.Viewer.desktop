@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pickle Text Viewer
+GenericName=File Viewer
+Comment=Inspect logs, text and binary files or compare two paths
+Exec=picklede-viewer -- %F
+TryExec=picklede-viewer
+Icon=text-x-generic
+Categories=Utility;Viewer;
+Keywords=Log;Text;Hex;Compare;

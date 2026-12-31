@@ -46,6 +46,7 @@ pub enum InputEvent {
     Key(u32, wl_keyboard::KeyState),
     PointerEnter(wl_surface::WlSurface, f64, f64),
     PointerLeave(wl_surface::WlSurface),
+    Axis(f64),
     Motion(f64, f64),
     Button(u32, wl_pointer::ButtonState),
 }
@@ -424,6 +425,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             wl_pointer::Event::Leave { surface, .. } => {
                 state.pointer_serial = None;
                 state.input_events.push(InputEvent::PointerLeave(surface));
+            }
+            wl_pointer::Event::Axis { value, .. } => {
+                state.input_events.push(InputEvent::Axis(value))
             }
             wl_pointer::Event::Motion {
                 surface_x,

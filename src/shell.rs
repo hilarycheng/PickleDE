@@ -860,3 +860,13 @@ delegate_layer_shell!(ServerState);
 delegate_session_lock!(ServerState);
 delegate_viewporter!(ServerState);
 delegate_xdg_activation!(ServerState);
+
+#[cfg(test)]
+impl Shell {
+    // Socket-pair test clients have no plugin process. Mark their overlay after
+    // layer creation, at the same boundary as the production PID check.
+    pub(crate) fn register_test_notice(&mut self) {
+        let surface = self.panels.last().unwrap().0.wl_surface().clone();
+        self.notices.push((surface, None));
+    }
+}

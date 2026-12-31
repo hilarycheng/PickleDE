@@ -52,6 +52,15 @@ impl XdgClient {
         surface: &wl_surface::WlSurface,
         overlay: bool,
     ) -> panel::ZwlrLayerSurfaceV1 {
+        self.named_panel(surface, overlay, "test-panel")
+    }
+
+    pub fn named_panel(
+        &self,
+        surface: &wl_surface::WlSurface,
+        overlay: bool,
+        namespace: &str,
+    ) -> panel::ZwlrLayerSurfaceV1 {
         let layer = if overlay {
             layers::Layer::Overlay
         } else {
@@ -67,7 +76,7 @@ impl XdgClient {
                 surface,
                 None,
                 layer,
-                "test-panel".into(),
+                namespace.into(),
                 &self.queue.handle(),
                 (),
             );

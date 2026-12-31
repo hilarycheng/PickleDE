@@ -534,6 +534,20 @@ mod tests {
     }
 
     #[test]
+    fn nt04_notification_preserves_pointer_lock_and_relative_motion() {
+        let mut f = Fixture::new();
+        let _lock = f.lock();
+        f.pump();
+        assert_eq!(f.observer.events, ["locked"]);
+        let _notice =
+            crate::input_tests::boundaries::notice(&mut f.client, &mut f.display, &mut f.state);
+        f.move_mouse(5., 3.);
+        f.pump();
+        assert_eq!(f.observer.events, ["locked"]);
+        assert_eq!(f.observer.deltas.len(), 1);
+    }
+
+    #[test]
     fn persistent_lock_ends_on_workspace_leave_and_screen_lock() {
         let mut f = Fixture::new();
         let _lock = f.lock();

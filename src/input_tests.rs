@@ -34,6 +34,15 @@ impl Window {
         state: &mut ServerState,
         small_input_region: bool,
     ) -> Self {
+        Self::named(display, state, small_input_region, "")
+    }
+
+    fn named(
+        display: &mut Display<ServerState>,
+        state: &mut ServerState,
+        small_input_region: bool,
+        app: &str,
+    ) -> Self {
         let (server, client) = UnixStream::pair().unwrap();
         display
             .handle()
@@ -47,10 +56,17 @@ impl Window {
         assert!(client.input_ready(), "missing seat capabilities or keymap");
         let surface = client.create_surface();
         let (shell, role) = client.create_toplevel(&surface);
+        if !app.is_empty() {
+            role.set_app_id(app.into());
+        }
         surface.commit();
         roundtrip(&mut client, display, state);
         shell.ack_configure(client.configure_serials()[0]);
-        let buffer = client.create_buffer();
+        let buffer = if app.is_empty() {
+            client.create_buffer()
+        } else {
+            client.create_solid_buffer((160, 120), 0xff224466)
+        };
         if small_input_region {
             client.set_input_region(&surface, 1, 1);
         }
@@ -1452,3 +1468,6 @@ fn floating_ssd_respects_client_mode_fullscreen_and_button_targets() {
     assert!(front.client.close_requested());
     assert!(!back.client.close_requested());
 }
+
+#[path = "../tests/support/focus_boundaries.rs"]
+pub(crate) mod boundaries;

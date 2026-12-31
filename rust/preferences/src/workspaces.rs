@@ -293,6 +293,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fb11_settings_round_trip_per_app_focus_without_moving_windows() {
+        for policy in ["default", "keep-active"] {
+            let value = json!({"workspace":4,"monitor":"DP-1","children":false,"lock":true,"focus_policy":policy});
+            let dest = Destination::parse(&value).expect("valid focus policy");
+            assert_eq!(encode(&dest), Some(value));
+        }
+        assert!(Destination::parse(&json!({"workspace":1,"focus_policy":"unknown"})).is_none());
+    }
+
+    #[test]
     fn settings_preserve_legacy_numbers_and_round_trip_monitor_rules() {
         for value in [
             json!(3),

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+[ "$1" = configure ] || exit 0
+. /usr/share/debconf/confmodule
+question=picklede-greeter/configuration
+db_get "$question"
+choice=$RET
+db_set "$question" 'Keep existing configuration'
+db_stop
+if [ "$choice" = 'Use PickleDE Greeter' ] && [ "${DEBIAN_FRONTEND:-}" != noninteractive ]; then
+    /usr/bin/python3 -I "${DPKG_ROOT:-}/usr/libexec/picklede/configure-greetd" apply
+fi

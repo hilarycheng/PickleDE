@@ -1,0 +1,7 @@
+Template: picklede-greeter/configuration
+Type: select
+Choices: Keep existing configuration, Use PickleDE Greeter
+Default: Keep existing configuration
+Description: Greeter configuration for greetd:
+ Choosing PickleDE backs up /etc/greetd/config.toml and changes its
+ default session. This does not start greetd or switch display managers.

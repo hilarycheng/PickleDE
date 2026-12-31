@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+. /usr/share/debconf/confmodule
+question=picklede-greeter/configuration
+if db_input high "$question"; then
+    db_go || db_reset "$question"
+elif [ "$?" != 30 ]; then
+    exit 1
+fi

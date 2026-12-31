@@ -1,0 +1,85 @@
+"""Update only simple default session assignments. Preserve all other TOML values."""
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+import tomllib
+
+config = Path(os.environ.get("DPKG_ROOT") or "/") / "etc/greetd/config.toml"
+backup = config.with_name("config.toml.picklede-backup")
+values = {"command": "/usr/libexec/picklede/bin/picklede --greeter --direct", "user": "_greetd"}
+
+
+def render(data):
+    text = data.decode()
+    expected = tomllib.loads(text)
+    expected["default_session"].update(values)
+    lines = text.splitlines(keepends=True)
+    active = False
+    found = set()
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            active = bool(re.fullmatch(r"\s*\[default_session\]\s*(?:#.*)?", line.strip()))
+        match = re.match(r"^(\s*)(command|user)\s*=", line)
+        if active and match:
+            indent, key = match.groups()
+            found.add(key)
+            lines[i] = f'{indent}{key} = "{values[key]}"\n'
+    result = "".join(lines)
+    if found != values.keys() or tomllib.loads(result) != expected:
+        raise ValueError("Unsupported default_session syntax")
+    return result.encode()
+
+
+def trusted(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError(f"Unsafe file {path}")
+    return info
+
+
+def update():
+    restore = sys.argv[1] == "restore"
+    if restore and not backup.exists():
+        return
+    directory = config.parent.lstat()
+    if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+        raise ValueError("Unsafe greetd directory")
+    info = trusted(config)
+    current = config.read_bytes()
+    if backup.exists():
+        trusted(backup)
+        original = backup.read_bytes()
+        if current == render(original):
+            if restore:
+                os.replace(backup, config)
+            return
+        if current != original:
+            raise ValueError("Local changes detected. Retaining configuration and backup")
+        if restore:
+            backup.unlink()
+            return
+    result = render(current)
+    if result == current:
+        return
+    with tempfile.NamedTemporaryFile(dir=config.parent, delete=False) as tmp:
+        path = Path(tmp.name)
+    try:
+        path.write_bytes(result)
+        os.chown(path, info.st_uid, info.st_gid)
+        path.chmod(stat.S_IMODE(info.st_mode))
+        if not backup.exists():
+            os.link(config, backup)
+        if config.read_bytes() != current:
+            raise ValueError("Configuration changed during setup")
+        os.replace(path, config)
+    finally:
+        path.unlink(missing_ok=True)
+
+
+try:
+    update()
+except (OSError, ValueError, KeyError) as error:
+    print(f"picklede-greeter: {error}. Skipping greetd configuration.", file=sys.stderr)

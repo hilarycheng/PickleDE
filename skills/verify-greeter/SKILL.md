@@ -15,3 +15,10 @@ For a rejected login with motion enabled, require visible movement and return to
 
 Require the additional keyboard-only gate on 100 fresh seats. Reject any pointer event from its driver.
 Check initial focus, forward and reverse Tab order, account entry, session choice, Radio, power cancellation and login retry.
+
+The debconf gate requires python3-pexpect, Debconf and a dialog frontend.
+It drives the real terminal selector under a temporary DPKG_ROOT with a private database.
+Require the default, noninteractive, opt-in, repeated selection, upgrade, removal and local edit checks.
+For packaging, run `scripts/verify-greeter --fixture --all --candidate` once.
+The candidate gate reruns the dialog against extracted scripts before publishing checksums.
+Include debconf.log and package-debconf.log as evidence. Never install the package during verification.

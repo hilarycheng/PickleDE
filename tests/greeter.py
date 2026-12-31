@@ -21,7 +21,7 @@ ROOT = Path.cwd()
 TARGET = ROOT / 'target'
 BIN = TARGET / 'release'
 GATES = ('build', 'auth', 'config', 'security', 'power', 'radio', 'layout', 'pixels',
-         'keyboard', 'pointer', 'handoff', 'resources', 'settings')
+         'keyboard', 'pointer', 'handoff', 'resources', 'settings', 'debconf')
 PHYSICAL = ('dedicated-account', 'physical-seat', 'pam', 'logout', 'fallback', 'target-budget', 'audio-device')
 
 
@@ -70,6 +70,8 @@ def main():
     gates = dict.fromkeys(GATES + PHYSICAL if args.native else GATES, 'UNKNOWN')
     try:
         driver = build()
+        run('/usr/bin/python3', '-I', 'tests/greeter_debconf.py', ROOT/'session/debconf', out/'debconf.log')
+        passed('debconf')
         keyboard_only(driver)
         stress(driver)
         exercise(driver)
@@ -535,14 +537,20 @@ def candidate():
         for directory in tree.rglob('*'):
             if directory.is_dir():
                 directory.chmod(0o755)
+        hooks=ROOT/'session/debconf'
+        for name in ('templates','config','postinst','prerm','postrm'):
+            shutil.copyfile(hooks/name,tree/'DEBIAN'/name)
+            (tree/'DEBIAN'/name).chmod(0o644 if name=='templates' else 0o755)
+        shutil.copyfile(hooks/'configure-greetd',prefix.parent/'configure-greetd')
+        (prefix.parent/'configure-greetd').chmod(0o644)
         control=tree/'DEBIAN/control'
         lines=control.read_text().splitlines()
-        version=next(line.split()[1] for line in lines if line.startswith('Version:'))+'+greeter1~fixture'
+        version=next(line.split()[1] for line in lines if line.startswith('Version:'))+'+greeter2~fixture'
         arch=next(line.split()[1] for line in lines if line.startswith('Architecture:'))
         control.write_text('\n'.join('Package: picklede-greeter' if line.startswith('Package:') else
                                      'Description: PickleDE isolated greeter test candidate' if line.startswith('Description:') else
                                      'Version: '+version if line.startswith('Version:') else
-                                     line+', pkexec' if line.startswith('Depends:') else line for line in lines)+'\n')
+                                     line+', pkexec, debconf (>= 0.5), python3 (>= 3.11)' if line.startswith('Depends:') else line for line in lines)+'\n')
         control.chmod(0o644)
         tree.chmod(0o755)
         deb=temp/f'picklede-greeter_{version}_{arch}.deb'
@@ -550,7 +558,11 @@ def candidate():
         extracted=temp/'check'
         run('dpkg-deb','--raw-extract',deb,extracted)
         assert not (extracted/'opt').exists() and not (extracted/'usr/share/wayland-sessions').exists()
-        assert not (extracted/'etc').exists() and not (extracted/'DEBIAN/postinst').exists()
+        assert not (extracted/'etc').exists()
+        for name in ('templates','config','postinst','prerm','postrm'):
+            assert digest(extracted/'DEBIAN'/name)==digest(hooks/name)
+        assert digest(extracted/'usr/libexec/picklede/configure-greetd')==digest(hooks/'configure-greetd')
+        run('/usr/bin/python3','-I','tests/greeter_debconf.py',extracted/'DEBIAN',out/'package-debconf.log')
         for name in ['picklede','picklede-greeter','picklede-preferences','picklede-panel','picklede-greeter-config']:
             file=extracted/'usr/libexec/picklede/bin'/name
             assert file.stat().st_mode & 0o7777 == 0o755

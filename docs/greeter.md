@@ -69,7 +69,15 @@ These ceilings catch regressions. Hardware requires a separate measured baseline
 
 Adding `--candidate` stages a separate, inactive test package only after all fixture gates pass.
 The package owns its own tree under `/usr/libexec/picklede` and a private session entry.
-It does not replace the installed PickleDE entry or install a display manager configuration.
+It leaves the installed PickleDE entry intact. Debconf defaults to **Keep existing configuration**.
+Noninteractive installation keeps the current configuration.
+Select **Use PickleDE Greeter** to back up `/etc/greetd/config.toml` as `config.toml.picklede-backup` in the same directory.
+The helper updates only the default session command and account. It preserves the terminal selection.
+It skips missing, unsafe or unsupported configurations with a warning.
+Run `sudo dpkg-reconfigure -f dialog picklede-greeter` to choose again.
+Keeping the existing configuration leaves any earlier selection in place.
+Removal restores the backup only when the generated configuration still matches.
+Local edits and their backup remain available for manual review.
 The candidate contains no service activation hooks. Keep GDM3 available.
 Do not install or switch the display manager as part of fixture verification.
 

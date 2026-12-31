@@ -95,6 +95,12 @@ Open **Settings → Layout → App workspaces**. Choose a running app from
 Choose a workspace, monitor or both, press **Set**, then **Apply**.
 Edit saved rows directly or remove them with the delete button.
 
+**Focus policy** defaults to **Default**. To try **Keep Active** with Brotato, select its running window.
+Choose **Auto workspace** and **Auto monitor** to keep its usual launch location.
+Select **Keep Active**, press **Set**, then **Apply**. For an existing rule, edit its focus policy directly.
+Switch workspaces while the game has focus. The window retains activation, but keyboard and pointer input move away.
+Games that pause on keyboard focus loss may still pause.
+
 #### Hard rules
 
 - Apply affects new groups only. Explicit launches and locked profile rules take priority over saved defaults.
@@ -402,16 +408,17 @@ Use **Default route** for automatic network selection, or choose an interface fr
 The native notification service handles desktop notifications. In **Notifications**, choose one of six positions.
 Adjust text size, width and corner radius. **Hide after** defaults to five seconds and overrides application timeout requests.
 Choose three, eight or twelve seconds, or **Until dismissed**.
-Click **×** at the upper right to dismiss a notification. The body invokes the app's default action when available.
+Banners let clicks and scrolling reach the window underneath. They leave keyboard focus unchanged.
+Open **Settings → Notifications → Notification Center** and press **Refresh** to list active messages.
+Choose an available action or **Dismiss**. Expired messages leave the list on refresh.
 
 The small header icon identifies the sender. App images appear beside the title and message.
-Clicking the image has the same effect as clicking the message.
 Firefox can supply a site image through Linux desktop notifications. Websites choose which image to send.
 
 ![Firefox notification from a local test page](screenshots/notification-firefox.png)
 
-Saved [screenshots](guide.md#screenshots) have a ten-second notification. Hover to pause the countdown.
-Click the preview or **Copy to Clipboard** to copy the original PNG. A **Copied ✓** message confirms success.
+Saved [screenshots](guide.md#screenshots) have a ten-second notification.
+In Notification Center, choose **Copy to Clipboard** to copy the original PNG. A **Copied ✓** message confirms success.
 **Open** uses the default PNG viewer. **Markup** starts [Pickle Pic](pic.md) in drawing mode.
 **Folder** opens the screenshot directory. The packaged shortcut for direct markup is
 **Ctrl + Shift + Print**. Remap it in **Shortcuts → Tools** if the profile offers it.

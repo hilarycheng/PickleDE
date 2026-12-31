@@ -47,6 +47,7 @@ Start only after ordinary sharing and remote control pass their checks.
 - **GPU diagnostics** — [Local capture tools](docs/gpu-capture.md) record graphics events for troubleshooting.
 - **Window management** — Windows support resizable splits, tabs, stacks, floating, fullscreen and scratchpad access.
 - **Workspaces** — Users can move windows and workspaces between monitors across ten workspaces.
+- **Focus policy** — Keep Active preserves activation for selected apps on hidden workspaces while keyboard and pointer focus move away.
 - **Placement** — [App workspaces](docs/settings.md#app-workspaces) assigns new groups to a workspace, monitor or both, with optional child tracking and locking.
 - **X11** — The compositor starts XWayland during session startup when enabled.
 - **Input** — The desktop supports configurable shortcuts, input methods and cross-application drag and drop.
@@ -59,7 +60,7 @@ Start only after ordinary sharing and remote control pass their checks.
 - **Session** — PickleDE runs independently of GNOME Shell and retains optional GNOME Control Center integration.
 - **Panel** — The status bar integrates the system tray, calendar, clock and device controls.
 - **Radio** — A user service plays stations independently of the panel and remembers station and volume.
-- **Notifications** — The desktop displays application notifications and supports notification actions.
+- **Notifications** — Banners pass clicks through and Notification Center offers actions for active messages.
 - **Authentication** — The session provides a polkit authentication agent for privileged actions.
 - **Locking and power** — The desktop supports manual locking, automatic locking and power management.
 - **Screen sharing** — Users can allow or stop sharing globally, and locking or resizing the desktop revokes access.

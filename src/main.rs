@@ -14,6 +14,7 @@ mod frames;
 mod gpu;
 mod gpu_recording;
 mod gpu_trace;
+mod greeter;
 mod network;
 use smithay::backend::renderer::gles::GlesRenderer;
 mod health;
@@ -171,6 +172,7 @@ struct ServerState {
     placement: placement::Placement,
     config_path: Option<std::path::PathBuf>,
     socket_name: Option<String>,
+    greeter: bool,
     pending_startup: bool,
     children: Vec<std::process::Child>,
     plugins: std::collections::BTreeMap<String, config::Plugin>,
@@ -274,6 +276,7 @@ impl ServerState {
             placement: placement::Placement::default(),
             config_path: None,
             socket_name: None,
+            greeter: false,
             pending_startup: false,
             children: Vec::new(),
             plugins: Default::default(),
@@ -1190,9 +1193,11 @@ impl Dispatch<wl_output::WlOutput, ()> for ServerState {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     const USAGE: &str = "usage: picklede [--serve [--config PATH] [--direct | --nested] [--drm-lease-stdin] [--keyboard-fd FD] [--pointer-fd FD] | --ctl COMMAND ...]";
-    let serve = match args.next() {
+    let first = args.next();
+    let login = first.as_deref() == Some(std::ffi::OsStr::new("--greeter"));
+    let serve = match first {
         None => false,
-        Some(arg) if arg == "--serve" => true,
+        Some(arg) if arg == "--serve" || login => true,
         Some(arg) if arg == "--network-monitor" => {
             let args: Vec<_> = args.map(|a| a.to_string_lossy().into_owned()).collect();
             return network::monitor(&args);
@@ -1263,8 +1268,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if nested && (native || keyboard_fd.is_some() || pointer_fd.is_some()) {
             return Err("--nested uses the host display and seat".into());
         }
+        if login {
+            if !(direct || nested) || config_path.is_some() {
+                return Err(USAGE.into());
+            }
+            greeter::check(nested)?;
+        }
         run_server(
             display,
+            login,
             native,
             keyboard_fd,
             pointer_fd,
@@ -1280,6 +1292,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 fn run_server(
     display: Display<ServerState>,
+    login: bool,
     native: bool,
     keyboard_fd: Option<i32>,
     pointer_fd: Option<i32>,
@@ -1288,14 +1301,22 @@ fn run_server(
     direct: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let required = config_path.is_some();
-    let config_path = config_path.or_else(config::path);
+    let config_path = if login {
+        None
+    } else {
+        config_path.or_else(config::path)
+    };
     #[cfg(not(feature = "standalone"))]
     if direct {
         return Err("--direct requires a standalone build".into());
     }
     #[cfg(feature = "standalone")]
     let seat = if direct {
-        let seat = direct::Seat::open(config::login_size(config_path.as_deref(), false))?;
+        let seat = direct::Seat::open(if login {
+            None
+        } else {
+            config::login_size(config_path.as_deref(), false)
+        })?;
         RUNTIME_OUTPUT_SIZE
             .set(seat.size())
             .map_err(|_| "output size already set")?;
@@ -1368,14 +1389,22 @@ fn run_server(
         state.repaint = true;
     }
 
-    let socket = ListeningSocket::bind_auto("picklede", 0..32)?;
-    let socket_name = socket.socket_name().unwrap().to_owned();
-    let name = socket_name.to_string_lossy().into_owned();
-    let _control = ipc::attach(&handle, &name)?;
     wallpaper::attach(&handle, &mut state)?;
-    state.socket_name = Some(name);
-    state.config_path = config_path;
-    state.reload(required)?;
+    state.greeter = login;
+    let mut child = None;
+    let mut _control = None;
+    let mut listener = None;
+    if login {
+        child = Some(greeter::start(&mut state, nested)?);
+    } else {
+        let socket = ListeningSocket::bind_auto("picklede", 0..32)?;
+        let name = socket.socket_name().unwrap().to_string_lossy().into_owned();
+        _control = Some(ipc::attach(&handle, &name)?);
+        state.socket_name = Some(name);
+        listener = Some(socket);
+        state.config_path = config_path;
+        state.reload(required)?;
+    }
     #[cfg(feature = "standalone")]
     if direct {
         state.start_direct().map_err(std::io::Error::other)?;
@@ -1392,7 +1421,17 @@ fn run_server(
             eprintln!("XWayland unavailable: {error}");
         }
     }
-    handle.insert_source(children, |_, _, (_, state)| {
+    let signal = event_loop.get_signal();
+    let exit = std::rc::Rc::new(std::cell::Cell::new(false));
+    let success = exit.clone();
+    handle.insert_source(children, move |_, _, (_, state)| {
+        if let Some(child) = child.as_mut() {
+            if let Ok(Some(status)) = child.try_wait() {
+                success.set(status.success());
+                signal.stop();
+            }
+            return;
+        }
         state.reap();
         state.publish();
     })?;
@@ -1414,42 +1453,43 @@ fn run_server(
         },
     )?;
 
-    handle.insert_source(
-        Generic::new(socket, Interest::READ, Mode::Level),
-        |_, socket, (display, state)| {
-            while let Some(stream) = socket.accept()? {
-                let data = Arc::new(ClientState::default());
-                let client = display.handle().insert_client(stream, data.clone())?;
-                if let Ok(credentials) = client.get_credentials(&state.handle) {
-                    let pid = credentials.pid as u32;
-                    data.portal.store(
-                        state
-                            .plugins
-                            .get("screencast")
-                            .is_some_and(|p| p.child.id() == pid),
-                        std::sync::atomic::Ordering::Release,
-                    );
-                    data.locker.store(
-                        state
-                            .shell
-                            .locker
-                            .as_ref()
-                            .is_some_and(|child| child.id() == pid),
-                        std::sync::atomic::Ordering::Release,
-                    );
-                    data.ime.store(
-                        state
-                            .plugins
-                            .get("input-method")
-                            .is_some_and(|p| p.child.id() == pid),
-                        std::sync::atomic::Ordering::Release,
-                    );
+    if let Some(socket) = listener {
+        handle.insert_source(
+            Generic::new(socket, Interest::READ, Mode::Level),
+            |_, socket, (display, state)| {
+                while let Some(stream) = socket.accept()? {
+                    let data = Arc::new(ClientState::default());
+                    let client = display.handle().insert_client(stream, data.clone())?;
+                    if let Ok(credentials) = client.get_credentials(&state.handle) {
+                        let pid = credentials.pid as u32;
+                        data.portal.store(
+                            state
+                                .plugins
+                                .get("screencast")
+                                .is_some_and(|p| p.child.id() == pid),
+                            std::sync::atomic::Ordering::Release,
+                        );
+                        data.locker.store(
+                            state
+                                .shell
+                                .locker
+                                .as_ref()
+                                .is_some_and(|child| child.id() == pid),
+                            std::sync::atomic::Ordering::Release,
+                        );
+                        data.ime.store(
+                            state
+                                .plugins
+                                .get("input-method")
+                                .is_some_and(|p| p.child.id() == pid),
+                            std::sync::atomic::Ordering::Release,
+                        );
+                    }
                 }
-            }
-            Ok(PostAction::Continue)
-        },
-    )?;
-
+                Ok(PostAction::Continue)
+            },
+        )?;
+    }
     #[cfg(all(feature = "native-input", target_os = "linux"))]
     for (fd, kind) in native_inputs {
         let mut reader = native_input::Reader::new(kind);
@@ -1467,14 +1507,18 @@ fn run_server(
     let stop = event_loop.get_signal();
     handle.insert_source(
         calloop::timer::Timer::from_duration(std::time::Duration::from_secs(1)),
-        |_, _, (display, state)| {
-            state.idle();
+        move |_, _, (display, state)| {
+            if !login {
+                state.idle();
+            }
             #[cfg(feature = "standalone")]
             state.check_outputs();
-            state.check_xwayland();
-            state.start_login_apps();
-            state.recover_services(Instant::now());
-            state.clipboard.x11.expire();
+            if !login {
+                state.check_xwayland();
+                state.start_login_apps();
+                state.recover_services(Instant::now());
+                state.clipboard.x11.expire();
+            }
             if state.repaint || (!state.shell.locked && state.clipboard.x11.source_closed()) {
                 if let Err(e) = state.render_if_needed() {
                     eprintln!("idle: {e}")
@@ -1486,23 +1530,25 @@ fn run_server(
     )?;
     handle.insert_source(signals, move |_, _, _| stop.stop())?;
 
-    println!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
-    std::io::stdout().flush()?;
-    // Only the login entry opts into the first-run guide. Never show it on reload.
-    if std::env::var("PICKLEDE_FIRST_LOGIN").as_deref() == Ok("1")
-        && std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
-        && std::env::var("PICKLEDE_AUTOSTART").as_deref() == Ok("1")
-        && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
-        && let Err(error) = state.command("exec picklede-preferences --welcome-login")
-    {
-        eprintln!("Welcome guide: {error}");
+    if !login {
+        println!("WAYLAND_DISPLAY={}", state.socket_name.as_ref().unwrap());
+        std::io::stdout().flush()?;
+        // Only the login entry opts into the first-run guide. Never show it on reload.
+        if std::env::var("PICKLEDE_FIRST_LOGIN").as_deref() == Ok("1")
+            && std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+            && std::env::var("PICKLEDE_AUTOSTART").as_deref() == Ok("1")
+            && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
+            && let Err(error) = state.command("exec picklede-preferences --welcome-login")
+        {
+            eprintln!("Welcome guide: {error}");
+        }
+        // Start user-selected applications only once per login, never on config reload.
+        state.pending_startup = std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
+            && std::env::var("PICKLEDE_AUTOSTART").as_deref() == Ok("1")
+            && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
+            && state.config.startup;
+        state.start_login_apps();
     }
-    // Start user-selected applications only once per login, never on config reload.
-    state.pending_startup = std::env::var("PICKLEDE_SESSION").as_deref() == Ok("1")
-        && std::env::var("PICKLEDE_AUTOSTART").as_deref() == Ok("1")
-        && std::env::var_os("PICKLEDE_PREVIEW_DIR").is_none()
-        && state.config.startup;
-    state.start_login_apps();
     let mut runtime = (display, state);
     event_loop.run(None, &mut runtime, |_runtime| {
         #[cfg(feature = "standalone")]
@@ -1520,6 +1566,9 @@ fn run_server(
             }
         }
     })?;
+    if login && !exit.get() {
+        return Err("greeter stopped without handoff".into());
+    }
     if runtime.1.host.is_some_and(|host| host.configure_timed_out) {
         return Err("Wayland parent initial configure timed out after 8s".into());
     }

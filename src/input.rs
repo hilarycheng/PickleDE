@@ -289,6 +289,7 @@ impl ServerState {
                     }
                     if state == KeyState::Pressed
                         && !data.shell.locked
+                        && !data.greeter
                         && let Some(cmd) = data.shortcut(mods, sym)
                     {
                         data.intercepted.push(key);

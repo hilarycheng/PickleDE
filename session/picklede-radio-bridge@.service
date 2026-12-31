@@ -1,0 +1,11 @@
+[Unit]
+Description=Handle one authorized login radio request
+
+[Service]
+ExecStart=/usr/libexec/picklede/bin/picklede-panel --radio-bridge
+StandardInput=socket
+StandardOutput=null
+StandardError=null
+RuntimeMaxSec=5
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX

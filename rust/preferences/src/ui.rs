@@ -344,6 +344,7 @@ impl Editor {
             "Themes" => pages::themes(self, &area),
             "Wallpaper" => pages::wallpaper(self, &area),
             "GTK & GNOME" => appearance::page(self, &area),
+            "Login Screen" => crate::login_screen::page(self, &area),
             "Panel" => panel::page(self, &area),
             "Applets" => startup::page(self, &area, true),
             "Startup apps" => startup::page(self, &area, false),
@@ -505,6 +506,7 @@ pub const SECTIONS: &[(&str, &str)] = &[
         "preferences-desktop-accessibility-symbolic",
     ),
     ("Session health", "utilities-system-monitor-symbolic"),
+    ("Login Screen", "system-lock-screen-symbolic"),
 ];
 
 fn matches_section(name: &str, text: &str) -> bool {
@@ -537,6 +539,7 @@ fn matches_section(name: &str, text: &str) -> bool {
             "about hostname fans fan speed rpm sensors cooling gpu reset amdgpu fault diagnostics recording reports"
         }
         "Users" => "accounts",
+        "Login Screen" => "greeting session radio clock login",
         _ => "",
     };
     let terms = format!("{} {keywords}", name.to_lowercase());
@@ -604,7 +607,18 @@ pub fn show(
     save.set_tooltip_text(Some("Apply changes · Ctrl + Enter"));
     save.add_css_class("suggested-action");
     bar.pack_end(&save);
-    let compact = dropdown(&SECTIONS.iter().map(|&(n, _)| n).collect::<Vec<_>>(), 0);
+    let sections: &'static [(&str, &str)] = if config::in_session() && state["backend"] == "direct"
+    {
+        SECTIONS
+    } else {
+        &SECTIONS[..SECTIONS.len() - 1]
+    };
+    let target = if target == "Login Screen" && sections.len() != SECTIONS.len() {
+        "Layout"
+    } else {
+        target
+    };
+    let compact = dropdown(&sections.iter().map(|&(n, _)| n).collect::<Vec<_>>(), 0);
     compact.update_property(&[gtk::accessible::Property::Label("Settings section")]);
     let content = hbox(0);
     win.set_child(Some(&content));
@@ -663,7 +677,7 @@ pub fn show(
     ui.restyle();
     let mut captions = Vec::new();
     let mut links: Vec<gtk::ToggleButton> = Vec::new();
-    for (i, &(name, symbol)) in SECTIONS.iter().enumerate() {
+    for (i, &(name, symbol)) in sections.iter().enumerate() {
         if let Some(group) = match name {
             "Layout" => Some("Desktop"),
             "Displays" => Some("Devices"),
@@ -709,7 +723,7 @@ pub fn show(
             caption.set_visible(text.trim().is_empty());
         }
         let mut matched = false;
-        for ((name, _), link) in SECTIONS.iter().zip(&filters) {
+        for ((name, _), link) in sections.iter().zip(&filters) {
             let show = matches_section(name, &text);
             matched |= show;
             link.set_visible(show);
@@ -723,7 +737,7 @@ pub fn show(
         move |field| {
             let text = field.text();
             if !text.trim().is_empty()
-                && let Some((name, _)) = SECTIONS.iter().find(|(n, _)| matches_section(n, &text))
+                && let Some((name, _)) = sections.iter().find(|(n, _)| matches_section(n, &text))
             {
                 field.set_text("");
                 ui.go(name);
@@ -754,7 +768,7 @@ pub fn show(
         preview.set_valign(Align::End);
         nav.append(&preview);
     }
-    let initial = SECTIONS
+    let initial = sections
         .iter()
         .position(|&(name, _)| name == target)
         .unwrap_or(0);
@@ -765,7 +779,7 @@ pub fn show(
         #[strong]
         ui,
         move |menu| {
-            if let Some(&(name, _)) = SECTIONS.get(menu.selected() as usize) {
+            if let Some(&(name, _)) = sections.get(menu.selected() as usize) {
                 ui.go(name);
             }
         }
@@ -777,11 +791,11 @@ pub fn show(
         compact,
         move |stack| {
             if let Some(name) = stack.visible_child_name()
-                && let Some(i) = SECTIONS.iter().position(|&(n, _)| name == n)
+                && let Some(i) = sections.iter().position(|&(n, _)| name == n)
             {
                 links[i].set_active(true);
                 compact.set_selected(i as u32);
-                for &(old, _) in SECTIONS {
+                for &(old, _) in sections {
                     if old != name
                         && let Some(scroll) = stack
                             .child_by_name(old)

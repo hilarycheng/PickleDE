@@ -1,5 +1,6 @@
 //! On-demand Hong Kong radio controls. The user manager owns background playback.
 mod background;
+pub(crate) mod bridge;
 mod guide;
 mod stations;
 

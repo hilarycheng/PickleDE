@@ -2557,3 +2557,8 @@ All 25 external panel provider packages were present in the local APT index.
 The package test checks dependency metadata. It does not install providers or assert full GNOME Shell compatibility.
 
 </details>
+
+## Native greeter acceptance
+
+Run `scripts/verify-greeter --fixture --all` on the private Wayland seat.
+See [the greeter verification contract](greeter.md#automated-acceptance) for evidence, candidate staging and physical gates.

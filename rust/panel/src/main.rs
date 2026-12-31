@@ -348,6 +348,9 @@ impl App {
 }
 
 fn main() -> Result<(), Error> {
+    if env::args_os().skip(1).eq(["--radio-bridge"]) {
+        return radio::bridge::serve();
+    }
     let mut args = env::args_os().skip(1);
     let mut profile = None;
     while let Some(option) = args.next() {

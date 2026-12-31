@@ -17,6 +17,7 @@ mod headless;
 mod keyboard;
 #[path = "../../locale.rs"]
 mod locale;
+mod login_screen;
 mod microphones;
 mod online;
 mod pages;
@@ -94,6 +95,7 @@ const LINKS: &[(&str, &str, &str)] = &[
     ("--wifi", "ShowWifi", "Wi-Fi"),
     ("--defaults", "ShowDefaults", "Default Apps"),
     ("--datetime", "ShowDateTime", "Date & Time"),
+    ("--login-screen", "ShowLoginScreen", "Login Screen"),
     ("--panel", "ShowPanel", "Panel"),
     ("--health", "ShowHealth", "Session health"),
 ];

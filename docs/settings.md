@@ -943,3 +943,9 @@ Keep your current desktop available in the login manager. Use a separate test ac
 Login prefers GPU composition. Check the renderer in Session health after signing in.
 Virtual outputs and software XWayland tests cannot establish physical GPU or game compatibility.
 Keep an alternative session available until the checks relevant to your hardware pass.
+
+### Login Screen
+
+The optional native greeter candidate adds **Login Screen** in a direct desktop login.
+Use **Save Login Screen…** to publish a greeting, clock format, session, palette, background and optional Radio controls.
+See [Native login screen](greeter.md) for authorization, seat requirements and automated acceptance.

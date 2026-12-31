@@ -19,13 +19,9 @@ const AUTHORITY: &str = "org.freedesktop.PolicyKit1.Authority";
 const AUTH_MS: i32 = 120_000;
 const LOCK_LIMIT: Duration = Duration::from_secs(5);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Operation {
-    Suspend,
-    Restart,
-    ShutDown,
-}
-
+#[path = "../../power_menu.rs"]
+mod shared;
+pub use shared::{Operation, power_row};
 impl Operation {
     pub fn parse(name: &str) -> Result<Self> {
         Ok(match name {
@@ -34,14 +30,6 @@ impl Operation {
             "shutdown" => Self::ShutDown,
             _ => bail!("Expected suspend, restart or shutdown."),
         })
-    }
-
-    fn methods(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Suspend => ("CanSuspend", "Suspend"),
-            Self::Restart => ("CanReboot", "Reboot"),
-            Self::ShutDown => ("CanPowerOff", "PowerOff"),
-        }
     }
 }
 
@@ -75,7 +63,7 @@ impl Power {
             ctl,
             available: Vec::new(),
         };
-        for op in [Operation::Suspend, Operation::Restart, Operation::ShutDown] {
+        for op in shared::ORDER {
             if let Ok(access) = power.access(op).await {
                 power.available.push((op, access));
             }

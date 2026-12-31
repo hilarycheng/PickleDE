@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <action id="org.picklede.greeter.configure">
+    <description>Change the public login screen</description>
+    <message>Administrator authentication is required to change the login screen for everyone.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/picklede/bin/picklede-greeter-config</annotate>
+  </action>
+</policyconfig>

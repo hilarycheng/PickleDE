@@ -88,6 +88,7 @@ impl Revision {
 
 #[derive(Default)]
 pub struct Background {
+    placement: Placement,
     tx: Option<channel::SyncSender<Loaded>>,
     decoding: bool,
     builtin: Option<&'static str>,
@@ -376,6 +377,10 @@ fn repeat(data: &mut [u8], mut filled: usize) {
 }
 
 impl Background {
+    #[cfg(feature = "standalone")]
+    pub fn set_placement(&mut self, mode: &str) {
+        self.placement = Placement::from_mode(mode);
+    }
     pub fn request(&mut self, desired: Option<&'static str>) {
         if self.builtin == desired && desired.is_some() && self.ready() {
             return;
@@ -415,6 +420,7 @@ impl Background {
         }
         let Some(tx) = self.tx.clone() else { return };
         let generation = self.generation;
+        let placement = self.placement;
         match std::thread::Builder::new()
             .name("wallpaper".into())
             .spawn(move || {
@@ -426,7 +432,12 @@ impl Background {
                     return;
                 }
                 if let Some(name) = builtin {
-                    let _ = tx.send((Revision(generation, Placement::Fill), prepare(name, size)));
+                    let pixels = if placement == Placement::Fill {
+                        prepare(name, size)
+                    } else {
+                        decode(name).and_then(texture)
+                    };
+                    let _ = tx.send((Revision(generation, placement), pixels));
                 }
             }) {
             Ok(_) => self.decoding = true,
@@ -455,7 +466,12 @@ impl Background {
     #[cfg(any(feature = "standalone", test))]
     pub(super) fn restore_cpu(&mut self) {
         if let Some((revision, name)) = self.uploaded.take() {
-            match prepare(name, crate::output_size()) {
+            let pixels = if revision.1 == Placement::Fill {
+                prepare(name, crate::output_size())
+            } else {
+                decode(name).and_then(texture)
+            };
+            match pixels {
                 Ok(texture) => self.current = Some((revision, texture)),
                 Err(error) => eprintln!("wallpaper recovery: {error}"),
             }

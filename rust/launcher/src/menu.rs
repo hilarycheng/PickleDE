@@ -440,25 +440,7 @@ impl Screen {
     }
 }
 
-fn power_row(op: Operation) -> (&'static str, &'static str, &'static str) {
-    match op {
-        Operation::Suspend => (
-            "Suspend",
-            "Lock the screen and sleep",
-            "weather-clear-night-symbolic",
-        ),
-        Operation::Restart => (
-            "Restart",
-            "Close applications and restart",
-            "system-reboot-symbolic",
-        ),
-        Operation::ShutDown => (
-            "Shut Down",
-            "Close applications and power off",
-            "system-shutdown-symbolic",
-        ),
-    }
-}
+use crate::power::power_row;
 
 #[cfg(test)]
 mod tests {

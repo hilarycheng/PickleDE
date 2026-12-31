@@ -42,6 +42,7 @@ fn private_seat() {
     run_server(
         Display::new().unwrap(),
         false,
+        false,
         None,
         None,
         None,

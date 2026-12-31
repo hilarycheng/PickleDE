@@ -42,13 +42,13 @@ pub(super) struct Player {
     watch: Watch,
 }
 
-fn runtime() -> Option<PathBuf> {
+pub(super) fn runtime() -> Option<PathBuf> {
     let path = PathBuf::from(env::var_os("XDG_RUNTIME_DIR")?);
     private(&path).ok()?;
     Some(path)
 }
 
-fn private(path: &Path) -> io::Result<()> {
+pub(super) fn private(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     if !path.is_absolute()
         || !meta.is_dir()
@@ -60,7 +60,7 @@ fn private(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn run(directory: &Path, index: usize, volume: i32) -> Result<Subprocess, crate::Error> {
+pub(super) fn run(directory: &Path, index: usize, volume: i32) -> Result<Subprocess, crate::Error> {
     let socket = format!(
         "--input-ipc-server={}",
         directory.join("picklede-radio/control").display()

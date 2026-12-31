@@ -1,0 +1,12 @@
+[Unit]
+Description=Receive authorized login radio requests
+
+[Socket]
+ListenStream=@picklede-radio-%U
+Accept=yes
+MaxConnections=2
+TriggerLimitIntervalSec=10s
+TriggerLimitBurst=30
+
+[Install]
+WantedBy=sockets.target

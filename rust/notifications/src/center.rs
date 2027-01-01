@@ -1,4 +1,4 @@
-//! User-initiated actions on current notifications. No history or media is exported.
+//! User-initiated actions on active notifications and verified saved screenshots.
 use crate::{Error, PATH, Target, WeakApp};
 use gio::prelude::*;
 
@@ -9,6 +9,11 @@ const XML: &str = r#"<node>
   <method name="Respond">
    <arg type="u" direction="in"/><arg type="t" direction="in"/>
    <arg type="i" direction="in"/>
+  </method>
+  <method name="ListSaved"><arg type="a(stttxx)" direction="out"/></method>
+  <method name="RespondSaved">
+   <arg type="(stttxx)" direction="in"/>
+   <arg type="s" direction="in"/>
   </method>
  </interface>
 </node>"#;
@@ -47,6 +52,55 @@ pub fn register(bus: &gio::DBusConnection, weak: WeakApp) -> Result<gio::Registr
                     "org.freedesktop.DBus.Error.AccessDenied",
                     "Requires PickleDE Settings",
                 );
+                return;
+            }
+            // Screenshot inventory is read from disk only on demand, independent
+            // of the passive banner queue. Never block its display thread.
+            if method == "ListSaved" {
+                glib::MainContext::default().spawn_local(async move {
+                    let items = gio::spawn_blocking(crate::screenshot::saved_list).await;
+                    match items {
+                        Ok(items) => reply.return_value(Some(&(items,).to_variant())),
+                        Err(_) => reply.return_dbus_error(
+                            "org.freedesktop.DBus.Error.Failed",
+                            "Could not list screenshots",
+                        ),
+                    }
+                });
+                return;
+            }
+            if method == "RespondSaved" {
+                let Some((item, action)) = args.get::<(crate::screenshot::Saved, String)>() else {
+                    reply.return_dbus_error(
+                        "org.freedesktop.DBus.Error.InvalidArgs",
+                        "Invalid screenshot identity",
+                    );
+                    return;
+                };
+                if !matches!(
+                    action.as_str(),
+                    "copy" | "open" | "markup" | "folder" | "trash"
+                ) {
+                    reply.return_dbus_error(
+                        "org.freedesktop.DBus.Error.InvalidArgs",
+                        "Unknown screenshot action",
+                    );
+                    return;
+                }
+                glib::MainContext::default().spawn_local(async move {
+                    let result = gio::spawn_blocking(move || {
+                        crate::screenshot::saved_action(&item, &action)
+                    })
+                    .await;
+                    if matches!(result, Ok(true)) {
+                        reply.return_value(None);
+                    } else {
+                        reply.return_dbus_error(
+                            "org.freedesktop.DBus.Error.Failed",
+                            "Screenshot changed or action unavailable",
+                        );
+                    }
+                });
                 return;
             }
             let Some(rc) = weak.upgrade() else {

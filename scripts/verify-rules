@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -I
 """Run the Linux standalone rules against a fingerprint kept outside the checkout."""
 import argparse
+import contextlib
+import io
 import hashlib
 import json
 import os
@@ -160,6 +162,7 @@ def run_suite(tmp):
     for crate, required in {
         "greeter": ("login_rules::gr05_visible_users_round_trip_without_mode_or_default_user",),
         "notifications": ("card::tests::close_and_action_hit_boxes_follow_width",
+                          "card::tests::nt11_popup_actions_paint_labels_inside_each_hit_box",
                           "card::tests::nt10_saved_capture_popup_exposes_all_actions_without_truncation"),
         "launcher": (
             "picker::tests::fuzzy_only_for_app_names",
@@ -202,7 +205,7 @@ def run_suite(tmp):
         passed = []
         for exe in binaries:
             output = sp.check_output([exe, "--test-threads=1", "--format=pretty", "--color=never"],
-                                     env=env, cwd=ROOT, text=True, timeout=180)
+                                     env=env, cwd=ROOT, text=True, timeout=180, umask=0o077)
             print(output, flush=True)
             passed.extend(re.findall(r"^test (\S+) \.\.\. ok$", output, re.M))
         if any(passed.count(name) != 1 for name in required):
@@ -239,14 +242,101 @@ def run_workload(tmp, seat, release, *, ready):
     return timing_ok
 
 
+def run_target_tests(targets):
+    """Use named tests from the protected mapping, never a caller's test filter."""
+    release = ROOT / "target/release"
+    env = dict(os.environ, CARGO_TARGET_DIR=str(release.parent), CARGO_PROFILE_TEST_DEBUG="0",
+               CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="1", RUST_TEST_THREADS="1")
+    required = {
+        "launcher": ["apps::hard_rules::sp06_recent_successes_are_unique_bounded_and_respect_hidden_apps",
+                     "picker::tests::fuzzy_only_for_app_names"],
+        "notifications": ["card::tests::close_and_action_hit_boxes_follow_width",
+                          "card::tests::nt10_saved_capture_popup_exposes_all_actions_without_truncation",
+                          "card::tests::nt11_popup_actions_paint_labels_inside_each_hit_box",
+                          "screenshot::tests::persistent_inventory_uses_only_exact_verified_files_and_rejects_replacement"],
+        "greeter": ["login_rules::gr05_visible_users_round_trip_without_mode_or_default_user"],
+        "tools": ["only_new_profiles_start_without_history"],
+    }
+
+    def run(*args, timeout=180, isolated=False):
+        local = dict(env)
+        if isolated:
+            local = dict(PATH="/usr/bin:/bin", HOME=tmp, TMPDIR=tmp, XDG_CONFIG_HOME=tmp+"/config",
+                         XDG_DATA_HOME=tmp+"/data", XDG_CACHE_HOME=tmp+"/cache", GSETTINGS_BACKEND="memory",
+                         DBUS_SYSTEM_BUS_ADDRESS="unix:path="+tmp+"/none", LIBGL_ALWAYS_SOFTWARE="1")
+        result = sp.run(args, cwd=ROOT, env=local, text=True, stdout=sp.PIPE, stderr=sp.PIPE, timeout=timeout, umask=0o077 if isolated else -1)
+        if result.returncode:
+            print(result.stdout[-6000:], result.stderr[-6000:], file=sys.stderr)
+            result.check_returncode()
+        return result.stdout
+
+    def cargo(*args):
+        log = run("cargo", "test", "--offline", "--locked", "-j1", "--no-run",
+                  "--message-format=json-render-diagnostics", *args, timeout=1200)
+        return [row["executable"] for row in map(json.loads, log.splitlines())
+                if row.get("executable") and row.get("profile", {}).get("test")]
+
+    def require(output, names):
+        passed = re.findall(r"^test (\S+) \.\.\. ok$", output, re.M)
+        missing = [name for name in names if passed.count(name) != 1]
+        if missing:
+            raise ValueError(f"Missing Dev tests: {missing}")
+
+    if not targets or set(targets) - (required.keys() | {"preferences", "compositor", "packaging"}):
+        raise ValueError("Unmapped Dev target")
+    with tempfile.TemporaryDirectory(prefix="picklede-targets.") as tmp:
+        if "packaging" in targets:
+            for test in ("test_build_modes", "test_system_load", "test_integrity"):
+                run("/usr/bin/python3", "-B", "tests/hard_rules/" + test + ".py")
+        for crate in sorted(required.keys() & set(targets)):
+            output = ""
+            for exe in cargo("--manifest-path", f"rust/{crate}/Cargo.toml"):
+                output += run(exe, "--test-threads=1", "--format=pretty", "--color=never", isolated=True)
+            require(output, required[crate])
+        if set(targets) & {"compositor", "notifications", "launcher", "greeter"}:
+            seat, = cargo("--features", "standalone", "--bin", "picklede")
+            inventory(run(seat, "--list", isolated=True))
+            if set(targets) & {"compositor", "notifications"}:
+                output = run("dbus-run-session", "--config-file=tests/session-bus.conf", "--", seat,
+                             "boundaries::", "--test-threads=1", "--color=never", isolated=True)
+                require(output, [name for name in ADDED if "boundaries::" in name])
+            if "greeter" in targets:
+                run("/usr/bin/python3", "-I", "tests/hard_rules/test_login_fields.py", seat, release)
+            if "launcher" in targets:
+                out = run("/usr/bin/python3", "-I", "tests/hard_rules/workspace_launcher.py", seat, release)
+                if "AW05 Super+P PASS" not in out:
+                    raise ValueError("Missing launch and Escape evidence")
+                out = run("bash", "scripts/measure-launcher", seat, release, "--functional", timeout=720)
+                if out.count("Functional checks only. No launcher timing verdict.") != 4:
+                    raise ValueError("Incomplete launcher coverage")
+        if set(targets) & {"preferences", "greeter", "notifications"}:
+            for group, name in (("gr06", "app_workspaces::gr06_login_screen_selects_only_visible_users"),
+                                ("screenshot-actions", "screenshot_actions::persistent_screenshot_actions")):
+                output = run("/usr/bin/python3", "-B", "rust/preferences/tests/headless.py",
+                             release / "picklede", "--only", group, timeout=1500)
+                require(output, ["headless::" + name])
+    return list(targets)
+
+
 def verify(release, expected, record):
     verify_pin(ROOT, expected)
+    if record["mode"] == "dev":
+        targets = record["targets"]
+        passed = run_target_tests(targets.copy())
+        if not targets or passed != targets or len(set(passed)) != len(targets):
+            raise ValueError("Incomplete Dev target coverage")
+        verify_pin(ROOT, expected)
+        record.update(functional="TARGET_PASS", performance="NOT RUN", passed=passed)
+        return "DEV_PASS"
     for test in ("tests/hard_rules/test_build_modes.py", "tests/hard_rules/test_integrity.py", "tests/test_desktop_metrics.py",
                  "tests/hard_rules/test_performance.py", "tests/hard_rules/test_system_load.py"):
         sp.run(["/usr/bin/python3", "-B", test], cwd=ROOT, check=True, timeout=30)
     with tempfile.TemporaryDirectory(prefix="picklede-rules.", dir="/tmp") as tmp:
         seat = run_suite(Path(tmp))
         release = release.resolve(strict=True)
+        sp.run(["/usr/bin/python3", "-B", "rust/preferences/tests/headless.py",
+                release / "picklede", "--only", "screenshot-actions"], cwd=ROOT, check=True,
+               env=dict(os.environ, CARGO_TARGET_DIR=str(Path(tmp) / "target")), timeout=1500)
         sp.run(["/usr/bin/python3", "-I", "tests/hard_rules/test_login_fields.py", seat, release],
                cwd=ROOT, check=True, timeout=180)
         # GTK cases require separate processes and a disposable display, even under heavy load.
@@ -266,24 +356,29 @@ def verify(release, expected, record):
             raise ValueError("Missing AW05 Super+P result")
         preflight = runpy.run_path(str(ROOT / "tests/hard_rules/system_load.py"))["preflight"]
         load = record["load"] = preflight()
-        dev = record["mode"] == "dev"
-        ready = load["ready"] and not dev
+        preview = record["mode"] == "preview"
+        ready = load["ready"] and not preview
         print("Latency preflight:", "READY" if ready else "DEFERRED", flush=True)
         timing_ok = run_workload(Path(tmp), seat, release, ready=ready)
     verify_pin(ROOT, expected)
     record["functional"] = "PASS"
     if not ready:
         record["performance"] = "DEFERRED"
-        return "DEV_PASS" if dev else "DEFERRED"
+        return "PREVIEW_PASS" if preview else "DEFERRED"
     record["performance"] = "PASS" if timing_ok else "FAIL"
     return "PASS" if timing_ok else "FAIL"
 
 
-def recorded_run(release, expected, log, *, dev=False, evidence=None):
+def recorded_run(release, expected, log, *, dev=False, preview=False, targets=None, evidence=None):
     record = dict(started_ns=time.time_ns(), fingerprint=expected, status="FAIL",
-                  mode="dev" if dev else "release", functional="INCOMPLETE", performance="NOT RUN")
+                  targets=targets, mode="dev" if dev else "preview" if preview else "release", functional="INCOMPLETE", performance="NOT RUN")
     try:
-        record["status"] = verify(release, expected, record)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            record["status"] = verify(release, expected, record)
+    except Exception:
+        print(output.getvalue()[-6000:], file=sys.stderr)
+        raise
     finally:
         log.parent.mkdir(exist_ok=True, parents=True)
         with log.open("a") as out:
@@ -291,7 +386,8 @@ def recorded_run(release, expected, log, *, dev=False, evidence=None):
         if evidence is not None:
             with evidence.open("x") as report:
                 json.dump(record, report, allow_nan=False)
-        print(f'{record["status"]}  {log}', flush=True)
+        if record["status"] == "FAIL":
+            print(f"FAIL {log}", file=sys.stderr)
     if record["status"] == "FAIL":
         return 1
     if record["status"] == "DEFERRED":
@@ -307,7 +403,10 @@ def main():
     group.add_argument("--expect", help="Previously approved SHA-256 fingerprint")
     parser.add_argument("--release-dir", type=Path, default=ROOT / "target/release",
                         help="Staged release binaries for mandatory timing and memory checks")
-    parser.add_argument("--dev", action="store_true", help="Run functional and resource gates without timing verdicts")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--dev", action="store_true")
+    modes.add_argument("--preview", action="store_true")
+    parser.add_argument("--targets")
     parser.add_argument("--evidence", type=Path, help="Private report for the invoking guard")
     args = parser.parse_args()
     if args.fingerprint:
@@ -317,7 +416,7 @@ def main():
     if len(os.sched_getaffinity(0)) != 1:
         os.execv(ROOT / "scripts/single-cpu", ["single-cpu", str(ROOT / "scripts/verify-rules"), *sys.argv[1:]])
     return recorded_run(args.release_dir, args.expect, ROOT / "target/rule-results.jsonl",
-                        dev=args.dev, evidence=args.evidence)
+                        dev=args.dev, preview=args.preview, targets=args.targets.split(",") if args.targets else [], evidence=args.evidence)
 
 
 if __name__ == "__main__":

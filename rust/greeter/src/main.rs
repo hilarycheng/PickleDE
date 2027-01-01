@@ -38,6 +38,7 @@ use xkbcommon::xkb;
 enum Menu {
     None,
     Sessions,
+    Users,
     Power,
     Confirm(Operation),
 }
@@ -66,6 +67,8 @@ struct App {
     menu: Menu,
     other: bool,
     username: String,
+    users: Vec<String>,
+    edit: input::Edit,
     secret: auth::Secret,
     attempt: Option<auth::Attempt>,
     expiry: Option<Instant>,
@@ -265,13 +268,14 @@ dispatch!(wl_keyboard, WlKeyboard, a, _s, e, {
         } => {
             if let Some(k) = &a.keyboard {
                 let code = xkb::Keycode::new(key + 8);
-                if ![xkb::MOD_NAME_CTRL, xkb::MOD_NAME_ALT, xkb::MOD_NAME_LOGO]
+                if ![xkb::MOD_NAME_ALT, xkb::MOD_NAME_LOGO]
                     .iter()
                     .any(|n| k.mod_name_is_active(n, xkb::STATE_MODS_EFFECTIVE))
                 {
                     a.key(
                         k.key_get_one_sym(code).raw(),
                         char::from_u32(k.key_get_utf32(code)),
+                        k.mod_name_is_active(xkb::MOD_NAME_CTRL, xkb::STATE_MODS_EFFECTIVE),
                         k.mod_name_is_active(xkb::MOD_NAME_SHIFT, xkb::STATE_MODS_EFFECTIVE),
                     )
                 }
@@ -317,13 +321,30 @@ dispatch!(wl_pointer, WlPointer, a, _s, e, {
 fn main() -> Result<()> {
     ensure!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) } == 0);
     let root = security::fixture()?;
-    let cfg: Value = serde_json::from_str(&std::env::var("PICKLEDE_LOGIN_VIEW")?)?;
+    let mut cfg: Value = serde_json::from_str(&std::env::var("PICKLEDE_LOGIN_VIEW")?)?;
     ensure!(config::valid(&cfg));
     let sessions = sessions::list(root.as_deref());
     let index = sessions
         .iter()
         .position(|s| s.id == cfg["session"])
         .unwrap_or(0);
+    let mut users = Vec::new();
+    if let Some(names) = cfg["visible_users"].as_array() {
+        let available: Vec<String> = if let Some(dir) = &root {
+            std::fs::read(dir.join("accounts.json"))
+                .ok()
+                .and_then(|data| serde_json::from_slice(&data).ok())
+                .unwrap_or_default()
+        } else {
+            config::accounts()
+        };
+        for name in names.iter().filter_map(Value::as_str) {
+            if available.iter().any(|n| n == name) && !users.iter().any(|n| n == name) {
+                users.push(name.to_owned());
+            }
+        }
+        cfg["account"] = serde_json::json!(users.first().map(String::as_str).unwrap_or(""));
+    }
     let other = cfg["account"] == "";
     let mut a = App {
         size: (0, 0),
@@ -346,6 +367,8 @@ fn main() -> Result<()> {
         menu: Menu::None,
         other,
         username: String::new(),
+        users,
+        edit: input::Edit::default(),
         secret: auth::Secret::new()?,
         attempt: None,
         expiry: None,

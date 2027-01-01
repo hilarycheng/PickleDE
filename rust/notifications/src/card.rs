@@ -51,11 +51,8 @@ pub struct Card {
     buttons: Vec<Rect>,
 }
 impl Card {
-    // A passive banner ends after its content. Actions belong in Notification Center.
     pub fn banner_height(&self) -> i32 {
-        self.buttons
-            .first()
-            .map_or(self.height, |row| row.j - 8 + 14)
+        self.height
     }
 
     pub fn has_preview(&self) -> bool {
@@ -368,6 +365,39 @@ impl Canvas {
         color(c, accent, 1.);
         c.set_line_width(1.);
         c.stroke()?;
+        if hover == Some(Target::Close) {
+            card.close.round(c, 6.);
+            color(c, accent, 0.22);
+            c.fill()?;
+        }
+        color(c, ink, 0.9);
+        self.label(c, card.close, "×", 19, Weight::Medium, true);
+        for (index, (rect, action)) in card.buttons.iter().zip(&data.actions).enumerate() {
+            let primary = data.saved.is_some() && index == 0;
+            let hovered = hover == Some(Target::Action(index));
+            rect.round(c, 7.);
+            color(
+                c,
+                if primary || hovered { accent } else { ink },
+                if hovered {
+                    0.32
+                } else if primary {
+                    0.19
+                } else {
+                    0.09
+                },
+            );
+            c.fill()?;
+            color(c, ink, 1.);
+            self.label(
+                c,
+                *rect,
+                &action.title,
+                (cfg.font * 4 / 3 - 1).max(11),
+                Weight::Medium,
+                true,
+            );
+        }
         self.application_icon(c, card.icon, data, notice.image.as_ref(), accent)?;
         let size = (cfg.font * 4 + 1) / 3;
         if let Some(r) = card.app {
@@ -428,8 +458,8 @@ mod tests {
             "Screenshot saved",
             name,
             vec![
-                "default", "Copy", "copy", "Copy", "open", "Open", "markup", "Markup",
-                "folder", "Folder", "trash", "Delete",
+                "default", "Copy", "copy", "Copy", "open", "Open", "markup", "Markup", "folder",
+                "Folder", "trash", "Delete",
             ],
             HashMap::from([
                 ("image-path", path.to_str().unwrap().to_variant()),
@@ -457,7 +487,10 @@ mod tests {
             assert_eq!(card.buttons.len(), 5);
             for (i, rect) in card.buttons.iter().enumerate() {
                 assert!(rect.j + rect.h <= card.banner_height());
-                assert_eq!(card.hit((rect.i + 1).into(), (rect.j + 1).into()), Some(Target::Action(i)));
+                assert_eq!(
+                    card.hit((rect.i + 1).into(), (rect.j + 1).into()),
+                    Some(Target::Action(i))
+                );
             }
         }
     }
@@ -523,7 +556,10 @@ mod tests {
             assert!(extended.buttons[0].j > preview.j + preview.h);
             for popup in [&card, &compact, &extended] {
                 for button in &popup.buttons {
-                    assert!(button.j + button.h <= popup.banner_height(), "NT09 clipped action");
+                    assert!(
+                        button.j + button.h <= popup.banner_height(),
+                        "NT09 clipped action"
+                    );
                 }
             }
             assert_eq!(extended.height, card.height + 10 + preview.h);
@@ -538,6 +574,49 @@ mod tests {
             assert_eq!(
                 extended.hit(18., f64::from(extended.height - 20)),
                 Some(Target::Action(0))
+            );
+        }
+    }
+
+    #[test]
+    fn nt11_popup_actions_paint_labels_inside_each_hit_box() {
+        let canvas = Canvas::new().unwrap();
+        let cfg = Config::parse(&serde_json::Value::Null);
+        let params = (
+            "PickleDE",
+            0u32,
+            "",
+            "Screenshot saved",
+            "Capture",
+            vec![
+                "copy", "Copy", "open", "Open", "markup", "Markup", "folder", "Folder", "trash",
+                "Delete",
+            ],
+            HashMap::<String, glib::Variant>::new(),
+            -1,
+        )
+            .to_variant();
+        let mut queue = crate::queue::Queue::default();
+        queue.push(0, Data::read(&params).unwrap().1);
+        let notice = queue.iter_mut().next().unwrap();
+        let card = canvas.measure(notice, &cfg, 364);
+        assert_eq!(card.buttons.len(), 5);
+        let mut image =
+            ImageSurface::create(Format::ARgb32, card.width, card.banner_height()).unwrap();
+        canvas
+            .draw(&Context::new(&image).unwrap(), &card, notice, &cfg, None)
+            .unwrap();
+        let stride = image.stride();
+        let bytes = image.data().unwrap();
+        for rect in card.buttons.iter().chain([&card.close]) {
+            let pixel = |x, y| {
+                let i = (y * stride + x * 4) as usize;
+                &bytes[i..i + 4]
+            };
+            let background = pixel(rect.i + 5, rect.j + rect.h / 2);
+            assert!(
+                (rect.j + 4..rect.j + rect.h - 4)
+                    .any(|y| (rect.i + 6..rect.i + rect.w - 6).any(|x| pixel(x, y) != background))
             );
         }
     }

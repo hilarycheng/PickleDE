@@ -186,7 +186,8 @@ impl Data {
                     && {
                         let keys = actions.iter().map(|a| a.key.as_str());
                         keys.clone().eq(["copy", "open", "folder"])
-                            || keys.eq(["copy", "open", "markup", "folder"])
+                            || keys.clone().eq(["copy", "open", "markup", "folder"])
+                            || keys.eq(["copy", "open", "markup", "folder", "trash"])
                     }
                     && crate::screenshot::valid_path(path, &body) =>
             {

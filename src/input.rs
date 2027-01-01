@@ -87,6 +87,13 @@ impl ServerState {
         &self,
         location: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if let Some(view) = self.shell.views.iter().rev().find(|v| {
+            v.click_through
+                && Some(&v.surface) == self.shell.hover_notice.as_ref()
+                && v.rect.to_f64().contains(location)
+        }) {
+            return Some((view.surface.clone(), view.origin.to_f64()));
+        }
         if self.floating_title_at(location).is_some() {
             return None;
         }
@@ -115,6 +122,9 @@ impl ServerState {
         self.repaint |= self.title_hit(self.pointer.current_location()).is_some();
         self.decorations.pressed = None;
         self.menu_press = None;
+        if self.shell.hover_notice.take().is_some() {
+            self.focus_window();
+        }
         self.pointer_outside = true;
         self.refresh_input_focus(false);
     }
@@ -362,6 +372,35 @@ impl ServerState {
         let pointer = self.pointer.clone();
         if self.config.title_bar.enabled() || self.floating_headers > 0 {
             self.repaint |= self.title_hit(pointer.current_location()) != self.title_hit(location);
+        }
+        // A new banner under a stationary pointer cannot acquire either device.
+        if !pointer.is_grabbed() && self.pressed_buttons.is_empty() {
+            let previous = pointer.current_location();
+            let next = self
+                .shell
+                .views
+                .iter()
+                .rev()
+                .find(|v| {
+                    v.click_through
+                        && !self.shell.locked
+                        && self.shell.exclusive().is_none()
+                        && self.shell.menus.is_empty()
+                        && v.rect.to_f64().contains(location)
+                        && (Some(&v.surface) == self.shell.hover_notice.as_ref()
+                            || (location != previous && !v.rect.to_f64().contains(previous)))
+                })
+                .map(|v| v.surface.clone());
+            if next != self.shell.hover_notice {
+                self.shell.hover_notice = next.clone();
+                if next.is_some() {
+                    self.keyboard
+                        .clone()
+                        .set_focus(self, next, SERIAL_COUNTER.next_serial());
+                } else {
+                    self.focus_window();
+                }
+            }
         }
         let focus = self.surface_under(location);
         #[cfg(feature = "standalone")]

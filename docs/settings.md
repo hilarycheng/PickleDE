@@ -414,7 +414,8 @@ Use **Default route** for automatic network selection, or choose an interface fr
 The native notification service handles desktop notifications. In **Notifications**, choose one of six positions.
 Adjust text size, width and corner radius. **Hide after** defaults to five seconds and overrides application timeout requests.
 Choose three, eight or twelve seconds, or **Until dismissed**.
-Banners let clicks and scrolling reach the window underneath. They leave keyboard focus unchanged.
+A new banner leaves the current app focused, even when it appears under a stationary pointer.
+Move into a banner to interact with it. Leaving or closing it returns input to the desktop.
 Open **Settings → Notifications → Notification Center** and press **Refresh** to list active messages.
 Choose an available action or **Dismiss**. Expired messages leave the list on refresh.
 
@@ -441,10 +442,20 @@ Unsupported images leave the notification text and controls available within the
 ### Hard boundaries
 
 - Screenshot **Copy**, **Open**, **Markup**, **Folder** and **Delete** remain available after the toast expires through persistent **Screenshot Actions**.
-- Notification banners remain click-through and never take mouse or keyboard input from the current app.
+- Showing or updating a banner cannot claim input. Deliberate pointer entry routes the keyboard and mouse to the banner.
 - **Dismiss** closes only the notification. It never removes the screenshot file.
 - **Delete** requires confirmation and moves only the matching saved screenshot to the user's Trash.
 - Screenshot actions accept only verified files in `~/Pictures/Screenshots`. They never act on an arbitrary notification path.
+- Screenshot Actions shows up to 64 recent verified captures from disk on request, independently of active notifications. No screenshot images or notification history are retained in memory for this list.
+- A changed, replaced or invalid screenshot is rejected when an action is invoked. The list is refreshed after each action, and after a confirmed Trash operation.
+
+Run the isolated screenshot acceptance with
+`python3 -B rust/preferences/tests/headless.py target/debug/picklede --only screenshot-actions`
+through `scripts/low-priority`. It waits for a real notification to expire,
+copies the exact PNG through the focused Wayland client's clipboard, switches
+between two distinct captures, cancels and confirms Trash, and checks that
+the other capture remains intact. The notification unit suite also rejects
+invalid filenames, symlinks, non-PNG files and replaced file identities.
 
 ## Sound
 

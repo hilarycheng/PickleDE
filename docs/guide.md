@@ -33,35 +33,37 @@ In a full login, try these controls first.
 
 The [Ubuntu package builder](../scripts/package-session) targets Ubuntu 24.04. Run it from the repository root.
 Start from a committed checkout with the external rule guard installed.
-Choose **Dev** for a local Preview. Run these commands in order.
+**Dev** is the default. The guard derives the required tests from the changed files.
+Unmapped changes require Preview.
 
 ```bash
-scripts/single-cpu ~/.local/share/picklede/rules/rule-guard --dev &&
-scripts/single-cpu scripts/package-session --preview
+scripts/low-priority ~/.local/share/picklede/rules/rule-guard --dev &&
+scripts/low-priority scripts/package-session --dev &&
+scripts/low-priority scripts/package-session --dev-greeter
 ```
 
-Dev runs all functional, integrity and resource checks, including launcher behavior, idle CPU and peak memory.
-Dev records system load and marks performance **DEFERRED** even on an idle machine.
-Only a matching Dev pass permits Preview packaging.
-Use the printed path under `/var/tmp/picklede-preview.*/` with `sudo apt install`.
-Explicit paths under `target/` also produce an APT-readable copy there.
-Packages outside `dist/` carry a `~preview` version.
+The two Dev packages share a verified payload digest. Their versions carry the `~dev` suffix.
+Successful tests stay silent. Failure reports identify the failing test or command.
+Dev records performance as **NOT RUN**.
+
+For **Preview**, use `--preview` on both the guard and the packager.
+Preview runs functional, security, integrity and resource checks. Latency stays **DEFERRED**.
+Preview versions carry the `~preview` suffix. The packager also prints an APT-readable path under `/var/tmp`.
 To build only the executables, use `bash scripts/build-session`.
 
-Choose **Release** explicitly with `scripts/single-cpu ~/.local/share/picklede/rules/rule-guard --acceptance`.
+Choose **Release** explicitly with `scripts/low-priority ~/.local/share/picklede/rules/rule-guard --acceptance`.
 Release repeats the same checks and applies the original latency limits when the load preflight passes.
 Exit code 75 means the host was too busy for a timing verdict.
-Inspect `target/rule-results.jsonl` for the run mode, load samples and verdicts.
-A timing miss or deferral blocks official packaging and preserves only a matching prior Dev pass.
-A failed functional check invalidates both receipts.
+Inspect `target/rule-results.jsonl` for the mode and verdicts.
+A latency miss or deferral blocks official packaging and preserves only a matching Preview pass.
+A failed functional check invalidates packaging receipts.
 The external guard binds each receipt to the commit, rule fingerprint and staged payload digest.
-Only a full Release pass allows version tags and packages under `dist/`.
+Only a full Release pass allows version tags and official packages.
 Package commands never start acceptance automatically.
-Packaging checks the staged files against the accepted build before stripping symbols.
 
 ```bash
-scripts/package-session
-archive="dist/picklede_0.1.0-35_$(dpkg --print-architecture).deb"
+scripts/package-session --release
+archive="dist/picklede_0.1.0-37_$(dpkg --print-architecture).deb"
 dpkg-deb --info "$archive"
 dpkg-deb --contents "$archive"
 bash scripts/headless package "$archive"
@@ -325,9 +327,11 @@ Select a delay of zero, three, five or ten seconds. For a region, the timer star
 Active window captures the visible screen rectangle of the focused window when the timer expires.
 Overlapping windows can appear in that rectangle.
 Save to `~/Pictures/Screenshots` or copy a PNG to the clipboard. Press **Esc** to cancel the picker or selection.
-After saving, click the [notification preview](settings.md#notifications) or **Copy to Clipboard** to copy the original PNG.
+After saving, move into the banner and choose **Copy** to copy the original PNG.
+[Notification Center → Screenshot Actions](settings.md#notifications) keeps those actions available after expiry.
 **Open** launches your image viewer. **Markup** opens the original in [Pickle Pic](pic.md) with
 the drawing tools visible. **Folder** opens the screenshot directory.
+**Delete** asks for confirmation before moving only the selected capture to Trash.
 
 **Shift + Print** selects a region and saves it. **Ctrl + Shift + Print** selects a region,
 saves the PNG and opens Markup directly. You can also run `picklede-tools capture region 0 markup`.

@@ -27,14 +27,29 @@ impl Secret {
     pub fn count(&self) -> usize {
         self.text().chars().count()
     }
-    fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         std::str::from_utf8(&self.buf[..self.len]).unwrap()
     }
+    // Keep edits inside the locked buffer. Never make undo copies of passwords.
+    pub fn replace(&mut self, start: usize, end: usize, value: &str) {
+        let size = self.len - (end - start) + value.len();
+        if size > 512 {
+            return;
+        }
+        self.buf.copy_within(end..self.len, start + value.len());
+        self.buf[start..start + value.len()].copy_from_slice(value.as_bytes());
+        if size < self.len {
+            self.buf[size..self.len].zeroize();
+        }
+        self.len = size;
+    }
+    #[cfg(test)]
     pub fn push(&mut self, c: char) {
         if !c.is_control() && self.len + c.len_utf8() <= 512 {
             self.len += c.encode_utf8(&mut self.buf[self.len..]).len()
         }
     }
+    #[cfg(test)]
     pub fn pop(&mut self) {
         if let Some(c) = self.text().chars().next_back() {
             let n = self.len - c.len_utf8();

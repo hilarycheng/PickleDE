@@ -88,8 +88,9 @@ fn label(class: &str) -> gtk::Label {
     w
 }
 
-fn factory(apps: bool) -> gtk::SignalListItemFactory {
+fn factory(apps: bool, selection: gtk::SingleSelection) -> gtk::SignalListItemFactory {
     let factory = gtk::SignalListItemFactory::new();
+    let last_pointer = Rc::new(Cell::new(None));
     factory.connect_setup(move |_, obj| {
         let item = obj.downcast_ref::<gtk::ListItem>().unwrap();
         let line = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -104,6 +105,49 @@ fn factory(apps: bool) -> gtk::SignalListItemFactory {
         words.append(&label("match"));
         words.append(&label("muted"));
         line.append(&words);
+        // GTK single-click mode selects rows during layout under a stationary cursor.
+        let motion = gtk::EventControllerMotion::new();
+        motion.connect_motion(glib::clone!(
+            #[weak]
+            item,
+            #[weak]
+            selection,
+            #[strong]
+            last_pointer,
+            move |controller, _, _| {
+                let Some(event) = controller.current_event() else {
+                    return;
+                };
+                let pos = event.position();
+                if event.event_type() != gdk::EventType::MotionNotify
+                    || pos.is_none()
+                    || last_pointer.replace(pos) == pos
+                {
+                    return;
+                }
+                if item.position() != gtk::INVALID_LIST_POSITION {
+                    selection.set_selected(item.position());
+                }
+            }
+        ));
+        line.add_controller(motion);
+        let click = gtk::GestureClick::new();
+        click.set_button(1);
+        click.connect_released(glib::clone!(
+            #[weak]
+            item,
+            move |gesture, n, _, _| {
+                if n == 1
+                    && item.position() != gtk::INVALID_LIST_POSITION
+                    && let Some(list) = gesture
+                        .widget()
+                        .and_then(|w| w.ancestor(gtk::ListView::static_type()))
+                {
+                    list.emit_by_name::<()>("activate", &[&item.position()]);
+                }
+            }
+        ));
+        line.add_controller(click);
         item.set_child(Some(&line));
     });
     factory.connect_bind(|_, obj| {
@@ -583,10 +627,10 @@ pub fn show(app: &gtk::Application, state: Value, initial: Screen, session: bool
     let selection = gtk::SingleSelection::new(Some(model.clone()));
     let list = gtk::ListView::new(
         Some(selection.clone()),
-        Some(factory(initial == Screen::Apps)),
+        Some(factory(initial == Screen::Apps, selection.clone())),
     );
     list.set_widget_name("launcher-list");
-    list.set_single_click_activate(true);
+    list.set_single_click_activate(false);
     let scroll = gtk::ScrolledWindow::builder()
         .child(&list)
         .vexpand(true)

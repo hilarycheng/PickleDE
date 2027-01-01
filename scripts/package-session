@@ -10,21 +10,25 @@ import tomllib
 
 repo = Path(__file__).resolve().parent.parent
 os.umask(0o022)
-version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"] + "-35"
+version = tomllib.loads((repo / "Cargo.toml").read_text())["package"]["version"] + "-37"
 arch = sp.check_output(["dpkg", "--print-architecture"], text=True).strip()
-if len(sys.argv) > 2:
-    sys.exit("Usage: scripts/package-session [--preview | FILE.deb]")
-preview = sys.argv[1:] == ["--preview"]
-dest = None if preview else (
-    Path(sys.argv[1]).resolve() if len(sys.argv) == 2
-    else (repo / "dist" / f"picklede_{version}_{arch}.deb").resolve()
-)
-official = dest is not None and dest.is_relative_to((repo / "dist").resolve())
+arg = sys.argv[1] if len(sys.argv) == 2 else "--dev"
+if len(sys.argv) > 2 or (arg not in ("--dev", "--dev-greeter", "--preview", "--release")
+                         and (arg.startswith("-") or not arg.endswith(".deb"))):
+    sys.exit("Usage: scripts/package-session [--dev | --dev-greeter | --preview | --release | FILE.deb]")
+greeter = arg == "--dev-greeter"
+dev = arg in ("--dev", "--dev-greeter")
+explicit = None if arg.startswith("-") else Path(arg).resolve()
+official = arg == "--release" or (explicit is not None and explicit.is_relative_to((repo / "dist").resolve()))
+mode = "Release" if official else "Dev" if dev else "Preview"
+package = "picklede-greeter" if greeter else "picklede"
+if not official:
+    version += "~dev1" if dev else "~preview1"
+dest = explicit or (repo / "dist" / f"{package}_{version}_{arch}.deb")
 
 
 def check_package(*arguments):
-    mode = "Release" if official else "Preview"
-    flag = "--check-release" if official else "--check-preview"
+    flag = "--check-" + mode.lower()
     guard = Path.home() / ".local/share/picklede/rules/rule-guard"
     if not guard.is_file():
         sys.exit(f"{mode} blocked. Install the external rule guard first.")
@@ -33,11 +37,7 @@ def check_package(*arguments):
 
 
 check_package()
-if not official:
-    version += "~preview"
-    print("Preview only. Performance DEFERRED.", file=sys.stderr)
-if dest is not None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
+dest.parent.mkdir(parents=True, exist_ok=True)
 required = set("""
     libpixman-1-0 libwayland-client0 libwayland-egl1 libegl1 libgles2
     libdrm2 libgbm1 libseat1 libudev1 libinput10 libxkbcommon0 xkb-data
@@ -59,43 +59,53 @@ suggested = set("""
     gnome-control-center network-manager-gnome pavucontrol playerctl blueman udiskie cups cups-pk-helper accountsservice
 """.split())
 with tempfile.TemporaryDirectory(prefix="picklede-package-") as tmp:
-    sp.run([repo / "scripts/install-session"], cwd=repo, env=dict(os.environ, DESTDIR=tmp), check=True)
+    sp.run([repo / "scripts/install-session"], cwd=repo, env=dict(os.environ, DESTDIR=tmp, PICKLEDE_STAGE_PAIR="1" if dev else "0", PICKLEDE_RELEASE_DIR=str(repo / "target/release")), check=True)
     root = Path(tmp)
     check_package("--stage", root)
+    if greeter:
+        root = root / "greeter"
+        required.update(["pkexec", "debconf (>= 0.5)", "python3 (>= 3.11)"])
+    elif dev and (root / "greeter").exists():
+        shutil.rmtree(root / "greeter")
     root.chmod(0o755)
-    for program in (root / "opt/PickleDE/bin").iterdir():
+    for program in (root / ("usr/libexec/picklede/bin" if greeter else "opt/PickleDE/bin")).iterdir():
+        with program.open("rb") as binary:
+            if binary.read(4) != b"\x7fELF":
+                if greeter and program.name == "picklede-session":
+                    continue
+                sys.exit(f"Invalid binary: {program.name}")
         sp.run(["strip", "--strip-unneeded", program], check=True)
     metadata = root / "DEBIAN"
-    metadata.mkdir()
-    control = f"""Package: picklede
+    metadata.mkdir(exist_ok=True)
+    control = f"""Package: {package}
 Version: {version}
 Architecture: {arch}
-X-PickleDE-Performance: {"PASS" if official else "DEFERRED"}
+X-PickleDE-Performance: {"PASS" if official else "NOT RUN" if dev else "DEFERRED"}
 Section: x11
 Priority: optional
 Maintainer: PickleDE contributors <picklede@localhost>
 Depends: libc6 (>= 2.39), libgtk-4-1 (>= 4.10), {', '.join(sorted(required))}
 Recommends: {', '.join(sorted(recommended))}
 Suggests: {', '.join(sorted(suggested))}
-Description: Independent tiling Wayland desktop in Rust
+Description: {"PickleDE login screen and private session" if greeter else "Independent tiling Wayland desktop in Rust"}
  Includes the compositor, login session, panel, launcher, notifications,
  settings, lock screen, authentication prompts, image viewer, file manager and task manager.
 """
     (metadata / "control").write_text(control)
-    # Keep explicit target paths for callers, and publish an apt-readable copy.
-    publish = not official and (preview or dest.is_relative_to((repo / "target").resolve()))
-    if publish:
+    with tempfile.TemporaryDirectory(dir=dest.parent) as staging:
+        archive = Path(staging) / dest.name
+        sp.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "-z5", "--build", root, archive], check=True)
+        archive.chmod(0o644)
+        archive.replace(dest)
+    print(f"{mode} DEB: {dest}")
+    if mode == "Preview" and (explicit is None or dest.is_relative_to((repo / "target").resolve())):
         directory = Path(tempfile.mkdtemp(prefix="picklede-preview.", dir="/var/tmp"))
-        archive = directory / f"picklede_{version}_{arch}.deb"
-    try:
-        sp.run(["dpkg-deb", "--root-owner-group", "-Zgzip", "-z5", "--build", tmp, dest or archive], check=True)
-        if publish:
-            if dest is not None:
-                shutil.copyfile(dest, archive)
-            archive.chmod(0o644)
+        try:
+            published = directory / f"{package}_{version}_{arch}.deb"
+            shutil.copyfile(dest, published)
+            published.chmod(0o644)
             directory.chmod(0o755)
-            print(f"Preview DEB: {archive}")
-    except BaseException:
-        if publish:
+            print(f"APT-readable Preview: {published}")
+        except BaseException:
             shutil.rmtree(directory, ignore_errors=True)
-        raise
+            raise

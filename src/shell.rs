@@ -67,6 +67,7 @@ pub struct Shell {
     activation: XdgActivationState,
     layers: WlrLayerShellState,
     panels: Vec<(LayerSurface, usize)>,
+    pub hover_notice: Option<WlSurface>,
     notices: Vec<(WlSurface, Option<Instant>)>,
     pub animating_notice: bool,
     manager: SessionLockManagerState,
@@ -92,6 +93,7 @@ impl Shell {
             activation: XdgActivationState::new::<ServerState>(dh),
             menus: Vec::new(),
             panels: Vec::new(),
+            hover_notice: None,
             notices: Vec::new(),
             animating_notice: false,
             manager: SessionLockManagerState::new::<ServerState, _>(dh, |client| {
@@ -814,6 +816,14 @@ impl ServerState {
                     };
                     self.shell.views.iter().any(on_demand) && !views.iter().any(on_demand)
                 }));
+        let lost_notice = self
+            .shell
+            .hover_notice
+            .as_ref()
+            .is_some_and(|s| !views.iter().any(|v| v.click_through && &v.surface == s));
+        if lost_notice {
+            self.shell.hover_notice = None;
+        }
         self.shell.views = views;
         if let Some(surface) = self.shell.exclusive() {
             if self.keyboard.current_focus().as_ref() != Some(&surface) {
@@ -821,10 +831,10 @@ impl ServerState {
                     .clone()
                     .set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
             }
-        } else if restore && !self.shell.locked {
+        } else if (restore || lost_notice) && !self.shell.locked {
             self.focus_window()
         }
-        changed
+        changed || lost_notice
     }
 }
 impl ServerState {

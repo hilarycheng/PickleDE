@@ -58,6 +58,7 @@ struct App {
     screen: Screen,
     cfg: Config,
     queue: Queue,
+    confirmation: Option<(u32, screenshot::Saved)>,
     timer: Option<(Instant, SourceId)>,
     reload: Option<SourceId>,
     pending: bool,
@@ -80,6 +81,7 @@ impl App {
                 screen,
                 cfg,
                 queue: Queue::default(),
+                confirmation: None,
                 weak: weak.clone(),
                 timer: None,
                 reload: None,
@@ -92,6 +94,13 @@ impl App {
         })
     }
     fn notify(&mut self, replace: u32, data: Data) -> u32 {
+        if self
+            .confirmation
+            .as_ref()
+            .is_some_and(|(id, _)| *id == replace)
+        {
+            self.confirmation = None;
+        }
         if let Some(timer) = self.reclaim_timer.take() {
             timer.remove();
         }
@@ -107,6 +116,13 @@ impl App {
         let _ = self.bus.emit_signal(None, PATH, NAME, name, Some(&params));
     }
     fn close(&mut self, id: u32, reason: u32) {
+        if self
+            .confirmation
+            .as_ref()
+            .is_some_and(|(pending, _)| *pending == id)
+        {
+            self.confirmation = None;
+        }
         if self.queue.remove(id) {
             self.signal("NotificationClosed", (id, reason).to_variant());
             self.redraw();
@@ -122,7 +138,36 @@ impl App {
             _ => None,
         };
         if let Some(action) = action {
-            if let Some(path) = &notice.data.saved {
+            if action == "confirm-trash"
+                && self
+                    .confirmation
+                    .as_ref()
+                    .is_some_and(|(pending, _)| *pending == id)
+            {
+                if let Some((_, item)) = self.confirmation.take() {
+                    gio::spawn_blocking(move || screenshot::saved_action(&item, "trash"));
+                }
+            } else if action == "trash"
+                && let Some(path) = &notice.data.saved
+            {
+                if let Some(item) = screenshot::saved_identity(path) {
+                    let args = (
+                        "PickleDE",
+                        0u32,
+                        "user-trash",
+                        "Move screenshot to Trash?",
+                        item.0.as_str(),
+                        vec!["cancel", "Cancel", "confirm-trash", "Move to Trash"],
+                        std::collections::BTreeMap::<String, Variant>::new(),
+                        10000i32,
+                    )
+                        .to_variant();
+                    if let Some((_, data)) = Data::read(&args) {
+                        let pending = self.notify(0, data);
+                        self.confirmation = Some((pending, item));
+                    }
+                }
+            } else if let Some(path) = &notice.data.saved {
                 screenshot::activate(self.weak.clone(), path.clone(), action);
             } else {
                 self.signal("ActionInvoked", (id, action).to_variant());

@@ -78,12 +78,27 @@ pub fn page(model: &Model, area: &gtk::Box) {
         e
     };
     let greeting = entry("Greeting", "Leave blank to hide it.", "greeting", 80);
-    let account = entry(
-        "Account",
-        "Leave blank to ask for a username.",
-        "account",
-        64,
+    ui::heading(
+        area,
+        "Visible users",
+        "Select none for manual login, one for password only, or several for a user list.",
     );
+    let accounts = config::accounts();
+    #[cfg(test)]
+    let accounts = std::env::var("PICKLEDE_TEST_ACCOUNTS")
+        .map(|names| names.split(',').map(str::to_owned).collect())
+        .unwrap_or(accounts);
+    let mut users = Vec::new();
+    for name in accounts {
+        let check = gtk::CheckButton::with_label(&name);
+        check.set_widget_name(&format!("visible-user-{name}"));
+        check.set_active(v["visible_users"].as_array().map_or_else(
+            || v["account"] == name,
+            |names| names.iter().any(|n| n == &name),
+        ));
+        area.append(&check);
+        users.push((name, check));
+    }
     let choose = |label: &str, hint: &str, names: &[&str], i: usize| {
         let d = ui::dropdown(names, i);
         ui::row(area, label, hint, &d);
@@ -170,7 +185,14 @@ pub fn page(model: &Model, area: &gtk::Box) {
     let save = ui::button("Save Login Screen…", move || {
         let mut cfg = v.clone();
         cfg["greeting"] = json!(greeting.text().trim());
-        cfg["account"] = json!(account.text().trim());
+        cfg["account"] = json!("");
+        cfg["visible_users"] = json!(
+            users
+                .iter()
+                .filter(|(_, check)| check.is_active())
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>()
+        );
         cfg["clock"] = json!(config::CLOCKS[clock.selected() as usize]);
         cfg["panel"] = model
             .saved

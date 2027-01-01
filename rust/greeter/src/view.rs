@@ -200,7 +200,10 @@ pub fn paint(a: &App) -> Result<File> {
         ink,
         0,
     );
-    if !a.account().is_empty() {
+    if a.users.len() > 1 {
+        button(Users, l.rect(Users), base)?;
+        text("Users ▾", l.rect(Users), 13., ink, 1);
+    } else if a.users.is_empty() && !a.account().is_empty() {
         button(Other, l.rect(Other), base)?;
         text(
             if a.other { "Cancel" } else { "Other user" },
@@ -210,6 +213,47 @@ pub fn paint(a: &App) -> Result<File> {
             1,
         )
     }
+    // Use the painted layout for selection offsets. The secret never enters Pango.
+    let cursor = |control, value: &str, r: Rect| -> Result<()> {
+        if a.focus != control || a.menu != Menu::None || a.attempt.is_some() {
+            return Ok(());
+        }
+        let x_at = |byte: usize| {
+            let index = if control == Password {
+                a.secret
+                    .text()
+                    .get(..byte)
+                    .map_or(value.len(), |s| s.chars().count() * "•".len())
+            } else {
+                byte
+            };
+            let x = if value.is_empty() {
+                0.
+            } else {
+                layout.cursor_pos(index.min(value.len()) as i32).0.x() as f64 / SCALE as f64
+            };
+            r[0] + x.clamp(0., r[2] - 2.)
+        };
+        let (x1, x2) = if a.edit.field == Some(control) {
+            (x_at(a.edit.anchor), x_at(a.edit.cursor))
+        } else {
+            let end = x_at(if control == Password {
+                a.secret.text().len()
+            } else {
+                value.len()
+            });
+            (end, end)
+        };
+        color(&c, key, if x1 == x2 { 1. } else { 0.35 });
+        c.rectangle(
+            x1.min(x2),
+            r[1] + (r[3] - 20.) / 2.,
+            (x1 - x2).abs().max(1.5),
+            20.,
+        );
+        c.fill()?;
+        Ok(())
+    };
     if a.other {
         text("Username", [x, y + 216., 360., 20.], 13., ink, 0);
         button(User, l.rect(User), card)?;
@@ -224,6 +268,7 @@ pub fn paint(a: &App) -> Result<File> {
             if a.username.is_empty() { muted } else { ink },
             0,
         );
+        cursor(User, &a.username, [x + 13., y + 239., 334., 42.])?;
     }
     let mut field = l.rect(Password);
     let py = field[1];
@@ -244,6 +289,7 @@ pub fn paint(a: &App) -> Result<File> {
         if mask.is_empty() { muted } else { ink },
         0,
     );
+    cursor(Password, &mask, pad(field, -12.))?;
     if a.caps {
         text("⇪  Caps Lock is on", [x, py + 48., 360., 20.], 13., key, 0)
     }
@@ -329,10 +375,17 @@ pub fn paint(a: &App) -> Result<File> {
                 text(label, l.rect(k), 15., fg, 1)
             }
         }
-        Menu::Power | Menu::Sessions => {
+        Menu::Power | Menu::Sessions | Menu::Users => {
             let p = a.menu == Menu::Power;
-            let mut r = l.rect(Row(0));
-            r[3] *= if p { a.ops.len() } else { a.sessions.len() } as f64;
+            let first = l.items.iter().find(|(k, _)| matches!(k, Row(_))).unwrap();
+            let mut r = first.1;
+            r[3] *= if a.menu == Menu::Users {
+                l.items.iter().filter(|(k, _)| matches!(k, Row(_))).count()
+            } else if p {
+                a.ops.len()
+            } else {
+                a.sessions.len()
+            } as f64;
             color(&c, ink, 0.23);
             round(&c, pad(r, 9.), 11.);
             c.fill()?;
@@ -377,7 +430,11 @@ pub fn paint(a: &App) -> Result<File> {
                     );
                 } else {
                     text(
-                        &a.sessions[i].name,
+                        if a.menu == Menu::Users {
+                            &a.users[i]
+                        } else {
+                            &a.sessions[i].name
+                        },
                         [rx + 14., ry, rw - 28., rh],
                         15.,
                         if k == a.focus { key } else { ink },
@@ -449,7 +506,7 @@ pub fn paint(a: &App) -> Result<File> {
                 std::fs::rename(root.join("sample.tmp"), root.join("stats"))?;
             }
         }
-        let data = json!({"size":a.size,"items":items,"menu":format!("{:?}",a.menu),"focus":format!("{:?}",a.focus),
+        let data = json!({"visible_users":a.users,"size":a.size,"items":items,"menu":format!("{:?}",a.menu),"focus":format!("{:?}",a.focus),
             "caps":a.caps,"other":a.other,"empty":mask.is_empty(),"bounce":a.bounce.is_some(),"error":a.error,"index":a.index,
             "clock":a.clock,"playing":a.playing,"busy":a.attempt.is_some(),"ready":a.job.is_none(),"entries":a.sessions.len()});
         std::fs::write(root.join("state.tmp"), data.to_string())?;

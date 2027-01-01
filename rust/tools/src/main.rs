@@ -110,6 +110,8 @@ fn notify(title: &str, file: &str) {
                 "Markup",
                 "folder",
                 "Folder",
+                "trash",
+                "Delete",
             ]
         };
         let hints = if file.is_empty() {

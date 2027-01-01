@@ -31,12 +31,43 @@ pub fn user(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
+pub fn accounts() -> Vec<String> {
+    let mut names = Vec::new();
+    for line in fs::read_to_string("/etc/passwd")
+        .unwrap_or_default()
+        .lines()
+    {
+        let parts: Vec<_> = line.split(':').collect();
+        if let [name, _, uid, _, _, _, shell] = parts.as_slice()
+            && user(name)
+            && uid
+                .parse::<u32>()
+                .is_ok_and(|id| (1000..65534).contains(&id))
+            && !shell.ends_with("/nologin")
+            && !shell.ends_with("/false")
+        {
+            names.push(name.to_string());
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
 pub fn valid(v: &Value) -> bool {
     let d = defaults();
     let s = |key: &str| v[key].as_str().unwrap_or_default();
     v.as_object().is_some_and(|o| {
-        o.len() == d.as_object().unwrap().len()
+        o.len() == d.as_object().unwrap().len() + usize::from(o.contains_key("visible_users"))
             && o.iter().all(|(k, x)| {
+                if k == "visible_users" {
+                    return x.as_array().is_some_and(|names| {
+                        names.len() <= 64
+                            && names.iter().all(|n| {
+                                n.as_str().is_some_and(|name| user(name) && name != "root")
+                            })
+                    });
+                }
                 d.get(k).is_some_and(|a| {
                     a.is_string() && x.is_string()
                         || a.is_boolean() && x.is_boolean()

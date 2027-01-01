@@ -27,7 +27,7 @@ WORKSPACES = {
     "aw04": "aw04_running_only_app_can_be_saved",
     "aw18": "aw18_follow_on_launch_defaults_off_and_persists",
 }
-GROUPS = (*WORKSPACES, "unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers", "portal", "sharing")
+GROUPS = (*WORKSPACES, "unit", "settings", "devices", "sound", "persistence", "displays", "defaults", "providers", "portal", "sharing", "screenshot-actions")
 
 
 def prefix(group):
@@ -124,6 +124,8 @@ def isolated(group, compositor, binary):
             ]:
                 sp.run(["/usr/bin/gsettings", "set", f"org.gnome.desktop.{schema}", key, value],
                        env=env, check=True, timeout=3)
+    elif group == "screenshot-actions":
+        profile.write_text("xwayland = false\nfocus_on_map = true\n")
     else:
         profile.write_text("xwayland = false\n")
     # The device test writes its own nmcli here. No system copy is on PATH.
@@ -173,6 +175,20 @@ def isolated(group, compositor, binary):
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address
             env["PICKLEDE_SESSION"] = "1"
             test(binary, "headless::sharing_service::scoped_sharing", env)
+        elif group == "screenshot-actions":
+            env["DBUS_SYSTEM_BUS_ADDRESS"] = address
+            env["PICKLEDE_SESSION"] = "1"
+            screenshots = home / "Pictures/Screenshots"
+            screenshots.mkdir(parents=True)
+            capture = sp.check_output([compositor, "--ctl", "screenshot"], env=env, timeout=10)
+            assert capture.startswith(b"\x89PNG\r\n\x1a\n")
+            (screenshots / "PickleDE-20270101-080000-abcdef.png").write_bytes(capture)
+            with launch([Path(binary).with_name("picklede-notifications")], env) as notifications:
+                sp.run(["/usr/bin/gdbus", "wait", "--session", "--timeout", "4",
+                        "org.freedesktop.Notifications"], env=env, check=True, timeout=6)
+                test(binary, "headless::screenshot_actions::persistent_screenshot_actions", env)
+                if notifications.poll() is not None:
+                    raise RuntimeError("Private notification daemon exited")
         elif group == "portal":
             env["DBUS_SYSTEM_BUS_ADDRESS"] = address
             env["PICKLEDE_SESSION"] = "1"
@@ -229,6 +245,10 @@ def main():
         binary = Path(work) / "bin/picklede-preferences"
         binary.parent.mkdir()
         shutil.copy2(built, binary)
+        if "screenshot-actions" in groups:
+            daemon = build("notifications", False, args.release, target)
+            shutil.copy2(daemon, binary.with_name("picklede-notifications"))
+            binary.with_name("picklede").symlink_to(compositor)
         (Path(work) / "wallpapers").symlink_to(ROOT / "session", target_is_directory=True)
         keyfile = None
         for group in list(groups) + (["persistence"] if "persistence" in groups else []):

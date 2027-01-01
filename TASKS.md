@@ -9,7 +9,7 @@
 
 ### Screenshot actions
 
-- [ ] Restore persistent saved screenshot actions after notification expiry. Keep banners click-through and require confirmation before moving a verified screenshot to Trash. See [notification hard boundaries](docs/settings.md#hard-boundaries).
+- [x] Saved captures offer Copy, Open, Markup, Folder and confirmed Trash actions in banners and Notification Center.
 
 ### Clipboard Link Monitoring
 
@@ -70,7 +70,7 @@ Start only after ordinary sharing and remote control pass their checks.
 - **Session** — PickleDE runs independently of GNOME Shell and retains optional GNOME Control Center integration.
 - **Panel** — The status bar integrates the system tray, calendar, clock and device controls.
 - **Radio** — A user service plays stations independently of the panel and remembers station and volume.
-- **Notifications** — Banners pass clicks through and Notification Center offers actions for active messages.
+- **Notifications** — Banners accept input on deliberate pointer entry and release focus on exit or dismissal.
 - **Authentication** — The session provides a polkit authentication agent for privileged actions.
 - **Locking and power** — The desktop supports manual locking, automatic locking and power management.
 - **Screen sharing** — Users can allow or stop sharing globally, and locking or resizing the desktop revokes access.

@@ -3,6 +3,7 @@ use crate::{App, Menu};
 pub enum Control {
     Session,
     Other,
+    Users,
     User,
     Password,
     Login,
@@ -33,7 +34,9 @@ impl Layout {
         let extra = if a.other { 66. } else { 0. };
         let y = (h - 385. - extra) / 2. - 6.;
         let mut items = vec![(Session, [x, y + 90., 360., 44.])];
-        if a.account() != "" {
+        if a.users.len() > 1 {
+            items.push((Users, [x + 258., y + 174., 102., 34.]));
+        } else if a.users.is_empty() && !a.account().is_empty() {
             items.push((Other, [x + 258., y + 174., 102., 34.]));
         }
         if a.other {
@@ -46,16 +49,27 @@ impl Layout {
         }
         items.push((Power, [w - 144., h - 60., 120., 42.]));
         match a.menu {
-            Menu::Sessions | Menu::Power => {
+            Menu::Sessions | Menu::Users | Menu::Power => {
                 let power = a.menu == Menu::Power;
-                let n = if power { a.ops.len() } else { a.sessions.len() };
-                for i in 0..n {
+                let n = if a.menu == Menu::Users {
+                    a.users.len()
+                } else if power {
+                    a.ops.len()
+                } else {
+                    a.sessions.len()
+                };
+                let start = if a.menu == Menu::Users {
+                    if let Row(i) = a.focus { (i / 7) * 7 } else { 0 }
+                } else {
+                    0
+                };
+                for i in start..n.min(start + 7) {
                     items.push((
                         Row(i),
                         if power {
                             [w - 296., h - 75. - 54. * (n - i) as f64, 272., 54.]
                         } else {
-                            [x, y + 146. + 44. * i as f64, 360., 44.]
+                            [x, y + 146. + 44. * (i - start) as f64, 360., 44.]
                         },
                     ))
                 }

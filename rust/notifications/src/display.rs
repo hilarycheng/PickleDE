@@ -13,8 +13,8 @@ use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-        wl_surface,
+        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
     },
 };
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -101,10 +101,6 @@ impl Drop for Window {
 impl Window {
     fn create(wire: &Wire, id: u32, card: Card, cfg: &Config, offset: i32, scale: i32) -> Self {
         let surface = wire.compositor.create_surface(&wire.queue, ());
-        // Empty input region from the first commit, including on other compositors.
-        let region = wire.compositor.create_region(&wire.queue, ());
-        surface.set_input_region(Some(&region));
-        region.destroy();
         let role = wire.shell.get_layer_surface(
             &surface,
             None,
@@ -214,6 +210,7 @@ pub struct Screen {
     canvas: Option<Canvas>,
     windows: HashMap<u32, Window>,
     heads: HashMap<u32, Head>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     coords: (f64, f64),
     focus: Option<u32>,
@@ -239,6 +236,7 @@ impl Screen {
             canvas: None,
             windows: HashMap::new(),
             heads: HashMap::new(),
+            keyboard: None,
             pointer: None,
             coords: (0., 0.),
             focus: None,
@@ -520,6 +518,9 @@ impl Dispatch<wl_seat::WlSeat, ()> for Screen {
             capabilities: WEnum::Value(caps),
         } = e
         {
+            if caps.contains(wl_seat::Capability::Keyboard) && s.keyboard.is_none() {
+                s.keyboard = Some(seat.get_keyboard(q, ()));
+            }
             if caps.contains(wl_seat::Capability::Pointer) {
                 if s.pointer.is_none() {
                     s.pointer = Some(seat.get_pointer(q, ()));
@@ -529,6 +530,33 @@ impl Dispatch<wl_seat::WlSeat, ()> for Screen {
                     pointer.release();
                 }
                 s.point(None, 0., 0.);
+            }
+        }
+    }
+}
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for Screen {
+    fn event(
+        s: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        e: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Key {
+            key,
+            state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+            ..
+        } = e
+        {
+            match key {
+                1 => {
+                    if let Some(id) = s.focus {
+                        s.events.push(Event::Click(id, Target::Close));
+                    }
+                }
+                28 | 96 => s.press(0x110),
+                _ => (),
             }
         }
     }

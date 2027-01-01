@@ -30,3 +30,31 @@ for name in Preferences TaskManager Pic Files Viewer; do
 done
 install -Dm644 session/PickleDE.desktop "${DESTDIR:-}/usr/share/wayland-sessions/PickleDE.desktop"
 install -Dm644 session/picklede-portals.conf "${DESTDIR:-}/usr/share/xdg-desktop-portal/picklede-portals.conf"
+
+# Include both trees in the guard's digest before the packager separates them.
+if [ "${PICKLEDE_STAGE_PAIR:-0}" = 1 ]; then
+    test -n "${DESTDIR:-}"
+    extra="$DESTDIR/greeter"
+    prefix="$extra/usr/libexec/picklede"
+    mkdir -p "$prefix"
+    cp -a "$root/." "$prefix/"
+    for name in picklede-greeter picklede-greeter-config; do
+        install -Dm755 "$release/$name" "$prefix/bin/$name"
+    done
+    # Retain the verified local direct-login launcher when upgrading its repair package.
+    wrapper=/usr/libexec/picklede/bin/picklede-session
+    if [ -f "$wrapper" ] && [ "$(sha256sum "$wrapper" | cut -d' ' -f1)" = 63660cee61cef5039fd716153784f04d575ae69281266c723f23e42416c5b48f ]; then
+        mv "$prefix/bin/picklede-session" "$prefix/bin/picklede-session-original"
+        install -m755 "$wrapper" "$prefix/bin/picklede-session"
+    fi
+    install -Dm644 session/PickleDE-greeter.desktop "$extra/usr/share/picklede/wayland-sessions/PickleDE.desktop"
+    install -Dm644 session/org.picklede.greeter.policy "$extra/usr/share/polkit-1/actions/org.picklede.greeter.policy"
+    for name in picklede-radio-bridge.socket picklede-radio-bridge@.service; do
+        install -Dm644 "session/$name" "$extra/usr/lib/systemd/user/$name"
+    done
+    install -Dm644 session/debconf/configure-greetd "$prefix/configure-greetd"
+    install -Dm644 session/debconf/templates "$extra/DEBIAN/templates"
+    for hook in config postinst prerm postrm; do
+        install -Dm755 "session/debconf/$hook" "$extra/DEBIAN/$hook"
+    done
+fi

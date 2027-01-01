@@ -24,7 +24,13 @@ Scale requests are capped to maintain a usable layout on small screens.
 
 ## Authentication and actions
 
-Select a validated desktop, choose **Other user** if necessary, enter the password and press Enter.
+Select **Visible users** under **Settings → Login Screen** and save with administrator authorization.
+Selecting nobody starts manual username entry. One valid account goes directly to its password.
+Multiple accounts provide a user list. Changing users clears the password.
+Removed accounts disappear. New accounts require explicit selection.
+The list controls presentation only. Every login still requires authentication.
+The login screen uses a private clipboard for username edits. Passwords cannot be copied or cut.
+Select a validated desktop, enter the password and press Enter.
 Esc dismisses menus and cancels pending authentication. Click outside a menu to dismiss it.
 The password field reads the keyboard's Caps Lock state.
 An authentication rejection clears the field, restores focus and briefly moves the field unless animation is disabled.

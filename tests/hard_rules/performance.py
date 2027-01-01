@@ -10,6 +10,10 @@ PEAK_KIB = 285008
 WARM_P95_MS = 1457.4
 
 
+class LatencyExceeded(ValueError):
+    pass
+
+
 def check(sessions, *, resources_only=False):
     if len(sessions) != 3:
         raise ValueError("Need three complete desktop sessions")
@@ -43,7 +47,7 @@ def check(sessions, *, resources_only=False):
     p95 = sorted(warm)[math.ceil(len(warm) * .95) - 1]
     print(f'Warm map p95 {p95} ms, peak {max(s[-1]["peak_pss_kib"] for s in sessions)} KiB')
     if not resources_only and p95 > WARM_P95_MS * 1.10:
-        raise ValueError("Warm map p95 exceeds baseline by over 10%")
+        raise LatencyExceeded("Warm map p95 exceeds baseline by over 10%")
 
 
 if __name__ == "__main__":

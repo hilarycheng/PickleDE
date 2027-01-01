@@ -108,24 +108,59 @@ def candidate(root, verify, pin):
     return git("rev-parse", "--verify", "HEAD", cwd=root).strip().decode()
 
 
-def require_pass(commit, pin, stage=None):
-    path = HERE / "acceptance.json"
+def validate_report(report, pin, dev, code=0):
+    mode = "dev" if dev else "release"
+    if (not isinstance(report, dict) or report.get("mode") != mode
+            or report.get("fingerprint") != pin or report.get("functional") != "PASS"):
+        raise ValueError("Missing or mismatched functional evidence")
+    load = report.get("load")
+    if (not isinstance(load, dict) or not isinstance(load.get("ready"), bool)
+            or type(load.get("cpu")) is not int or load["cpu"] < 0
+            or not isinstance(load.get("samples"), list) or not load["samples"]
+            or not all(isinstance(sample, dict) and sample for sample in load["samples"])):
+        raise ValueError("Missing system load evidence")
+    if dev:
+        expected = {0: ("DEV_PASS", "DEFERRED")}
+    elif load["ready"]:
+        expected = {0: ("PASS", "PASS"), 1: ("FAIL", "FAIL")}
+    else:
+        expected = {75: ("DEFERRED", "DEFERRED")}
+    if (report.get("status"), report.get("performance")) != expected.get(code):
+        raise ValueError("Missing required verdict for " + mode)
+
+
+def require_pass(commit, pin, stage=None, *, dev=False):
+    path = HERE / ("preview.json" if dev else "acceptance.json")
     if not path.is_file():
-        raise ValueError("Release blocked. No formal acceptance PASS.")
+        raise ValueError("No matching package receipt")
     result = json.loads(path.read_text())
-    if not isinstance(result, dict):
-        raise ValueError("Invalid acceptance record")
-    if (result.get("status") != "PASS" or result.get("commit") != commit
-            or result.get("fingerprint") != pin or not re.fullmatch("[a-f0-9]{64}", result.get("payload", ""))):
-        raise ValueError("Release blocked. Acceptance does not cover this commit and rule set.")
+    validate_report(result, pin, dev)
+    if result.get("commit") != commit or not re.fullmatch("[a-f0-9]{64}", result.get("payload", "")):
+        raise ValueError("Acceptance does not cover this commit and payload")
     if stage is not None and payload_digest(stage) != result["payload"]:
-        raise ValueError("Release blocked. Staged files changed after acceptance.")
+        raise ValueError("Staged files changed after verification")
+    return result
 
 
-def accept(root, verify, pin):
+def publish(receipt, record):
+    with tempfile.NamedTemporaryFile(mode="w", dir=HERE, delete=False) as out:
+        json.dump(record, out, allow_nan=False)
+    os.replace(out.name, receipt)
+
+
+def accept(root, verify, pin, *, dev=False):
     commit = candidate(root, verify, pin)
-    receipt = HERE / "acceptance.json"
-    receipt.unlink(missing_ok=True)
+    official = HERE / "acceptance.json"
+    preview = HERE / "preview.json"
+    official.unlink(missing_ok=True)
+    previous = None
+    if preview.exists():
+        try:
+            if not dev:
+                previous = require_pass(commit, pin, dev=True)
+        except (ValueError, TypeError):
+            pass
+        preview.unlink()
     release = root / "target/release"
     sp.run(["bash", "scripts/build-session"], cwd=root, check=True,
            env=dict(os.environ, CARGO_TARGET_DIR=str(release.parent)))
@@ -137,17 +172,32 @@ def accept(root, verify, pin):
             return payload_digest(Path(tmp))
 
     payload = staged()
-    result = sp.run([root / "scripts/verify-rules", "--expect", pin, "--release-dir", release], cwd=root)
+    with tempfile.TemporaryDirectory(prefix="picklede-evidence.") as tmp:
+        evidence = Path(tmp) / "result.json"
+        command = [root / "scripts/verify-rules", "--expect", pin, "--release-dir", release,
+                   "--evidence", evidence]
+        if dev:
+            command.append("--dev")
+        result = sp.run(command, cwd=root)
+        if not evidence.exists():
+            if result.returncode == 75:
+                raise SystemExit(75)
+            result.check_returncode()
+            raise ValueError("Verifier returned no evidence")
+        record = json.loads(evidence.read_text())
+    if candidate(root, verify, pin) != commit or staged() != payload:
+        raise ValueError("Candidate changed during acceptance")
+    # Retain an existing Dev pass only after the same payload passes all functional gates.
+    validate_report(record, pin, dev, result.returncode)
+    if not dev and previous and previous["payload"] == payload:
+        publish(preview, previous)
     if result.returncode == 75:
         raise SystemExit(75)
     result.check_returncode()
-    if candidate(root, verify, pin) != commit or staged() != payload:
-        raise ValueError("Candidate changed during acceptance")
-    record = dict(status="PASS", commit=commit, fingerprint=pin, payload=payload)
-    with tempfile.NamedTemporaryFile(mode="w", dir=HERE, delete=False) as out:
-        json.dump(record, out)
-    os.replace(out.name, receipt)
-    print(f"Acceptance PASS for {commit}")
+    record.update(commit=commit, payload=payload)
+    publish(preview if dev else official, record)
+    print(f'{record["mode"]} {record["status"]} for {commit}, performance {record["performance"]}')
+
 
 
 def main():
@@ -157,6 +207,8 @@ def main():
     mode.add_argument("--pre-push", action="store_true")
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--acceptance", action="store_true", help="Explicit formal acceptance for the current commit")
+    mode.add_argument("--dev", action="store_true", help="Verify the current commit for Preview only")
+    mode.add_argument("--check-preview", action="store_true")
     mode.add_argument("--check-release", action="store_true")
     parser.add_argument("--stage", type=Path)
     args = parser.parse_args()
@@ -167,10 +219,10 @@ def main():
         raise ValueError("Use the installed external verifier")
     pin = (HERE / "fingerprint").read_text().strip()
     verify = runpy.run_path(str(HERE / "verify-rules"))["verify_pin"]
-    if args.acceptance:
-        return accept(root, verify, pin)
-    if args.check_release:
-        require_pass(candidate(root, verify, pin), pin, args.stage)
+    if args.acceptance or args.dev:
+        return accept(root, verify, pin, dev=args.dev)
+    if args.check_release or args.check_preview:
+        require_pass(candidate(root, verify, pin), pin, args.stage, dev=args.check_preview)
         return
     if args.check:
         verify(root, pin)

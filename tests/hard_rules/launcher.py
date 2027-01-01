@@ -268,6 +268,11 @@ if __name__ == "__main__":
         run(int(sys.argv[2]), functional=True)
         print("Functional checks only. No launcher timing verdict.")
     elif len(sys.argv) == 3:
-        check(run(int(sys.argv[2])))
+        rows = run(int(sys.argv[2]))
+        try:
+            check(rows)
+        except AssertionError as error:
+            print(error, file=sys.stderr)
+            sys.exit(76)
     else:
         raise ValueError("Unexpected launcher arguments")

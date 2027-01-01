@@ -206,11 +206,17 @@ def run_suite(tmp):
 
 
 def run_workload(tmp, seat, release, *, ready):
-    # Only the independent preflight can select the shorter functional probe.
+    # Dev and load-deferred runs still require the functional and resource probes.
     command = ["bash", "scripts/measure-launcher", seat, release]
     if not ready:
         command.append("--functional")
-    sp.run(command, cwd=ROOT, check=True, timeout=4 * 180)
+    timing_ok = True
+    try:
+        sp.run(command, cwd=ROOT, check=True, timeout=4 * 180)
+    except sp.CalledProcessError as error:
+        if not ready or error.returncode != 76:
+            raise
+        timing_ok = False
     sessions = []
     for i in range(3):
         report = tmp / f"session-{i}.jsonl"
@@ -219,8 +225,13 @@ def run_workload(tmp, seat, release, *, ready):
                    env=dict(os.environ, PICKLEDE_RELEASE_DIR=str(release)), cwd=ROOT,
                    check=True, stdout=out, timeout=100)
         sessions.append([json.loads(line) for line in report.read_text().splitlines()])
-    check = runpy.run_path(str(ROOT / "tests/hard_rules/performance.py"))["check"]
-    check(sessions, resources_only=not ready)
+    performance = runpy.run_path(str(ROOT / "tests/hard_rules/performance.py"))
+    try:
+        performance["check"](sessions, resources_only=not ready)
+    except performance["LatencyExceeded"] as error:
+        print(error, file=sys.stderr)
+        timing_ok = False
+    return timing_ok
 
 
 def verify(release, expected, record):
@@ -248,22 +259,34 @@ def verify(release, expected, record):
             raise ValueError("Missing AW05 Super+P result")
         preflight = runpy.run_path(str(ROOT / "tests/hard_rules/system_load.py"))["preflight"]
         load = record["load"] = preflight()
-        ready = load["ready"]
+        dev = record["mode"] == "dev"
+        ready = load["ready"] and not dev
         print("Latency preflight:", "READY" if ready else "DEFERRED", flush=True)
-        run_workload(Path(tmp), seat, release, ready=ready)
+        timing_ok = run_workload(Path(tmp), seat, release, ready=ready)
     verify_pin(ROOT, expected)
-    return "PASS" if ready else "DEFERRED"
+    record["functional"] = "PASS"
+    if not ready:
+        record["performance"] = "DEFERRED"
+        return "DEV_PASS" if dev else "DEFERRED"
+    record["performance"] = "PASS" if timing_ok else "FAIL"
+    return "PASS" if timing_ok else "FAIL"
 
 
-def recorded_run(release, expected, log):
-    record = dict(started_ns=time.time_ns(), fingerprint=expected, status="FAIL")
+def recorded_run(release, expected, log, *, dev=False, evidence=None):
+    record = dict(started_ns=time.time_ns(), fingerprint=expected, status="FAIL",
+                  mode="dev" if dev else "release", functional="INCOMPLETE", performance="NOT RUN")
     try:
         record["status"] = verify(release, expected, record)
     finally:
         log.parent.mkdir(exist_ok=True, parents=True)
         with log.open("a") as out:
             print(json.dumps(record, allow_nan=False), file=out)
+        if evidence is not None:
+            with evidence.open("x") as report:
+                json.dump(record, report, allow_nan=False)
         print(f'{record["status"]}  {log}', flush=True)
+    if record["status"] == "FAIL":
+        return 1
     if record["status"] == "DEFERRED":
         print("Latency deferred due to system load. Commit and branch push allowed. Release blocked.")
         return 75
@@ -277,6 +300,8 @@ def main():
     group.add_argument("--expect", help="Previously approved SHA-256 fingerprint")
     parser.add_argument("--release-dir", type=Path, default=ROOT / "target/release",
                         help="Staged release binaries for mandatory timing and memory checks")
+    parser.add_argument("--dev", action="store_true", help="Run functional and resource gates without timing verdicts")
+    parser.add_argument("--evidence", type=Path, help="Private report for the invoking guard")
     args = parser.parse_args()
     if args.fingerprint:
         print(fingerprint(ROOT))
@@ -284,7 +309,8 @@ def main():
     verify_pin(ROOT, args.expect)
     if len(os.sched_getaffinity(0)) != 1:
         os.execv(ROOT / "scripts/single-cpu", ["single-cpu", str(ROOT / "scripts/verify-rules"), *sys.argv[1:]])
-    return recorded_run(args.release_dir, args.expect, ROOT / "target/rule-results.jsonl")
+    return recorded_run(args.release_dir, args.expect, ROOT / "target/rule-results.jsonl",
+                        dev=args.dev, evidence=args.evidence)
 
 
 if __name__ == "__main__":

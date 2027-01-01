@@ -83,7 +83,10 @@ assert worker.returncode != 0 and b"PermissionError" in worker.stderr
             receipt = rules / "acceptance.json"
             for status in (None, "DEFERRED", "FAIL", "PASS"):
                 if status:
-                    receipt.write_text(json.dumps(dict(status=status, commit=oid, fingerprint=pin, payload="a"*64)))
+                    receipt.write_text(json.dumps(dict(
+                        status=status, commit=oid, fingerprint=pin, payload="a"*64,
+                        mode="release", functional="PASS", performance="PASS",
+                        load=dict(ready=True, cpu=3, samples=[{"io": 0}]))))
                 with self.subTest(status=status):
                     run(hook, input=branch, check=True)
                     can_release = run(rules / "rule-guard", "--check-release")

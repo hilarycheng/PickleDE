@@ -32,16 +32,31 @@ In a full login, try these controls first.
 ## Install a login session
 
 The [Ubuntu package builder](../scripts/package-session) targets Ubuntu 24.04. Run it from the repository root.
-For a local preview, run `scripts/package-session --preview`.
+Start from a committed checkout with the external rule guard installed.
+Choose **Dev** for a local Preview. Run these commands in order.
+
+```bash
+scripts/single-cpu ~/.local/share/picklede/rules/rule-guard --dev &&
+scripts/single-cpu scripts/package-session --preview
+```
+
+Dev runs all functional, integrity and resource checks, including launcher behavior, idle CPU and peak memory.
+Dev records system load and marks performance **DEFERRED** even on an idle machine.
+Only a matching Dev pass permits Preview packaging.
 Use the printed path under `/var/tmp/picklede-preview.*/` with `sudo apt install`.
 Explicit paths under `target/` also produce an APT-readable copy there.
 Packages outside `dist/` carry a `~preview` version.
 To build only the executables, use `bash scripts/build-session`.
 
-Formal acceptance runs only on request. With the external guard installed, run `~/.local/share/picklede/rules/rule-guard --acceptance` from the committed checkout.
-The guard builds the candidate and records a PASS only after all checks succeed.
-Exit code 75 means latency checks were deferred. Inspect `target/rule-results.jsonl` for the load samples.
-Branch pushes remain available. Version tags and packages under `dist/` require a matching PASS.
+Choose **Release** explicitly with `scripts/single-cpu ~/.local/share/picklede/rules/rule-guard --acceptance`.
+Release repeats the same checks and applies the original latency limits when the load preflight passes.
+Exit code 75 means the host was too busy for a timing verdict.
+Inspect `target/rule-results.jsonl` for the run mode, load samples and verdicts.
+A timing miss or deferral blocks official packaging and preserves only a matching prior Dev pass.
+A failed functional check invalidates both receipts.
+The external guard binds each receipt to the commit, rule fingerprint and staged payload digest.
+Only a full Release pass allows version tags and packages under `dist/`.
+Package commands never start acceptance automatically.
 Packaging checks the staged files against the accepted build before stripping symbols.
 
 ```bash

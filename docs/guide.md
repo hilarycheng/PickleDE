@@ -34,7 +34,8 @@ In a full login, try these controls first.
 The [Ubuntu package builder](../scripts/package-session) targets Ubuntu 24.04. Run it from the repository root.
 Start from a committed checkout with the external rule guard installed.
 **Dev** is the default. The guard derives the required tests from the changed files.
-Unmapped changes require Preview.
+Unmapped changes stop Dev. Check the mapping before continuing.
+Track the current features and bugs in TASKS.md. Tick each item when complete.
 
 ```bash
 scripts/low-priority ~/.local/share/picklede/rules/rule-guard --dev &&
@@ -46,13 +47,18 @@ The two Dev packages share a verified payload digest. Their versions carry the `
 Successful tests stay silent. Failure reports identify the failing test or command.
 Dev records performance as **NOT RUN**.
 
-For **Preview**, use `--preview` on both the guard and the packager.
-Preview runs functional, security, integrity and resource checks. Latency stays **DEFERRED**.
+When the current scope is complete, run **Preview**. Use `--preview` on both the guard and the packager.
+Preview runs all functional, security and integrity checks. Performance stays **NOT RUN**.
+Stop here unless an official release is requested.
 Preview versions carry the `~preview` suffix. The packager also prints an APT-readable path under `/var/tmp`.
 To build only the executables, use `bash scripts/build-session`.
 
-Choose **Release** explicitly with `scripts/low-priority ~/.local/share/picklede/rules/rule-guard --acceptance`.
-Release repeats the same checks and applies the original latency limits when the load preflight passes.
+Choose **Final** for an official release with `scripts/low-priority ~/.local/share/picklede/rules/rule-guard --final`.
+Final repeats Preview and checks idle CPU, memory and latency after the load preflight.
+Each launcher size uses five warm-ups and 100 measured launches.
+Desktop mapping uses five sessions with one warm-up and 20 measurements each.
+Only nearest-rank P95 gates latency. Mean, median, minimum, maximum, P90 and P99 provide context.
+Success exits silently with code 0. Failures identify the check and its local log.
 Exit code 75 means the host was too busy for a timing verdict.
 Inspect `target/rule-results.jsonl` for the mode and verdicts.
 A latency miss or deferral blocks official packaging and preserves only a matching Preview pass.

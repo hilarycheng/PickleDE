@@ -2,6 +2,12 @@
 
 ## TODO
 
+### Hard boundary checks
+
+- [x] Separate Dev, Preview and official Final checks.
+- [x] Silence passing checks and preserve failure logs.
+- [x] Report latency distributions and enforce P95 across 100 samples.
+
 ### Pickle Text Viewer
 
 - [ ] Run the viewer on Windows and check input, clipboard, scaling and file handling.

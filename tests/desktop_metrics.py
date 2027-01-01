@@ -4,7 +4,7 @@ from collections import defaultdict
 import json
 import math
 from pathlib import Path
-from statistics import median
+from statistics import mean, median
 import sys
 
 
@@ -26,7 +26,13 @@ def settled(idle, current):
 
 def distribution(values):
     ordered = sorted(values)
-    return dict(samples=len(ordered), median=median(ordered), p95=ordered[math.ceil(len(ordered) * .95) - 1])
+    if not ordered or not all(math.isfinite(value) for value in ordered):
+        raise ValueError("Missing or non-finite samples")
+    result = dict(samples=len(ordered), mean=mean(ordered), median=median(ordered),
+                  min=ordered[0], max=ordered[-1])
+    for rank in (90, 95, 99):
+        result[f"p{rank}"] = ordered[math.ceil(len(ordered) * rank / 100) - 1]
+    return result
 
 
 def summarize(sessions):

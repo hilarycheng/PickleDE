@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
+if [[ ${PICKLEDE_CHECK_CHILD:-} != 1 ]]; then
+    export PICKLEDE_CHECK_CHILD=1
+    exec bash scripts/quiet-check bash "scripts/${0##*/}" "$@"
+fi
 umask 077
 export CARGO_TARGET_DIR="$PWD/target" CARGO_NET_OFFLINE=true CARGO_INCREMENTAL=0 LP_NUM_THREADS=1
 exec scripts/low-priority /usr/bin/python3 -I tests/greeter.py "$@"

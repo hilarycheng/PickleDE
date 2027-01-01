@@ -31,6 +31,10 @@ if (home.parent != Path("/tmp") or not home.name.startswith("picklede-headless."
     raise RuntimeError("Run through scripts/headless desktop in a private session")
 
 mode, = sys.argv[1:]
+functional = mode == "desktop-launcher-functional"
+final = mode == "desktop-launcher-final"
+if functional or final:
+    mode = "desktop-launcher"
 if mode not in {"desktop", "desktop-nested", "desktop-capture", "desktop-x11",
                 "desktop-settings", "desktop-launcher"}:
     raise RuntimeError("Unknown desktop measurement")
@@ -230,12 +234,14 @@ with ExitStack() as instances:
     if sorted(name for name in names if name not in CORE) != (["Xwayland"] if compatibility else []):
         raise RuntimeError(f"Unexpected resident processes: {names}")
     start = time.monotonic()
-    time.sleep(3.0)
+    if not functional:
+        time.sleep(3.0)
     after = report("idle", server)
     if not settled(before, after):
         raise RuntimeError("Processes changed during the idle sample")
     ticks = sum(after[pid]["ticks"] - p["ticks"] for pid, p in before.items())
-    print(json.dumps(dict(stage="idle_cpu", ticks=ticks, hz=os.sysconf("SC_CLK_TCK"),
+    if not functional:
+        print(json.dumps(dict(stage="idle_cpu", ticks=ticks, hz=os.sysconf("SC_CLK_TCK"),
                           seconds=round(time.monotonic() - start, 3))), flush=True)
     if nested:
         report("idle_parent", host)
@@ -275,8 +281,12 @@ with ExitStack() as instances:
             finished.set()
 
         observer = Thread(target=observe, daemon=True)
-        observer.start()
-        for n, method in enumerate(("tools", "direct", "direct", "tools", "tools", "direct")):
+        if not functional:
+            observer.start()
+        methods = ("tools", "direct", "direct", "tools", "tools", "direct")
+        if final:
+            methods = ("tools",) + ("direct", "tools") * 10
+        for n, method in enumerate(methods):
             start = time.monotonic()
             if method == "direct":
                 ctl("launcher")
@@ -290,6 +300,8 @@ with ExitStack() as instances:
                 raise RuntimeError("Unexpected launcher helper count")
             ctl("close")
             check_closed("launcher", n + 1)
+        if functional:
+            sys.exit(0)
         stop.set()
         observer.join(timeout=2)
         if not finished.is_set() or observer.is_alive() or len(peaks) < 6:

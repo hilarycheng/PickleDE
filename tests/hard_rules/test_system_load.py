@@ -109,9 +109,13 @@ class Verdict(unittest.TestCase):
         rows = [entry("desktop", mode="desktop-launcher", backend="headless", output=[1920,1080],
                       renderer="pixman", wallpaper="nightfall", x11=False), entry("idle"),
                 dict(stage="idle_cpu", seconds=3, ticks=ticks, hz=100)]
-        for i in range(1, 7):
+        functional = preview_mode or not ready
+        if functional:
+            rows.pop()
+        for i in range(1, 7 if functional else 22):
             rows.extend([entry("launcher", run=i, mapped_ms=latency), entry("tool_closed", run=i)])
-        rows.append(entry("closed", samples=32, peak_pss_kib=peak))
+        if not functional:
+            rows.append(entry("closed", samples=32, peak_pss_kib=peak))
         events = []
 
         def run(cmd, **kw):
@@ -124,12 +128,18 @@ class Verdict(unittest.TestCase):
                 if broken:
                     raise sp.CalledProcessError(1, cmd)
             elif cmd[1] == "scripts/headless":
+                self.assertEqual(cmd[2], "desktop-launcher-functional" if functional else "desktop-launcher-final")
                 events.append("desktop")
                 for row in rows:
                     print(json.dumps(row), file=kw["stdout"])
 
         def output(cmd, **kw):
             # Isolate the workload fixture from the GTK and private-seat executables.
+            if cmd[1] == "scripts/measure-launcher":
+                run(cmd, check=True)
+                if functional:
+                    return "Functional checks only. No launcher timing verdict.\n" * 4
+                return "\n".join(json.dumps(dict(apps=n)) for n in (100, 180, 500, 1000))
             if cmd[2] == "rust/preferences/tests/headless.py":
                 self.assertIn(cmd[-1], ("aw01", "aw02", "aw03", "aw04", "aw18", "ux01", "ux02", "gr06"))
                 return f"test headless::app_workspaces::{cmd[-1]}_fixture ... ok"
@@ -149,23 +159,27 @@ class Verdict(unittest.TestCase):
                 patch.dict(runner["verify"].__globals__, verify_pin=lambda *_: None,
                            run_suite=lambda *_: events.append("unit") or Path(tmp)):
             log = Path(tmp) / "report.jsonl"
-            try:
+            with contextlib.redirect_stderr(io.StringIO()):
                 rc = runner["recorded_run"](Path(tmp), "test", log, **({"preview": True} if preview_mode else {}))
-            except (sp.CalledProcessError, ValueError):
-                rc = 1
             result = json.loads(log.read_text())
-            self.assertEqual(events, ["unit", "load", "launcher"] + ([] if broken else ["desktop"] * 3))
-            self.assertIs(result["load"]["ready"], ready)
-            if preview_mode:
-                self.assertNotEqual(result["performance"], "PASS")
+            expected = ["unit"] + ([] if preview_mode else ["load"]) + ["launcher"]
+            if not broken:
+                expected.extend(["desktop"] * (1 if functional else 5))
+            self.assertEqual(events, expected)
+            if not preview_mode:
+                self.assertIs(result["load"]["ready"], ready)
+            else:
+                self.assertNotIn("load", result)
+                self.assertEqual(result["performance"], "NOT RUN")
                 self.assertEqual(result["mode"], "preview")
             return rc, result["status"]
 
-    def test_preview_defers_only_timing_even_on_idle_hosts(self):
+    def test_preview_skips_performance_but_requires_functionality(self):
         for ready in (False, True):
             self.assertEqual(self.run_fixture(ready, preview_mode=True, latency=2000), (0, "PREVIEW_PASS"))
-            for change in (dict(peak=300000), dict(ticks=5), dict(broken=True), dict(latency=0)):
-                self.assertEqual(self.run_fixture(ready, preview_mode=True, **change), (1, "FAIL"))
+            for change in (dict(peak=300000), dict(ticks=5), dict(latency=0)):
+                self.assertEqual(self.run_fixture(ready, preview_mode=True, **change), (0, "PREVIEW_PASS"))
+            self.assertEqual(self.run_fixture(ready, preview_mode=True, broken=True), (1, "FAIL"))
 
     def test_launcher_latency_miss_blocks_release(self):
         self.assertEqual(self.run_fixture(True, slow_launcher=True), (1, "FAIL"))
@@ -180,7 +194,8 @@ class Verdict(unittest.TestCase):
         for ready in (True, False):
             for args in [dict(peak=300000), dict(ticks=5), dict(broken=True), dict(latency=0)]:
                 with self.subTest(ready=ready, args=args):
-                    self.assertEqual(self.run_fixture(ready, **args), (1, "FAIL"))
+                    self.assertEqual(self.run_fixture(ready, **args),
+                                     (1, "FAIL") if ready or args.get("broken") else (75, "DEFERRED"))
 
 
 class Release(unittest.TestCase):
@@ -233,9 +248,9 @@ class Release(unittest.TestCase):
                 receipt.write_text(json.dumps(expected))
                 check("a", "p", stage)
                 preview = home / "preview.json"
-                preview_mode = dict(expected, mode="preview", status="PREVIEW_PASS", performance="DEFERRED")
+                preview_mode = dict(expected, mode="preview", status="PREVIEW_PASS", performance="NOT RUN")
                 for change in (dict(performance="PASS"), dict(functional="FAIL"), dict(mode="release"),
-                               dict(load={}), dict(commit="b"), dict(fingerprint="old")):
+                               dict(performance="DEFERRED"), dict(commit="b"), dict(fingerprint="old")):
                     preview.write_text(json.dumps(dict(preview_mode, **change)))
                     with self.assertRaises(ValueError):
                         check("a", "p", stage, preview=True)
@@ -269,7 +284,7 @@ class Release(unittest.TestCase):
                         return sp.CompletedProcess(cmd, 0)
                     preview_mode = "--preview" in cmd
                     mode = "preview" if preview_mode else "release"
-                    status, perf, rc = ("PREVIEW_PASS", "DEFERRED", 0) if preview_mode else ("PASS", "PASS", 0)
+                    status, perf, rc = ("PREVIEW_PASS", "NOT RUN", 0) if preview_mode else ("PASS", "PASS", 0)
                     functional = "PASS"
                     if not preview_mode:
                         if outcome == "no-report":
@@ -290,7 +305,7 @@ class Release(unittest.TestCase):
                     accept(home, None, "pin", preview=True)
                     self.assertFalse(official.exists())
                     prior = json.loads(preview.read_text())
-                    self.assertEqual(prior["performance"], "DEFERRED")
+                    self.assertEqual(prior["performance"], "NOT RUN")
                     if outcome == "different":
                         payload = b"two"
                     if outcome == "pass":

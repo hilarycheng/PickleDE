@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix="picklede-package-") as tmp:
     control = f"""Package: {package}
 Version: {version}
 Architecture: {arch}
-X-PickleDE-Performance: {"PASS" if official else "NOT RUN" if dev else "DEFERRED"}
+X-PickleDE-Performance: {"PASS" if official else "NOT RUN"}
 Section: x11
 Priority: optional
 Maintainer: PickleDE contributors <picklede@localhost>

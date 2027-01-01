@@ -6,11 +6,14 @@ seat=$(realpath "$1")
 bin=$(realpath "$2")
 test -x "$seat" && test -x "$bin/picklede" && test -x "$bin/picklede-launcher" || exit 2
 if [[ ! $(awk '/^Cpus_allowed_list:/ {print $2}' /proc/self/status) =~ ^[0-9]+$ ]]; then
-    exec scripts/single-cpu bash scripts/measure-launcher "$seat" "$bin"
+    exec scripts/single-cpu bash scripts/measure-launcher "$seat" "$bin" "${@:3}"
 fi
+if [[ ${3:-} != --evidence ]]; then
+    exec bash scripts/quiet-check bash scripts/measure-launcher "$seat" "$bin" --evidence "${@:3}"
+fi
+shift 3
 status=0
 for size in 100 180 500 1000; do
-echo "Super+P: $size apps"
 tmp=$(mktemp -d /tmp/picklede-launcher.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 cc -shared -fPIC -o "$tmp/probe.so" tests/hard_rules/launcher_probe.c $(pkg-config --libs --cflags gtk4 gio-unix-2.0) -ldl
@@ -19,8 +22,8 @@ env -i PATH="$bin:/usr/bin:/bin" HOME="$tmp" TMPDIR="$tmp" LANG=C.UTF-8 \
  XDG_DATA_HOME="$tmp/data" XDG_DATA_DIRS="$tmp/share" DBUS_SYSTEM_BUS_ADDRESS="unix:path=$tmp/no-system" \
  PICKLEDE_PREVIEW_DIR="$tmp" GSETTINGS_BACKEND=memory GDK_BACKEND=wayland GDK_DEBUG=no-portals \
  GTK_A11Y=none LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo PICKLEDE_OUTPUT_SIZE=1920x1080 \
- dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -I -u tests/hard_rules/launcher.py "$seat" "$size" "${@:3}" || {
-    # Only an explicit timing miss may preserve a prior Dev receipt.
+ dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -I -u tests/hard_rules/launcher.py "$seat" "$size" "$@" || {
+    # Keep timing misses distinct from functional failures.
     rc=$?
     if [[ $rc == 76 && $status != 1 ]]; then
         status=76

@@ -1,18 +1,18 @@
 """Drive real Super+P, search and Escape via the parent seat. Fail on missing samples."""
 import json
-import math
 import os
 from pathlib import Path
 import socket
 import runpy
-import statistics
 import subprocess as sp
 import sys
 import time
 
 ROOT = Path.home()
 TRACE = ROOT / "trace"
-ROUNDS = 30
+ROUNDS = 100
+WARMUP = 5
+metrics = runpy.run_path(str(Path(__file__).with_name("performance.py")))
 
 
 def wait(check):
@@ -234,7 +234,7 @@ def run(size, *, functional=False):
         send("move 600 300\nbutton 272 1\nbutton 272 0\n")
         time.sleep(.15)
         rows = []
-        for _ in range(1 if functional else ROUNDS + 1):
+        for _ in range(1 if functional else ROUNDS + WARMUP):
             rows.append(sample(send))
             time.sleep(.1)
         launch_without_icon(send, size)
@@ -251,17 +251,23 @@ def run(size, *, functional=False):
 
 
 def check(rows):
-    if len(rows) != ROUNDS + 1:
+    if len(rows) != ROUNDS + WARMUP:
         raise ValueError("Incomplete workload")
-    summary = {}
-    for name, cold in rows[0].items():
-        warm = sorted(row[name] for row in rows[1:])
-        summary[name] = dict(first=cold, median=statistics.median(warm),
-                             p95=warm[math.ceil(.95 * ROUNDS) - 1], worst=max(warm))
-    print(json.dumps(summary, indent=2), flush=True)
+    summary = {name: metrics["distribution"](row[name] for row in rows[WARMUP:])
+               for name in rows[0]}
+    failures = []
     for key, limit in (("non_gtk", 50), ("filter", 16), ("escape", 16)):
         if summary[key]["p95"] > limit:
-            raise AssertionError(f"{key} p95 exceeds {limit} ms")
+            critical = key
+            if key == "non_gtk":
+                parts = ("input_fork", "binary_load", "ipc_setup", "prepare")
+                if all(part in summary for part in parts):
+                    slow = [row for row in rows[WARMUP:] if row[key] > limit]
+                    critical = max(parts, key=lambda part: sum(row[part] for row in slow))
+            failures.append(metrics["failure"](key, summary[key], limit, critical))
+    if failures:
+        raise AssertionError("\n".join(failures))
+    return summary
 
 
 if __name__ == "__main__":
@@ -272,9 +278,10 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3:
         rows = run(int(sys.argv[2]))
         try:
-            check(rows)
+            print(json.dumps(dict(apps=int(sys.argv[2]), metrics=check(rows))))
         except AssertionError as error:
-            print(error, file=sys.stderr)
+            for line in str(error).splitlines():
+                print(f"{line} apps={sys.argv[2]}", file=sys.stderr)
             sys.exit(76)
     else:
         raise ValueError("Unexpected launcher arguments")

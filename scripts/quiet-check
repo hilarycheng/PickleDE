@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Keep subprocess diagnostics private and retain only failed runs.
+set -eu
+mkdir -p target
+log=$(mktemp "$PWD/target/check-XXXXXXXX.log")
+if "$@" >"$log" 2>&1; then
+    rm -f -- "$log"
+else
+    code=$?
+    if ! grep -E '^FAIL |^test .* \.\.\. FAILED$' "$log" >&2; then
+        printf 'FAIL %s\n' "${2:-$1}" >&2
+    fi
+    printf 'Log: %s\n' "$log" >&2
+    exit "$code"
+fi

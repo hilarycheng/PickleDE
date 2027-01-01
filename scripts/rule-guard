@@ -120,11 +120,17 @@ def target_tests(paths):
             groups.update(("compositor", "notifications"))
         elif path.startswith("rust/") and path.split("/")[1] in GROUPS:
             groups.add(path.split("/")[1])
-        elif path in ("scripts/install-session", "scripts/package-session", "scripts/rule-guard", "scripts/verify-rules"):
+        elif path in ("scripts/install-session", "scripts/package-session", "scripts/rule-guard",
+                      "scripts/verify-rules", "scripts/quiet-check", "scripts/verify-greeter",
+                      "scripts/verify-workspace-ux", "scripts/measure-launcher", "scripts/headless",
+                      "tests/desktop_metrics.py", "tests/desktop_usage.py", "tests/test_desktop_metrics.py",
+                      "tests/hard_rules/launcher.py", "tests/hard_rules/performance.py",
+                      "tests/hard_rules/test_build_modes.py", "tests/hard_rules/test_integrity.py",
+                      "tests/hard_rules/test_system_load.py", "tests/hard_rules/test_performance.py"):
             groups.add("packaging")
         else:
-            return ["preview"]
-    return sorted(groups) or ["preview"]
+            raise ValueError(f"UNMAPPED {path}")
+    return sorted(groups)
 
 
 def validate_report(report, pin, preview, code=0, *, dev=False):
@@ -141,15 +147,17 @@ def validate_report(report, pin, preview, code=0, *, dev=False):
     if (not isinstance(report, dict) or report.get("mode") != mode
             or report.get("fingerprint") != pin or report.get("functional") != "PASS"):
         raise ValueError("Missing or mismatched functional evidence")
+    if preview:
+        if code or report.get("status") != "PREVIEW_PASS" or report.get("performance") != "NOT RUN":
+            raise ValueError("Missing Preview verdict")
+        return
     load = report.get("load")
     if (not isinstance(load, dict) or not isinstance(load.get("ready"), bool)
             or type(load.get("cpu")) is not int or load["cpu"] < 0
             or not isinstance(load.get("samples"), list) or not load["samples"]
             or not all(isinstance(sample, dict) and sample for sample in load["samples"])):
         raise ValueError("Missing system load evidence")
-    if preview:
-        expected = {0: ("PREVIEW_PASS", "DEFERRED")}
-    elif load["ready"]:
+    if load["ready"]:
         expected = {0: ("PASS", "PASS"), 1: ("FAIL", "FAIL")}
     else:
         expected = {75: ("DEFERRED", "DEFERRED")}
@@ -193,9 +201,8 @@ def accept(root, verify, pin, *, preview=False, dev=False):
             raise ValueError("Invalid Dev comparison point")
         changed = git("diff", "--no-renames", "--name-only", "-z", base, commit, cwd=root)
         targets = target_tests(os.fsdecode(changed).strip("\0").split("\0"))
-        if targets == ["preview"]:
-            print("Unmapped inputs require Preview", file=sys.stderr)
-            preview, dev, targets = True, False, []
+        if not targets:
+            raise ValueError("No Dev target. Use --preview when the work is complete.")
     local.unlink(missing_ok=True)
     official.unlink(missing_ok=True)
     previous = None
@@ -207,12 +214,12 @@ def accept(root, verify, pin, *, preview=False, dev=False):
             pass
         prior_path.unlink()
     release = root / "target/release"
-    sp.run(["bash", "scripts/build-session"], cwd=root, check=True,
+    sp.run(["bash", "scripts/quiet-check", "bash", "scripts/build-session"], cwd=root, check=True,
            env=dict(os.environ, CARGO_TARGET_DIR=str(release.parent)))
 
     def staged():
         with tempfile.TemporaryDirectory(prefix="picklede-candidate.") as tmp:
-            sp.run(["sh", "scripts/install-session"], cwd=root, check=True,
+            sp.run(["bash", "scripts/quiet-check", "sh", "scripts/install-session"], cwd=root, check=True,
                    env=dict(os.environ, DESTDIR=tmp, PICKLEDE_RELEASE_DIR=str(release), PICKLEDE_STAGE_PAIR="1" if dev else "0"))
             return payload_digest(Path(tmp))
 
@@ -225,6 +232,8 @@ def accept(root, verify, pin, *, preview=False, dev=False):
             command.extend(["--dev", "--targets", ",".join(targets)])
         elif preview:
             command.append("--preview")
+        else:
+            command.append("--final")
         # Keep successful child processes silent. Preserve a bounded failure report.
         with tempfile.TemporaryFile() as log:
             result = sp.run(command, cwd=root, stdout=log, stderr=sp.STDOUT)
@@ -239,7 +248,8 @@ def accept(root, verify, pin, *, preview=False, dev=False):
         record = json.loads(evidence.read_text())
     if candidate(root, verify, pin) != commit or staged() != payload:
         raise ValueError("Candidate changed during acceptance")
-    # Retain an existing Dev pass only after the same payload passes all functional gates.
+    if result.returncode == 1 and record.get("functional") != "PASS":
+        raise SystemExit(1)
     validate_report(record, pin, preview, result.returncode, dev=dev)
     if dev and record["targets"] != targets:
         raise ValueError("Dev target mismatch")
@@ -247,13 +257,13 @@ def accept(root, verify, pin, *, preview=False, dev=False):
         publish(prior_path, previous)
     if result.returncode == 75:
         raise SystemExit(75)
-    result.check_returncode()
+    if result.returncode:
+        raise SystemExit(1)
     record.update(commit=commit, payload=payload)
     if dev:
         record["base"] = base
         publish(baseline, dict(commit=commit, base=base))
     publish(local if dev else prior_path if preview else official, record)
-    print(f'{record["mode"]} {record["status"]} for {commit}, performance {record["performance"]}')
 
 
 
@@ -263,7 +273,7 @@ def main():
     mode.add_argument("--install", metavar="SHA256")
     mode.add_argument("--pre-push", action="store_true")
     mode.add_argument("--check", action="store_true")
-    mode.add_argument("--acceptance", action="store_true", help="Explicit formal acceptance for the current commit")
+    mode.add_argument("--acceptance", "--final", action="store_true", help="Explicit formal acceptance for the current commit")
     mode.add_argument("--dev", action="store_true")
     mode.add_argument("--preview", action="store_true")
     mode.add_argument("--check-dev", action="store_true")
@@ -285,7 +295,6 @@ def main():
         return
     if args.check:
         verify(root, pin)
-        print("Working tree matches the pinned rules.")
         return
     checked = set()
     for line in sys.stdin:
@@ -300,7 +309,6 @@ def main():
             snapshot(oid, Path(tmp))
             verify(Path(tmp), pin)
         checked.add(oid)
-        print(f"Verified pinned rules for {remote} at {oid[:12]}", file=sys.stderr)
 
 
 if __name__ == "__main__":

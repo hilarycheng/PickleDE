@@ -2,6 +2,14 @@
 set -eu
 umask 077
 cd -- "$(dirname -- "$0")/.."
+case "${1:-suite}" in
+    suite|standalone|default|unit|x11|nested|session|interactive|gpu|protocols)
+        if [[ ${PICKLEDE_CHECK_CHILD:-} != 1 ]]; then
+            export PICKLEDE_CHECK_CHILD=1
+            exec bash scripts/quiet-check bash scripts/headless "$@"
+        fi
+        ;;
+esac
 picklede_test_dir=$(mktemp -d /tmp/picklede-headless.XXXXXX)
 trap 'rm -rf -- "$picklede_test_dir"' EXIT
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS XAUTHORITY
@@ -99,9 +107,9 @@ case "${1:-suite}" in
             dbus-run-session --config-file=tests/session-bus.conf -- /usr/bin/python3 -B tests/gpu.py "$binary"
         ;;
     measure) report=(--show-output); run_headless headless_workload ;;
-    desktop|desktop-nested|desktop-capture|desktop-x11|desktop-settings|desktop-launcher)
+    desktop|desktop-nested|desktop-capture|desktop-x11|desktop-settings|desktop-launcher|desktop-launcher-functional|desktop-launcher-final)
         binary=$(realpath -e -- "${2:-target/release/picklede}")
-        bash scripts/low-priority timeout --kill-after=5s 75s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+        bash scripts/low-priority timeout --kill-after=5s 180s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
             HOME="$TMPDIR" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR/config" \
             XDG_DATA_HOME="$TMPDIR/data" XDG_CACHE_HOME="$TMPDIR/cache" DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SYSTEM_BUS_ADDRESS" \
             GSETTINGS_BACKEND=memory DESTDIR="$TMPDIR" PICKLEDE_BIN="$binary" \

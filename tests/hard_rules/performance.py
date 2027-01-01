@@ -2,7 +2,16 @@
 import json
 import math
 from pathlib import Path
+import runpy
 import sys
+
+distribution = runpy.run_path(str(Path(__file__).resolve().parents[1] / "desktop_metrics.py"))["distribution"]
+
+
+def failure(metric, stats, limit, critical=None):
+    values = " ".join(f"{key}={stats[key]:.3f}" for key in ("mean", "median", "min", "max", "p90", "p95", "p99"))
+    return f"FAIL {metric} (ms) limit={limit:.3f} {values} critical={critical or metric}"
+
 
 # Do not update these from a candidate run.
 IDLE_KIB = 36539
@@ -14,12 +23,12 @@ class LatencyExceeded(ValueError):
     pass
 
 
-def check(sessions, *, resources_only=False):
-    if len(sessions) != 3:
-        raise ValueError("Need three complete desktop sessions")
+def check(sessions):
+    if len(sessions) != 5:
+        raise ValueError("Need five complete desktop sessions")
     warm = []
     for session in sessions:
-        expected = ["desktop", "idle", "idle_cpu"] + ["launcher", "tool_closed"] * 6 + ["closed"]
+        expected = ["desktop", "idle", "idle_cpu"] + ["launcher", "tool_closed"] * 21 + ["closed"]
         if [r["stage"] for r in session] != expected:
             raise ValueError("Incomplete workload")
         desktop, idle, cpu, *cycles, closed = session
@@ -33,7 +42,7 @@ def check(sessions, *, resources_only=False):
             raise ValueError("Missing process accounting")
         if cpu["seconds"] < 3 or 100 * cpu["ticks"] / cpu["hz"] / cpu["seconds"] > 1:
             raise ValueError("Idle CPU exceeds 1% or sample too short")
-        if closed["samples"] < 6 or closed["peak_pss_kib"] <= 0:
+        if closed["samples"] < 21 or closed["peak_pss_kib"] <= 0:
             raise ValueError("Missing peak samples")
         if max(closed["peak_pss_kib"], *(r["pss_kib"] for r in cycles)) > PEAK_KIB * 1.05:
             raise ValueError("Peak process tree PSS exceeds baseline by over 5%")
@@ -44,10 +53,11 @@ def check(sessions, *, resources_only=False):
                 raise ValueError("Missing or repeated launch")
             if i > 1:
                 warm.append(opened["mapped_ms"])
-    p95 = sorted(warm)[math.ceil(len(warm) * .95) - 1]
-    print(f'Warm map p95 {p95} ms, peak {max(s[-1]["peak_pss_kib"] for s in sessions)} KiB')
-    if not resources_only and p95 > WARM_P95_MS * 1.10:
-        raise LatencyExceeded("Warm map p95 exceeds baseline by over 10%")
+    stats = distribution(warm)
+    limit = WARM_P95_MS * 1.10
+    if stats["p95"] > limit:
+        raise LatencyExceeded(failure("desktop.map", stats, limit))
+    return stats
 
 
 if __name__ == "__main__":

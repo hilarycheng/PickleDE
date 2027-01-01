@@ -78,7 +78,7 @@ class Modes(unittest.TestCase):
                         self.assertIn("X-PickleDE-Performance: PASS", control)
                     else:
                         self.assertIn("~" + mode, version)
-                        self.assertRegex(control, r"X-PickleDE-Performance: (DEFERRED|NOT RUN)")
+                        self.assertIn("X-PickleDE-Performance: NOT RUN", control)
 
     def test_bg02_bg03_bg14_target_selection(self):
         self.assertTrue("target_tests" in guard, "Missing protected change-to-test mapping")
@@ -95,7 +95,9 @@ class Modes(unittest.TestCase):
         self.assertNotEqual(groups[0], groups[1])
         with patch.dict(os.environ, TEST_FILTER="nothing", PICKLEDE_TARGET_TESTS="none"):
             self.assertEqual(set(select(paths)), set.union(*groups))
-            self.assertEqual(select(paths + ["unknown/source.xyz"]), ["preview"])
+            with self.assertRaisesRegex(ValueError, "UNMAPPED"):
+                select(paths + ["unknown/source.xyz"])
+            self.assertEqual(select(["TASKS.md"]), [])
 
     def test_bg02_dev_executes_only_selected_units_and_rejects_incomplete_results(self):
         verify = runner["verify"]
@@ -150,7 +152,8 @@ class Modes(unittest.TestCase):
         run = runner["recorded_run"]
         for fail in (True, False):
             def verify(release, expected, record):
-                print("passing test noise")
+                os.write(1, b"passing test noise\n")
+                os.write(2, b"subprocess noise\n")
                 if fail:
                     raise ValueError("NT07 expected notice, got editor at focus.rs:42")
                 return "PASS"
@@ -165,6 +168,11 @@ class Modes(unittest.TestCase):
                 if fail:
                     self.assertNotEqual(rc, 0)
                     self.assertIn("NT07 expected notice, got editor at focus.rs:42", output.getvalue())
+                    self.assertNotIn("noise", output.getvalue())
+                    record = json.loads((Path(tmp) / "log").read_text())
+                    details = Path(record["log"]).read_text()
+                    self.assertIn("passing test noise", details)
+                    self.assertIn("subprocess noise", details)
                 else:
                     self.assertEqual(rc, 0)
                     self.assertEqual(output.getvalue(), "")

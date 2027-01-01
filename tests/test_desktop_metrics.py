@@ -25,7 +25,7 @@ class DesktopMetrics(unittest.TestCase):
         self.assertFalse(settled(self.idle, end))
 
     def test_median_and_nearest_rank_p95(self):
-        self.assertEqual(distribution(range(20, 0, -1)), dict(samples=20, median=10.5, p95=19))
+        self.assertEqual(distribution(range(20, 0, -1)), dict(samples=20, mean=10.5, median=10.5, min=1, max=20, p90=18, p95=19, p99=20))
 
     def test_only_matching_complete_sessions(self):
         amounts = totals(self.idle)

@@ -54,10 +54,12 @@ ADDED = {
     "input_tests::boundaries::fb12_notice_preserves_per_app_activation",
     "input_tests::boundaries::nt01_notice_never_redirects_keys",
     "input_tests::boundaries::nt02_notice_under_stationary_pointer_keeps_target",
-    "input_tests::boundaries::nt03_motion_scroll_and_click_pass_through",
+    "input_tests::boundaries::nt03_outside_motion_scroll_and_click_pass_through",
     "input_tests::boundaries::nt04_notice_preserves_drag_until_release",
     "input_tests::boundaries::nt05_animation_reposition_and_removal_do_not_redirect_input",
     "input_tests::boundaries::nt06_no_transient_leave_or_deactivation",
+    "input_tests::boundaries::nt07_user_entry_routes_both_devices_until_exit_or_dismissal",
+    "input_tests::boundaries::nt08_passive_dismissal_respects_manual_workspace_switch",
     "sharing::tests::sh01_deny_cancel_and_replay_never_approve_a_later_request",
     "sharing::tests::sh02_prompt_deadline_is_strict_even_before_idle_cleanup",
     "sharing::tests::sh03_concurrent_sessions_are_bound_to_owner_source_and_devices",
@@ -156,6 +158,9 @@ def run_suite(tmp):
     check_results(names, run.stdout)
     # Check named application rules explicitly. An ignored or renamed rule must fail.
     for crate, required in {
+        "greeter": ("login_rules::gr05_visible_users_round_trip_without_mode_or_default_user",),
+        "notifications": ("card::tests::close_and_action_hit_boxes_follow_width",
+                          "card::tests::nt10_saved_capture_popup_exposes_all_actions_without_truncation"),
         "launcher": (
             "picker::tests::fuzzy_only_for_app_names",
             "apps::hard_rules::sp11_only_one_picker_per_display_and_exit_releases_it",
@@ -236,14 +241,16 @@ def run_workload(tmp, seat, release, *, ready):
 
 def verify(release, expected, record):
     verify_pin(ROOT, expected)
-    for test in ("tests/hard_rules/test_integrity.py", "tests/test_desktop_metrics.py",
+    for test in ("tests/hard_rules/test_build_modes.py", "tests/hard_rules/test_integrity.py", "tests/test_desktop_metrics.py",
                  "tests/hard_rules/test_performance.py", "tests/hard_rules/test_system_load.py"):
         sp.run(["/usr/bin/python3", "-B", test], cwd=ROOT, check=True, timeout=30)
     with tempfile.TemporaryDirectory(prefix="picklede-rules.", dir="/tmp") as tmp:
         seat = run_suite(Path(tmp))
         release = release.resolve(strict=True)
+        sp.run(["/usr/bin/python3", "-I", "tests/hard_rules/test_login_fields.py", seat, release],
+               cwd=ROOT, check=True, timeout=180)
         # GTK cases require separate processes and a disposable display, even under heavy load.
-        for group in ("aw01", "aw02", "aw03", "aw04", "aw18", "ux01", "ux02"):
+        for group in ("aw01", "aw02", "aw03", "aw04", "aw18", "ux01", "ux02", "gr06"):
             output = sp.check_output(
                 ["/usr/bin/python3", "-B", "rust/preferences/tests/headless.py",
                  release / "picklede", "--only", group], cwd=ROOT,

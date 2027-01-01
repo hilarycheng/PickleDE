@@ -446,3 +446,24 @@ fn main() -> Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod login_rules {
+    use super::config::{defaults, valid};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn gr05_visible_users_round_trip_without_mode_or_default_user() {
+        for users in [json!([]), json!(["fixture"]), json!(["fixture", "second"])] {
+            let mut v = defaults();
+            v["visible_users"] = users.clone();
+            assert!(valid(&v));
+            let restored: Value = serde_json::from_slice(&serde_json::to_vec(&v).unwrap()).unwrap();
+            assert_eq!(restored["visible_users"], users);
+            for bad in [json!("root"), json!(["*"]), json!(["../etc"]), json!([42])] {
+                v["visible_users"] = bad;
+                assert!(!valid(&v));
+            }
+        }
+    }
+}

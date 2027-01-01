@@ -84,6 +84,22 @@ static void painted(GdkFrameClock *clock, GtkWindow *window) {
         return;
     guint n = g_list_model_get_n_items(G_LIST_MODEL(gtk_list_view_get_model(GTK_LIST_VIEW(list))));
     const char *query = gtk_editable_get_text(GTK_EDITABLE(input));
+    // Observe only the disposable launcher's synthetic input, never another entry.
+    if (n && g_object_get_data(G_OBJECT(window), "observe-selection")) {
+        GtkWidget *row = gtk_widget_get_first_child(list);
+        GtkWidget *line = row ? gtk_widget_get_first_child(row) : NULL;
+        GtkWidget *title = line ? gtk_widget_get_first_child(gtk_widget_get_last_child(line)) : NULL;
+        GtkWidget *third = row ? gtk_widget_get_next_sibling(row) : NULL;
+        if (third) third = gtk_widget_get_next_sibling(third);
+        graphene_rect_t box;
+        int y = third && gtk_widget_compute_bounds(third, GTK_WIDGET(window), &box)
+            ? (int)(box.origin.y + box.size.height / 2) : -1;
+        if (GTK_IS_LABEL(title)) {
+            GtkSingleSelection *model = GTK_SINGLE_SELECTION(gtk_list_view_get_model(GTK_LIST_VIEW(list)));
+            fprintf(stderr, "selection|%u|%d|%s|%s\n", gtk_single_selection_get_selected(model),
+                    y, query, gtk_label_get_text(GTK_LABEL(title)));
+        }
+    }
     if (!initial && !*query && n) {
         // Check rendered labels, not a placeholder or the logical catalog length.
         GtkWidget *row = gtk_widget_get_first_child(list);
@@ -126,6 +142,9 @@ static void painted(GdkFrameClock *clock, GtkWindow *window) {
 }
 
 void gtk_window_present(GtkWindow *window) {
+    g_autofree char *flag = g_build_filename(g_get_home_dir(), "observe-selection", NULL);
+    if (launcher && g_file_test(flag, G_FILE_TEST_EXISTS))
+        g_object_set_data(G_OBJECT(window), "observe-selection", GINT_TO_POINTER(1));
     mark("present");
     NEXT(gtk_window_present)(window);
     mark("shown");

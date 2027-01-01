@@ -126,6 +126,7 @@ class Seat:
         log = stack.enter_context((out / 'process.log').open('ab'))
         self.parent = sp.Popen([driver, '--ignored', '--exact', 'seat_driver::private_seat',
                                 '--test-threads=1', '--nocapture'], env=env, stdin=sp.PIPE, stdout=log, stderr=log)
+        stack.callback(self.parent.stdin.close)
         stack.callback(stop, self.parent)
         wait(lambda: (r / 'picklede-0').is_socket())
         self.env = dict(env, WAYLAND_DISPLAY='picklede-0')
@@ -143,6 +144,8 @@ class Seat:
                         account='fixture', colors=['1c1a19', 'f6f1e9', 'e6b786', '39322e'],
                         wallpaper='solid', placement='fill', scale=scale, radio=True,
                         station=0, volume=80, owner=os.getuid(), motion=True)
+        if "fixture_accounts" in changes:
+            (r / "accounts.json").write_text(json.dumps(changes.pop("fixture_accounts")))
         self.cfg.update(changes)
         (r / 'login.json').write_text(json.dumps(self.cfg))
         for method, value in [('CanPowerOff', 'yes'), ('CanReboot', 'yes'), ('CanSuspend', 'challenge')]:

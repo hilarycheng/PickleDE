@@ -418,6 +418,51 @@ mod tests {
     use glib::variant::ToVariant;
     use std::collections::HashMap;
     #[test]
+    fn nt10_saved_capture_popup_exposes_all_actions_without_truncation() {
+        let name = "PickleDE-20260101-120000-abc123.png";
+        let path = glib::home_dir().join("Pictures/Screenshots").join(name);
+        let params = (
+            "PickleDE",
+            0u32,
+            "camera-photo",
+            "Screenshot saved",
+            name,
+            vec![
+                "default", "Copy", "copy", "Copy", "open", "Open", "markup", "Markup",
+                "folder", "Folder", "trash", "Delete",
+            ],
+            HashMap::from([
+                ("image-path", path.to_str().unwrap().to_variant()),
+                ("x-picklede-screenshot", true.to_variant()),
+            ]),
+            10000i32,
+        )
+            .to_variant();
+        let (_, data) = Data::read(&params).unwrap();
+        assert_eq!(data.saved.as_ref(), Some(&path));
+        let notice = Notice {
+            id: 8,
+            revision: 1,
+            data,
+            image: None,
+            preview: Some(ImageSurface::create(Format::ARgb32, 640, 320).unwrap()),
+            deadline: None,
+            remaining: None,
+            visible: true,
+        };
+        let canvas = Canvas::new().unwrap();
+        let theme = Config::parse(&serde_json::Value::Null);
+        for width in [300, 364, 420] {
+            let card = canvas.measure(&notice, &theme, width);
+            assert_eq!(card.buttons.len(), 5);
+            for (i, rect) in card.buttons.iter().enumerate() {
+                assert!(rect.j + rect.h <= card.banner_height());
+                assert_eq!(card.hit((rect.i + 1).into(), (rect.j + 1).into()), Some(Target::Action(i)));
+            }
+        }
+    }
+
+    #[test]
     fn close_and_action_hit_boxes_follow_width() {
         let params = (
             "Example",
@@ -476,6 +521,11 @@ mod tests {
             assert!(preview.i >= 14 && preview.i + preview.w <= width - 14);
             assert!(preview.j > body.j + body.h);
             assert!(extended.buttons[0].j > preview.j + preview.h);
+            for popup in [&card, &compact, &extended] {
+                for button in &popup.buttons {
+                    assert!(button.j + button.h <= popup.banner_height(), "NT09 clipped action");
+                }
+            }
             assert_eq!(extended.height, card.height + 10 + preview.h);
             assert_eq!(
                 extended.hit(f64::from(width - 18), 18.),

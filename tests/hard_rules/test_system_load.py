@@ -103,7 +103,7 @@ class Load(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
-    def run_fixture(self, ready, *, latency=1, peak=280000, ticks=0, broken=False, dev=False, slow_launcher=False):
+    def run_fixture(self, ready, *, latency=1, peak=280000, ticks=0, broken=False, preview_mode=False, slow_launcher=False):
         def entry(stage, **fields):
             return dict(stage=stage, pss_kib=36000, processes=[dict(pss_kib=36000)], **fields)
         rows = [entry("desktop", mode="desktop-launcher", backend="headless", output=[1920,1080],
@@ -118,7 +118,7 @@ class Verdict(unittest.TestCase):
             self.assertTrue(kw["check"])
             if cmd[1] == "scripts/measure-launcher":
                 events.append("launcher")
-                self.assertEqual("--functional" in cmd, dev or not ready)
+                self.assertEqual("--functional" in cmd, preview_mode or not ready)
                 if slow_launcher:
                     raise sp.CalledProcessError(76, cmd)
                 if broken:
@@ -131,7 +131,7 @@ class Verdict(unittest.TestCase):
         def output(cmd, **kw):
             # Isolate the workload fixture from the GTK and private-seat executables.
             if cmd[2] == "rust/preferences/tests/headless.py":
-                self.assertIn(cmd[-1], ("aw01", "aw02", "aw03", "aw04", "aw18", "ux01", "ux02"))
+                self.assertIn(cmd[-1], ("aw01", "aw02", "aw03", "aw04", "aw18", "ux01", "ux02", "gr06"))
                 return f"test headless::app_workspaces::{cmd[-1]}_fixture ... ok"
             self.assertEqual(cmd[2], "tests/hard_rules/workspace_launcher.py")
             return "AW05 Super+P PASS"
@@ -150,22 +150,22 @@ class Verdict(unittest.TestCase):
                            run_suite=lambda *_: events.append("unit") or Path(tmp)):
             log = Path(tmp) / "report.jsonl"
             try:
-                rc = runner["recorded_run"](Path(tmp), "test", log, dev=dev)
+                rc = runner["recorded_run"](Path(tmp), "test", log, **({"preview": True} if preview_mode else {}))
             except (sp.CalledProcessError, ValueError):
                 rc = 1
             result = json.loads(log.read_text())
             self.assertEqual(events, ["unit", "load", "launcher"] + ([] if broken else ["desktop"] * 3))
             self.assertIs(result["load"]["ready"], ready)
-            if dev:
+            if preview_mode:
                 self.assertNotEqual(result["performance"], "PASS")
-                self.assertEqual(result["mode"], "dev")
+                self.assertEqual(result["mode"], "preview")
             return rc, result["status"]
 
-    def test_dev_defers_only_timing_even_on_idle_hosts(self):
+    def test_preview_defers_only_timing_even_on_idle_hosts(self):
         for ready in (False, True):
-            self.assertEqual(self.run_fixture(ready, dev=True, latency=2000), (0, "DEV_PASS"))
+            self.assertEqual(self.run_fixture(ready, preview_mode=True, latency=2000), (0, "PREVIEW_PASS"))
             for change in (dict(peak=300000), dict(ticks=5), dict(broken=True), dict(latency=0)):
-                self.assertEqual(self.run_fixture(ready, dev=True, **change), (1, "FAIL"))
+                self.assertEqual(self.run_fixture(ready, preview_mode=True, **change), (1, "FAIL"))
 
     def test_launcher_latency_miss_blocks_release(self):
         self.assertEqual(self.run_fixture(True, slow_launcher=True), (1, "FAIL"))
@@ -194,7 +194,7 @@ class Release(unittest.TestCase):
             guard_path.parent.mkdir(parents=True)
             guard_path.write_text('#!/bin/sh\necho "$@" >> calls\nexit 1\n')
             guard_path.chmod(0o700)
-            for args in [[], [root / "dist/custom.deb"]]:
+            for args in [["--release"], [root / "dist/custom.deb"]]:
                 result = sp.run([package, *args], cwd=root, capture_output=True, text=True,
                                 env=dict(HOME=tmp, PATH="/usr/bin:/bin"))
                 self.assertNotEqual(result.returncode, 0)
@@ -233,15 +233,15 @@ class Release(unittest.TestCase):
                 receipt.write_text(json.dumps(expected))
                 check("a", "p", stage)
                 preview = home / "preview.json"
-                dev = dict(expected, mode="dev", status="DEV_PASS", performance="DEFERRED")
+                preview_mode = dict(expected, mode="preview", status="PREVIEW_PASS", performance="DEFERRED")
                 for change in (dict(performance="PASS"), dict(functional="FAIL"), dict(mode="release"),
                                dict(load={}), dict(commit="b"), dict(fingerprint="old")):
-                    preview.write_text(json.dumps(dict(dev, **change)))
+                    preview.write_text(json.dumps(dict(preview_mode, **change)))
                     with self.assertRaises(ValueError):
-                        check("a", "p", stage, dev=True)
-                preview.write_text(json.dumps(dev))
-                check("a", "p", stage, dev=True)
-                for bad in (dev, dict(expected, load=dict(ready=False, samples=[{}])),
+                        check("a", "p", stage, preview=True)
+                preview.write_text(json.dumps(preview_mode))
+                check("a", "p", stage, preview=True)
+                for bad in (preview_mode, dict(expected, load=dict(ready=False, samples=[{}])),
                             dict(expected, performance="DEFERRED"), dict(expected, functional="FAIL")):
                     receipt.write_text(json.dumps(bad))
                     with self.assertRaises(ValueError):
@@ -249,11 +249,11 @@ class Release(unittest.TestCase):
                 receipt.write_text(json.dumps(expected))
                 app.write_bytes(b"modified")
                 with self.assertRaises(ValueError):
-                    check("a", "p", stage, dev=True)
+                    check("a", "p", stage, preview=True)
                 with self.assertRaises(ValueError):
                     check("a", "p", stage)
 
-    def test_dev_then_release_preserves_only_a_matching_dev_pass(self):
+    def test_preview_then_release_preserves_only_a_matching_preview_pass(self):
         accept = guard["accept"]
         for outcome in ("busy", "slow", "functional", "no-report", "different", "pass"):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
@@ -267,11 +267,11 @@ class Release(unittest.TestCase):
                         (Path(kwargs["env"]["DESTDIR"]) / "picklede").write_bytes(payload)
                     if "--expect" not in cmd:
                         return sp.CompletedProcess(cmd, 0)
-                    dev = "--dev" in cmd
-                    mode = "dev" if dev else "release"
-                    status, perf, rc = ("DEV_PASS", "DEFERRED", 0) if dev else ("PASS", "PASS", 0)
+                    preview_mode = "--preview" in cmd
+                    mode = "preview" if preview_mode else "release"
+                    status, perf, rc = ("PREVIEW_PASS", "DEFERRED", 0) if preview_mode else ("PASS", "PASS", 0)
                     functional = "PASS"
-                    if not dev:
+                    if not preview_mode:
                         if outcome == "no-report":
                             return sp.CompletedProcess(cmd, 0)
                         if outcome == "busy":
@@ -287,7 +287,7 @@ class Release(unittest.TestCase):
 
                 with patch.dict(accept.__globals__, HERE=home, candidate=lambda *_: "commit"), \
                         patch("subprocess.run", side_effect=simulate), contextlib.redirect_stdout(io.StringIO()):
-                    accept(home, None, "pin", dev=True)
+                    accept(home, None, "pin", preview=True)
                     self.assertFalse(official.exists())
                     prior = json.loads(preview.read_text())
                     self.assertEqual(prior["performance"], "DEFERRED")

@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 helpers = runpy.run_path(str(ROOT / "rust/panel/tests/headless.py"))
 build, launch, wait_for_socket, test = (helpers[k] for k in ("build", "launch", "wait_for_socket", "test"))
 WORKSPACES = {
+    "gr06": "gr06_login_screen_selects_only_visible_users",
     "ux01": "ux01_settings_keep_outer_margins",
     "ux02": "ux02_apply_saves_workspace_without_set_and_supports_batches",
     "aw01": "aw01_desktop_catalog_uses_distinct_shortcut_names",
@@ -136,6 +137,9 @@ def isolated(group, compositor, binary):
         wait_for_socket(seat, home / "picklede-0.ctl")
         env["WAYLAND_DISPLAY"] = "picklede-0"
         if group in WORKSPACES:
+            if group == "gr06":
+                env.pop("PICKLEDE_PREVIEW_DIR", None)
+                env.update(PICKLEDE_SESSION="1", PICKLEDE_TEST_ACCOUNTS="fixture,second,new")
             test(binary, "headless::app_workspaces::" + WORKSPACES[group], env)
         elif group == "settings":
             test(binary, "headless::isolated_settings_and_welcome", env)

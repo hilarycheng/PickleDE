@@ -349,11 +349,13 @@ fn nt02_notice_under_stationary_pointer_keeps_target() {
     assert!(!b.iter().any(|e| matches!(e, PointerEnter(..))));
 }
 #[test]
-fn nt03_motion_scroll_and_click_pass_through() {
+fn nt03_outside_motion_scroll_and_click_pass_through() {
     let mut p = Pair::new(false);
     p.show();
     p.events();
-    input(&mut p.s);
+    p.s.pointer_motion((42., 90.).into(), 5);
+    scroll(&mut p.s);
+    click(&mut p.s);
     let (a, b) = p.events();
     mouse(&a);
     assert!(!b.iter().any(sent));
@@ -564,4 +566,57 @@ fn fb10_xwayland_and_wayland_isolate_input_in_both_directions() {
         lost.iter().any(|e| matches!(e, Event::FocusOut(_))),
         "missing X11 FocusOut: {lost:?}"
     );
+}
+
+
+#[test]
+fn nt07_user_entry_routes_both_devices_until_exit_or_dismissal() {
+    for dismiss in [false, true] {
+        let mut p = Pair::new(false);
+        let original = p.s.keyboard.current_focus().unwrap();
+        p.s.pointer_motion((40., 90.).into(), 2);
+        let (surface, _role) = p.show();
+        p.events();
+        p.s.pointer_motion((40., 10.).into(), 3);
+        input(&mut p.s);
+        let (a, b) = p.events();
+        typed(&b);
+        mouse(&b);
+        assert!(!a.iter().any(sent));
+        assert_ne!(p.s.keyboard.current_focus(), Some(original.clone()));
+        if dismiss {
+            surface.attach(None, 0, 0);
+            surface.commit();
+        } else {
+            p.s.pointer_motion((40., 90.).into(), 10);
+        }
+        p.events();
+        assert_eq!(p.s.keyboard.current_focus(), Some(original.clone()));
+        assert_eq!(p.s.pointer.current_focus(), Some(original));
+        key_pair(&mut p.s, 30);
+        scroll(&mut p.s);
+        click(&mut p.s);
+        let (a, b) = p.events();
+        typed(&a);
+        assert!(a.contains(&Axis(15.)));
+        assert!(a.contains(&Button(LEFT, wl_pointer::ButtonState::Pressed)));
+        assert!(!b.iter().any(sent));
+    }
+}
+
+#[test]
+fn nt08_passive_dismissal_respects_manual_workspace_switch() {
+    let mut p = Pair::new(false);
+    let (surface, _role) = p.show();
+    p.switch();
+    p.events();
+    let selected = p.s.keyboard.current_focus().unwrap();
+    surface.attach(None, 0, 0);
+    surface.commit();
+    p.events();
+    assert_eq!(p.s.keyboard.current_focus(), Some(selected));
+    key_pair(&mut p.s, 30);
+    let (a, b) = p.events();
+    typed(&b);
+    assert!(!a.iter().any(sent));
 }

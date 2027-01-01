@@ -238,6 +238,8 @@ def run(size, *, functional=False):
             rows.append(sample(send))
             time.sleep(.1)
         launch_without_icon(send, size)
+        if size == 100:
+            runpy.run_path("tests/hard_rules/selection.py")["exercise"](ROOT, TRACE, send, wait, windows)
         return rows
     finally:
         if server:

@@ -167,3 +167,35 @@ fn ux02_apply_saves_workspace_without_set_and_supports_batches() {
     saved("steam_app_1942280", 10);
     assert_eq!(model.draft.borrow().clone(), config::read().unwrap());
 }
+
+#[test]
+#[ignore = "Dedicated private Settings seat"]
+fn gr06_login_screen_selects_only_visible_users() {
+    let home = PathBuf::from(env::var_os("HOME").unwrap());
+    assert_eq!(home.parent(), Some(std::path::Path::new("/tmp")));
+    assert_eq!(env::var("WAYLAND_DISPLAY").unwrap(), "picklede-0");
+    assert!(config::in_session());
+    let mut state = config::query(&["query"]).unwrap();
+    state["backend"] = json!("direct");
+    gtk::init().unwrap();
+    let app = gtk::Application::builder()
+        .application_id(APP)
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let model = ui::show(&app, state, config::read().unwrap(), "Login Screen", "picklede-0");
+    let win = model.window.upgrade().unwrap();
+    pump();
+    // Never invoke the privileged save helper in a widget test.
+    let one = find::<gtk::CheckButton>(&win, "visible-user-fixture");
+    let two = find::<gtk::CheckButton>(&win, "visible-user-second");
+    let new = find::<gtk::CheckButton>(&win, "visible-user-new");
+    assert!(!new.is_active());
+    for (a, b) in [(false, false), (true, false), (true, true), (false, true)] {
+        one.set_active(a);
+        two.set_active(b);
+        pump();
+        assert_eq!((one.is_active(), two.is_active(), new.is_active()), (a, b, false));
+    }
+    win.close();
+}
